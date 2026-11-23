@@ -1,0 +1,223 @@
+"""Nuxt-layer discovery and ``modules.json`` writer.
+
+Fase A contract:
+
+* Each module *may* declare ``manifest.frontend.layer_path`` — a path
+  *relative to the module's Python package root* that points at a Nuxt
+  Layer (``nuxt.config.ts``, ``pages/``, ``components/``,
+  ``composables/``, ``i18n/``, ``slots.ts``).
+* The registry resolves those to absolute filesystem paths and writes
+  a JSON file at ``<repo>/frontend/modules.json``.
+* ``frontend/nuxt.config.ts`` reads that file synchronously at boot
+  and passes the ``layers`` array to ``extends``.
+
+The 9 Fase A official modules keep their UI on the host frontend and
+do **not** declare ``layer_path`` — per the Q4 decision (officials
+pre-bundled, no rebuild on install/uninstall). The mechanism is
+designed primarily for community modules shipping their own UI in
+their PyPI package.
+
+Writing is atomic (temp file + rename) and guarded by a filesystem
+lock so concurrent CLI invocations can't tear the JSON.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from app.config import settings
+
+if TYPE_CHECKING:
+    from .base import BaseModule
+
+logger = logging.getLogger(__name__)
+
+MODULES_JSON_SCHEMA_VERSION = 1
+DEFAULT_FRONTEND_ROOT = Path(settings.DENTALPIN_FRONTEND_ROOT)
+
+
+@dataclass
+class LayerEntry:
+    """Projection of one layer that belongs in ``modules.json``."""
+
+    module_name: str
+    path: str
+    # Route paths the layer's pages contribute ("[id]" → ":id") — the
+    # frontend's module-gate middleware 404s routes of modules that are
+    # baked but not installed (#326).
+    routes: tuple[str, ...] = ()
+
+
+def resolve_layer_path(module: BaseModule) -> Path | None:
+    """Return the absolute path of ``module``'s Nuxt layer, or ``None``.
+
+    Missing ``manifest.frontend.layer_path`` → ``None``. Missing folder
+    on disk → ``None`` with a warning (the caller decides whether to
+    fail or continue).
+    """
+    manifest = module.get_manifest()
+    rel = manifest.frontend.get("layer_path") if manifest.frontend else None
+    if not rel:
+        return None
+
+    spec = importlib.util.find_spec(type(module).__module__)
+    if spec is None or spec.origin is None:
+        logger.warning(
+            "Cannot resolve package path for module %s; skipping layer",
+            manifest.name,
+        )
+        return None
+
+    base = Path(spec.origin).parent
+    candidate = (base / rel).resolve()
+    if not candidate.is_dir():
+        logger.warning(
+            "Module %s declared layer_path=%s but %s is not a directory",
+            manifest.name,
+            rel,
+            candidate,
+        )
+        return None
+    return candidate
+
+
+def _translate_for_frontend(path: Path) -> str:
+    """Rewrite a backend-container layer path for the frontend container.
+
+    The backend sees layers at ``{DENTALPIN_MODULE_PKG_ROOT}/<name>/...``;
+    the frontend container mounts the same filesystem at
+    ``{DENTALPIN_MODULE_LAYERS_MOUNT}``. When the two paths differ we
+    rewrite so ``modules.json`` is usable by whoever reads it. If the
+    path doesn't live under the known backend root (e.g. tests,
+    community module installed from site-packages) we emit it as-is.
+    """
+    pkg_root = Path(settings.DENTALPIN_MODULE_PKG_ROOT)
+    mount = Path(settings.DENTALPIN_MODULE_LAYERS_MOUNT)
+    if pkg_root == mount:
+        return str(path)
+    try:
+        rel = path.relative_to(pkg_root)
+    except ValueError:
+        return str(path)
+    return str(mount / rel)
+
+
+def _layer_routes(layer_dir: Path) -> tuple[str, ...]:
+    """Route paths the layer's ``pages/`` contributes.
+
+    Mirrors the traversal in ``frontend/scripts/modules-json.mjs`` (one
+    sorted walk, dirs recursed in place, ``index.vue`` → parent path,
+    ``[param]`` → ``:param``) so runtime rewrites are byte-identical to
+    the build-time generator's output (#264 determinism contract).
+    """
+    pages = layer_dir / "pages"
+    if not pages.is_dir():
+        return ()
+    routes: list[str] = []
+
+    def walk(directory: Path, segments: list[str]) -> None:
+        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
+            if entry.is_dir():
+                walk(entry, [*segments, entry.name])
+            elif entry.name.endswith(".vue"):
+                leaf = entry.name[:-4]
+                parts = segments if leaf == "index" else [*segments, leaf]
+                routes.append(
+                    "/" + "/".join(re.sub(r"\[(?:\.\.\.)?([^\]]+)\]", r":\1", p) for p in parts)
+                )
+
+    walk(pages, [])
+    return tuple(routes)
+
+
+def collect_layers(modules: list[BaseModule]) -> list[LayerEntry]:
+    """Run :func:`resolve_layer_path` for every module with one."""
+    entries: list[LayerEntry] = []
+    for module in modules:
+        path = resolve_layer_path(module)
+        if path is None:
+            continue
+        entries.append(
+            LayerEntry(
+                module_name=module.name,
+                path=_translate_for_frontend(path),
+                routes=_layer_routes(path),
+            )
+        )
+    return entries
+
+
+def build_payload(entries: list[LayerEntry]) -> dict[str, object]:
+    # Deterministic output: sorted by module name, matching the
+    # alphabetical order the build-time generator
+    # (frontend/scripts/modules-json.mjs) already bakes into prod and CI.
+    # Install order must never leak into layer precedence, and any two
+    # regenerations of the same module set must be byte-identical (#264).
+    ordered = sorted(entries, key=lambda e: e.module_name)
+    return {
+        "version": MODULES_JSON_SCHEMA_VERSION,
+        "layers": [e.path for e in ordered],
+        "modules": [
+            {"name": e.module_name, "path": e.path, "routes": list(e.routes)} for e in ordered
+        ],
+    }
+
+
+def write_modules_json(
+    entries: list[LayerEntry],
+    frontend_root: Path = DEFAULT_FRONTEND_ROOT,
+) -> Path:
+    """Write ``modules.json`` atomically (temp file + rename) — but only
+    when the computed content actually differs from what's on disk.
+
+    Nuxt's dev server watches this file and restarts on any write
+    (``nuxt.config.ts``'s ``watch:``); the processor regenerates it on
+    every boot regardless of whether anything changed. Skipping the
+    write when content is byte-identical means a routine restart never
+    touches the file's mtime and never trips that watcher, while a
+    genuine layer add/remove still writes normally.
+
+    Returns the path of the file that *would* hold this content —
+    callers don't need to know whether a write actually happened.
+    """
+    frontend_root.mkdir(parents=True, exist_ok=True)
+    target = frontend_root / "modules.json"
+    payload = build_payload(entries)
+    new_content = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+    if target.exists():
+        try:
+            current_content = target.read_text()
+        except OSError:
+            current_content = None
+        if current_content == new_content:
+            logger.debug("modules.json unchanged (%d layer(s)); skipping write", len(entries))
+            return target
+
+    tmp = frontend_root / "modules.json.tmp"
+    tmp.write_text(new_content)
+    os.replace(tmp, target)
+
+    logger.info("Wrote %s with %d layer(s)", target, len(entries))
+    return target
+
+
+def read_modules_json(
+    frontend_root: Path = DEFAULT_FRONTEND_ROOT,
+) -> dict[str, object]:
+    """Read the current ``modules.json`` or return the empty default."""
+    path = frontend_root / "modules.json"
+    if not path.exists():
+        return build_payload([])
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError:
+        logger.warning("modules.json is malformed; treating as empty")
+        return build_payload([])

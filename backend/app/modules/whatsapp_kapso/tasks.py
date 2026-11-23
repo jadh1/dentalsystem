@@ -1,0 +1,52 @@
+"""Scheduler-owned background jobs for whatsapp_kapso.
+
+Thin wrappers that own their own DB session, mirroring
+``notifications.tasks.dispatch_outbox`` — a job function takes no
+arguments, opens its own session, and isolates tick-level failures so one
+bad tick never kills the scheduler.
+"""
+
+import logging
+
+from app.database import async_session_maker
+
+logger = logging.getLogger(__name__)
+
+
+async def process_staged_whatsapp_events() -> None:
+    """Scheduled tick: drain due staged inbound webhook events.
+
+    The sole authoritative business-processing path (cutover complete —
+    ``router.webhook`` only durably stages; it no longer calls the
+    retired synchronous ``_process_event``). A tick-level failure here
+    is caught and logged, never propagated: one bad tick must not kill
+    the scheduler, and a row left ``pending``/``failed`` is safely
+    retried by the next tick (or by any other application instance's
+    own tick — see ``KapsoService.process_staged_events``'s own
+    ``FOR UPDATE SKIP LOCKED`` docstring).
+    """
+    from .service import KapsoService
+
+    try:
+        async with async_session_maker() as db:
+            processed = await KapsoService.process_staged_events(db)
+            if processed:
+                logger.debug("whatsapp_kapso inbound-staging tick processed %d event(s)", processed)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("whatsapp_kapso inbound-staging tick failed: %s", exc, exc_info=True)
+
+
+async def purge_whatsapp_kapso_inbound_events() -> None:
+    """Scheduled tick: redact raw payloads on old, fully-processed staged
+    events (see ``KapsoService.purge_processed_inbound_events`` for the
+    retention policy itself — this is just the scheduler-owned session
+    wrapper, mirroring every other job in this file)."""
+    from .service import KapsoService
+
+    try:
+        async with async_session_maker() as db:
+            redacted = await KapsoService.purge_processed_inbound_events(db)
+            if redacted:
+                logger.info("whatsapp_kapso inbound-events retention redacted %d row(s)", redacted)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("whatsapp_kapso inbound-events retention tick failed: %s", exc, exc_info=True)

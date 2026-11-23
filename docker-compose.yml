@@ -1,0 +1,184 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dental_clinic}
+      POSTGRES_USER: ${POSTGRES_USER:-dental}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dental} -d ${POSTGRES_DB:-dental_clinic}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # Dedicated, disposable Postgres for the destructive pytest fixtures in
+  # backend/tests/conftest.py (db_session's per-test create_all/drop_all).
+  # A separate SERVICE — not just a second database name on `db` — so even
+  # a completely wrong DATABASE_URL can't coincidentally resolve to the
+  # real dev database (different container, different credentials, no
+  # privileges on `db` at all). `tmpfs` means it has no on-disk state to
+  # leak: it is structurally incapable of accumulating anything worth
+  # protecting across a full container lifecycle. See app/core/db_safety.py
+  # for why this exists (P0 incident, 2026-11-19: a local pytest run with
+  # no such separation wiped the shared dev database's tables).
+  #
+  # Gotcha found during that incident's verification: `docker compose
+  # restart db_test` does NOT reliably give you a clean slate — it restarts
+  # the Postgres process in the SAME container, and in practice left stale
+  # tables/alembic_version rows behind at least once. To guarantee a truly
+  # empty test database (e.g. before re-running the `alembic_roundtrip`
+  # suite by hand), recreate the container instead:
+  # `docker compose up -d --force-recreate db_test` (or `down` + `up -d`).
+  db_test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: dental_clinic_test
+      POSTGRES_USER: ${TEST_POSTGRES_USER:-dental_test}
+      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:-dental_test_only_password}
+    ports:
+      - "5434:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TEST_POSTGRES_USER:-dental_test} -d dental_clinic_test"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dental}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-dental_clinic}
+      # Destructive pytest fixtures only — see db_test above and
+      # app/core/db_safety.py. Never used for normal app traffic.
+      TEST_DATABASE_URL: postgresql+asyncpg://${TEST_POSTGRES_USER:-dental_test}:${TEST_POSTGRES_PASSWORD:-dental_test_only_password}@db_test:5432/dental_clinic_test
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      # Trusted-proxy set for uvicorn's --proxy-headers (#623). NOT "*":
+      # with "*" uvicorn takes the leftmost X-Forwarded-For entry, which
+      # the client controls, so any peer that can reach this port picks
+      # its own login rate-limit bucket and its own audit IP. Restricted,
+      # uvicorn instead walks the header right-to-left and stops at the
+      # first hop outside this set — the real client — which is correct
+      # whether the proxy overwrites or appends. Covers loopback plus
+      # Docker's default address pools (the proxy container's network).
+      # Swarm/k8s (10.0.0.0/8) or a PaaS edge must set their own value.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      # Explicit test opt-out for rate limiting and friends (#530).
+      # Must default to "false": pydantic rejects an empty string as a
+      # bool, so `${TESTING:-}` would crash the backend at boot.
+      TESTING: ${TESTING:-false}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH:-/app/storage}
+      # S3-compatible object storage (media module). Used only when
+      # STORAGE_BACKEND=s3; empty credentials fall back to the standard
+      # AWS chain (env/IAM).
+      STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
+      STORAGE_S3_REGION: ${STORAGE_S3_REGION:-}
+      STORAGE_S3_ENDPOINT_URL: ${STORAGE_S3_ENDPOINT_URL:-}
+      STORAGE_S3_ACCESS_KEY_ID: ${STORAGE_S3_ACCESS_KEY_ID:-}
+      STORAGE_S3_SECRET_ACCESS_KEY: ${STORAGE_S3_SECRET_ACCESS_KEY:-}
+      # Copilot agentic layer (app/core/llm/). Set OPENAI_API_KEY in .env
+      # (gitignored). Empty default keeps the stack bootable without it.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # OpenRouter provider (app/core/llm/openrouter_provider.py). Same
+      # gitignored-.env / empty-default pattern as OPENAI_API_KEY above.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Output ceiling per assistant turn (tokens). Forwarded so the
+      # value in .env actually reaches the container.
+      COPILOT_MAX_TOKENS: ${COPILOT_MAX_TOKENS:-4096}
+      # Self-hosted Ollama endpoint (#332); empty falls back to the
+      # provider default (http://ollama:11434).
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      db_test:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=2).status == 200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    volumes:
+      - ./backend:/app
+      - storage_data:/app/storage
+      # Mount the frontend root read-write so the backend can regenerate
+      # modules.json when a module with a Nuxt layer is installed.
+      - ./frontend:/host_frontend
+      # Repo-root files read by the backend test suite, which resolves the
+      # repo root to `/` inside the container (tests/test_module_docs.py,
+      # test_email_provider_production.py, test_forwarded_allow_ips.py).
+      - ./docs:/docs:ro
+      - ./backend:/backend:ro
+      - ./.env.example:/.env.example:ro
+      - ./docker-compose.yml:/docker-compose.yml:ro
+      - ./docker-compose.prod.yml:/docker-compose.prod.yml:ro
+      - ./docker-compose.coolify.yml:/docker-compose.coolify.yml:ro
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --proxy-headers
+
+  frontend:
+    build:
+      context: ./frontend
+      # `dev` stops after `npm install` — no Nitro build at image-build
+      # time (that build needs >4GB heap, see frontend/Dockerfile.prod,
+      # and its output was discarded anyway: the container runs the dev
+      # server over the ./frontend bind mount).
+      target: dev
+    environment:
+      NITRO_HOST: 0.0.0.0
+      NITRO_PORT: 3000
+      # The browser resolves this URL, so it must be reachable from the
+      # device running it. Set API_BASE_URL=http://<host-lan-ip>:8000 in
+      # .env (plus the same origin in ALLOWED_ORIGINS) to reach the app
+      # from a phone or another machine.
+      NUXT_PUBLIC_API_BASE_URL: ${API_BASE_URL:-http://localhost:8000}
+      NODE_OPTIONS: --max-old-space-size=4096
+      # Set NUXT_DEVTOOLS=false for a stable local e2e run — devtools
+      # full-page reloads abort Playwright navigation (#260).
+      NUXT_DEVTOOLS: ${NUXT_DEVTOOLS:-true}
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_started
+    volumes:
+      - ./frontend:/app
+      # Mount backend module packages read-only so Nuxt can `extends`
+      # each module's layer (declared via `manifest.frontend.layer_path`).
+      # The backend writes absolute paths under this mount into
+      # `frontend/modules.json`.
+      - ./backend/app/modules:/module_layers:ro
+      # Same source, mounted where the tracked `frontend/module_layers`
+      # symlink (-> ../backend/app/modules) resolves inside the
+      # container (/app/module_layers -> /backend/app/modules). Without
+      # it the symlink dangles and anything resolving through it
+      # in-container — ESLint's `eslint . module_layers`, editors —
+      # fails (#261). Read-only like the mount above.
+      - ./backend/app/modules:/backend/app/modules:ro
+      - /app/node_modules
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    command: npm run dev
+
+volumes:
+  pgdata:
+  storage_data:

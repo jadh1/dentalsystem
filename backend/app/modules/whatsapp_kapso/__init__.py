@@ -1,0 +1,100 @@
+"""whatsapp_kapso — WhatsApp delivery for notifications via Kapso.
+
+Community, removable. Registers a ``KapsoAdapter`` into the notifications
+channel registry from ``on_activate`` — i.e. on every boot the module is
+installed, and never while it is not (issue #91). That is the only
+cross-module dependency, declared in ``manifest.depends``;
+``notifications`` does not depend on this module.
+
+Issue #63. See ADR 0016 (channel adapters) + ADR 0017 (inbound/conversation).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from fastapi import APIRouter
+
+from app.core.plugins import BaseModule
+from app.core.scheduling import ScheduledJob
+from app.modules.notifications.channels import channel_registry
+
+from .adapter import KapsoAdapter
+from .models import (
+    WhatsappContactIdentity,
+    WhatsappKapsoInboundEvent,
+    WhatsappKapsoSettings,
+    WhatsappKapsoTemplate,
+)
+from .router import router
+
+if TYPE_CHECKING:
+    from app.core.plugins.base import ModuleContext
+
+# Table names exercised by the round-trip uninstall test.
+KAPSO_TABLES = {
+    "whatsapp_kapso_settings",
+    "whatsapp_kapso_templates",
+    "whatsapp_kapso_inbound_events",
+    "whatsapp_contact_identities",
+}
+
+
+class WhatsappKapsoModule(BaseModule):
+    manifest = {
+        "name": "whatsapp_kapso",
+        "version": "0.1.0",
+        "summary": "WhatsApp para notifications vía Kapso (Meta Cloud API).",
+        "author": "DentalPin Core Team",
+        "license": "BSL-1.1",
+        "category": "community",
+        "depends": ["notifications", "patients"],
+        "installable": True,
+        "auto_install": False,
+        "removable": True,
+        "role_permissions": {"admin": ["*"]},
+        "frontend": {"layer_path": "frontend", "navigation": []},
+    }
+
+    def get_models(self) -> list:
+        return [
+            WhatsappKapsoSettings,
+            WhatsappKapsoTemplate,
+            WhatsappKapsoInboundEvent,
+            WhatsappContactIdentity,
+        ]
+
+    def get_router(self) -> APIRouter:
+        return router
+
+    def get_permissions(self) -> list[str]:
+        # Namespaced → whatsapp_kapso.settings.read / .write
+        return ["settings.read", "settings.write"]
+
+    def on_activate(self) -> None:
+        # Idempotent in the registry. Not registered ⇒ the gateway falls
+        # back to the next configured channel (email).
+        channel_registry.register(KapsoAdapter())
+
+    def get_scheduled_jobs(self) -> list[ScheduledJob]:
+        from .tasks import process_staged_whatsapp_events, purge_whatsapp_kapso_inbound_events
+
+        return [
+            ScheduledJob(
+                id="whatsapp_kapso_process_staged_events",
+                func=process_staged_whatsapp_events,
+                trigger="interval",
+                trigger_args={"seconds": 10},
+                name="Process staged whatsapp_kapso inbound events (every 10s)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_purge_inbound_events",
+                func=purge_whatsapp_kapso_inbound_events,
+                trigger="cron",
+                trigger_args={"hour": 3, "minute": 0},
+                name="Redact raw payloads on old, processed whatsapp_kapso inbound events (daily 03:00)",
+            ),
+        ]
+
+    async def uninstall(self, ctx: ModuleContext) -> None:
+        channel_registry.unregister("whatsapp_kapso")

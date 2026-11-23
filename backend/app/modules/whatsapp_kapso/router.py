@@ -1,0 +1,258 @@
+"""whatsapp_kapso HTTP surface — mounted at ``/api/v1/whatsapp_kapso/``.
+
+Settings endpoints require ``whatsapp_kapso.settings.*``. ``/webhook`` is
+PUBLIC (no JWT — auth is per-route, there is no global gate): it resolves the
+clinic by ``phone_number_id`` and verifies the per-clinic HMAC signature.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from limits import parse as parse_rate_limit
+from slowapi.util import get_remote_address
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.auth.router import limiter
+from app.core.schemas import ApiResponse
+from app.database import get_db
+from app.modules.notifications.gateway import NotificationGateway
+
+from .schemas import (
+    KapsoSettingsResponse,
+    KapsoSettingsUpdate,
+    KapsoTemplateMapRequest,
+    KapsoTemplateResponse,
+    KapsoTestRequest,
+)
+from .service import KapsoService, _parse_ts
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+# Pre-authentication abuse control: a legitimate Kapso delivery (even a
+# buffered batch) is a small JSON document — media is referenced by URL,
+# never embedded. Reject anything grossly larger before it ever reaches a
+# DB insert, independent of (and before) signature verification.
+_MAX_WEBHOOK_BODY_BYTES = 1_000_000
+
+# Corrected architecture (two rounds of pre-cutover hardening):
+#
+# Round 1 found: a plain `@limiter.limit("120/minute")` decorator keys by
+# source IP by default, and every clinic's Kapso deliveries arrive from
+# Kapso's own shared egress — so ALL clinics shared ONE budget for this
+# route, and one clinic's volume could 429 another's legitimate delivery.
+#
+# Round 1's own fix (a *per-clinic* 120/minute HTTP-layer check) was
+# ITSELF still wrong, for two separate reasons the durable-inbox
+# architecture requires fixing:
+#   1. A valid, correctly-signed, legitimately busy clinic could still be
+#      429'd by its OWN volume at the HTTP layer — contradicting the
+#      explicit requirement that an authenticated delivery is always
+#      durably staged, never refused. Per-clinic THROUGHPUT is a
+#      scheduling concern, not an admission-control one; it already has
+#      a home in the async layer (`per_clinic_limit` in
+#      `KapsoService.process_staged_events` — see service.py), which
+#      drains fairly across clinics without ever rejecting an accepted
+#      delivery.
+#   2. The per-clinic check ran BEFORE signature verification (it has to
+#      — `phone_number_id` is only known once the body is parsed, but the
+#      decorator's replacement still checked it ahead of the signature).
+#      `phone_number_id` is not secret, so an attacker sending garbage
+#      with an invalid signature under a real clinic's `phone_number_id`
+#      could consume THAT CLINIC's quota before authentication ever ran —
+#      an unauthenticated requester degrading a specific, real clinic's
+#      legitimate service.
+#
+# Fixed by removing the per-clinic HTTP-layer check entirely. What
+# remains here is only a generic, non-clinic-specific, IP-keyed floor —
+# pure abuse/flood protection, checked before the body is even read, and
+# never a stand-in for per-clinic throughput control:
+_WEBHOOK_IP_FLOOR = parse_rate_limit("1000/minute")
+
+
+def _enforce_webhook_rate_limit(item, key: str) -> None:
+    if not limiter.enabled:
+        return
+    if not limiter.limiter.hit(item, key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="rate limit exceeded"
+        )
+
+
+def _settings_response(settings) -> KapsoSettingsResponse:
+    return KapsoSettingsResponse(
+        phone_number_id=settings.phone_number_id if settings else None,
+        business_account_id=settings.business_account_id if settings else None,
+        display_phone_number=settings.display_phone_number if settings else None,
+        has_api_key=bool(settings and settings.api_key_encrypted),
+        has_webhook_secret=bool(settings and settings.webhook_secret_encrypted),
+        is_active=bool(settings and settings.is_active),
+        is_verified=bool(settings and settings.is_verified),
+        last_verified_at=settings.last_verified_at if settings else None,
+        last_template_sync_at=settings.last_template_sync_at if settings else None,
+    )
+
+
+@router.get("/settings", response_model=ApiResponse[KapsoSettingsResponse])
+async def get_settings(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoSettingsResponse]:
+    settings = await KapsoService.get_settings(db, ctx.clinic_id)
+    return ApiResponse(data=_settings_response(settings))
+
+
+@router.put("/settings", response_model=ApiResponse[KapsoSettingsResponse])
+async def update_settings(
+    data: KapsoSettingsUpdate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoSettingsResponse]:
+    settings = await KapsoService.upsert_settings(db, ctx.clinic_id, data.model_dump())
+    return ApiResponse(data=_settings_response(settings))
+
+
+@router.post("/templates/sync", response_model=ApiResponse[list[KapsoTemplateResponse]])
+async def sync_templates(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[KapsoTemplateResponse]]:
+    try:
+        templates = await KapsoService.sync_templates(db, ctx.clinic_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return ApiResponse(data=[KapsoTemplateResponse.model_validate(t) for t in templates])
+
+
+@router.post("/templates/map", status_code=status.HTTP_204_NO_CONTENT)
+async def map_template(
+    data: KapsoTemplateMapRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    await KapsoService.map_template(
+        db,
+        ctx.clinic_id,
+        notification_type=data.notification_type,
+        locale=data.locale,
+        template_name=data.template_name,
+    )
+
+
+@router.post("/test", response_model=ApiResponse[dict])
+async def test_connection(
+    data: KapsoTestRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[dict]:
+    ok, error = await KapsoService.test_connection(
+        db, ctx.clinic_id, data.to_number, data.template_name, data.language
+    )
+    return ApiResponse(data={"success": ok, "error": error})
+
+
+# --------------------------------------------------------------------------- #
+# PUBLIC webhook — no JWT. Verified by per-clinic HMAC signature.
+# --------------------------------------------------------------------------- #
+@router.post("/webhook")
+async def webhook(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    _enforce_webhook_rate_limit(
+        _WEBHOOK_IP_FLOOR, f"whatsapp_kapso_webhook_ip:{get_remote_address(request)}"
+    )
+
+    raw = await request.body()
+    if len(raw) > _MAX_WEBHOOK_BODY_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="payload too large"
+        )
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid json")
+
+    phone_number_id = payload.get("phone_number_id")
+    if not phone_number_id:
+        return {"ok": True}  # nothing to route
+
+    settings = await KapsoService.resolve_by_phone_number_id(db, phone_number_id)
+    if settings is None:
+        # Unknown number — accept-and-ignore so Kapso doesn't hammer retries.
+        return {"ok": True}
+
+    signature = request.headers.get("X-Webhook-Signature", "")
+    if not KapsoService.verify_signature(settings, raw, signature):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid signature")
+
+    # Durable staging is the entire request-path responsibility now — the
+    # staged-event processor (service.py, scheduled every 10s) is the
+    # sole authoritative business-processing path (cutover, approved).
+    # Commits on its own: if this fails (e.g. the DB is genuinely
+    # unreachable), the exception propagates, nothing is acknowledged,
+    # and Kapso's own retry (+10s/+40s) is the correct recovery, not a
+    # swallowed fake success. Ack latency is now independent of
+    # business-processing latency/correctness by construction — there is
+    # nothing else in this function that could slow or fail the ack.
+    await KapsoService.stage_event(db, settings.clinic_id, raw, dict(request.headers))
+    await db.commit()
+    return {"ok": True}
+
+
+async def _process_event(db: AsyncSession, clinic_id, payload: dict) -> None:
+    """The retired synchronous path. No longer called from `webhook()` —
+    the staged-event processor is the sole authoritative path post-
+    cutover. Kept only as the exact, tested rollback artifact: restoring
+    a call to this from `webhook()` is the documented rollback procedure
+    (module CHANGELOG), and `tests/modules/whatsapp_kapso/
+    test_cutover_rollback.py` exercises it directly against that
+    scenario.
+
+    This function does NOT understand batch envelopes or BSUID-only
+    identities — it never did (see CLAUDE.md gotchas) — so restoring it
+    is a partial fallback, not a complete substitute for the processor:
+    it only ever covers phone-identified inbound messages and delivery-
+    status updates for single (non-batch) deliveries.
+    """
+    message = payload.get("message") or {}
+    kapso = message.get("kapso") or {}
+    wamid = message.get("id")
+    direction = kapso.get("direction")
+
+    if direction == "inbound":
+        from_addr = message.get("from") or ""
+        body = (message.get("text") or {}).get("body") or kapso.get("content") or ""
+        patient = await NotificationGateway.resolve_patient_by_phone(db, clinic_id, from_addr)
+        # Same resolver the processor calls (KapsoService._resolve_
+        # idempotency_key) — this path and the processor must never
+        # disagree on a message's dedup key, or the two could duplicate
+        # it between them if both ever ran at once again (rollback).
+        idem_key = KapsoService._resolve_idempotency_key(clinic_id, payload, message)
+        await NotificationGateway.record_inbound_reply(
+            db,
+            clinic_id,
+            channel="whatsapp",
+            from_address=from_addr,
+            body=body,
+            patient_id=patient.id if patient else None,
+            provider_message_id=wamid,
+            dedup_key=idem_key,
+            occurred_at=_parse_ts(message.get("timestamp")),
+        )
+        return
+
+    # Outbound delivery/read/failed status.
+    status_value = kapso.get("status")
+    if status_value in ("delivered", "read", "failed") and wamid:
+        await NotificationGateway.record_delivery_status(db, clinic_id, wamid, status_value)

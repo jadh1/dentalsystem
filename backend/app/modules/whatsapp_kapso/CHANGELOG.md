@@ -1,0 +1,171 @@
+# Changelog — whatsapp_kapso module
+
+## Unreleased
+
+- **Cutover**: `router.webhook()` no longer calls the legacy synchronous
+  interpreter (`_process_event`). The staged-event processor
+  (`whatsapp_kapso_process_staged_events`, every 10s) is now the sole
+  authoritative business-processing path — the webhook durably stages
+  and acks only; ack latency no longer depends on business-processing
+  correctness or speed. `_process_event` is retained (unused in the live
+  path) as the exact, tested rollback artifact — see the module
+  CLAUDE.md's Rollback section for what restoring it does and does not
+  cover.
+- fix: permanently-failed (retries-exhausted) `whatsapp_kapso_inbound_events`
+  rows had no retention policy at all — only `status='done'` rows were
+  ever redacted, so a dead-lettered row's patient-shaped `raw_body` was
+  retained forever. A second, independent, longer policy
+  (`WHATSAPP_KAPSO_FAILED_EVENT_RETENTION_DAYS`, default 90) now redacts
+  those too, past that window — `error_message` is left untouched (it's
+  the diagnostic signal the row exists to preserve), and a row still
+  eligible for retry is never affected regardless of age.
+- fix: `NotificationGateway.record_delivery_status` had no protection
+  against publishing `NOTIFICATION_DELIVERED` more than once for the
+  same real transition — two concurrent callers applying the identical
+  status (the legacy synchronous path and the processor racing on one
+  webhook, which happens for real during the pre-cutover dual-write
+  period) could each publish once. Fixed with `SELECT ... FOR UPDATE` +
+  a before/after status comparison, so only the caller that actually
+  caused the transition publishes. No current subscriber to that event
+  existed to observe the duplicate, but the guarantee itself needed to
+  be true independent of that.
+- fix (two rounds): the webhook's `120/minute` rate limit was originally
+  keyed by source IP (slowapi's default), and every clinic's Kapso
+  deliveries arrive from Kapso's own shared egress — so ALL clinics on
+  an instance shared ONE budget for this one route, and a correctly-
+  signed, legitimate delivery could get a 429 (before signature
+  verification, before staging) purely because of another clinic's
+  unrelated volume. Round 1's fix (a *per-clinic* 120/minute HTTP-layer
+  check) was itself still wrong against the durable-inbox architecture:
+  a clinic's own legitimate volume could still 429 it (admission control
+  must never refuse an authenticated delivery — only throughput may be
+  bounded, and that belongs to the async layer), and the check ran
+  before signature verification, so an attacker could spend a real
+  clinic's quota using nothing but its non-secret `phone_number_id`.
+  Round 2 removes the per-clinic HTTP-layer check entirely. Per-clinic
+  throughput now lives only in the staged-event processor's existing
+  `per_clinic_limit` fairness cap (`KapsoService.process_staged_events`)
+  — a flooding clinic's backlog grows and drains fairly over time, never
+  rejected at the door. What remains at the webhook is a single,
+  generic, non-clinic-specific IP floor (1000/minute) before the body is
+  even read — pure abuse/flood protection, never a stand-in for
+  per-clinic throughput control.
+- fix: a permanently malformed item inside a batch envelope no longer
+  risks losing its good siblings' data once the staged event exhausts
+  `max_attempts` and stops being retried. Each inner item now runs in its
+  own sibling `SAVEPOINT` (previously all items in one row shared a
+  single row-level savepoint, so one item's rollback undid every sibling
+  processed earlier in that same attempt — repeated across every retry,
+  meaning a never-fixable item could keep its good siblings from ever
+  being durably recorded). Also: an envelope that fails to parse as JSON
+  at all now fails the row permanently on the first attempt instead of
+  wasting `max_attempts` retries re-discovering the same unparseable
+  bytes.
+- feat: configurable retention for `whatsapp_kapso_inbound_events` raw
+  payloads (`WHATSAPP_KAPSO_INBOUND_RETENTION_DAYS`, default 30, `0`
+  disables) — a new daily scheduled job
+  (`whatsapp_kapso_purge_inbound_events`,
+  `KapsoService.purge_processed_inbound_events`) redacts `raw_body`/
+  `headers` on `status='done'` rows past that age. Redacts, never
+  deletes: the row (status/timestamps/attempts/clinic_id/error_message)
+  stays as an audit trail indefinitely. Never touches a
+  pending/processing/failed row regardless of age. No schema change.
+- feat: durable inbound webhook staging (`whatsapp_kapso_inbound_events`,
+  migration `wak_0002`) plus a scheduler job
+  (`whatsapp_kapso_process_staged_events`, every 10s) that drains it with
+  per-row isolation, mirroring `notifications.dispatch_outbox`. **Additive
+  only** — the webhook's existing synchronous processing is unchanged and
+  still the authoritative path; cutover to the new path is a separate,
+  not-yet-authorized change. A bug in interpretation logic can no longer
+  cost an accepted event or risk tripping Kapso's webhook auto-pause
+  (≥40 deliveries/≥10 failures/≥85% failure rate within 15 minutes).
+- feat: batch-envelope expansion (`{batch: true, data: [...]}`) and
+  Business-Scoped User ID (BSUID) identity resolution
+  (`whatsapp_contact_identities`, migration `wak_0002`) for phone-optional
+  inbound payloads — per Kapso's documented guidance, a missing phone
+  number is never a reason to drop or reject the message. Identities are
+  never auto-merged into an existing patient from an unverified
+  identifier alone.
+- fix: P1 — a batch POST's single request-level `X-Idempotency-Key` header
+  was being used as the per-item dedup key, silently collapsing distinct
+  messages that shared one batch delivery into one. Per-item dedup
+  resolution (`KapsoService._resolve_idempotency_key`) no longer considers
+  that header at all; it is envelope-scoped, not per-item. The one
+  authoritative resolver (`message.id`, falling back to a deterministic
+  per-item content hash scoped by clinic) is now called identically by
+  both the legacy synchronous webhook path and the new staged-event
+  processor, so the two paths can never disagree on a message's identity.
+  `NotificationGateway.record_inbound_reply` gained a `dedup_key` param,
+  decoupled from `provider_message_id`, backward-compatible with existing
+  callers that only pass the latter. Delivery-status transitions
+  (delivered/read/failed) are unaffected — they key on `wamid` through
+  `record_delivery_status`'s own idempotent state machine, not this
+  resolver, so distinct transitions for the same message are still
+  preserved rather than collapsed.
+- fix: a concurrent duplicate inbound delivery racing the dedup pre-check
+  now resolves as a duplicate (caught `IntegrityError` on the unique
+  `dedup_key` index) instead of surfacing as an unhandled 500.
+- feat: outbound 429s from Kapso now carry `Retry-After` through to the
+  notifications gateway's backoff (`AdapterResult.retry_after_seconds`,
+  shared across all channel adapters) — overrides the next retry time when
+  present, otherwise falls through to the existing exponential schedule
+  unchanged.
+
+- fix: `POST /templates/map` types `notification_type` as the
+  notifications `NotificationType`, so a template mapped to a type that is
+  never sent answers 422 instead of being stored unused. The settings
+  page's type list is kept equal to it by a backend test.
+
+- feat(i18n): Hindi (`hi`) locale for the module's frontend layer.
+- chore(#557): slot/settings permission gates now reference PERMISSIONS constants (no behavior change).
+
+- feat(i18n): Telugu (`te`) locale for the module's frontend layer.
+- fix: getting-started rule links to `/settings/integrations/whatsapp-kapso` (was a 404).
+
+- fix(#326): the connect-WhatsApp onboarding rule carries `permission: 'whatsapp_kapso.settings.read'`.
+
+- fix(#126): de/it/pl locale parity with en (onboarding + message-type labels).
+
+- feat(#334): Hungarian (hu) locale for the module's frontend layer.
+
+- feat(i18n): Arabic (ar) locale for the module's frontend layer.
+
+- fix(#101): the module's frontend adopts the useApi error contract — 400/409/422 failures the UI used to swallow now toast the backend's message; calls whose surrounding code already presents the error pass `errorToast: false` (single toast), and hand-built error reads use the shared `errorMessage`/`errorDetail` helpers.
+
+- feat(#287): NOTIFICATION_TYPES gains invoice_sent/budget_reminder/recall_reminder (i18n labels); new getting-started rule warns when the clinic prefers WhatsApp but Kapso isn't connected.
+
+
+- feat(#131): German (de) locale for the module's frontend layer.
+
+- feat(#144, #132): Polish (pl) and Italian (it) locales for the module's frontend layer.
+- fix(#91): `KapsoAdapter` is registered in the channel registry from `on_activate()` — on every boot the module is installed — instead of at import time, so an uninstalled module no longer serves WhatsApp (and no longer queries `whatsapp_kapso_settings` once its tables are gone).
+- i18n: add Tamil locale (`ta.json`) with full UI coverage.
+
+- style(lint): first ESLint pass over this module's frontend layer —
+  module layers were outside the linter's base path until now, so
+  CI had never checked them. Mostly auto-fixed formatting; see the
+  PR for the handful of manual fixes.
+
+- fix(ui): surface the API error instead of a generic toast in the settings page (save, sync, map, test).
+  `catch {}` discarded the server's message, so any failure read as
+  "Error" with no way to tell what went wrong. Now via
+  `errorMessage()` / `errorDetail()`.
+
+- i18n: add Portuguese locale (`pt.json`) with full UI coverage.
+
+- i18n: add French locale (`fr.json`) with full UI coverage.
+
+- feat: initial release. WhatsApp delivery for the notifications gateway via
+  Kapso (Meta Cloud API). Community, installable/removable (issue #63).
+- `KapsoAdapter` (template + free-form session sends) registered into the
+  notifications channel registry at import time; unregistered on uninstall.
+- Public signed `/webhook` (HMAC-SHA256 per clinic, resolved by
+  `phone_number_id`): inbound → `record_inbound_reply`, status →
+  `record_delivery_status`. Idempotent on the Kapso message id.
+- Per-clinic credentials (`WhatsappKapsoSettings`) + template cache
+  (`WhatsappKapsoTemplate`); secrets Fernet-encrypted. Alembic branch
+  `wak_0001`.
+- Template auto-sync from Kapso + type→template mapping written into
+  `notification_templates` via the gateway's public seam.
+- Frontend connect/settings layer (credentials, webhook URL, template sync +
+  mapping, test send). i18n ES/EN.

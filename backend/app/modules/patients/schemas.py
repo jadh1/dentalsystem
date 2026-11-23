@@ -1,0 +1,145 @@
+"""Pydantic schemas for the patients module.
+
+After Fase B.4 this module only owns patient identity + demographics +
+billing. Medical history, emergency contact, legal guardian and alert
+shapes live in ``app.modules.patients_clinical.schemas``.
+"""
+
+from datetime import date, datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+# --- Billing -------------------------------------------------------------
+
+
+class BillingAddress(BaseModel):
+    street: str | None = None
+    city: str | None = None
+    postal_code: str | None = None
+    province: str | None = None
+    country: str = "ES"
+
+
+# --- Patient CRUD --------------------------------------------------------
+
+
+class PatientCreate(BaseModel):
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(min_length=1, max_length=100)
+    phone: str | None = Field(default=None, max_length=20)
+    email: EmailStr | None = None
+    date_of_birth: date | None = None
+    notes: str | None = None
+    do_not_contact: bool = False
+    national_id: str | None = Field(default=None, max_length=50)
+    national_id_type: str | None = Field(default=None, max_length=20)
+    billing_name: str | None = Field(default=None, max_length=200)
+    billing_tax_id: str | None = Field(default=None, max_length=50)
+    billing_address: BillingAddress | None = None
+    billing_email: EmailStr | None = None
+
+
+class PatientUpdate(BaseModel):
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    phone: str | None = Field(default=None, max_length=20)
+    email: EmailStr | None = None
+    date_of_birth: date | None = None
+    notes: str | None = None
+    status: Literal["active", "archived"] | None = None
+    do_not_contact: bool | None = None
+    billing_name: str | None = Field(default=None, max_length=200)
+    billing_tax_id: str | None = Field(default=None, max_length=50)
+    billing_address: BillingAddress | None = None
+    billing_email: EmailStr | None = None
+
+
+class PatientResponse(BaseModel):
+    id: UUID
+    clinic_id: UUID
+    first_name: str
+    last_name: str
+    phone: str | None
+    email: str | None
+    date_of_birth: date | None
+    notes: str | None
+    status: str
+    do_not_contact: bool
+    billing_name: str | None
+    billing_tax_id: str | None
+    billing_address: dict | None
+    billing_email: str | None
+    has_complete_billing_info: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PatientBrief(BaseModel):
+    """Brief patient info for lists and references across modules."""
+
+    id: UUID
+    first_name: str
+    last_name: str
+    phone: str | None
+    email: str | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Extended demographics ----------------------------------------------
+
+
+class PatientAddress(BaseModel):
+    street: str | None = None
+    city: str | None = None
+    postal_code: str | None = None
+    province: str | None = None
+    country: str = "ES"
+
+
+class PatientExtendedResponse(PatientResponse):
+    gender: str | None = None
+    national_id: str | None = None
+    national_id_type: str | None = None
+    profession: str | None = None
+    workplace: str | None = None
+    preferred_language: str = "es"
+    address: PatientAddress | None = None
+    photo_url: str | None = None
+
+
+class PatientExtendedUpdate(PatientUpdate):
+    gender: str | None = Field(default=None, max_length=20)
+    national_id: str | None = Field(default=None, max_length=50)
+    national_id_type: str | None = Field(default=None, max_length=20)
+    profession: str | None = Field(default=None, max_length=100)
+    workplace: str | None = Field(default=None, max_length=200)
+    preferred_language: str | None = Field(default=None, max_length=10)
+    address: PatientAddress | None = None
+    photo_url: str | None = Field(default=None, max_length=500)
+
+
+class CsvRowError(BaseModel):
+    row: int
+    message: str
+
+
+class CsvRowDuplicate(BaseModel):
+    row: int
+    patient_id: UUID | None
+    matched_on: str
+
+
+class PatientImportReport(BaseModel):
+    """Dry-run validation or commit result for a patients CSV upload."""
+
+    total: int
+    valid: int
+    created: int
+    skipped: int = 0
+    errors: list[CsvRowError]
+    duplicates: list[CsvRowDuplicate] = []

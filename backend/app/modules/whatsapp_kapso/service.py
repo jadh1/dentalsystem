@@ -1,0 +1,631 @@
+"""whatsapp_kapso business logic: credentials, template sync, webhook verify."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.core.email.encryption import decrypt_password, encrypt_password
+from app.modules.notifications.gateway import NotificationGateway
+from app.modules.notifications.service import NotificationService
+
+from . import client
+from .models import (
+    WhatsappContactIdentity,
+    WhatsappKapsoInboundEvent,
+    WhatsappKapsoSettings,
+    WhatsappKapsoTemplate,
+)
+
+logger = logging.getLogger(__name__)
+
+_PROCESS_BATCH = 20
+# Per-clinic fairness: no single clinic's backlog can claim more than this
+# many slots in one tick, however large it is — the remaining slots in
+# _PROCESS_BATCH stay available to every other clinic with due events.
+_PER_CLINIC_BATCH = 5
+
+
+def _parse_ts(value) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(int(value), tz=UTC)
+    except (TypeError, ValueError):
+        return None
+
+
+class KapsoService:
+    """All clinic-scoped. Secrets encrypted at rest (Fernet)."""
+
+    @staticmethod
+    async def get_settings(db: AsyncSession, clinic_id: UUID) -> WhatsappKapsoSettings | None:
+        return (
+            await db.execute(
+                select(WhatsappKapsoSettings).where(WhatsappKapsoSettings.clinic_id == clinic_id)
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def resolve_by_phone_number_id(
+        db: AsyncSession, phone_number_id: str
+    ) -> WhatsappKapsoSettings | None:
+        """Webhook tenant resolution — NEVER trust a clinic_id in the payload."""
+        return (
+            await db.execute(
+                select(WhatsappKapsoSettings).where(
+                    WhatsappKapsoSettings.phone_number_id == phone_number_id
+                )
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def upsert_settings(
+        db: AsyncSession, clinic_id: UUID, data: dict
+    ) -> WhatsappKapsoSettings:
+        settings = await KapsoService.get_settings(db, clinic_id)
+        if settings is None:
+            settings = WhatsappKapsoSettings(
+                clinic_id=clinic_id, api_key_encrypted="", webhook_secret_encrypted=""
+            )
+            db.add(settings)
+
+        if data.get("api_key"):
+            settings.api_key_encrypted = encrypt_password(data["api_key"])
+        if data.get("webhook_secret"):
+            settings.webhook_secret_encrypted = encrypt_password(data["webhook_secret"])
+        for field in ("phone_number_id", "business_account_id", "display_phone_number"):
+            if data.get(field) is not None:
+                setattr(settings, field, data[field])
+        if "is_active" in data and data["is_active"] is not None:
+            settings.is_active = data["is_active"]
+        # Credential change resets verification.
+        if data.get("api_key") or data.get("phone_number_id"):
+            settings.is_verified = False
+        await db.commit()
+        await db.refresh(settings)
+        return settings
+
+    @staticmethod
+    def verify_signature(settings: WhatsappKapsoSettings, raw_body: bytes, signature: str) -> bool:
+        """HMAC-SHA256(raw_body, webhook_secret), constant-time compare."""
+        secret = decrypt_password(settings.webhook_secret_encrypted)
+        if not secret or not signature:
+            return False
+        expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(signature, expected)
+
+    @staticmethod
+    async def sync_templates(db: AsyncSession, clinic_id: UUID) -> list[WhatsappKapsoTemplate]:
+        settings = await KapsoService.get_settings(db, clinic_id)
+        if settings is None or not settings.business_account_id:
+            raise ValueError("Kapso no configurado (falta business_account_id).")
+        api_key = decrypt_password(settings.api_key_encrypted)
+        raw = await client.list_templates(api_key, settings.business_account_id)
+
+        now = datetime.now(UTC)
+        out: list[WhatsappKapsoTemplate] = []
+        for t in raw:
+            name, lang = t.get("name"), t.get("language")
+            if not name or not lang:
+                continue
+            existing = (
+                await db.execute(
+                    select(WhatsappKapsoTemplate).where(
+                        WhatsappKapsoTemplate.clinic_id == clinic_id,
+                        WhatsappKapsoTemplate.name == name,
+                        WhatsappKapsoTemplate.language == lang,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                existing = WhatsappKapsoTemplate(clinic_id=clinic_id, name=name, language=lang)
+                db.add(existing)
+            existing.status = (t.get("status") or "").lower()
+            existing.category = t.get("category")
+            existing.synced_at = now
+            out.append(existing)
+        settings.last_template_sync_at = now
+        await db.commit()
+        return out
+
+    @staticmethod
+    async def map_template(
+        db: AsyncSession,
+        clinic_id: UUID,
+        *,
+        notification_type: str,
+        locale: str,
+        template_name: str,
+    ) -> None:
+        """Bind a notification type to a synced template, writing the mapping
+        into notifications via its public seam (the gateway resolves it)."""
+        tmpl = (
+            await db.execute(
+                select(WhatsappKapsoTemplate).where(
+                    WhatsappKapsoTemplate.clinic_id == clinic_id,
+                    WhatsappKapsoTemplate.name == template_name,
+                    WhatsappKapsoTemplate.language == locale,
+                )
+            )
+        ).scalar_one_or_none()
+        status = tmpl.status if tmpl else "pending"
+        await NotificationService.upsert_provider_template(
+            db,
+            clinic_id,
+            template_key=notification_type,
+            locale=locale,
+            provider_template_name=template_name,
+            provider_template_status=status,
+            channel="whatsapp",
+        )
+
+    @staticmethod
+    async def test_connection(
+        db: AsyncSession, clinic_id: UUID, to_number: str, template_name: str, language: str = "es"
+    ) -> tuple[bool, str | None]:
+        settings = await KapsoService.get_settings(db, clinic_id)
+        if settings is None:
+            return False, "no configurado"
+        api_key = decrypt_password(settings.api_key_encrypted)
+        payload = client.template_payload(to_number, template_name, language, [])
+        try:
+            await client.send_message(api_key, settings.phone_number_id, payload)
+        except client.KapsoError as exc:
+            return False, str(exc)[:300]
+        settings.is_verified = True
+        settings.last_verified_at = datetime.now(UTC)
+        await db.commit()
+        return True, None
+
+    # ------------------------------------------------------------------ #
+    # Durable inbound staging (Phase A) — a scheduler job (Phase B, below)
+    # drains these. Additive: the webhook's existing synchronous processing
+    # is untouched; this is the "inbox" counterpart to notifications'
+    # "outbox" (``dispatch_outbox``), not a replacement for anything yet.
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    async def stage_event(
+        db: AsyncSession, clinic_id: UUID, raw_body: bytes, headers: dict[str, str]
+    ) -> WhatsappKapsoInboundEvent:
+        """Durably persist a signature-verified webhook delivery.
+
+        Header names are lower-cased at staging time so the processor can
+        look them up case-insensitively later without re-parsing a
+        ``Headers`` object (headers are case-insensitive over HTTP; a plain
+        dict is not).
+        """
+        event = WhatsappKapsoInboundEvent(
+            clinic_id=clinic_id,
+            raw_body=raw_body,
+            headers={k.lower(): v for k, v in headers.items()},
+            received_at=datetime.now(UTC),
+        )
+        db.add(event)
+        await db.flush()
+        return event
+
+    @staticmethod
+    async def purge_processed_inbound_events(
+        db: AsyncSession,
+        retention_days: int | None = None,
+        failed_retention_days: int | None = None,
+    ) -> int:
+        """Redact ``raw_body``/``headers`` on events past their retention
+        window. Returns the number of rows redacted. Two independent
+        policies, not one:
+
+        1. ``status == 'done'`` (successfully processed) past
+           ``retention_days`` (default ``WHATSAPP_KAPSO_INBOUND_RETENTION_
+           DAYS``) — the common case, redacted promptly.
+        2. ``status == 'failed'`` AND ``attempts >= max_attempts``
+           (permanently failed — exhausted retries, so no longer
+           retryable) past ``failed_retention_days`` (default
+           ``WHATSAPP_KAPSO_FAILED_EVENT_RETENTION_DAYS``, deliberately
+           longer) — these still carry the same patient-shaped payload
+           and would otherwise never be redacted at all (a prior gap: the
+           original policy only ever covered `done` rows, leaving
+           permanently-failed ones retained forever with no explicit
+           policy). ``error_message`` is left alone even here — it is the
+           operator's diagnostic signal for *why* the row is dead letter,
+           and redacting it would defeat the purpose of keeping the row.
+
+        Either policy set to 0 disables it independently. Redacts, never
+        deletes: the row itself (status, timestamps, attempts, clinic_id,
+        error_message) is the audit trail and stays indefinitely — only
+        the payload, which can carry patient message content, is cleared
+        once it is no longer needed. A row with `raw_body` already empty
+        is left alone (nothing to do), which also makes this safe to call
+        repeatedly.
+
+        Never touches a `pending`/`processing` row, nor a `failed` row
+        that still has retry attempts remaining, regardless of age — a
+        `done` row only exists once its processing transaction commits,
+        and a permanently-`failed` row is (by construction) one the
+        staged-event processor's own query (`attempts < max_attempts`)
+        will never select again. The two never contend for the same row.
+        """
+        now = datetime.now(UTC)
+        days = (
+            settings.WHATSAPP_KAPSO_INBOUND_RETENTION_DAYS
+            if retention_days is None
+            else retention_days
+        )
+        failed_days = (
+            settings.WHATSAPP_KAPSO_FAILED_EVENT_RETENTION_DAYS
+            if failed_retention_days is None
+            else failed_retention_days
+        )
+
+        conditions = []
+        if days > 0:
+            cutoff = now - timedelta(days=days)
+            conditions.append(
+                (WhatsappKapsoInboundEvent.status == "done")
+                & (WhatsappKapsoInboundEvent.processed_at < cutoff)
+            )
+        if failed_days > 0:
+            failed_cutoff = now - timedelta(days=failed_days)
+            conditions.append(
+                (WhatsappKapsoInboundEvent.status == "failed")
+                & (WhatsappKapsoInboundEvent.attempts >= WhatsappKapsoInboundEvent.max_attempts)
+                & (WhatsappKapsoInboundEvent.updated_at < failed_cutoff)
+            )
+        if not conditions:
+            return 0
+
+        combined = conditions[0]
+        for cond in conditions[1:]:
+            combined = combined | cond
+
+        result = await db.execute(
+            update(WhatsappKapsoInboundEvent)
+            .where(combined, WhatsappKapsoInboundEvent.raw_body != b"")
+            .values(raw_body=b"", headers={})
+        )
+        await db.commit()
+        return result.rowcount or 0
+
+    @staticmethod
+    async def process_staged_events(
+        db: AsyncSession,
+        limit: int = _PROCESS_BATCH,
+        per_clinic_limit: int = _PER_CLINIC_BATCH,
+    ) -> int:
+        """Drain due staged events, fairly across clinics. Returns the count
+        attempted.
+
+        Mirrors ``notifications.gateway.dispatch_outbox``'s poller shape:
+        the whole due batch is locked ``FOR UPDATE SKIP LOCKED`` up front —
+        safe across multiple application instances, since Postgres grants
+        the lock per-connection and a concurrent tick simply skips rows
+        already locked — and committed once at the end, so a crash or kill
+        mid-tick rolls the *entire* uncommitted transaction back: every row
+        in the batch (including ones this tick had already marked 'done' in
+        memory) reverts to its pre-tick state and the lock releases, ready
+        for the next tick to pick up cleanly. No claimed_by/heartbeat
+        bookkeeping needed — recovery is a property of the transaction, not
+        of extra state this code would have to maintain correctly itself.
+
+        Fairness: a window function caps each clinic to at most
+        ``per_clinic_limit`` of its own oldest-due rows *before* the overall
+        ``limit`` is applied — one clinic's backlog, however large, can
+        never crowd every other clinic's due events out of a tick.
+
+        Each row's processing runs in its own `SAVEPOINT` (`begin_nested`)
+        so one poisoned row's failure never touches its siblings' already-
+        written side effects within the same batch. Within a single row
+        that expands to a batch envelope, each *inner item* gets its own
+        sibling `SAVEPOINT` in turn (below) — a permanently malformed item
+        can't roll back its already-processed siblings' writes, and can't
+        block them from ever being recorded: they're durable after this
+        tick's commit regardless of how many more times the still-bad
+        item gets retried.
+        """
+        due = (
+            select(
+                WhatsappKapsoInboundEvent.id,
+                WhatsappKapsoInboundEvent.received_at,
+                func.row_number()
+                .over(
+                    partition_by=WhatsappKapsoInboundEvent.clinic_id,
+                    order_by=WhatsappKapsoInboundEvent.received_at,
+                )
+                .label("rn"),
+            )
+            .where(
+                WhatsappKapsoInboundEvent.status.in_(("pending", "failed")),
+                WhatsappKapsoInboundEvent.attempts < WhatsappKapsoInboundEvent.max_attempts,
+            )
+            .subquery()
+        )
+        eligible_ids = (
+            select(due.c.id)
+            .where(due.c.rn <= per_clinic_limit)
+            .order_by(due.c.received_at)
+            .limit(limit)
+        )
+        rows = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoInboundEvent)
+                    .where(WhatsappKapsoInboundEvent.id.in_(eligible_ids))
+                    .with_for_update(skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        attempted = 0
+        for event in rows:
+            attempted += 1
+            try:
+                items, headers = KapsoService._expand_staged_event(event)
+            except Exception as exc:  # noqa: BLE001 — the envelope itself is unparseable
+                # Fail fast and permanently: no number of retries will ever
+                # make malformed JSON parse. Wasting up to max_attempts
+                # ticks on it would just delay noticing (and would delay
+                # unrelated due rows behind it in the fairness window for
+                # no benefit) — this skips straight to the terminal state
+                # the row would otherwise only reach after N retries.
+                logger.error(
+                    "staged whatsapp_kapso event %s has an unparseable envelope, "
+                    "failing permanently without retry: %s",
+                    event.id,
+                    exc,
+                    exc_info=True,
+                )
+                event.attempts = event.max_attempts
+                event.error_message = f"unparseable envelope: {exc}"[:2000]
+                event.status = "failed"
+                continue
+
+            errors: list[str] = []
+            for item in items:
+                try:
+                    # A sibling SAVEPOINT per item, not one wrapping the
+                    # whole row: if this item fails, only ITS OWN partial
+                    # writes roll back. An already-processed sibling's
+                    # SAVEPOINT already released into this tick's open
+                    # transaction and is untouched by a later sibling's
+                    # rollback — durable once this tick's final commit
+                    # below runs, however many more times the still-bad
+                    # item gets retried on future ticks.
+                    async with db.begin_nested():
+                        await KapsoService._process_item(db, event.clinic_id, item, headers)
+                except Exception as exc:  # noqa: BLE001 — isolate one poisoned item
+                    logger.error(
+                        "processing failed for one item in staged whatsapp_kapso event %s: %s",
+                        event.id,
+                        exc,
+                        exc_info=True,
+                    )
+                    errors.append(str(exc)[:500])
+
+            if errors:
+                event.attempts += 1
+                event.error_message = "; ".join(errors)[:2000]
+                event.status = "failed"
+            else:
+                event.status = "done"
+                event.processed_at = datetime.now(UTC)
+                event.error_message = None
+        await db.commit()
+        return attempted
+
+    @staticmethod
+    def _expand_staged_event(event: WhatsappKapsoInboundEvent) -> tuple[list[dict], dict]:
+        """Parse the envelope and return `(items, headers)`.
+
+        Kapso's buffered-delivery envelope is ``{batch: true, data: [...]}``;
+        an unbatched delivery is just the event itself. Either way this
+        yields a flat list of one-event payloads for ``_process_item``.
+        Pure parsing, no DB access — raises on malformed JSON, which the
+        caller treats as a permanent (non-retryable) failure.
+        """
+        payload = json.loads(event.raw_body)
+        headers = event.headers or {}
+        is_batch = bool(payload.get("batch")) or headers.get("x-webhook-batch") == "true"
+        items = payload.get("data") if is_batch else [payload]
+        return items or [], headers
+
+    @staticmethod
+    async def _process_item(
+        db: AsyncSession, clinic_id: UUID, item: dict, headers: dict[str, str]
+    ) -> None:
+        event_type = item.get("type")
+        if event_type == "whatsapp.contact.identity_changed":
+            await KapsoService._handle_identity_changed(db, clinic_id, item)
+            return
+
+        message = item.get("message") or {}
+        kapso = message.get("kapso") or {}
+        direction = kapso.get("direction")
+
+        if direction == "inbound":
+            await KapsoService._process_inbound_message(db, clinic_id, item, message, kapso)
+            return
+
+        status_value = kapso.get("status")
+        wamid = message.get("id")
+        if status_value in ("delivered", "read", "failed") and wamid:
+            # commit=False: this runs inside process_staged_events' own
+            # SAVEPOINT — an inner commit() would end that outer transaction
+            # out from under it, not just this row's change.
+            await NotificationGateway.record_delivery_status(
+                db, clinic_id, wamid, status_value, commit=False
+            )
+
+    @staticmethod
+    async def _process_inbound_message(
+        db: AsyncSession,
+        clinic_id: UUID,
+        item: dict,
+        message: dict,
+        kapso: dict,
+    ) -> None:
+        phone = message.get("from") or None
+        # Per Kapso's documented BSUID match order, a phone-free payload
+        # carries the identity in `from_user_id` instead.
+        bsuid = message.get("from_user_id") or kapso.get("business_scoped_user_id") or None
+        body = (message.get("text") or {}).get("body") or kapso.get("content") or ""
+        idem_key = KapsoService._resolve_idempotency_key(clinic_id, item, message)
+
+        if phone:
+            # Phone present — the existing, already-proven resolution path.
+            # Untouched regardless of whether a BSUID also happens to be
+            # present; the identity table only matters when phone is absent.
+            patient = await NotificationGateway.resolve_patient_by_phone(db, clinic_id, phone)
+            patient_id = patient.id if patient else None
+            from_addr = phone
+        else:
+            # "Do not reject the webhook because the phone identity is
+            # missing" — resolve via the identity table instead, creating
+            # an unlinked row (patient_id=None) if this BSUID is new. Never
+            # auto-merged into an existing patient from an unverified
+            # identifier alone.
+            identity = await KapsoService._find_identity_by_bsuid(db, clinic_id, bsuid)
+            if identity is None and bsuid:
+                identity = await KapsoService._create_identity(
+                    db, clinic_id, phone=None, bsuid=bsuid
+                )
+            patient_id = identity.patient_id if identity else None
+            from_addr = bsuid or ""
+
+        # commit=False: see the record_delivery_status call above — same
+        # reasoning, this also runs inside process_staged_events' SAVEPOINT.
+        await NotificationGateway.record_inbound_reply(
+            db,
+            clinic_id,
+            channel="whatsapp",
+            from_address=from_addr,
+            body=body,
+            patient_id=patient_id,
+            provider_message_id=message.get("id"),
+            dedup_key=idem_key,
+            occurred_at=_parse_ts(message.get("timestamp")),
+            commit=False,
+        )
+
+    @staticmethod
+    def _resolve_idempotency_key(clinic_id: UUID, item: dict, message: dict) -> str:
+        """The ONE authoritative key resolver — called by both this
+        processor and the legacy synchronous path (`router._process_event`)
+        with identical inputs, so the two paths can never disagree on what
+        a given message's dedup key is.
+
+        Precedence:
+        1. `message.id` (Meta's wamid) — a provider-verified, unique-per-
+           message identifier; this is what the legacy path has always
+           keyed on, unchanged.
+        2. A deterministic hash of the item's own content, scoped by
+           clinic — only when no message.id exists. Retries resend
+           byte-identical content, so this is stable across redelivery
+           without needing the item's position in a batch (which isn't
+           safe to rely on unless ordering is guaranteed).
+
+        The request-level `X-Idempotency-Key` header is deliberately NOT
+        part of this precedence: Kapso sends one per HTTP delivery — it
+        identifies the whole request/envelope, not any one logical item
+        inside it. Using it as a per-item key is exactly what caused a
+        shared batch header to collapse distinct messages into one. The
+        raw header is still captured on the staged event's `headers`
+        column for any future envelope-level use; it just never enters
+        per-item dedup.
+
+        Status events (delivered/read/failed) never call this: they key
+        on `wamid` via a direct state-machine update
+        (`NotificationGateway.record_delivery_status`) that is already
+        idempotent by construction — re-applying "delivered" is a no-op,
+        and "read" after "delivered" is a distinct, legitimate transition,
+        not a duplicate. Giving status events a dedup_key here would
+        incorrectly collapse those distinct transitions into one.
+        """
+        wamid = message.get("id")
+        if wamid:
+            return wamid
+        return hashlib.sha256(
+            f"{clinic_id}:{json.dumps(item, sort_keys=True)}".encode()
+        ).hexdigest()
+
+    @staticmethod
+    async def _find_identity_by_bsuid(
+        db: AsyncSession, clinic_id: UUID, bsuid: str | None
+    ) -> WhatsappContactIdentity | None:
+        if not bsuid:
+            return None
+        return (
+            await db.execute(
+                select(WhatsappContactIdentity).where(
+                    WhatsappContactIdentity.clinic_id == clinic_id,
+                    WhatsappContactIdentity.business_scoped_user_id == bsuid,
+                )
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def _create_identity(
+        db: AsyncSession,
+        clinic_id: UUID,
+        *,
+        phone: str | None,
+        bsuid: str | None,
+        patient_id: UUID | None = None,
+    ) -> WhatsappContactIdentity | None:
+        """Create an identity row, unlinked unless ``patient_id`` is given.
+
+        A concurrent request can race to create the same identifier's row;
+        the partial-unique indexes are the real guard. Losing that race
+        just means another request already recorded it — refetch instead
+        of failing. The attempt runs in its own `SAVEPOINT`: a caller may
+        itself be inside a wider transaction (the staged-event processor's
+        own `SAVEPOINT`), and a bare ``db.rollback()`` here would end that
+        outer transaction too, not just undo this one insert.
+        """
+        identity = WhatsappContactIdentity(
+            clinic_id=clinic_id,
+            patient_id=patient_id,
+            phone_number=phone,
+            business_scoped_user_id=bsuid,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(identity)
+                await db.flush()
+        except IntegrityError:
+            if bsuid:
+                return await KapsoService._find_identity_by_bsuid(db, clinic_id, bsuid)
+            return None
+        return identity
+
+    @staticmethod
+    async def _handle_identity_changed(db: AsyncSession, clinic_id: UUID, item: dict) -> None:
+        """Best-effort handling of Kapso's identity-reconciliation event.
+
+        NOT VERIFIED against a live Kapso delivery — the exact payload shape
+        for this event type wasn't confirmed in documentation, only that it
+        exists. This links identifiers (a provider-verified continuity
+        signal) without ever touching ``patient_id`` — that stays a
+        separate, explicit, human-driven action regardless of what this
+        event says.
+        """
+        data = item.get("data") or item.get("contact") or {}
+        bsuid = data.get("business_scoped_user_id")
+        phone = data.get("phone_number") or data.get("wa_id")
+        if not bsuid:
+            return
+        identity = await KapsoService._find_identity_by_bsuid(db, clinic_id, bsuid)
+        if identity is None:
+            await KapsoService._create_identity(db, clinic_id, phone=phone, bsuid=bsuid)
+        elif phone and not identity.phone_number:
+            identity.phone_number = phone

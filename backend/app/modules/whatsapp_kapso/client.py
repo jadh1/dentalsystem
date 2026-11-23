@@ -1,0 +1,145 @@
+"""Thin Kapso REST client (Meta WhatsApp Cloud API proxy).
+
+Just the few calls the adapter + template sync need. Pattern mirrors
+``verifactu/services/aeat_client.py``: an ``httpx.AsyncClient`` per call with a
+timeout, mapping transport/4xx/5xx errors to a single ``KapsoError``.
+"""
+
+from __future__ import annotations
+
+import math
+
+import httpx
+
+KAPSO_BASE = "https://api.kapso.ai/meta/whatsapp/v24.0"
+_TIMEOUT = 30.0
+#: Ceiling for a provider-suggested Retry-After delay. Bigger than any
+#: legitimate Kapso value, but small enough that `timedelta(seconds=...)`
+#: (gateway._mark_failed) never overflows — `float("inf")`, `float("1e400")`
+#: (overflows to inf) and ordinary huge-but-finite strings all parse
+#: successfully as a Python float yet raise `OverflowError` once converted
+#: to a timedelta; capping here, not at the call site, keeps every caller
+#: of this module safe without needing to know about that edge case.
+_MAX_RETRY_AFTER_SECONDS = 86400.0  # 24h
+
+
+class KapsoError(Exception):
+    """Any failure talking to Kapso (transport error or non-2xx response)."""
+
+
+class KapsoRateLimitedError(KapsoError):
+    """Kapso returned 429. Carries ``Retry-After`` (seconds) when given."""
+
+    def __init__(self, message: str, retry_after_seconds: float | None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """``Retry-After`` is either a delay in seconds or an HTTP-date.
+
+    Only the (overwhelmingly common) delay-in-seconds form is honored —
+    parsing an HTTP-date adds a timezone/clock-skew surface for a case
+    Kapso's docs don't show in practice; fall through to our own backoff
+    schedule for that shape instead of guessing at it. The same fallback
+    covers anything that *parses* as a float but isn't a usable delay:
+    ``"inf"``/``"Infinity"`` and overflow strings like ``"1e400"`` parse
+    to a non-finite float, and an ordinary huge-but-finite value (parses
+    fine, still unusable) would overflow ``timedelta(seconds=...)`` at the
+    call site — both are capped/rejected here instead.
+    """
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None
+    if not math.isfinite(seconds):
+        return None
+    return max(0.0, min(seconds, _MAX_RETRY_AFTER_SECONDS))
+
+
+def template_payload(to: str, name: str, language: str, components: list[dict]) -> dict:
+    return {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": to,
+        "type": "template",
+        "template": {"name": name, "language": {"code": language}, "components": components},
+    }
+
+
+def text_payload(to: str, body: str) -> dict:
+    return {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": to,
+        "type": "text",
+        "text": {"body": body},
+    }
+
+
+def build_named_components(context: dict) -> list[dict]:
+    """Build a single body component from context using NAMED parameters.
+
+    v1 constraint: the Meta template must use named variables matching the
+    context keys (e.g. ``{{patient_name}}``). Internal keys are skipped.
+    # ponytail: named params avoid needing a stored positional order; if a
+    # clinic's template uses {{1}},{{2}} instead, map order at the mapping step.
+    """
+    skip = {"locale"}
+    params = [
+        {"type": "text", "parameter_name": k, "text": str(v)}
+        for k, v in context.items()
+        if k not in skip and v is not None
+    ]
+    return [{"type": "body", "parameters": params}] if params else []
+
+
+def _raise_for_status(resp: httpx.Response) -> None:
+    if resp.status_code == 429:
+        raise KapsoRateLimitedError(
+            f"Kapso returned HTTP 429: {resp.text[:500]}",
+            retry_after_seconds=_parse_retry_after(resp.headers.get("Retry-After")),
+        )
+    if resp.status_code >= 400:
+        raise KapsoError(f"Kapso returned HTTP {resp.status_code}: {resp.text[:500]}")
+
+
+async def _post(api_key: str, url: str, payload: dict) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.post(
+                url,
+                headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+    except httpx.HTTPError as exc:
+        raise KapsoError(f"HTTP error talking to Kapso: {exc}") from exc
+    _raise_for_status(resp)
+    return resp.json()
+
+
+async def _get(api_key: str, url: str, params: dict | None = None) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.get(url, headers={"X-API-Key": api_key}, params=params)
+    except httpx.HTTPError as exc:
+        raise KapsoError(f"HTTP error talking to Kapso: {exc}") from exc
+    _raise_for_status(resp)
+    return resp.json()
+
+
+async def send_message(api_key: str, phone_number_id: str, payload: dict) -> dict:
+    """POST a message. Returns the parsed response (``messages[0].id`` = wamid)."""
+    return await _post(api_key, f"{KAPSO_BASE}/{phone_number_id}/messages", payload)
+
+
+async def list_templates(api_key: str, business_account_id: str) -> list[dict]:
+    """GET the WABA's message templates (all statuses)."""
+    data = await _get(
+        api_key,
+        f"{KAPSO_BASE}/{business_account_id}/message_templates",
+        params={"status": ["APPROVED", "PENDING", "REJECTED"]},
+    )
+    return data.get("data", [])
