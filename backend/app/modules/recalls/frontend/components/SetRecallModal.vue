@@ -35,6 +35,7 @@ const reason = ref<RecallReason>(props.initialReason)
 const priority = ref<RecallPriority>(props.initialPriority)
 const dueMonth = ref<string>(props.initialDueMonth ?? defaultDueMonth())
 const dueDate = ref<string>('')
+const showPreciseDate = ref(false)
 
 // DatePicker's v-model is `string | null`; dueDate stays optional
 // (matching `|| null` on submit below).
@@ -68,6 +69,7 @@ watch(() => props.open, (v) => {
   priority.value = props.initialPriority
   dueMonth.value = props.initialDueMonth ?? defaultDueMonth()
   dueDate.value = ''
+  showPreciseDate.value = false
   note.value = props.initialNote ?? ''
   assignedProfessionalId.value = props.initialAssignedProfessionalId ?? null
 })
@@ -212,21 +214,34 @@ function close() {
             {{ t('recalls.modal.targetMonth') }}: <span class="text-default font-medium">{{ dueMonthLabel }}</span>
           </p>
 
-          <details class="mt-3 group">
-            <summary class="flex items-center gap-1 text-caption text-subtle cursor-pointer hover:text-default select-none">
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-2 px-3 py-2 mt-3 rounded-token-md border border-default bg-default hover:bg-elevated text-sm text-subtle hover:text-default transition-colors"
+            :aria-expanded="showPreciseDate"
+            @click="showPreciseDate = !showPreciseDate"
+          >
+            <span class="flex items-center gap-2">
               <UIcon
-                name="i-lucide-chevron-right"
-                class="w-3.5 h-3.5 transition-transform group-open:rotate-90"
+                name="i-lucide-calendar-days"
+                class="w-4 h-4 shrink-0"
               />
               {{ t('recalls.modal.preciseDate') }}
-            </summary>
-            <div class="mt-2">
-              <DatePicker
-                v-model="dueDateModel"
-                class="w-full"
-              />
-            </div>
-          </details>
+            </span>
+            <UIcon
+              name="i-lucide-chevron-down"
+              class="w-3.5 h-3.5 shrink-0 transition-transform"
+              :class="showPreciseDate ? 'rotate-180' : ''"
+            />
+          </button>
+          <div
+            v-if="showPreciseDate"
+            class="mt-2"
+          >
+            <DatePicker
+              v-model="dueDateModel"
+              class="w-full"
+            />
+          </div>
         </section>
 
         <!-- Step 3: Priority — segmented control -->
