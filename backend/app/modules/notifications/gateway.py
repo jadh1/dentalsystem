@@ -246,6 +246,64 @@ class NotificationGateway:
         await NotificationGateway._publish(msg, EventType.NOTIFICATION_QUEUED)
         return msg
 
+    # ------------------------------------------------------------------ retraction
+    @staticmethod
+    async def retract_appointment_reminders(
+        db: AsyncSession,
+        clinic_id: UUID,
+        appointment_id: UUID,
+        reason: str,
+    ) -> int:
+        """Retract any not-yet-dispatched reminder for ``appointment_id``.
+
+        A reminder already enqueued for a slot that no longer applies (the
+        appointment was rescheduled or cancelled) must not go out just
+        because ``dispatch_outbox`` hasn't picked it up yet — it ticks every
+        45s, independently of whichever event handler reacts to the
+        reschedule/cancellation. Matches on the ``appointment_reminder:{id}``
+        prefix of ``dedup_key`` (the slot-aware shape ``tasks.py`` writes:
+        ``appointment_reminder:{id}:{start_time.isoformat()}``), so a
+        reminder already sent for THIS appointment's *previous* slot is
+        untouched, while any still-pending row for it is retracted — called
+        from ``handlers.on_appointment_updated`` (old slot, after a
+        reschedule) and ``handlers.on_appointment_cancelled`` (any pending
+        slot).
+
+        Marks matching rows ``skipped`` — the existing terminal, non-error
+        status (set by ``_skip`` for consent/no-channel skips) — rather than
+        deleting them, so the audit trail still shows a reminder was queued
+        and why it never sent. Only ``queued``/``failed`` rows qualify: a
+        ``sent``/``delivered``/``read`` row already went out and stays as
+        the send audit.
+
+        Flushes (doesn't commit) — same convention as ``enqueue``: the
+        caller's transaction/savepoint decides when this becomes real.
+        Returns the number of rows retracted.
+        """
+        rows = (
+            (
+                await db.execute(
+                    select(CommunicationMessage).where(
+                        CommunicationMessage.clinic_id == clinic_id,
+                        CommunicationMessage.template_key == "appointment_reminder",
+                        CommunicationMessage.status.in_(("queued", "failed")),
+                        CommunicationMessage.dedup_key.like(
+                            f"appointment_reminder:{appointment_id}%"
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for msg in rows:
+            msg.status = "skipped"
+            msg.error_message = reason
+            msg.next_attempt_at = None
+        if rows:
+            await db.flush()
+        return len(rows)
+
     # ------------------------------------------------------------------ dispatch
     @staticmethod
     async def dispatch_outbox(db: AsyncSession, limit: int = _DISPATCH_BATCH) -> int:

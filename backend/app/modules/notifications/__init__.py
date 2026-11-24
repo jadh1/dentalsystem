@@ -175,6 +175,7 @@ class NotificationsModule(BaseModule):
 
         return {
             EventType.APPOINTMENT_SCHEDULED: NotificationHandlers.on_appointment_scheduled,
+            EventType.APPOINTMENT_UPDATED: NotificationHandlers.on_appointment_updated,
             EventType.APPOINTMENT_CANCELLED: NotificationHandlers.on_appointment_cancelled,
             EventType.PATIENT_CREATED: NotificationHandlers.on_patient_created,
             EventType.BUDGET_SENT: NotificationHandlers.on_budget_sent,

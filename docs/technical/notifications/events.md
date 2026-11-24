@@ -25,7 +25,7 @@ Published by the gateway (`gateway.py`) across the outbox lifecycle:
 
 ## Subscribed
 
-All seven are **transactional** (ADR 0019): they queue a `CommunicationMessage`
+All eight are **transactional** (ADR 0019): they queue a `CommunicationMessage`
 on the publisher's session inside a savepoint, and the outbox tick does the
 sending. A rolled-back request queues nothing (issue #183).
 
@@ -36,7 +36,8 @@ the erasure transaction (ADR 0038, #546).
 | Event | Handler | Effect |
 |-------|---------|--------|
 | `appointment.scheduled` | `handlers.on_appointment_scheduled` | Enqueue `appointment_confirmation`. |
-| `appointment.cancelled` | `handlers.on_appointment_cancelled` | Enqueue `appointment_cancelled`. |
+| `appointment.updated` | `handlers.on_appointment_updated` | Pure time-only reschedule (no status change). Retract any reminder already queued for the OLD slot (`NotificationGateway.retract_appointment_reminders`); the normal 5-min sweep enqueues a fresh one for the new slot on its own, now unblocked by the slot-aware `dedup_key`. |
+| `appointment.cancelled` | `handlers.on_appointment_cancelled` | Enqueue `appointment_cancelled`, and retract any reminder already queued for this appointment. |
 | `patient.created` | `handlers.on_patient_created` | Enqueue `welcome`. |
 | `budget.sent` | `handlers.on_budget_sent` | Enqueue `budget_sent` (only when `send_method` is `email` or `whatsapp`; staff pick is honoured exactly). |
 | `budget.accepted` | `handlers.on_budget_accepted` | Enqueue `budget_accepted`. |

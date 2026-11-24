@@ -174,6 +174,17 @@ async def process_appointment_reminders() -> None:
 
                     # Enqueue reminder — dedup_key keeps the 5-min re-runs idempotent
                     # (replaces the old context_data["appointment_id"] log scan).
+                    # Keyed on the SLOT (appointment id + start_time), not just the
+                    # appointment id: an id-only key would permanently block a fresh
+                    # reminder after a reschedule, since one was already sent for the
+                    # old slot under the same appointment id (issue: reschedule never
+                    # got a new reminder). ``on_appointment_updated`` /
+                    # ``on_appointment_cancelled`` (handlers.py) retract a
+                    # not-yet-dispatched row for the OLD slot via
+                    # ``NotificationGateway.retract_appointment_reminders`` — matched
+                    # by a ``LIKE`` prefix on ``appointment_id``, which this key
+                    # shape (id as a fixed-length prefix, slot as the suffix) makes
+                    # unambiguous.
                     msg = await NotificationGateway.enqueue(
                         db=db,
                         clinic_id=clinic_id,
@@ -182,7 +193,7 @@ async def process_appointment_reminders() -> None:
                         patient_id=patient.id,
                         triggered_by_event="scheduler.appointment_reminder",
                         force_send=True,  # Skip preference check (already checked auto_send)
-                        dedup_key=f"appointment_reminder:{appointment.id}",
+                        dedup_key=f"appointment_reminder:{appointment.id}:{appointment.start_time.isoformat()}",
                     )
 
                     if msg is None or msg.status == "skipped":
@@ -277,7 +288,8 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
 
             # Enqueue reminder (force_send to bypass auto_send check). The
             # gateway resolves the address from the clinic's preferred
-            # channel + patient.email / patient.phone.
+            # channel + patient.email / patient.phone. Same slot-aware
+            # dedup_key shape as process_appointment_reminders above.
             msg = await NotificationGateway.enqueue(
                 db=db,
                 clinic_id=clinic_id,
@@ -286,7 +298,7 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
                 patient_id=patient.id,
                 triggered_by_event="manual.appointment_reminder",
                 force_send=True,
-                dedup_key=f"appointment_reminder:{appointment.id}",
+                dedup_key=f"appointment_reminder:{appointment.id}:{appointment.start_time.isoformat()}",
             )
             await db.commit()  # own session → own commit (``enqueue`` only flushes)
 

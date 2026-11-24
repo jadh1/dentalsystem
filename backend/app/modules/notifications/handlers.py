@@ -179,6 +179,16 @@ class NotificationHandlers:
                 if not appointment:
                     return
 
+                # Retract any reminder already queued for this appointment —
+                # dispatch_outbox ticks every 45s regardless of this handler,
+                # and would otherwise still send a reminder for a visit that
+                # no longer exists. Independent of patient contact below: a
+                # reminder can only exist if the patient had contact when it
+                # was queued.
+                await NotificationGateway.retract_appointment_reminders(
+                    db, clinic_id, appointment_id, reason="appointment_cancelled"
+                )
+
                 # Get patient
                 result = await db.execute(
                     select(Patient).where(
@@ -229,6 +239,60 @@ class NotificationHandlers:
 
         except Exception as e:
             logger.error(f"Error handling appointment.cancelled: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_appointment_updated(data: dict[str, Any]) -> None:
+        """Handle appointment.updated event (a pure time-only reschedule;
+        a status change goes through APPOINTMENT_STATUS_CHANGED instead, not
+        this handler).
+
+        The payload carries no ``start_time`` (``agenda/service.py`` publishes
+        only ``appointment_id`` / ``clinic_id`` / ``patient_id`` for this
+        event), so this re-reads the appointment to confirm it exists and is
+        owned by the event's clinic, then retracts any reminder already
+        queued for the OLD slot via ``NotificationGateway
+        .retract_appointment_reminders``. It does not enqueue a new reminder
+        itself — the slot-aware ``dedup_key`` (``tasks.py``) lets the normal
+        5-minute reminder sweep pick up the new ``start_time`` on its own,
+        now unblocked by the stale queued row.
+
+        Own-session (ADR 0019): ``agenda/service.py`` publishes
+        ``APPOINTMENT_UPDATED`` without ``db=`` (it's a plain field edit, not
+        a status transition — the row already exists from an earlier,
+        already-committed request), so a handler declaring a ``db`` keyword
+        parameter would make the event bus raise ``RuntimeError`` at publish
+        time for *every* appointment update in the system, transactional or
+        not — this must open its own session, same as `on_patient_created`
+        below.
+        """
+        from app.database import async_session_maker
+        from app.modules.agenda.models import Appointment
+        from app.modules.notifications.gateway import NotificationGateway
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            appointment_id = UUID(data["appointment_id"])
+        except (KeyError, ValueError, TypeError) as e:
+            logger.error(f"Error handling appointment.updated: {e}", exc_info=True)
+            return
+
+        try:
+            async with async_session_maker() as db:
+                result = await db.execute(
+                    select(Appointment).where(
+                        Appointment.clinic_id == clinic_id, Appointment.id == appointment_id
+                    )
+                )
+                appointment = result.scalar_one_or_none()
+                if not appointment:
+                    return
+
+                await NotificationGateway.retract_appointment_reminders(
+                    db, clinic_id, appointment_id, reason="appointment_rescheduled"
+                )
+                await db.commit()
+        except Exception as e:
+            logger.error(f"Error handling appointment.updated: {e}", exc_info=True)
 
     @staticmethod
     async def on_patient_created(data: dict[str, Any], *, db: AsyncSession) -> None:

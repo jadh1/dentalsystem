@@ -72,9 +72,22 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 ## Events consumed
 
 - `patient.created`
-- `appointment.scheduled` / `appointment.cancelled`
+- `appointment.scheduled` / `appointment.updated` / `appointment.cancelled`
 - `budget.sent` / `budget.accepted` / `budget.reminder_sent`
 - `invoice.sent`
+- `appointment.updated` fires on a pure time-only reschedule (no status
+  change — a status change goes through `appointment.status_changed`
+  instead, which this module does not subscribe to). The payload carries
+  no `start_time`, so `handlers.on_appointment_updated` re-reads the
+  appointment and calls `NotificationGateway.retract_appointment_reminders`
+  to retract any reminder already queued for the OLD slot; it does not
+  enqueue a new one itself — the slot-aware `dedup_key` below lets the
+  normal 5-minute sweep (`tasks.process_appointment_reminders`) pick up
+  the new `start_time` on its own. `on_appointment_cancelled` calls the
+  same retraction helper so a cancellation retracts an already-queued
+  reminder too, not just stops future sweeps from selecting the
+  appointment (issue: `dispatch_outbox` ticks every 45s independently of
+  either handler and would otherwise still send a stale queued reminder).
 - `gdpr.erasure.executed` is **not** subscribed. The module exposes a
   `NotificationsErasureContributor` (`erasure.py`), pulled by `gdpr`
   inside the erasure transaction: it redacts recipient, subject, body,
@@ -123,6 +136,17 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   `force_send`; only the clinic's `enabled` / `auto_send` gate is
   bypassable. The patient card renders the types from
   `useNotificationSettings().notificationTypes`.
+- **Appointment reminder `dedup_key` is keyed on the slot, not just the
+  appointment.** `tasks.py` builds it as
+  `appointment_reminder:{appointment_id}:{start_time.isoformat()}`
+  (`CommunicationMessage.dedup_key`, a free-form `String(200)` column — no
+  migration needed for this shape). Keying on the id alone would
+  permanently block a fresh reminder after a reschedule, since one was
+  already sent for the old slot under the same appointment id. The id
+  comes first and is a fixed-length UUID string, so
+  `retract_appointment_reminders`'s `LIKE 'appointment_reminder:{id}%'`
+  match (gateway.py) is unambiguous — it can never spill onto a different
+  appointment's row.
 
 ## Related ADRs
 

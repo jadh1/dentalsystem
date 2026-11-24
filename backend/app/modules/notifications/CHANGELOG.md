@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- fix: appointment reminders now survive a reschedule and retract on
+  cancellation. Three bugs, one root cause: the reminder sweep's
+  `dedup_key` was keyed on `appointment.id` alone, so once a reminder had
+  been sent for an appointment, that key permanently blocked any future
+  reminder for the same id — even after a reschedule to a materially
+  different time, and `notifications` never subscribed to
+  `EventType.APPOINTMENT_UPDATED` in the first place, so a pure time-only
+  reschedule triggered zero handler calls. The `dedup_key`
+  (`tasks.py:process_appointment_reminders`, `tasks.py:send_single_reminder`)
+  is now keyed on the slot (`appointment_reminder:{id}:{start_time.isoformat()}`),
+  so a reschedule's new slot gets a fresh key and the normal 5-minute
+  sweep picks it up on its own. `notifications` now subscribes to
+  `appointment.updated` (`handlers.on_appointment_updated`, wired in
+  `get_event_handlers()`); since the event payload carries no
+  `start_time`, the handler re-reads the appointment and retracts any
+  reminder already queued for the OLD slot via the new
+  `NotificationGateway.retract_appointment_reminders` helper.
+  `on_appointment_cancelled` now calls the same helper, so a cancellation
+  retracts an already-queued reminder too — previously only future sweep
+  runs stopped selecting the cancelled appointment, but a reminder queued
+  *before* the cancellation would still go out on the next 45s
+  `dispatch_outbox` tick. Retracted rows are marked `skipped` (existing
+  terminal status), preserving the audit trail.
 - fix: `record_delivery_status` now locks the row (`SELECT ... FOR
   UPDATE`) and compares status before/after, so two concurrent callers
   applying the identical delivery/read transition (e.g. whatsapp_kapso's
