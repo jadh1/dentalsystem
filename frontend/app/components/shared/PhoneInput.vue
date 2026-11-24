@@ -39,7 +39,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
-  blur: [event: FocusEvent]
+  'blur': [event: FocusEvent]
 }>()
 
 const { t, locale } = useI18n()
