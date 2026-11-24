@@ -154,6 +154,25 @@ async def test_ingest_accepts_and_ignores_unusable_event(
 
 
 @pytest.mark.asyncio
+async def test_calls_filter_by_direction(client: AsyncClient, auth_headers, test_clinic):
+    secret = await _configure(client, auth_headers)
+    url = f"/api/v1/telephony/events/{test_clinic.id}"
+    raw, headers = _signed(_event(call_id="c-in", direction="inbound"), secret)
+    await client.post(url, content=raw, headers=headers)
+    raw, headers = _signed(_event(call_id="c-out", direction="outbound"), secret)
+    await client.post(url, content=raw, headers=headers)
+
+    res = await client.get(CALLS, params={"direction": "outbound"}, headers=auth_headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == 1
+    assert body["data"][0]["call_id"] == "c-out"
+
+    res = await client.get(CALLS, headers=auth_headers)
+    assert res.json()["total"] == 2
+
+
+@pytest.mark.asyncio
 async def test_status_probe(client: AsyncClient, auth_headers, test_clinic):
     res = await client.get("/api/v1/telephony/status", headers=auth_headers)
     assert res.status_code == 200
