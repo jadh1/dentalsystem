@@ -236,6 +236,7 @@ class TelephonyService:
         clinic_id: UUID,
         *,
         status: str | None = None,
+        direction: str | None = None,
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[CallLog], int]:
@@ -248,6 +249,8 @@ class TelephonyService:
         )
         if status:
             stmt = stmt.where(CallLog.status == status)
+        if direction:
+            stmt = stmt.where(CallLog.direction == direction)
         total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
         rows = (
             (

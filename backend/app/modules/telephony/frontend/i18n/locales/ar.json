@@ -24,21 +24,35 @@
     "calls": {
       "title": "سجل المكالمات",
       "allStatuses": "كل الحالات",
+      "allDirections": "كل الاتجاهات",
       "status": {
         "ringing": "يرن",
         "answered": "تم الرد",
         "ended": "انتهت",
         "missed": "فائتة"
       },
+      "direction": {
+        "inbound": "واردة",
+        "outbound": "صادرة"
+      },
       "unknownCaller": "متصل غير معروف",
       "openRecord": "فتح السجل",
       "searchPatient": "بحث عن مريض",
       "empty": "لا توجد مكالمات بعد.",
+      "emptyHint": "ستظهر المكالمات هنا بمجرد أن يبدأ نظام الهاتف بإرسالها.",
+      "clearFilters": "مسح الفلاتر",
+      "disconnectedTitle": "المهاتفة غير متصلة",
+      "disconnectedDescription": "لا يوجد نظام هاتف يرسل مكالمات لهذه العيادة حتى الآن — يبقى هذا السجل فارغًا إلى أن يتم ضبط نظام.",
+      "configureGateway": "ضبط الإعدادات",
       "when": "الوقت",
       "caller": "المتصل",
       "number": "الرقم",
       "statusCol": "الحالة",
-      "duration": "المدة"
+      "directionCol": "الاتجاه",
+      "duration": "المدة",
+      "agentExtension": "تحويلة الموظف",
+      "note": "ملاحظة",
+      "notePlaceholder": "أضف ملاحظة عن هذه المكالمة…"
     },
     "pop": {
       "incoming": "مكالمة واردة"

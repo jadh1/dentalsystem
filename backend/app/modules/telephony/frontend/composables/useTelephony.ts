@@ -60,5 +60,18 @@ export function useTelephony() {
     return res.data
   }
 
-  return { fetchSettings, saveSettings, fetchCalls, fetchActiveCalls }
+  async function fetchStatus(): Promise<{ active: boolean }> {
+    const res = await api.get<ApiResponse<{ active: boolean }>>(
+      '/api/v1/telephony/status',
+      { errorToast: false }
+    )
+    return res.data
+  }
+
+  async function setCallNote(id: string, note: string): Promise<CallLog> {
+    const res = await api.put<ApiResponse<CallLog>>(`/api/v1/telephony/calls/${id}/note`, { note })
+    return res.data
+  }
+
+  return { fetchSettings, saveSettings, fetchCalls, fetchActiveCalls, fetchStatus, setCallNote }
 }

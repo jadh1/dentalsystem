@@ -24,21 +24,35 @@
     "calls": {
       "title": "Journal des appels",
       "allStatuses": "Tous les statuts",
+      "allDirections": "Tous les sens",
       "status": {
         "ringing": "Sonnerie",
         "answered": "Répondu",
         "ended": "Terminé",
         "missed": "Manqué"
       },
+      "direction": {
+        "inbound": "Entrant",
+        "outbound": "Sortant"
+      },
       "unknownCaller": "Appelant inconnu",
       "openRecord": "Ouvrir le dossier",
       "searchPatient": "Rechercher le patient",
       "empty": "Aucun appel pour l'instant.",
+      "emptyHint": "Les appels apparaîtront ici dès que votre système téléphonique les enverra.",
+      "clearFilters": "Effacer les filtres",
+      "disconnectedTitle": "Téléphonie non connectée",
+      "disconnectedDescription": "Aucun système téléphonique ne signale d'appels pour cette clinique — ce journal reste vide jusqu'à ce qu'un système soit configuré.",
+      "configureGateway": "Configurer",
       "when": "Quand",
       "caller": "Appelant",
       "number": "Numéro",
       "statusCol": "Statut",
-      "duration": "Durée"
+      "directionCol": "Sens",
+      "duration": "Durée",
+      "agentExtension": "Poste de l'agent",
+      "note": "Note",
+      "notePlaceholder": "Ajouter une note sur cet appel…"
     },
     "pop": {
       "incoming": "Appel entrant"

@@ -24,21 +24,35 @@
     "calls": {
       "title": "Call log",
       "allStatuses": "All statuses",
+      "allDirections": "All directions",
       "status": {
         "ringing": "Ringing",
         "answered": "Answered",
         "ended": "Ended",
         "missed": "Missed"
       },
+      "direction": {
+        "inbound": "Incoming",
+        "outbound": "Outgoing"
+      },
       "unknownCaller": "Unknown caller",
       "openRecord": "Open record",
       "searchPatient": "Search patient",
       "empty": "No calls yet.",
+      "emptyHint": "Calls will appear here as soon as your phone system sends them.",
+      "clearFilters": "Clear filters",
+      "disconnectedTitle": "Telephony not connected",
+      "disconnectedDescription": "No phone system is reporting calls for this clinic yet — this log stays empty until one is configured.",
+      "configureGateway": "Configure",
       "when": "When",
       "caller": "Caller",
       "number": "Number",
       "statusCol": "Status",
-      "duration": "Duration"
+      "directionCol": "Direction",
+      "duration": "Duration",
+      "agentExtension": "Agent extension",
+      "note": "Note",
+      "notePlaceholder": "Add a note about this call…"
     },
     "pop": {
       "incoming": "Incoming call"

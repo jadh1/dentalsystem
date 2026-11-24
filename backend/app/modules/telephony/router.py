@@ -108,11 +108,17 @@ async def list_calls(
     _: Annotated[None, Depends(require_permission("telephony.calls.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = Query(default=None, alias="status", max_length=20),
+    direction: str | None = Query(default=None, max_length=10),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[CallLogResponse]:
     rows, total = await TelephonyService.list_calls(
-        db, ctx.clinic_id, status=status_filter, page=page, page_size=page_size
+        db,
+        ctx.clinic_id,
+        status=status_filter,
+        direction=direction,
+        page=page,
+        page_size=page_size,
     )
     return PaginatedApiResponse(
         data=[_call_response(r) for r in rows], total=total, page=page, page_size=page_size

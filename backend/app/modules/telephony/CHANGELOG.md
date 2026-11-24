@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- feat: `/calls` migrated to the shared `DataListLayout` with a call-detail
+  slideover (notes editing inline); `GET /calls` gained a `direction`
+  filter (inbound/outbound) alongside the existing status filter;
+  date/time rendering centralized in a frontend `callTime.ts` util
+  (same-day/yesterday/older-day formatting, explicit clinic timezone to
+  avoid SSR hydration mismatches).
+
 - fix(#723): the paginated list query now ends its `order_by` on the primary key. Rows that tied on the sort column (same date, name or timestamp) were cut from different orderings on each page, so some appeared twice and others on no page.
 
 - feat(i18n): Hindi (`hi`) locale for the module's frontend layer.

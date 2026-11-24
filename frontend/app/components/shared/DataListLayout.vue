@@ -34,12 +34,17 @@ withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   'update:page': [page: number]
+  'retry': []
 }>()
 
 const { t } = useI18n()
 
 function onPage(value: number) {
   emit('update:page', value)
+}
+
+function onRetry() {
+  emit('retry')
 }
 </script>
 
@@ -74,7 +79,19 @@ function onPage(value: number) {
         :title="t('common.error')"
         :description="error"
         class="mb-3"
-      />
+      >
+        <template #actions>
+          <UButton
+            variant="outline"
+            color="error"
+            size="xs"
+            icon="i-lucide-refresh-cw"
+            @click="onRetry"
+          >
+            {{ t('common.retry') }}
+          </UButton>
+        </template>
+      </UAlert>
 
       <!-- Loading -->
       <div
