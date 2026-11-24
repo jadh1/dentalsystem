@@ -153,9 +153,8 @@ function clearGuardian() {
             </p>
           </template>
           <template v-else>
-            <UInput
+            <PhoneInput
               v-model="localGuardian.phone"
-              type="tel"
               :placeholder="t('patients.legalGuardian.phonePlaceholder')"
             />
           </template>

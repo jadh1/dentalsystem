@@ -146,13 +146,7 @@
               />
             </UFormField>
             <UFormField :label="t('procurement.suppliers.phone')">
-              <UInput
-                v-model="form.phone"
-                type="tel"
-                inputmode="tel"
-                autocomplete="tel"
-                class="w-full"
-              />
+              <PhoneInput v-model="form.phone" />
             </UFormField>
             <UFormField :label="t('procurement.suppliers.email')">
               <UInput

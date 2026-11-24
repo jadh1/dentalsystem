@@ -37,12 +37,7 @@
       </UFormField>
 
       <UFormField :label="t('sms_gateway.settings.fromNumber')">
-        <UInput
-          v-model="form.from_number"
-          dir="ltr"
-          placeholder="+34..."
-          class="w-full sm:w-64"
-        />
+        <PhoneInput v-model="form.from_number" />
       </UFormField>
 
       <div class="flex items-start gap-3">

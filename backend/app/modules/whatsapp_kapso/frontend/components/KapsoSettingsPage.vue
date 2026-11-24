@@ -168,10 +168,7 @@ function copyWebhook() {
             <UInput v-model="form.business_account_id" />
           </UFormField>
           <UFormField :label="t('whatsapp_kapso.displayPhone')">
-            <UInput
-              v-model="form.display_phone_number"
-              placeholder="+34 600 11 22 33"
-            />
+            <PhoneInput v-model="form.display_phone_number" />
           </UFormField>
           <UFormField
             :label="t('whatsapp_kapso.webhookSecret')"

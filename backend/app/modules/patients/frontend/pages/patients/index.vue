@@ -491,10 +491,9 @@ function patientCity(p: Patient): string {
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <UFormField :label="t('patients.phone')">
-                <UInput
+                <PhoneInput
                   v-model="newPatient.phone"
                   :placeholder="t('patients.phone')"
-                  type="tel"
                 />
               </UFormField>
               <UFormField :label="t('patients.email')">

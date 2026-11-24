@@ -263,12 +263,10 @@ async function quickStatus(status: LeadStatus) {
               :error="fieldError('phone')"
               required
             >
-              <UInput
+              <PhoneInput
                 v-model="form.phone"
-                type="tel"
-                dir="ltr"
                 :placeholder="t('leads.fields.phone')"
-                maxlength="32"
+                :maxlength="32"
                 @blur="touch('phone')"
               />
             </UFormField>

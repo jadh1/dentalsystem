@@ -114,10 +114,7 @@ onMounted(fetch)
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <UFormField :label="t('documents.settings.letterhead.phone')">
-          <UInput
-            v-model="form.phone"
-            class="w-full"
-          />
+          <PhoneInput v-model="form.phone" />
         </UFormField>
 
         <UFormField :label="t('documents.settings.letterhead.email')">

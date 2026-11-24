@@ -116,9 +116,8 @@ function clearContact() {
           :label="t('patients.emergencyContact.phone')"
           required
         >
-          <UInput
+          <PhoneInput
             v-model="localContact.phone"
-            type="tel"
             :placeholder="t('patients.emergencyContact.phonePlaceholder')"
             :disabled="readonly"
           />

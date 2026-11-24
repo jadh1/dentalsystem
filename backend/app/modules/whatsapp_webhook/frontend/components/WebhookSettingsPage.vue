@@ -164,9 +164,8 @@ function copySecret() {
           {{ t('whatsapp_webhook.testHelp') }}
         </p>
         <div class="flex gap-2">
-          <UInput
+          <PhoneInput
             v-model="testNumber"
-            placeholder="+34600112233"
             class="flex-1"
           />
           <UButton

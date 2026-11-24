@@ -28,6 +28,7 @@
     "@nuxtjs/i18n": "^9.5.0",
     "@types/nprogress": "^0.2.3",
     "isomorphic-dompurify": "^3.16.0",
+    "libphonenumber-js": "^1.13.17",
     "marked": "^18.0.5",
     "nprogress": "^0.2.0",
     "nuxt": "^4.4.2",

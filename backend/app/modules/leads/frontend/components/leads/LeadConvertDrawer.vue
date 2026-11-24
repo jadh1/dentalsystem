@@ -407,11 +407,9 @@ async function convert() {
                     >
                       <!-- 20, not 32: that is the patients.phone column this
                            record is written into. -->
-                      <UInput
+                      <PhoneInput
                         v-model="form.phone"
-                        type="tel"
-                        dir="ltr"
-                        maxlength="20"
+                        :maxlength="20"
                         @blur="touch('phone')"
                       />
                     </UFormField>

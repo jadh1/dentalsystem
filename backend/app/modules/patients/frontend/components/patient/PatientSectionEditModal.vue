@@ -296,10 +296,7 @@ const canSave = computed(() => {
               />
             </UFormField>
             <UFormField :label="t('patients.phone')">
-              <UInput
-                v-model="demographicsForm.phone"
-                type="tel"
-              />
+              <PhoneInput v-model="demographicsForm.phone" />
             </UFormField>
             <UFormField :label="t('patients.email')">
               <UInput

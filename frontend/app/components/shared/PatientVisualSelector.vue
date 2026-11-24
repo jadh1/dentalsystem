@@ -362,12 +362,7 @@ async function submitCreate() {
         :label="t('patientSelector.createForm.phone')"
         :description="t('patientSelector.createForm.phoneHint')"
       >
-        <UInput
-          v-model="form.phone"
-          inputmode="tel"
-          autocomplete="tel"
-          class="w-full"
-        />
+        <PhoneInput v-model="form.phone" />
       </UFormField>
 
       <div

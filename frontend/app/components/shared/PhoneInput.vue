@@ -1,0 +1,232 @@
+<script setup lang="ts">
+/**
+ * PhoneInput — single source of truth for collecting a phone number.
+ * Country-code picker (flag + dial code) + live as-you-type formatting via
+ * libphonenumber-js. v-model stays a plain string: a number libphonenumber
+ * can parse is emitted in E.164 (`+34600111222`); anything it can't parse
+ * yet (mid-typing, or a legacy free-text value already in the database) is
+ * passed through verbatim so a real but unusual number never gets stuck or
+ * silently dropped.
+ */
+import {
+  AsYouType,
+  getCountryCallingCode,
+  isValidPhoneNumber,
+  parsePhoneNumberFromString,
+  type CountryCode
+} from 'libphonenumber-js'
+import { countryOptions, guessBrowserCountry } from '~/utils/countries'
+
+interface Props {
+  modelValue: string
+  /** ISO 3166-1 alpha-2. Defaults to the clinic's country, then the browser's. */
+  defaultCountry?: CountryCode
+  placeholder?: string
+  disabled?: boolean
+  required?: boolean
+  maxlength?: number
+  dir?: 'ltr' | 'rtl' | 'auto'
+}
+
+const props = withDefaults(defineProps<Props>(), {
+  defaultCountry: undefined,
+  placeholder: undefined,
+  disabled: false,
+  required: false,
+  maxlength: undefined,
+  dir: 'ltr'
+})
+
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  blur: [event: FocusEvent]
+}>()
+
+const { t, locale } = useI18n()
+const { currentClinic } = useClinic()
+
+const clinicCountry = computed(() => currentClinic.value?.settings?.country as CountryCode | undefined)
+
+const country = ref<CountryCode>(
+  props.defaultCountry
+  ?? clinicCountry.value
+  ?? (guessBrowserCountry() as CountryCode | null)
+  ?? 'US'
+)
+
+const rawInput = ref('')
+const touched = ref(false)
+let syncingFromModel = false
+
+// The clinic (or, for callers that pass defaultCountry from a live form
+// field — e.g. the clinic settings page's own country picker) can change
+// after this component mounts; adopt it, but only while the field is
+// still untouched — never yank the country out from under something the
+// user already typed.
+watch(clinicCountry, (c) => {
+  if (c && !props.defaultCountry && !rawInput.value) {
+    country.value = c
+  }
+})
+watch(() => props.defaultCountry, (c) => {
+  if (c && !rawInput.value) {
+    country.value = c
+  }
+})
+
+function syncFromModel(value: string) {
+  syncingFromModel = true
+  if (!value) {
+    rawInput.value = ''
+  } else if (value.startsWith('+')) {
+    const parsed = parsePhoneNumberFromString(value)
+    if (parsed?.country) {
+      country.value = parsed.country
+      rawInput.value = parsed.formatNational()
+    } else {
+      rawInput.value = value
+    }
+  } else {
+    // Legacy / non-E.164 value already on the record — show as stored,
+    // keep whatever country is already selected.
+    rawInput.value = value
+  }
+  syncingFromModel = false
+}
+
+watch(() => props.modelValue, syncFromModel, { immediate: true })
+
+function emitFromRaw() {
+  if (syncingFromModel) return
+  if (!rawInput.value.trim()) {
+    emit('update:modelValue', '')
+    return
+  }
+  const parsed = parsePhoneNumberFromString(rawInput.value, country.value)
+  emit('update:modelValue', parsed?.number ?? rawInput.value)
+}
+
+function onInput(value: string | number) {
+  rawInput.value = new AsYouType(country.value).input(String(value))
+  emitFromRaw()
+}
+
+function onBlur(event: FocusEvent) {
+  touched.value = true
+  emit('blur', event)
+}
+
+// --- Country picker -----------------------------------------------------
+const countryMenuOpen = ref(false)
+const countrySearch = ref('')
+
+const allCountries = computed(() => countryOptions(locale.value))
+const filteredCountries = computed(() => {
+  const q = countrySearch.value.trim().toLowerCase()
+  if (!q) return allCountries.value
+  return allCountries.value.filter(c =>
+    c.label.toLowerCase().includes(q) || c.value.toLowerCase().includes(q)
+  )
+})
+
+function callingCodeFor(iso: string): string {
+  try {
+    return getCountryCallingCode(iso as CountryCode)
+  } catch {
+    return '—'
+  }
+}
+const callingCode = computed(() => callingCodeFor(country.value))
+
+function flag(iso: string): string {
+  if (!/^[A-Z]{2}$/i.test(iso)) return '🏳️'
+  return String.fromCodePoint(...[...iso.toUpperCase()].map(c => 127397 + c.charCodeAt(0)))
+}
+const flagEmoji = computed(() => flag(country.value))
+
+function selectCountry(iso: string) {
+  country.value = iso as CountryCode
+  countryMenuOpen.value = false
+  countrySearch.value = ''
+  // Reformat whatever digits are already typed under the newly picked country.
+  const digits = rawInput.value.replace(/\D/g, '')
+  rawInput.value = digits ? new AsYouType(country.value).input(digits) : ''
+  emitFromRaw()
+}
+
+const showInvalid = computed(() =>
+  touched.value && rawInput.value.trim().length > 0 && !isValidPhoneNumber(rawInput.value, country.value)
+)
+
+const placeholderText = computed(() => props.placeholder ?? t('shared.phoneInput.placeholder'))
+</script>
+
+<template>
+  <UInput
+    :model-value="rawInput"
+    type="tel"
+    inputmode="tel"
+    autocomplete="tel"
+    :dir="dir"
+    :disabled="disabled"
+    :required="required"
+    :maxlength="maxlength"
+    :placeholder="placeholderText"
+    :color="showInvalid ? 'error' : undefined"
+    class="w-full"
+    @update:model-value="onInput"
+    @blur="onBlur"
+  >
+    <template #leading>
+      <UPopover
+        v-model:open="countryMenuOpen"
+        :ui="{ content: 'w-72' }"
+      >
+        <button
+          type="button"
+          class="flex items-center gap-1 text-sm text-muted hover:text-default transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          :disabled="disabled"
+          :aria-label="t('shared.phoneInput.selectCountry')"
+        >
+          <span class="text-base leading-none">{{ flagEmoji }}</span>
+          <span class="tnum">+{{ callingCode }}</span>
+          <UIcon
+            name="i-lucide-chevron-down"
+            class="w-3 h-3"
+          />
+        </button>
+        <template #content>
+          <div class="w-72 p-2">
+            <UInput
+              v-model="countrySearch"
+              icon="i-lucide-search"
+              size="sm"
+              :placeholder="t('shared.phoneInput.searchCountry')"
+              class="w-full mb-2"
+            />
+            <div class="max-h-64 overflow-y-auto -mx-1">
+              <button
+                v-for="c in filteredCountries"
+                :key="c.value"
+                type="button"
+                class="flex items-center gap-2 w-full px-2 py-1.5 rounded text-sm text-start hover:bg-elevated transition-colors"
+                :class="c.value === country ? 'bg-primary/10 text-primary-accent' : 'text-default'"
+                @click="selectCountry(c.value)"
+              >
+                <span class="text-base leading-none">{{ flag(c.value) }}</span>
+                <span class="flex-1 truncate">{{ c.label }}</span>
+                <span class="text-muted tnum text-xs">+{{ callingCodeFor(c.value) }}</span>
+              </button>
+              <p
+                v-if="filteredCountries.length === 0"
+                class="text-caption text-muted text-center py-3"
+              >
+                {{ t('common.noResults') }}
+              </p>
+            </div>
+          </div>
+        </template>
+      </UPopover>
+    </template>
+  </UInput>
+</template>
