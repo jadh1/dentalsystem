@@ -49,6 +49,9 @@ class SettingsResponse(BaseModel):
 
     provider: str
     model: str
+    # Whether this clinic has its own API key stored for `provider` — never
+    # the key itself (Kapso/sms_gateway convention).
+    has_api_key: bool
     redaction_enabled: bool
     monthly_token_limit: int | None
     monthly_cost_limit_cents: int | None
@@ -67,6 +70,45 @@ class ProviderOption(BaseModel):
     # its base URL) set — never the credential itself. A provider can be
     # registered without being selectable in practice.
     configured: bool
+
+
+class ProviderUsageResponse(BaseModel):
+    """OpenRouter's own live view of the resolved key's usage/limit —
+    the key's OWN spending cap, never the account's total credit balance
+    (OpenRouter's own distinction). Cached on ``CopilotSettings``, refreshed
+    on demand via ``POST /provider-usage/refresh``; this response never
+    makes a network call itself.
+
+    ``applicable`` is false for every provider other than ``openrouter`` —
+    the frontend should hide the whole panel rather than show zeros.
+    ``has_key`` is false when neither the clinic nor the deployment has a
+    resolvable OpenRouter key — distinct from a failed live check
+    (``sync_error`` set) against a key that does resolve.
+    """
+
+    provider: str
+    applicable: bool
+    has_key: bool
+    usage_usd: float | None
+    limit_usd: float | None
+    limit_remaining_usd: float | None
+    is_unlimited: bool | None
+    synced_at: datetime | None
+    sync_error: str | None
+
+
+class TestConnectionRequest(BaseModel):
+    """Ad-hoc fields test the candidate before it's saved; omitted ones
+    fall back to the clinic's currently stored settings/key."""
+
+    provider: str | None = Field(default=None, max_length=20)
+    model: str | None = Field(default=None, max_length=100)
+    api_key: str | None = Field(default=None, max_length=500)
+
+
+class TestConnectionResult(BaseModel):
+    success: bool
+    error: str | None = None
 
 
 class PendingItem(BaseModel):
@@ -115,6 +157,9 @@ class MetricsResponse(BaseModel):
 class SettingsUpdate(BaseModel):
     provider: str | None = Field(default=None, max_length=20)
     model: str | None = Field(default=None, max_length=100)
+    # Write-only: a blank/omitted value leaves the stored key unchanged —
+    # there is no "clear" action, same as Kapso's api_key field.
+    api_key: str | None = Field(default=None, max_length=500)
     redaction_enabled: bool | None = None
     # ``null`` removes a limit. Zero stops the copilot; a negative value would too.
     monthly_token_limit: int | None = Field(default=None, ge=0)

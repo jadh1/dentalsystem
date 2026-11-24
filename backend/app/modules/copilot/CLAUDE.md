@@ -18,6 +18,8 @@ Routes mounted at `/api/v1/copilot/`.
 - `POST   /sessions/{id}/end`                 — close; `copilot.chat`
 - `GET    /settings` · `PATCH /settings`      — provider/model/budget/digest; `copilot.configure`
 - `GET    /providers`                          — registered LLM providers + whether each has its key configured (never the key itself); `copilot.configure`
+- `GET    /provider-usage`                     — cached OpenRouter key usage/limit (no network call); `copilot.configure`
+- `POST   /provider-usage/refresh`             — live-checks OpenRouter's own `/key` endpoint and caches the result; `copilot.configure`
 - `GET    /metrics`                            — usage observability (read-only); `copilot.supervise`
 - `GET    /pending`                            — "Pendientes" feed (read-only, deep-links); `copilot.chat`
 - `GET    /nudges`                             — active proactive nudges (viewer-gated); `copilot.chat`
@@ -117,6 +119,19 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
 - **Usage metrics read `agent_audit_logs`.** `GET /metrics`
   (`CopilotMetricsService`) joins audit logs to copilot agents
   (`agents.type == "copilot"`); there's no copilot-owned metrics table.
+- **Provider usage is two distinct numbers, never conflated.** The
+  `period_*` columns on `copilot_settings` are DentalPin's own estimate
+  (computed from `agent_audit_logs`, reset monthly by `_roll_period`).
+  The `provider_usage_*` columns (`cop_0007`, `provider_usage.py`) are
+  OpenRouter's own live answer to "how much of *this key's* configured
+  spending cap is left" — fetched only on `POST /provider-usage/refresh`,
+  never on a plain `GET`. OpenRouter's `limit`/`limit_remaining` are the
+  key's own cap, not the account's total credit balance — never relabel
+  them as the latter in UI copy. A failed refresh only ever sets
+  `provider_usage_sync_error`; the numeric fields and
+  `provider_usage_synced_at` (last *successful* sync) are left exactly
+  as they were, so the panel can show a stale-but-real number next to a
+  live error rather than a wiped or guessed one.
 - **Pendientes aggregates via tools, not imports** (ADR 0015).
   `PendingService` calls `recalls.list_due_recalls` / `budget.list_budgets`
   through the registry with the caller's role — same path as chat/digest,

@@ -14,7 +14,7 @@ Returned by `CopilotModule.get_permissions()`
 | `copilot.history.read` | Replay one's own conversations. | `GET /sessions`, `GET /sessions/{id}/messages` |
 | `copilot.history.read_all` | List/replay other users' conversations (supervisor view). | `GET /sessions` (cross-user) |
 | `copilot.supervise` | Read usage observability (tool-call counts, error rate, latency, token budget). | `GET /metrics` |
-| `copilot.configure` | Read/update per-clinic provider, budget and digest settings. | `GET /settings`, `PATCH /settings`, `GET /providers` |
+| `copilot.configure` | Read/update per-clinic provider, budget and digest settings. | `GET /settings`, `PATCH /settings`, `GET /providers`, `GET /provider-usage`, `POST /provider-usage/refresh` |
 
 ## Role assignment
 

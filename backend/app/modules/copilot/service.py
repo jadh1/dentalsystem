@@ -11,10 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
 from app.core.agents.models import Agent, AgentAuditLog
+from app.core.email.encryption import decrypt_password, encrypt_password
 from app.core.llm.base import ContentBlock, LLMConfigError
 from app.core.llm.factory import get_configured_api_key, get_provider_spec
 
 from .models import CopilotConversation, CopilotMessage, CopilotNudge, CopilotSettings
+from .provider_usage import OpenRouterKeyInfoError, fetch_key_info
 from .serde import content_to_json
 
 # agent_audit_logs.status values that count as a failed tool call.
@@ -69,7 +71,9 @@ class CopilotSettingsService:
                 spec = get_provider_spec(provider_name)
             except LLMConfigError as exc:
                 raise ValueError(str(exc)) from exc
-            if spec.needs_api_key and not get_configured_api_key(spec):
+            # A key supplied in this same request covers a provider the
+            # deployment itself hasn't configured globally.
+            if spec.needs_api_key and not get_configured_api_key(spec) and not data.get("api_key"):
                 raise ValueError(
                     f"{spec.label} provider selected but {spec.api_key_setting} is not configured"
                 )
@@ -91,6 +95,10 @@ class CopilotSettingsService:
         ):
             if field in data and data[field] is not None:
                 setattr(row, field, data[field])
+        # Write-only: blank/omitted leaves the stored key unchanged (same
+        # convention as whatsapp_kapso/sms_gateway — there is no "clear").
+        if data.get("api_key"):
+            row.api_key_encrypted = encrypt_password(data["api_key"])
         # Recipients (v2): a full-list replacement. ``None`` leaves it
         # unchanged; ``[]`` clears it. UUIDs are stored as strings (JSONB).
         if data.get("digest_recipient_user_ids") is not None:
@@ -101,6 +109,58 @@ class CopilotSettingsService:
         # flipping the switch.
         if data.get("digest_enabled") and not row.digest_recipient_user_ids and acting_user_id:
             row.digest_recipient_user_ids = [str(acting_user_id)]
+        await db.flush()
+        return row
+
+    @staticmethod
+    def decrypted_api_key(row: CopilotSettings) -> str | None:
+        """The clinic's own key for `row.provider`, or None (deployment
+        env var applies) — `get_provider()` falls back on None itself."""
+        if not row.api_key_encrypted:
+            return None
+        return decrypt_password(row.api_key_encrypted)
+
+    @staticmethod
+    async def refresh_provider_usage(db: AsyncSession, clinic_id: UUID) -> CopilotSettings:
+        """Live-check OpenRouter's own ``/key`` endpoint for whichever API
+        key this clinic's calls actually use, and cache the result.
+
+        Never fabricates a number: on any failure (no key configured,
+        auth rejected, rate limited, network/shape error) only
+        ``provider_usage_sync_error`` changes — the numeric fields and
+        ``provider_usage_synced_at`` are left exactly as they were, so the
+        UI can show "last known as of <time>" next to the live error
+        rather than a wiped/guessed value.
+
+        A silent no-op for every provider other than ``openrouter`` — the
+        router/schema layer is what reports ``applicable: false`` for
+        those, this method just never touches the row.
+        """
+        row = await CopilotSettingsService.get_or_create(db, clinic_id)
+        if row.provider != "openrouter":
+            return row
+
+        api_key = CopilotSettingsService.decrypted_api_key(row) or get_configured_api_key(
+            get_provider_spec("openrouter")
+        )
+        if not api_key:
+            row.provider_usage_sync_error = "No OpenRouter API key is configured for this clinic."
+            await db.flush()
+            return row
+
+        try:
+            info = await fetch_key_info(api_key)
+        except OpenRouterKeyInfoError as exc:
+            row.provider_usage_sync_error = str(exc)
+            await db.flush()
+            return row
+
+        row.provider_usage_usd = info.usage_usd
+        row.provider_usage_limit_usd = info.limit_usd
+        row.provider_usage_limit_remaining_usd = info.limit_remaining_usd
+        row.provider_usage_is_unlimited = info.is_unlimited
+        row.provider_usage_synced_at = datetime.now(UTC)
+        row.provider_usage_sync_error = None
         await db.flush()
         return row
 

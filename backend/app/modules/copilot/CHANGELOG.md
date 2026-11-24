@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- feat: `GET /provider-usage` / `POST /provider-usage/refresh` — live
+  usage and remaining-limit check against OpenRouter's own `/key`
+  endpoint for whichever key this clinic's calls actually resolve to
+  (per-clinic key, falling back to the deployment-wide one). Cached on
+  `copilot_settings` (`provider_usage_*` columns, `cop_0007`); GET never
+  makes a network call, only POST does. `limit`/`limit_remaining` are
+  the key's own configured spending cap — the UI never calls this the
+  account's total credit balance. A failed refresh leaves the prior
+  numbers in place and only sets `provider_usage_sync_error`; never
+  fabricates a replacement value. Only applicable when
+  `provider == "openrouter"` — a silent no-op for every other provider.
+  Settings UI: a new card under `/settings/integrations/copilot`, shown
+  only when applicable, with a refresh button and an error banner.
 - feat: `GET /providers` lists the registered LLM providers (label,
   default model, whether an API key is actually configured) so the
   settings UI can offer a real provider/model picker instead of a

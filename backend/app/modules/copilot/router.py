@@ -31,12 +31,14 @@ from app.core.agents.service import AgentService
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.auth.rbac import granted_permissions_for, has_permission_for
 from app.core.events import EventType, event_bus
-from app.core.llm.factory import get_configured_api_key
+from app.core.llm.base import LLMConfigError, ProviderMessage, Role, TextBlock
+from app.core.llm.factory import get_configured_api_key, get_provider, get_provider_spec
 from app.core.llm.registry import llm_provider_registry
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import async_session_maker, get_db
 
 from .bridge import drive_turn, resume_turn
+from .models import CopilotSettings
 from .schemas import (
     ConfirmRequest,
     ConversationResponse,
@@ -46,9 +48,12 @@ from .schemas import (
     NudgeResponse,
     PendingItem,
     ProviderOption,
+    ProviderUsageResponse,
     SessionCreate,
     SettingsResponse,
     SettingsUpdate,
+    TestConnectionRequest,
+    TestConnectionResult,
 )
 from .service import (
     ConversationService,
@@ -307,16 +312,26 @@ async def confirm_tool(
 
 @router.get("/providers", response_model=ApiResponse[list[ProviderOption]])
 async def list_providers(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("copilot.configure"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[list[ProviderOption]]:
     """Providers this deployment has registered, and whether each is
-    actually usable (has its API key set) — never the key itself."""
+    actually usable — the deployment's own env-var key, OR, for whichever
+    provider this clinic currently has selected, its own stored key.
+    Never the key itself."""
+    row = await CopilotSettingsService.get_or_create(db, ctx.clinic_id)
+    await db.commit()
     options = [
         ProviderOption(
             name=spec.name,
             label=spec.label,
             default_model=spec.default_model,
-            configured=(not spec.needs_api_key) or bool(get_configured_api_key(spec)),
+            configured=(
+                (not spec.needs_api_key)
+                or bool(get_configured_api_key(spec))
+                or (spec.name == row.provider and row.has_api_key)
+            ),
         )
         for spec in llm_provider_registry.list()
     ]
@@ -350,6 +365,94 @@ async def update_settings(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     await db.commit()
     return ApiResponse(data=SettingsResponse.model_validate(row))
+
+
+@router.post("/settings/test", response_model=ApiResponse[TestConnectionResult])
+async def test_settings_connection(
+    body: TestConnectionRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("copilot.configure"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TestConnectionResult]:
+    """Minimal real completion call to validate a provider/key — tests the
+    candidate values before they're saved, or the clinic's stored config
+    when a field is omitted. Never persists anything."""
+    row = await CopilotSettingsService.get_or_create(db, ctx.clinic_id)
+    await db.commit()
+    provider_name = body.provider or row.provider
+    # The stored model id only applies to the stored provider — a
+    # different candidate provider has no model opinion yet (falls
+    # through to its spec's default below).
+    model = body.model or (row.model if provider_name == row.provider else None)
+    try:
+        spec = get_provider_spec(provider_name)
+    except LLMConfigError as exc:
+        return ApiResponse(data=TestConnectionResult(success=False, error=str(exc)))
+    if not model:
+        model = spec.default_model
+    api_key = body.api_key or (
+        CopilotSettingsService.decrypted_api_key(row) if provider_name == row.provider else None
+    )
+    try:
+        provider = get_provider(provider_name, api_key=api_key)
+        events = provider.complete(
+            system="Reply with a single word.",
+            messages=[ProviderMessage(Role.USER, [TextBlock("Say hi.")])],
+            tools=[],
+            model=model,
+            max_tokens=5,
+        )
+        async for _ in events:
+            break
+    except Exception as exc:  # provider SDKs each raise their own types
+        return ApiResponse(data=TestConnectionResult(success=False, error=str(exc)[:300]))
+    return ApiResponse(data=TestConnectionResult(success=True))
+
+
+def _provider_usage_response(row: CopilotSettings) -> ProviderUsageResponse:
+    applicable = row.provider == "openrouter"
+    has_key = applicable and bool(
+        CopilotSettingsService.decrypted_api_key(row)
+        or get_configured_api_key(get_provider_spec("openrouter"))
+    )
+    return ProviderUsageResponse(
+        provider=row.provider,
+        applicable=applicable,
+        has_key=has_key,
+        usage_usd=row.provider_usage_usd,
+        limit_usd=row.provider_usage_limit_usd,
+        limit_remaining_usd=row.provider_usage_limit_remaining_usd,
+        is_unlimited=row.provider_usage_is_unlimited,
+        synced_at=row.provider_usage_synced_at,
+        sync_error=row.provider_usage_sync_error,
+    )
+
+
+@router.get("/provider-usage", response_model=ApiResponse[ProviderUsageResponse])
+async def get_provider_usage(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("copilot.configure"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[ProviderUsageResponse]:
+    """Cached state only — never contacts OpenRouter. Use the refresh
+    endpoint below to trigger a live check."""
+    row = await CopilotSettingsService.get_or_create(db, ctx.clinic_id)
+    await db.commit()
+    return ApiResponse(data=_provider_usage_response(row))
+
+
+@router.post("/provider-usage/refresh", response_model=ApiResponse[ProviderUsageResponse])
+async def refresh_provider_usage(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("copilot.configure"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[ProviderUsageResponse]:
+    """Live-checks OpenRouter's own ``/key`` endpoint for the clinic's
+    currently-resolved key and caches the result. Never fabricates a
+    number on failure — see ``CopilotSettingsService.refresh_provider_usage``."""
+    row = await CopilotSettingsService.refresh_provider_usage(db, ctx.clinic_id)
+    await db.commit()
+    return ApiResponse(data=_provider_usage_response(row))
 
 
 @router.get("/pending", response_model=ApiResponse[list[PendingItem]])

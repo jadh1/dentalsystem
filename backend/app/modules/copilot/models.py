@@ -26,10 +26,12 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     SmallInteger,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
@@ -134,6 +136,16 @@ class CopilotSettings(Base):
     )
     provider: Mapped[str] = mapped_column(String(20), nullable=False, default="openai")
     model: Mapped[str] = mapped_column(String(100), nullable=False)
+    # Per-clinic override for `provider`'s API key (Fernet-encrypted,
+    # app.core.email.encryption — same scheme as whatsapp_kapso/sms_gateway).
+    # Tied to whichever provider is currently selected, not one-per-provider.
+    # Falls back to the deployment-wide env var when unset.
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    @property
+    def has_api_key(self) -> bool:
+        return bool(self.api_key_encrypted)
+
     redaction_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # NULL → no ceiling.
     monthly_token_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -154,6 +166,28 @@ class CopilotSettings(Base):
     period_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     period_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     period_cost_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    # Live usage/remaining-limit as OpenRouter's own /key endpoint reports
+    # it right now — distinct from the period_* self-tracked counters
+    # above, which are DentalPin's own estimate from agent_audit_logs.
+    # OpenRouter's "limit" is the KEY's own configured spending cap, never
+    # the account's total credit balance (see provider_usage.py). Only
+    # meaningful when provider == "openrouter"; untouched for every other
+    # provider. A failed refresh leaves these at their last-known value —
+    # see provider_usage_sync_error for the current failure, if any.
+    provider_usage_usd: Mapped[float | None] = mapped_column(Float, default=None)
+    provider_usage_limit_usd: Mapped[float | None] = mapped_column(Float, default=None)
+    provider_usage_limit_remaining_usd: Mapped[float | None] = mapped_column(Float, default=None)
+    # None = never successfully synced yet; True/False once it has been.
+    provider_usage_is_unlimited: Mapped[bool | None] = mapped_column(Boolean, default=None)
+    # Timestamp of the last *successful* sync only — a failed attempt
+    # updates provider_usage_sync_error but never this column, so the UI
+    # can show "last known as of <this time>" alongside the live error.
+    provider_usage_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    provider_usage_sync_error: Mapped[str | None] = mapped_column(Text, default=None)
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )

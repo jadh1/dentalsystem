@@ -7,6 +7,7 @@ import { errorDetail } from '~~/app/utils/error'
 interface CopilotSettings {
   provider: string
   model: string
+  has_api_key: boolean
   redaction_enabled: boolean
   digest_enabled: boolean
   digest_hour: number
@@ -18,6 +19,18 @@ interface ProviderOption {
   label: string
   default_model: string
   configured: boolean
+}
+
+interface ProviderUsage {
+  provider: string
+  applicable: boolean
+  has_key: boolean
+  usage_usd: number | null
+  limit_usd: number | null
+  limit_remaining_usd: number | null
+  is_unlimited: boolean | null
+  synced_at: string | null
+  sync_error: string | null
 }
 
 interface ToolStat { tool_name: string, calls: number, errors: number }
@@ -50,19 +63,25 @@ const { users, fetchUsers } = useUsers()
 const settings = ref<CopilotSettings | null>(null)
 const metrics = ref<CopilotMetrics | null>(null)
 const providers = ref<ProviderOption[]>([])
+const providerUsage = ref<ProviderUsage | null>(null)
 const isLoading = ref(false)
 const isSaving = ref(false)
 const isSavingEngine = ref(false)
+const isTesting = ref(false)
+const isRefreshingUsage = ref(false)
 
 // Local copy — only committed to the server when "Save" is pressed, same
-// as the digest card below.
-const engineForm = ref({ provider: '', model: '' })
+// as the digest card below. apiKey is write-only: always starts blank,
+// a blank value on save leaves the stored key untouched (see apiKeyStored
+// hint), and it's cleared again after a successful save.
+const engineForm = ref({ provider: '', model: '', apiKey: '' })
 
+// Not disabled when unconfigured: the clinic can pick it and paste its
+// own key below, which is exactly what makes it "configured" afterwards.
 const providerOptions = computed(() =>
   providers.value.map(p => ({
     label: p.configured ? p.label : t('copilot.settings.engine.providerUnconfigured', { label: p.label }),
-    value: p.name,
-    disabled: !p.configured
+    value: p.name
   }))
 )
 
@@ -100,17 +119,28 @@ const errorRatePct = computed(() =>
   metrics.value ? Math.round(metrics.value.error_rate * 100) : 0
 )
 
+async function loadProviderUsage() {
+  try {
+    const res = await api.get<ApiResponse<ProviderUsage>>('/api/v1/copilot/provider-usage', { errorToast: false })
+    providerUsage.value = res.data
+  } catch {
+    // copilot.configure-gated, same as settings above; absent on 403.
+    providerUsage.value = null
+  }
+}
+
 async function load() {
   isLoading.value = true
   try {
     const [res, providersRes] = await Promise.all([
       api.get<ApiResponse<CopilotSettings>>('/api/v1/copilot/settings'),
       api.get<ApiResponse<ProviderOption[]>>('/api/v1/copilot/providers'),
-      fetchUsers()
+      fetchUsers(),
+      loadProviderUsage()
     ])
     settings.value = res.data
     providers.value = providersRes.data
-    engineForm.value = { provider: res.data.provider, model: res.data.model }
+    engineForm.value = { provider: res.data.provider, model: res.data.model, apiKey: '' }
     // Observability is admin-only; ignore if forbidden.
     try {
       const m = await api.get<ApiResponse<CopilotMetrics>>('/api/v1/copilot/metrics?days=30')
@@ -124,6 +154,31 @@ async function load() {
 }
 
 onMounted(load)
+
+async function refreshProviderUsage() {
+  if (isRefreshingUsage.value) return
+  isRefreshingUsage.value = true
+  try {
+    const res = await api.post<ApiResponse<ProviderUsage>>(
+      '/api/v1/copilot/provider-usage/refresh', {}, { errorToast: false }
+    )
+    providerUsage.value = res.data
+    if (res.data.sync_error) {
+      toast.add({ title: t('copilot.settings.providerUsage.refreshFailed'), description: res.data.sync_error, color: 'error' })
+    } else {
+      toast.add({ title: t('copilot.settings.providerUsage.refreshed'), color: 'success' })
+    }
+  } catch (e) {
+    toast.add({ title: t('copilot.settings.providerUsage.refreshFailed'), description: errorDetail(e), color: 'error' })
+  } finally {
+    isRefreshingUsage.value = false
+  }
+}
+
+const usdFormatter = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
+function formatUsd(value: number | null): string {
+  return value === null ? '—' : usdFormatter.format(value)
+}
 
 async function save() {
   if (!settings.value || isSaving.value) return
@@ -147,12 +202,20 @@ async function saveEngine() {
   if (!settings.value || isSavingEngine.value) return
   isSavingEngine.value = true
   try {
-    const res = await api.patch<ApiResponse<CopilotSettings>>('/api/v1/copilot/settings', {
+    const body: Record<string, string> = {
       provider: engineForm.value.provider,
       model: engineForm.value.model
-    }, { errorToast: false })
+    }
+    // Write-only: omit entirely when blank so an unrelated save (e.g. just
+    // switching model) never wipes an already-stored key.
+    if (engineForm.value.apiKey) body.api_key = engineForm.value.apiKey
+    const res = await api.patch<ApiResponse<CopilotSettings>>('/api/v1/copilot/settings', body, { errorToast: false })
     settings.value = res.data
-    engineForm.value = { provider: res.data.provider, model: res.data.model }
+    engineForm.value = { provider: res.data.provider, model: res.data.model, apiKey: '' }
+    // Switching provider (or pasting a new key) changes whether the
+    // usage panel below even applies, and to which key — refetch rather
+    // than leave the previous provider's cached numbers on screen.
+    await loadProviderUsage()
     toast.add({ title: t('copilot.settings.saved'), color: 'success' })
   } catch (e) {
     // The backend rejects an unconfigured provider or an unknown name
@@ -160,6 +223,29 @@ async function saveEngine() {
     toast.add({ title: t('common.error'), description: errorDetail(e), color: 'error' })
   } finally {
     isSavingEngine.value = false
+  }
+}
+
+interface TestConnectionResult { success: boolean, error: string | null }
+
+async function testConnection() {
+  if (isTesting.value) return
+  isTesting.value = true
+  try {
+    const res = await api.post<ApiResponse<TestConnectionResult>>('/api/v1/copilot/settings/test', {
+      provider: engineForm.value.provider,
+      model: engineForm.value.model || undefined,
+      api_key: engineForm.value.apiKey || undefined
+    }, { errorToast: false })
+    if (res.data.success) {
+      toast.add({ title: t('copilot.settings.engine.testSuccess'), color: 'success' })
+    } else {
+      toast.add({ title: t('copilot.settings.engine.testFailed'), description: res.data.error ?? undefined, color: 'error' })
+    }
+  } catch (e) {
+    toast.add({ title: t('copilot.settings.engine.testFailed'), description: errorDetail(e), color: 'error' })
+  } finally {
+    isTesting.value = false
   }
 }
 </script>
@@ -343,6 +429,19 @@ async function saveEngine() {
             />
           </UFormField>
 
+          <UFormField
+            :label="t('copilot.settings.engine.apiKey')"
+            :help="settings.has_api_key ? t('copilot.settings.engine.apiKeyStored') : t('copilot.settings.engine.apiKeyHelp')"
+          >
+            <UInput
+              v-model="engineForm.apiKey"
+              type="password"
+              autocomplete="off"
+              :placeholder="settings.has_api_key ? '••••••••' : ''"
+              class="w-full sm:w-72"
+            />
+          </UFormField>
+
           <div class="flex items-center justify-between">
             <span class="text-sm text-muted">{{ t('copilot.settings.engine.redaction') }}</span>
             <UBadge
@@ -353,7 +452,7 @@ async function saveEngine() {
             </UBadge>
           </div>
 
-          <div>
+          <div class="flex gap-2">
             <UButton
               :loading="isSavingEngine"
               :disabled="!engineForm.provider || !engineForm.model.trim()"
@@ -361,7 +460,99 @@ async function saveEngine() {
             >
               {{ t('common.save') }}
             </UButton>
+            <UButton
+              variant="outline"
+              color="neutral"
+              icon="i-lucide-plug-zap"
+              :loading="isTesting"
+              :disabled="!engineForm.provider"
+              @click="testConnection"
+            >
+              {{ t('copilot.settings.engine.testConnection') }}
+            </UButton>
           </div>
+        </div>
+      </UCard>
+
+      <UCard v-if="providerUsage?.applicable">
+        <template #header>
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="font-medium">
+                {{ t('copilot.settings.providerUsage.title') }}
+              </p>
+              <p class="text-sm text-muted">
+                {{ t('copilot.settings.providerUsage.description') }}
+              </p>
+            </div>
+            <UButton
+              variant="outline"
+              color="neutral"
+              icon="i-lucide-refresh-cw"
+              size="sm"
+              :loading="isRefreshingUsage"
+              :disabled="!providerUsage.has_key"
+              @click="refreshProviderUsage"
+            >
+              {{ t('copilot.settings.providerUsage.refresh') }}
+            </UButton>
+          </div>
+        </template>
+
+        <div
+          v-if="!providerUsage.has_key"
+          class="text-sm text-muted"
+        >
+          {{ t('copilot.settings.providerUsage.noKey') }}
+        </div>
+
+        <div
+          v-else
+          class="flex flex-col gap-4"
+        >
+          <UAlert
+            v-if="providerUsage.sync_error"
+            color="error"
+            variant="subtle"
+            :title="t('copilot.settings.providerUsage.refreshFailed')"
+            :description="providerUsage.sync_error"
+          />
+
+          <div class="grid grid-cols-3 gap-4">
+            <div>
+              <p class="text-2xl font-semibold">
+                {{ formatUsd(providerUsage.usage_usd) }}
+              </p>
+              <p class="text-xs text-muted">
+                {{ t('copilot.settings.providerUsage.usage') }}
+              </p>
+            </div>
+            <div>
+              <p class="text-2xl font-semibold">
+                {{ providerUsage.is_unlimited ? t('copilot.settings.providerUsage.unlimited') : formatUsd(providerUsage.limit_usd) }}
+              </p>
+              <p
+                class="text-xs text-muted"
+                :title="t('copilot.settings.providerUsage.limitHelp')"
+              >
+                {{ t('copilot.settings.providerUsage.limit') }}
+              </p>
+            </div>
+            <div>
+              <p class="text-2xl font-semibold">
+                {{ providerUsage.is_unlimited ? '—' : formatUsd(providerUsage.limit_remaining_usd) }}
+              </p>
+              <p class="text-xs text-muted">
+                {{ t('copilot.settings.providerUsage.remaining') }}
+              </p>
+            </div>
+          </div>
+
+          <p class="text-xs text-muted">
+            {{ providerUsage.synced_at
+              ? t('copilot.settings.providerUsage.lastSynced', { time: new Date(providerUsage.synced_at).toLocaleString() })
+              : t('copilot.settings.providerUsage.neverSynced') }}
+          </p>
         </div>
       </UCard>
     </template>
