@@ -136,6 +136,7 @@ treasury = "app.modules.treasury:TreasuryModule"
 imaging_viewer = "app.modules.imaging_viewer:ImagingViewerModule"
 imaging_ai = "app.modules.imaging_ai:ImagingAiModule"
 orthodontics = "app.modules.orthodontics:OrthodonticsModule"
+calendar_sync = "app.modules.calendar_sync:CalendarSyncModule"
 
 [tool.setuptools.packages.find]
 where = ["."]
