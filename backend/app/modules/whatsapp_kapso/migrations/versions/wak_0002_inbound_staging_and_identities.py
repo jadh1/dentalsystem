@@ -31,7 +31,10 @@ from alembic import op
 revision: str = "wak_0002"
 down_revision: str | None = "wak_0001"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+# FK to patients.id (whatsapp_contact_identities.patient_id) — same
+# pattern as telephony's tel_0001 depending on pat_0003 for its own
+# patients FK.
+depends_on: str | Sequence[str] | None = ("pat_0003",)
 
 
 def upgrade() -> None:

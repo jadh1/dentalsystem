@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix: `wak_0002` (its `whatsapp_contact_identities.patient_id` FK into
+  `patients`) now declares `depends_on = ("pat_0003",)` — same pattern as
+  `telephony`'s `tel_0001`. Caught by this repo's own
+  `test_migration_depends_on.py`, which had been red on CI since this
+  migration landed; nothing orders the two branches without it.
+
 - **Cutover**: `router.webhook()` no longer calls the legacy synchronous
   interpreter (`_process_event`). The staged-event processor
   (`whatsapp_kapso_process_staged_events`, every 10s) is now the sole
