@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix: `record_delivery_status`'s `SELECT ... FOR UPDATE` now carries
+  `.execution_options(populate_existing=True)` (`gateway.py`). Without
+  it, the lock was real at the DB level but a session already holding
+  this `CommunicationMessage` in its identity map would read back its
+  stale pre-lock `status` anyway — exactly defeating the idempotency the
+  lock exists for (two concurrent delivery-status callbacks, e.g.
+  "delivered" immediately followed by "read," could both see the old
+  status and both publish). Caught by this repo's own
+  `test_row_lock_populate_existing.py`, which had been red on CI.
 - fix: appointment reminders now survive a reschedule and retract on
   cancellation. Three bugs, one root cause: the reminder sweep's
   `dedup_key` was keyed on `appointment.id` alone, so once a reminder had
