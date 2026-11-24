@@ -90,6 +90,8 @@
     "passwordHint": "At least 8 characters, with letters and numbers",
     "clinicName": "Clinic name",
     "taxId": "Tax ID",
+    "logo": "Logo",
+    "logoHelp": "Optional. Shown on generated documents like prescriptions and certificates — can be added later from Settings.",
     "next": "Next",
     "back": "Back",
     "submit": "Create my clinic",
@@ -1226,6 +1228,8 @@
     "countryPlaceholder": "Select a country",
     "countrySearchPlaceholder": "Search country…",
     "phone": "Phone",
+    "logo": "Logo",
+    "logoHelp": "Shown on prescriptions, certificates and other generated documents that have no letterhead override of their own.",
     "timezone": "Timezone",
     "timezoneHelp": "All schedules and appointments are interpreted in this timezone.",
     "currency": "Currency",
@@ -1627,6 +1631,14 @@
     "dateRangePicker": {
       "placeholder": "Select date range",
       "clear": "Clear"
+    },
+    "phoneInput": {
+      "placeholder": "Phone number",
+      "selectCountry": "Select country",
+      "searchCountry": "Search country"
+    },
+    "logoUpload": {
+      "choose": "Choose image"
     }
   },
   "validation": {

@@ -90,6 +90,8 @@
     "passwordHint": "Au moins 8 caractères, avec des lettres et des chiffres",
     "clinicName": "Nom de la clinique",
     "taxId": "Identifiant fiscal",
+    "logo": "Logo",
+    "logoHelp": "Facultatif. Affiché sur les documents générés comme les ordonnances et certificats — peut être ajouté plus tard depuis les paramètres.",
     "next": "Suivant",
     "back": "Retour",
     "submit": "Créer mon cabinet",
@@ -1226,6 +1228,8 @@
     "countryPlaceholder": "Sélectionner un pays",
     "countrySearchPlaceholder": "Rechercher un pays…",
     "phone": "Téléphone",
+    "logo": "Logo",
+    "logoHelp": "Affiché sur les ordonnances, certificats et autres documents générés qui n'ont pas leur propre en-tête personnalisé.",
     "timezone": "Fuseau horaire",
     "timezoneHelp": "Tous les horaires et rendez-vous sont interprétés dans ce fuseau horaire.",
     "currency": "Devise",
@@ -1610,6 +1614,14 @@
     "dateRangePicker": {
       "placeholder": "Sélectionner une période",
       "clear": "Effacer"
+    },
+    "phoneInput": {
+      "placeholder": "Numéro de téléphone",
+      "selectCountry": "Choisir le pays",
+      "searchCountry": "Rechercher un pays"
+    },
+    "logoUpload": {
+      "choose": "Choisir une image"
     }
   },
   "validation": {

@@ -218,6 +218,7 @@ async def setup(
         currency=currency,
         address=address,
         settings=clinic_settings,
+        logo=data.clinic_logo or None,
     )
     db.add(clinic)
     await db.flush()
@@ -1080,6 +1081,8 @@ async def update_clinic_metadata(
         clinic.phone = data.phone
     if data.email is not None:
         clinic.email = data.email
+    if data.logo is not None:
+        clinic.logo = data.logo or None
     if data.address is not None:
         existing_address = clinic.address or {}
         new_address = data.address.model_dump(exclude_unset=True)

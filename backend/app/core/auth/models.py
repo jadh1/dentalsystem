@@ -29,6 +29,10 @@ class Clinic(Base, TimestampMixin):
     address: Mapped[dict | None] = mapped_column(JSONB, default=dict)
     phone: Mapped[str | None] = mapped_column(String(20))
     email: Mapped[str | None] = mapped_column(String(255))
+    # Base64 data URL (e.g. "data:image/png;base64,..."), same convention
+    # as the documents module's per-document letterhead override — no
+    # bytes ever touch disk/S3 for this.
+    logo: Mapped[str | None] = mapped_column(Text, default=None)
     # IANA timezone id (e.g. "Europe/Madrid"). Single source of truth
     # for any module that needs local-time semantics — schedules,
     # reports, future billing date-windows, etc.

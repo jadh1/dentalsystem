@@ -32,6 +32,7 @@ const form = ref({
   country: '',
   phone: '',
   email: '',
+  logo: '',
   timezone: 'Europe/Madrid',
   currency: 'EUR'
 })
@@ -48,6 +49,7 @@ function loadForm() {
     country: c?.address?.country || '',
     phone: c?.phone || '',
     email: c?.email || '',
+    logo: c?.logo || '',
     timezone: c?.timezone || 'Europe/Madrid',
     currency: c?.currency || 'EUR'
   }
@@ -90,6 +92,7 @@ async function save() {
     address,
     phone: form.value.phone || undefined,
     email: form.value.email || undefined,
+    logo: form.value.logo,
     timezone: form.value.timezone || undefined,
     currency: form.value.currency || undefined
   }
@@ -158,6 +161,15 @@ function formatAddress(address?: Record<string, string>): string {
         :label="t('settings.legalName')"
         :value="clinic.currentClinic.value.legal_name"
       />
+      <DataField :label="t('settings.logo')">
+        <img
+          v-if="clinic.currentClinic.value.logo"
+          :src="clinic.currentClinic.value.logo"
+          alt=""
+          class="h-10 w-10 rounded border border-default object-contain bg-surface-muted/50"
+        >
+        <span v-else>—</span>
+      </DataField>
       <DataField :label="t('settings.street')">
         {{ formatAddress(clinic.currentClinic.value.address) }}
       </DataField>
@@ -203,6 +215,13 @@ function formatAddress(address?: Record<string, string>): string {
         <UInput v-model="form.legal_name" />
       </UFormField>
 
+      <UFormField
+        :label="t('settings.logo')"
+        :help="t('settings.logoHelp')"
+      >
+        <LogoUpload v-model="form.logo" />
+      </UFormField>
+
       <UFormField :label="t('settings.street')">
         <UInput v-model="form.street" />
       </UFormField>
@@ -230,9 +249,9 @@ function formatAddress(address?: Record<string, string>): string {
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <UFormField :label="t('settings.phone')">
-          <UInput
+          <PhoneInput
             v-model="form.phone"
-            type="tel"
+            :default-country="form.country"
           />
         </UFormField>
         <UFormField :label="t('common.email')">

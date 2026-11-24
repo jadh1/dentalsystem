@@ -469,7 +469,7 @@ class DocumentPDFService:
                 "registration_number",
                 clinic.tax_id or "",
             ),
-            "logo": raw.get("logo") or "",
+            "logo": pick("logo", clinic.logo or ""),
         }
 
     @staticmethod

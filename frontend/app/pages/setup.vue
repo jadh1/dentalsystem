@@ -58,6 +58,7 @@ const form = reactive({
   clinicName: '',
   country: '',
   taxId: '',
+  logo: '',
   street: '',
   postalCode: '',
   city: '',
@@ -208,6 +209,7 @@ async function onSubmit() {
       clinic_street: form.street.trim() || undefined,
       clinic_postal_code: form.postalCode.trim() || undefined,
       clinic_city: form.city.trim() || undefined,
+      clinic_logo: form.logo || undefined,
       country: form.country,
       timezone: form.timezone,
       currency: form.currency,
@@ -510,6 +512,16 @@ async function onSubmit() {
             class="w-full"
             icon="i-lucide-hash"
             :placeholder="preset?.tax_id_example ?? undefined"
+            :disabled="isLoading"
+          />
+        </UFormField>
+
+        <UFormField
+          :label="t('setup.logo')"
+          :help="t('setup.logoHelp')"
+        >
+          <LogoUpload
+            v-model="form.logo"
             :disabled="isLoading"
           />
         </UFormField>

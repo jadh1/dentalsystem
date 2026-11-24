@@ -56,6 +56,7 @@ export interface ClinicUpdate {
   address?: ClinicAddress
   phone?: string
   email?: string
+  logo?: string | null
   timezone?: string
   currency?: string
 }
@@ -74,6 +75,7 @@ export interface Clinic {
   address?: Record<string, string>
   phone?: string
   email?: string
+  logo?: string | null
   timezone: string
   currency: string
   settings: {

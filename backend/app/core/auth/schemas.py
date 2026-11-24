@@ -95,6 +95,9 @@ class ClinicMetadataUpdate(BaseModel):
     email: EmailStr | None = None
     timezone: str | None = Field(default=None, max_length=64)
     currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    # Base64 data URL, or "" to clear. Same convention as the documents
+    # module's per-document letterhead `logo` field.
+    logo: str | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -128,6 +131,7 @@ class ClinicMetadataResponse(BaseModel):
     address: dict | None
     phone: str | None
     email: str | None
+    logo: str | None = None
     timezone: str
     currency: str
     settings: dict
@@ -286,6 +290,9 @@ class SystemSetup(BaseModel):
     clinic_street: str | None = Field(default=None, max_length=200)
     clinic_city: str | None = Field(default=None, max_length=100)
     clinic_postal_code: str | None = Field(default=None, max_length=20)
+    # Base64 data URL. Same convention as the documents module's
+    # per-document letterhead `logo` field — no bytes touch disk/S3.
+    clinic_logo: str | None = None
     timezone: str | None = Field(default=None, max_length=64)
     currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
     # ISO-3166 alpha-2. Drives the country preset (tz/currency defaults,
