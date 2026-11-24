@@ -99,6 +99,22 @@ services:
       # Self-hosted Ollama endpoint (#332); empty falls back to the
       # provider default (http://ollama:11434).
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      # Email delivery (app/core/email/). None of these were previously
+      # forwarded here, so .env's EMAIL_* block silently had zero effect —
+      # the running app always used config.py's class defaults
+      # (EMAIL_ENABLED=true, EMAIL_PROVIDER=console) regardless of what an
+      # operator set in .env. Defaults below match those same class
+      # defaults, so this is wiring-only — no behavior change for anyone
+      # who hadn't touched .env's EMAIL_* block expecting it to do nothing.
+      EMAIL_ENABLED: ${EMAIL_ENABLED:-true}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-smtp.gmail.com}
+      EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-587}
+      EMAIL_SMTP_TLS: ${EMAIL_SMTP_TLS:-true}
+      EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
+      EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentalpin.com}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-DentalPin}
     ports:
       - "8000:8000"
     depends_on:
