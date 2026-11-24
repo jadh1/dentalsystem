@@ -22,6 +22,11 @@ const CATEGORIES: ExpenseCategory[] = [
 const categoryOptions = computed(() =>
   CATEGORIES.map(c => ({ value: c, label: t(`expenses.categories.${c}`) }))
 )
+// 'all' sentinel — Reka UI's Select rejects '' as an item value.
+const filterCategoryOptions = computed(() => [
+  { value: 'all', label: t('expenses.allCategories') },
+  ...categoryOptions.value
+])
 
 // --- List state (server-side pagination) ----------------------------------
 const items = ref<Expense[]>([])
@@ -32,13 +37,13 @@ const PAGE_SIZE = 20
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
 const now = new Date()
-const filterCategory = ref<ExpenseCategory | undefined>(undefined)
+const filterCategory = ref<ExpenseCategory | 'all'>('all')
 
 async function load() {
   loading.value = true
   try {
     const res = await expensesApi.list({
-      category: filterCategory.value,
+      category: filterCategory.value === 'all' ? undefined : filterCategory.value,
       page: page.value,
       page_size: PAGE_SIZE
     })
@@ -167,7 +172,7 @@ const columns = [
 
     <USelect
       v-model="filterCategory"
-      :items="categoryOptions"
+      :items="filterCategoryOptions"
       :placeholder="t('expenses.filterByCategory')"
       class="max-w-xs"
     />
