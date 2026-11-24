@@ -27,7 +27,7 @@ from app.core.llm.factory import get_provider, get_provider_spec
 
 from .models import CopilotConversation, CopilotSettings
 from .serde import message_from_row
-from .service import ClinicBudgetGuard, ConversationService
+from .service import ClinicBudgetGuard, ConversationService, CopilotSettingsService
 
 _BASE_PROMPT = (
     "Eres el copiloto de DentalPin, asistente de una clínica dental. "
@@ -175,7 +175,9 @@ async def drive_turn(
     await ConversationService.append_message(db, conv, role="user", blocks=user_msg.content)
     history.append(user_msg)
 
-    provider = provider or get_provider(conv.provider)
+    provider = provider or get_provider(
+        conv.provider, api_key=CopilotSettingsService.decrypted_api_key(settings_row)
+    )
     salt = await _ensure_redaction_salt(db, conv)
     redactor = _redactor_for(conv, settings_row, salt)
     budget = ClinicBudgetGuard(settings_row, conv)
@@ -225,7 +227,9 @@ async def resume_turn(
         return
     already = _find_result(history, call_id)
 
-    provider = provider or get_provider(conv.provider)
+    provider = provider or get_provider(
+        conv.provider, api_key=CopilotSettingsService.decrypted_api_key(settings_row)
+    )
     salt = await _ensure_redaction_salt(db, conv)
     redactor = _redactor_for(conv, settings_row, salt)
     budget = ClinicBudgetGuard(settings_row, conv)
