@@ -98,6 +98,7 @@ async def _mkapt(
     *,
     start: datetime | None = None,
     cabinet_id: UUID | None = None,
+    professional_id: UUID | None = None,
 ) -> Appointment:
     start = start or datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
     apt = await AppointmentService.create_appointment(
@@ -105,7 +106,7 @@ async def _mkapt(
         world["clinic_id"],
         {
             "patient_id": world["patient_id"],
-            "professional_id": world["dentist_id"],
+            "professional_id": professional_id or world["dentist_id"],
             "cabinet_id": cabinet_id,
             "start_time": start,
             "end_time": start + timedelta(minutes=30),
@@ -283,11 +284,39 @@ async def test_assign_conflict_raises_integrity_error(
     db_session: AsyncSession,
 ) -> None:
     world = await _world(db_session)
+    # A second professional for apt2: this test targets the room-level
+    # (cabinet) conflict specifically, so apt1/apt2 must NOT share a
+    # professional — same professional + same slot now collides on the
+    # (global, cross-clinic) professional-level exclusion constraint
+    # before cabinet reassignment is even attempted (ag_0007).
+    dentist2 = User(
+        id=uuid4(),
+        email=f"d2-{uuid4().hex[:6]}@t.c",
+        password_hash=hash_password("TestPass1234"),
+        first_name="Dr",
+        last_name="Two",
+        is_active=True,
+    )
+    db_session.add(dentist2)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(
+            id=uuid4(), user_id=dentist2.id, clinic_id=world["clinic_id"], role="dentist"
+        )
+    )
+    await db_session.commit()
+
     start = datetime(2026, 6, 2, 10, 0, tzinfo=UTC)
     # Two appointments at the same slot, different cabinets initially so
     # the unique slot index isn't triggered on create.
     apt1 = await _mkapt(db_session, world, start=start, cabinet_id=world["cabinet_a"])
-    apt2 = await _mkapt(db_session, world, start=start, cabinet_id=world["cabinet_b"])
+    apt2 = await _mkapt(
+        db_session,
+        world,
+        start=start,
+        cabinet_id=world["cabinet_b"],
+        professional_id=dentist2.id,
+    )
     assert apt1.id != apt2.id
 
     with pytest.raises(IntegrityError):

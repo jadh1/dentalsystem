@@ -169,6 +169,17 @@ class AppointmentCreate(BaseModel):
     planned_item_ids: list[UUID] | None = None
     color: str | None = Field(default=None, max_length=7)
 
+    @model_validator(mode="after")
+    def _validate_time_range(self) -> "AppointmentCreate":
+        """end_time must be strictly after start_time (zero/negative
+        duration otherwise reached the DB as a raw 500 before this —
+        ``ck_appointment_end_after_start`` is the defense-in-depth
+        backstop for paths that bypass this schema, e.g. direct
+        ``AppointmentService`` calls)."""
+        if self.end_time <= self.start_time:
+            raise ValueError("end_time must be after start_time")
+        return self
+
 
 class AppointmentUpdate(BaseModel):
     patient_id: UUID | None = None
@@ -181,6 +192,21 @@ class AppointmentUpdate(BaseModel):
     planned_item_ids: list[UUID] | None = None
     status: str | None = Field(default=None, max_length=20)
     color: str | None = Field(default=None, max_length=7)
+
+    @model_validator(mode="after")
+    def _validate_time_range(self) -> "AppointmentUpdate":
+        """Only checkable here when both fields are present in the same
+        partial-update payload — updating just one against the other's
+        existing DB value is the DB CheckConstraint's job (service.py
+        applies fields by simple ``setattr``, with no access to the
+        schema layer)."""
+        if (
+            self.start_time is not None
+            and self.end_time is not None
+            and self.end_time <= self.start_time
+        ):
+            raise ValueError("end_time must be after start_time")
+        return self
 
 
 class AppointmentStatusTransition(BaseModel):

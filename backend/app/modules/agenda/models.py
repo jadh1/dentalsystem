@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import (
+    DDL,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -15,9 +16,12 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    column,
+    event,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, TimestampMixin
@@ -32,6 +36,17 @@ APPOINTMENT_STATUSES: tuple[str, ...] = (
     "completed",
     "cancelled",
     "no_show",
+)
+
+# Terminal statuses don't compete for slot exclusivity — a finished visit
+# shouldn't block a brand-new booking at the same nominal professional/
+# cabinet/time (ag_0004, issue referenced there). Both booking-conflict
+# exclusion constraints below (ag_0007) use this same exemption; it's the
+# one deliberate deviation from the literal "status != 'cancelled'" spec
+# this fix started from — using it instead avoids regressing ag_0004.
+TERMINAL_APPOINTMENT_STATUSES: tuple[str, ...] = ("cancelled", "completed", "no_show")
+_ACTIVE_STATUS_WHERE = (
+    "status NOT IN (" + ", ".join(f"'{s}'" for s in TERMINAL_APPOINTMENT_STATUSES) + ")"
 )
 
 if TYPE_CHECKING:
@@ -135,20 +150,65 @@ class Appointment(Base, TimestampMixin):
     )
 
     __table_args__ = (
-        Index(
-            "idx_appointment_slot",
-            "clinic_id",
-            "cabinet_id",
-            "professional_id",
-            "start_time",
-            unique=True,
-            postgresql_where=(status != "cancelled"),
-        ),
+        # idx_appointment_slot (ag_0001/ag_0004) is gone as of ag_0007 —
+        # the two EXCLUDE constraints below fully subsume it: any two rows
+        # sharing a start_time have a trivially-overlapping range, so exact
+        # matches are still caught, plus now true overlaps and NULL-cabinet
+        # collisions are too (see module CLAUDE.md "Booking conflicts").
         CheckConstraint(
             "status IN (" + ", ".join(f"'{s}'" for s in APPOINTMENT_STATUSES) + ")",
             name="ck_appointment_status_valid",
         ),
+        CheckConstraint(
+            "end_time > start_time",
+            name="ck_appointment_end_after_start",
+        ),
+        # Professional-level conflict guard — deliberately GLOBAL (no
+        # clinic_id in the key). A practitioner physically cannot be in two
+        # places at once, so this also closes cross-clinic double-booking
+        # for a professional who belongs to more than one clinic (ADR 0043).
+        # professional_id is NOT NULL at the column level (confirmed against
+        # the live schema, ag_0001) so no "IS NOT NULL" guard is needed here.
+        ExcludeConstraint(
+            (column("professional_id"), "="),
+            (
+                func.tstzrange(column("start_time"), column("end_time"), text("'[)'")),
+                "&&",
+            ),
+            where=text(_ACTIVE_STATUS_WHERE),
+            using="gist",
+            name="excl_appointment_professional_overlap",
+        ),
+        # Room-level conflict guard — scoped per clinic (cabinets are a
+        # clinic-specific physical resource, unlike professionals). Rows
+        # with cabinet_id IS NULL (the deferred-assignment default, #51)
+        # are exempt here by design: the professional-level constraint
+        # above is the NULL-independent backstop for those.
+        ExcludeConstraint(
+            (column("clinic_id"), "="),
+            (column("cabinet_id"), "="),
+            (
+                func.tstzrange(column("start_time"), column("end_time"), text("'[)'")),
+                "&&",
+            ),
+            where=text(_ACTIVE_STATUS_WHERE + " AND cabinet_id IS NOT NULL"),
+            using="gist",
+            name="excl_appointment_cabinet_overlap",
+        ),
     )
+
+
+# The two EXCLUDE constraints above need btree_gist (it supplies the `=`
+# GiST operator class for plain equality columns alongside the range
+# `&&`). The real DB gets it from the ag_0007 migration; this hook covers
+# ``Base.metadata.create_all()`` instead, which is how the test suite
+# builds its schema (``tests/conftest.py`` — no Alembic involved) and
+# otherwise never runs that extension's migration at all.
+event.listen(
+    Appointment.__table__,
+    "before_create",
+    DDL("CREATE EXTENSION IF NOT EXISTS btree_gist"),
+)
 
 
 class AppointmentStatusEvent(Base):

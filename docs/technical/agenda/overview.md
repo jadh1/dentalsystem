@@ -39,6 +39,30 @@ the scaffold could not infer.
 
 See [`./permissions.md`](./permissions.md) for the full role mapping.
 
+## Booking conflicts
+
+Two Postgres `EXCLUDE USING gist` constraints on `appointments`
+(migration `ag_0007`, requires `btree_gist`) guard against
+double-booking — no unique index, no application-level check:
+
+- `excl_appointment_professional_overlap` — `professional_id` +
+  `tstzrange(start_time, end_time)`. Deliberately **global** (no
+  `clinic_id` in the key): a professional belonging to two clinics
+  can't be double-booked across them either. See
+  [ADR 0043](../../adr/0043-cross-clinic-practitioner-conflict.md).
+- `excl_appointment_cabinet_overlap` — `clinic_id` + `cabinet_id` +
+  `tstzrange(start_time, end_time)`, `WHERE cabinet_id IS NOT NULL`.
+  Per-clinic (rooms are a clinic-specific resource); appointments with
+  no cabinet yet assigned (issue #51) rely on the professional-level
+  constraint above instead.
+
+Both exempt `cancelled`/`completed`/`no_show` appointments. A plain
+`CheckConstraint` (`ck_appointment_end_after_start`) plus a Pydantic
+validator reject `end_time <= start_time`. See
+`backend/app/modules/agenda/CLAUDE.md` "Gotchas" for the full
+rationale and `backend/app/modules/agenda/CHANGELOG.md` (Unreleased)
+for what this replaced.
+
 ## Events
 
 - **Emits:** _(none)_

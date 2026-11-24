@@ -78,6 +78,24 @@ def _localize(response: AppointmentResponse, ctx: ClinicContext) -> AppointmentR
     return response
 
 
+def _is_invalid_time_range(exc: IntegrityError) -> bool:
+    """True when ``exc`` is ``ck_appointment_end_after_start`` firing.
+
+    Distinguishes it from the booking-conflict exclusion violations
+    (``excl_appointment_*_overlap``, SQLSTATE ``23P01`` — PostgreSQL's
+    ``ExclusionViolationError``, which asyncpg/SQLAlchemy already map to
+    the same ``IntegrityError`` base) so the two get different HTTP
+    responses instead of both reading "time slot is already occupied".
+    A partial update (``PUT``) can reach this: the Pydantic validator
+    only sees fields present in that one payload, so setting just
+    ``end_time`` earlier than the row's *existing* ``start_time`` skips
+    it — the CHECK constraint is the backstop for exactly that gap.
+    """
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+    return sqlstate == "23514" and "ck_appointment_end_after_start" in str(orig)
+
+
 # --- Appointments -------------------------------------------------------
 
 
@@ -163,6 +181,11 @@ async def create_appointment(
             detail=str(e),
         ) from e
     except IntegrityError as e:
+        if _is_invalid_time_range(e):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="end_time must be after start_time",
+            ) from e
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Time slot is already occupied",
@@ -266,6 +289,11 @@ async def update_appointment(
             detail=str(e),
         ) from e
     except IntegrityError as e:
+        if _is_invalid_time_range(e):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="end_time must be after start_time",
+            ) from e
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Time slot is already occupied",

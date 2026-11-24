@@ -96,6 +96,48 @@ None.
 
 ## Gotchas
 
+- **Booking conflicts are enforced by two Postgres `EXCLUDE USING gist`
+  constraints** (migration `ag_0007`, needs `CREATE EXTENSION
+  btree_gist`), not by application code or a unique index:
+  - `excl_appointment_professional_overlap` — keyed on `professional_id`
+    only. Deliberately **global** (no `clinic_id`): a professional who
+    is a member of two clinics cannot be double-booked at overlapping
+    times in either, by product decision (ADR 0043 — a person can't
+    physically be in two places at once). This also covers true
+    interval overlap for the common single-clinic case (09:00-10:00 vs
+    09:30-10:30 for the same professional now collides; it never did
+    before — the old guard only matched identical `start_time`).
+  - `excl_appointment_cabinet_overlap` — keyed on `(clinic_id,
+    cabinet_id)`, `WHERE cabinet_id IS NOT NULL`. Rooms *are*
+    clinic-specific, so this one stays per-clinic. The `IS NOT NULL`
+    filter means it simply doesn't apply to deferred-cabinet
+    appointments (issue #51, `cabinet_id` starts NULL) — that's fine,
+    because the professional-level constraint above is a
+    NULL-independent backstop that covers every appointment regardless
+    of cabinet assignment.
+  - Both exempt terminal statuses (`cancelled`, `completed`, `no_show`
+    — `TERMINAL_APPOINTMENT_STATUSES` in `models.py`): a finished visit
+    doesn't keep reserving its slot.
+  - `ck_appointment_end_after_start` (`end_time > start_time`) is a
+    plain `CheckConstraint`, backed by a Pydantic validator on
+    `AppointmentCreate`/`AppointmentUpdate` for a clean 422 on the
+    common path; the DB constraint is the backstop for partial updates
+    that only touch one of the two fields.
+  - `idx_appointment_slot` (the old unique index this replaces) is
+    gone — it's fully subsumed by the two constraints above.
+  - `router.py`'s existing `except IntegrityError` → 409 handling
+    already covers the exclusion violations (asyncpg's
+    `ExclusionViolationError` maps to the same SQLAlchemy
+    `IntegrityError` the old unique-violation did); it additionally
+    sniffs the SQLSTATE/constraint name to answer 400 instead of 409
+    when the underlying cause was `ck_appointment_end_after_start`,
+    not a real slot conflict.
+  - Tests build schema via `Base.metadata.create_all()` (no Alembic —
+    see `tests/conftest.py`), so the extension is also created via a
+    `before_create` DDL event on `Appointment.__table__` in
+    `models.py` — don't remove that hook without checking it isn't the
+    only thing enabling `btree_gist` for the test database.
+
 - **Datetime semantics (issue #161).** Naive `start_time`/`end_time`
   entering the module (payloads, filters) are **clinic-local wall-clock**
   (`clinics.timezone`); aware values are instants. Storage is UTC; API
@@ -128,6 +170,7 @@ None.
 
 - `docs/adr/0001-modular-plugin-architecture.md`
 - `docs/adr/0003-event-bus-over-direct-imports.md`
+- `docs/adr/0043-cross-clinic-practitioner-conflict.md`
 
 ## CHANGELOG
 
