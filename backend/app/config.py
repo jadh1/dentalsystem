@@ -216,6 +216,29 @@ class Settings(BaseSettings):
     EMAIL_FROM_ADDRESS: str = "noreply@dentalpin.com"
     EMAIL_FROM_NAME: str = "DentalPin"
 
+    # calendar_sync module: Google Calendar / Microsoft Outlook OAuth
+    # client credentials. Optional — empty-string defaults never raise at
+    # import time; the module reports each provider as "not configured"
+    # (and disables its Connect button) until an operator sets these from
+    # that provider's own developer console. See
+    # docs/technical/calendar_sync/overview.md "External setup" for the
+    # exact Google Cloud / Microsoft Entra steps.
+    GOOGLE_CALENDAR_CLIENT_ID: str = ""
+    GOOGLE_CALENDAR_CLIENT_SECRET: str = ""
+    # Must exactly match a redirect URI registered on the Google OAuth
+    # client, e.g. https://your-instance.example.com/api/v1/calendar_sync/google/callback
+    GOOGLE_CALENDAR_REDIRECT_URI: str = ""
+
+    MICROSOFT_CALENDAR_CLIENT_ID: str = ""
+    MICROSOFT_CALENDAR_CLIENT_SECRET: str = ""
+    # "common" accepts both personal Microsoft accounts and work/school
+    # accounts from any Entra tenant; set to a specific tenant id to
+    # restrict the instance to one organization.
+    MICROSOFT_CALENDAR_TENANT: str = "common"
+    # Must exactly match a redirect URI registered on the Entra app
+    # registration, e.g. https://your-instance.example.com/api/v1/calendar_sync/microsoft/callback
+    MICROSOFT_CALENDAR_REDIRECT_URI: str = ""
+
     # Copilot / agentic layer (app/core/llm/). OpenAI, Anthropic, Gemini,
     # OpenRouter, Groq and Ollama are the live providers; per-clinic
     # `copilot_settings` overrides provider + model.

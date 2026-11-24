@@ -1,0 +1,30 @@
+{
+  "calendar_sync": {
+    "settings": {
+      "title": "Calendar sync",
+      "description": "Sync your DentalPin appointments one-way to your personal Google Calendar or Outlook. DentalPin's agenda stays the source of truth; changes made in your external calendar are never imported back."
+    },
+    "providers": {
+      "google": "Google Calendar",
+      "microsoft": "Microsoft Outlook"
+    },
+    "status": {
+      "connected": "Connected",
+      "error": "Error",
+      "disconnected": "Disconnected"
+    },
+    "notConfigured": "Not configured",
+    "notConfiguredHelp": "This provider has not been set up on this DentalPin instance yet. Ask an administrator to configure it.",
+    "notConnected": "Not connected",
+    "connect": "Connect",
+    "reconnect": "Reconnect",
+    "disconnect": "Disconnect",
+    "connected": "{provider} connected",
+    "disconnected": "Disconnected",
+    "connectError": "Could not connect the calendar",
+    "disconnectError": "Could not disconnect",
+    "unknownError": "Unknown error",
+    "lastSynced": "Last synced: {date}",
+    "never": "never"
+  }
+}

@@ -136,6 +136,10 @@ export const PERMISSIONS = {
     settingsRead: 'whatsapp_kapso.settings.read',
     settingsWrite: 'whatsapp_kapso.settings.write'
   },
+  calendarSync: {
+    settingsRead: 'calendar_sync.settings.read',
+    settingsWrite: 'calendar_sync.settings.write'
+  },
   razorpay: {
     settingsRead: 'razorpay.settings.read',
     settingsWrite: 'razorpay.settings.write'

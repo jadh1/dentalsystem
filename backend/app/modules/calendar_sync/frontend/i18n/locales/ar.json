@@ -1,0 +1,30 @@
+{
+  "calendar_sync": {
+    "settings": {
+      "title": "مزامنة التقويم",
+      "description": "مزامنة مواعيد DentalPin في اتجاه واحد إلى تقويم Google أو Outlook الشخصي. تظل أجندة DentalPin هي المصدر الموثوق؛ التغييرات التي تتم في التقويم الخارجي لا يتم استيرادها مطلقًا."
+    },
+    "providers": {
+      "google": "تقويم Google",
+      "microsoft": "Microsoft Outlook"
+    },
+    "status": {
+      "connected": "متصل",
+      "error": "خطأ",
+      "disconnected": "غير متصل"
+    },
+    "notConfigured": "غير مُهيَّأ",
+    "notConfiguredHelp": "لم يتم تهيئة هذا المزوّد على نسخة DentalPin هذه بعد. اطلب من المسؤول تهيئته.",
+    "notConnected": "غير متصل",
+    "connect": "ربط",
+    "reconnect": "إعادة الربط",
+    "disconnect": "فصل",
+    "connected": "تم ربط {provider}",
+    "disconnected": "تم الفصل",
+    "connectError": "تعذّر ربط التقويم",
+    "disconnectError": "تعذّر الفصل",
+    "unknownError": "خطأ غير معروف",
+    "lastSynced": "آخر مزامنة: {date}",
+    "never": "أبدًا"
+  }
+}
