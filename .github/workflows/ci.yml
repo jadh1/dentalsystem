@@ -78,7 +78,7 @@ jobs:
       # it away. Both databases live and die with this job's container;
       # neither is ever precious.
       TEST_DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/dental_clinic_pytest
-      SECRET_KEY: test-secret-key-for-ci
+      SECRET_KEY: test-secret-key-for-ci-must-be-32-chars-min
       ENVIRONMENT: test
       TESTING: "true"
 
@@ -134,7 +134,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/dental_clinic_test
       # See the matching comment in backend-test-shards above.
       TEST_DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/dental_clinic_pytest
-      SECRET_KEY: test-secret-key-for-ci
+      SECRET_KEY: test-secret-key-for-ci-must-be-32-chars-min
       ENVIRONMENT: test
       TESTING: "true"
     steps:
@@ -196,7 +196,7 @@ jobs:
       DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/dental_clinic_test
       # See the matching comment in backend-test-shards above.
       TEST_DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/dental_clinic_pytest
-      SECRET_KEY: test-secret-key-for-ci
+      SECRET_KEY: test-secret-key-for-ci-must-be-32-chars-min
       ENVIRONMENT: test
       TESTING: "true"
       # UTC+14: the maximum offset, so the local date is ahead of UTC for
