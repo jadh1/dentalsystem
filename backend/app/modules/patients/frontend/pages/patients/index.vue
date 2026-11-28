@@ -199,6 +199,16 @@ const newPatient = reactive<PatientCreate>({
   notes: ''
 })
 
+// PatientCreate.phone is optional (string | undefined) since other
+// callers (CSV import, agent tool) may omit it, but this form always
+// initializes it to '' above and PhoneInput's v-model requires a
+// plain string — narrow the type back at this one binding instead of
+// loosening the shared component's contract for every caller.
+const newPatientPhone = computed({
+  get: () => newPatient.phone ?? '',
+  set: (value: string) => { newPatient.phone = value }
+})
+
 onMounted(() => {
   if (route.query.new === '1') {
     isCreateModalOpen.value = true
@@ -492,7 +502,7 @@ function patientCity(p: Patient): string {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <UFormField :label="t('patients.phone')">
                 <PhoneInput
-                  v-model="newPatient.phone"
+                  v-model="newPatientPhone"
                   :placeholder="t('patients.phone')"
                 />
               </UFormField>

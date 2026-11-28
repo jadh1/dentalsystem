@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { CountryCode } from 'libphonenumber-js'
 import type { ClinicAddress, ClinicUpdate } from '~/types'
 import { PERMISSIONS } from '~/config/permissions'
 import {
@@ -251,7 +252,7 @@ function formatAddress(address?: Record<string, string>): string {
         <UFormField :label="t('settings.phone')">
           <PhoneInput
             v-model="form.phone"
-            :default-country="form.country"
+            :default-country="(form.country || undefined) as CountryCode | undefined"
           />
         </UFormField>
         <UFormField :label="t('common.email')">

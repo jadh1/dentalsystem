@@ -114,9 +114,12 @@ async def test_email_delivery_failure_still_answers_the_same_generic_202(
     ):
         r = await client.post(FORGOT_URL, json={"email": "smtpdown@example.com"})
     assert r.status_code == 202
-    assert r.json() == (
-        await client.post(FORGOT_URL, json={"email": "never-registered-either@example.com"})
-    ).json()
+    assert (
+        r.json()
+        == (
+            await client.post(FORGOT_URL, json={"email": "never-registered-either@example.com"})
+        ).json()
+    )
 
 
 @pytest.mark.asyncio

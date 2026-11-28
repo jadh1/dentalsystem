@@ -19,19 +19,83 @@ from .models import StaffTask
 # assignee_key indexes into the (admin, dentist, hygienist, assistant,
 # receptionist) tuple passed in. due_days_from_now negative = overdue.
 _TASKS = (
-    ("Order autoclave sterilization pouches", "Running low in cabinet 2.", "open", "high", "assistant", -2, None),
-    ("Confirm tomorrow's implant surgery with lab", "Need the surgical guide confirmed.", "claimed", "high", "assistant", 1, None),
-    ("Call back patient about insurance pre-authorization", None, "open", "normal", "receptionist", 0, None),
-    ("Update recall list for December hygiene visits", None, "open", "normal", "receptionist", 3, None),
-    ("Prepare consent forms for new patients this week", None, "done", "normal", "assistant", -5, 4),
-    ("Review X-ray backlog from the weekend", "Three pending from Saturday's walk-ins.", "claimed", "high", "dentist", -1, None),
+    (
+        "Order autoclave sterilization pouches",
+        "Running low in cabinet 2.",
+        "open",
+        "high",
+        "assistant",
+        -2,
+        None,
+    ),
+    (
+        "Confirm tomorrow's implant surgery with lab",
+        "Need the surgical guide confirmed.",
+        "claimed",
+        "high",
+        "assistant",
+        1,
+        None,
+    ),
+    (
+        "Call back patient about insurance pre-authorization",
+        None,
+        "open",
+        "normal",
+        "receptionist",
+        0,
+        None,
+    ),
+    (
+        "Update recall list for December hygiene visits",
+        None,
+        "open",
+        "normal",
+        "receptionist",
+        3,
+        None,
+    ),
+    (
+        "Prepare consent forms for new patients this week",
+        None,
+        "done",
+        "normal",
+        "assistant",
+        -5,
+        4,
+    ),
+    (
+        "Review X-ray backlog from the weekend",
+        "Three pending from Saturday's walk-ins.",
+        "claimed",
+        "high",
+        "dentist",
+        -1,
+        None,
+    ),
     ("Restock composite resin shades A1/A2/A3", None, "open", "low", "assistant", 5, None),
     ("Clean and calibrate the digital scanner", None, "done", "normal", "assistant", -10, 9),
-    ("Follow up with patient who cancelled twice", "3rd no-show risk — call before rebooking.", "open", "normal", "receptionist", -3, None),
+    (
+        "Follow up with patient who cancelled twice",
+        "3rd no-show risk — call before rebooking.",
+        "open",
+        "normal",
+        "receptionist",
+        -3,
+        None,
+    ),
     ("Verify equipment maintenance schedule for Q1", None, "cancelled", "low", "admin", -15, None),
     ("Train new hygienist on digital charting", None, "claimed", "normal", "hygienist", 7, None),
     ("Submit monthly supply reorder", None, "done", "normal", "admin", -7, 6),
-    ("Prepare patient education materials for ortho consults", None, "open", "low", "dentist", 10, None),
+    (
+        "Prepare patient education materials for ortho consults",
+        None,
+        "open",
+        "low",
+        "dentist",
+        10,
+        None,
+    ),
     ("Double-check lab order pickup for Thursday", None, "open", "high", "assistant", 2, None),
 )
 
@@ -59,9 +123,15 @@ async def seed_staff_tasks_demo(
     now = datetime.now(UTC)
     stats = {"open": 0, "claimed": 0, "done": 0, "cancelled": 0, "total": 0}
 
-    for i, (title, details, status, priority, assignee_key, due_offset, completed_days_ago) in enumerate(
-        _TASKS
-    ):
+    for i, (
+        title,
+        details,
+        status,
+        priority,
+        assignee_key,
+        due_offset,
+        completed_days_ago,
+    ) in enumerate(_TASKS):
         assignee_id = assignees[assignee_key]
         created_at = now - timedelta(days=max(abs(due_offset), completed_days_ago or 0) + 3 + i % 4)
         completed_at = now - timedelta(days=completed_days_ago) if completed_days_ago else None

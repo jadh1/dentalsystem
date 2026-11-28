@@ -45,9 +45,7 @@ COMPOSABLE = (
 
 def _frontend_event_types() -> set[str]:
     text = COMPOSABLE.read_text(encoding="utf-8")
-    match = re.search(
-        r"JOURNAL_EVENT_TYPES\s*=\s*\[(.*?)\]\s*as const", text, re.DOTALL
-    )
+    match = re.search(r"JOURNAL_EVENT_TYPES\s*=\s*\[(.*?)\]\s*as const", text, re.DOTALL)
     assert match, f"could not locate JOURNAL_EVENT_TYPES array in {COMPOSABLE}"
     return set(re.findall(r"'([^']+)'", match.group(1)))
 

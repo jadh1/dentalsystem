@@ -718,9 +718,7 @@ class NotificationService:
         if msg is None:
             raise LookupError("message not found for this clinic")
         if msg.status != "needs_manual_review":
-            raise ValueError(
-                f"message is not awaiting manual review (status={msg.status})"
-            )
+            raise ValueError(f"message is not awaiting manual review (status={msg.status})")
 
         msg.resolved_by_user_id = resolved_by_user_id
         msg.resolved_at = datetime.now(UTC)

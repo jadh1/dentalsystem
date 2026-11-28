@@ -444,9 +444,7 @@ class CalendarSyncService:
                     if adapter.supports_client_event_id
                     else None
                 )
-                transaction_id = (
-                    str(mapping.id) if adapter.supports_transaction_id else None
-                )
+                transaction_id = str(mapping.id) if adapter.supports_transaction_id else None
                 try:
                     mapping.external_event_id = await adapter.create_event(
                         access_token=access_token,

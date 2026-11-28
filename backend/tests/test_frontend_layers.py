@@ -147,9 +147,7 @@ def test_write_modules_json_skips_filesystem_write_when_content_unchanged(
     assert (tmp_path / "modules.json.tmp").exists() is False
 
 
-def test_write_modules_json_still_writes_when_content_changes(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_write_modules_json_still_writes_when_content_changes(tmp_path: Path, monkeypatch) -> None:
     """A genuine layer change must never be suppressed by the diff guard."""
     import app.core.plugins.frontend_layers as frontend_layers
 

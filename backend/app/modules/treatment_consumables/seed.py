@@ -60,13 +60,19 @@ _LINKS: dict[str, list[tuple[str, Decimal, str | None]]] = {
 async def seed_treatment_consumables_demo(db: AsyncSession, clinic_id: UUID) -> dict[str, int]:
     """Link a handful of catalog treatments to the consumables they use."""
     catalog_items = (
-        await db.execute(
-            select(TreatmentCatalogItem).where(TreatmentCatalogItem.clinic_id == clinic_id)
+        (
+            await db.execute(
+                select(TreatmentCatalogItem).where(TreatmentCatalogItem.clinic_id == clinic_id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     inventory_items = (
-        await db.execute(select(InventoryItem).where(InventoryItem.clinic_id == clinic_id))
-    ).scalars().all()
+        (await db.execute(select(InventoryItem).where(InventoryItem.clinic_id == clinic_id)))
+        .scalars()
+        .all()
+    )
 
     if not catalog_items or not inventory_items:
         return {"links": 0}
@@ -103,7 +109,9 @@ async def seed_treatment_consumables_demo(db: AsyncSession, clinic_id: UUID) -> 
     # keywords matched any catalog item name: pair the first few catalog
     # items with a couple of generic consumables so the screen isn't empty.
     if created == 0:
-        generic = [i for i in inventory_items if "glove" in i.name.lower() or "cotton" in i.name.lower()]
+        generic = [
+            i for i in inventory_items if "glove" in i.name.lower() or "cotton" in i.name.lower()
+        ]
         generic = generic or inventory_items[:2]
         for catalog_item in catalog_items[:5]:
             for inv_item in generic[:2]:

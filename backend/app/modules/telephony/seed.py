@@ -88,9 +88,7 @@ async def seed_telephony_demo(db: AsyncSession, clinic_id: UUID) -> dict[str, in
             else _UNKNOWN_CALLERS[i % len(_UNKNOWN_CALLERS)]
         )
         to_number = (
-            patient.phone
-            if direction == "outbound" and patient is not None
-            else "+15550100100"
+            patient.phone if direction == "outbound" and patient is not None else "+15550100100"
         )
         answered_at = started_at + timedelta(seconds=6) if status == "ended" else None
         ended_at = (

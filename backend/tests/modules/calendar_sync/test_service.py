@@ -351,9 +351,7 @@ async def test_dispatch_commits_per_row_not_once_per_batch(db_session, test_clin
         )
     await db_session.commit()
 
-    with mock.patch.object(
-        db_session, "commit", wraps=db_session.commit
-    ) as commit_spy:
+    with mock.patch.object(db_session, "commit", wraps=db_session.commit) as commit_spy:
         attempted = await CalendarSyncService.dispatch_pending(db_session)
 
     assert attempted == 3
@@ -514,9 +512,7 @@ async def test_dispatch_updates_existing_external_event(db_session, test_clinic,
 
 
 @pytest.mark.asyncio
-async def test_dispatch_reconciles_calendar_selection_change(
-    db_session, test_clinic, fake_adapter
-):
+async def test_dispatch_reconciles_calendar_selection_change(db_session, test_clinic, fake_adapter):
     """Phase 2 closure (calendar-selection-change gap): a connection's
     external_calendar_id changing after an event was created against the
     old one must never be targeted with update_event (which would send

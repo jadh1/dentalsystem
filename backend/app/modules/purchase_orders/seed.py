@@ -43,29 +43,39 @@ async def seed_purchase_orders_demo(
     now = datetime.now(UTC)
 
     suppliers = (
-        await db.execute(
-            select(Contact).where(
-                Contact.clinic_id == clinic_id,
-                Contact.contact_type == "supplier",
-                Contact.is_active.is_(True),
+        (
+            await db.execute(
+                select(Contact).where(
+                    Contact.clinic_id == clinic_id,
+                    Contact.contact_type == "supplier",
+                    Contact.is_active.is_(True),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     links_by_supplier: dict[UUID, list[SupplierItem]] = {}
     for link in (
-        await db.execute(
-            select(SupplierItem).where(
-                SupplierItem.clinic_id == clinic_id, SupplierItem.is_active.is_(True)
+        (
+            await db.execute(
+                select(SupplierItem).where(
+                    SupplierItem.clinic_id == clinic_id, SupplierItem.is_active.is_(True)
+                )
             )
         )
-    ).scalars().all():
+        .scalars()
+        .all()
+    ):
         links_by_supplier.setdefault(link.supplier_id, []).append(link)
 
     items_by_id = {
         item.id: item
         for item in (
             await db.execute(select(InventoryItem).where(InventoryItem.clinic_id == clinic_id))
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     }
 
     suppliers = [s for s in suppliers if links_by_supplier.get(s.id)]
@@ -94,7 +104,9 @@ async def seed_purchase_orders_demo(
         stats["lines"] += len(lines)
         return lines
 
-    async def receive_fully(po: PurchaseOrder, lines: list[PurchaseOrderLine], days_ago: int) -> None:
+    async def receive_fully(
+        po: PurchaseOrder, lines: list[PurchaseOrderLine], days_ago: int
+    ) -> None:
         receipt = PurchaseReceipt(
             clinic_id=clinic_id,
             purchase_order_id=po.id,

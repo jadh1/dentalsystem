@@ -30,19 +30,23 @@ async def seed_supplier_items_demo(db: AsyncSession, clinic_id: UUID) -> dict[st
     rng = random.Random(42)  # deterministic across re-runs
 
     suppliers = (
-        await db.execute(
-            select(Contact).where(
-                Contact.clinic_id == clinic_id,
-                Contact.contact_type == "supplier",
-                Contact.is_active.is_(True),
+        (
+            await db.execute(
+                select(Contact).where(
+                    Contact.clinic_id == clinic_id,
+                    Contact.contact_type == "supplier",
+                    Contact.is_active.is_(True),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     items = (
-        await db.execute(
-            select(InventoryItem).where(InventoryItem.clinic_id == clinic_id)
-        )
-    ).scalars().all()
+        (await db.execute(select(InventoryItem).where(InventoryItem.clinic_id == clinic_id)))
+        .scalars()
+        .all()
+    )
 
     if not suppliers or not items:
         return {"links": 0}

@@ -57,8 +57,16 @@ async def seed_activity_journal_demo(
     """Insert ~18 plausible historical entries. Returns ``{"total": N}``."""
     rows: list[ActivityJournalEntry] = []
 
-    def add(event_type: str, source_table: str, *, occurred_at: datetime, actor_id=None,
-            patient_id=None, source_entity_id=None, payload: dict | None = None) -> None:
+    def add(
+        event_type: str,
+        source_table: str,
+        *,
+        occurred_at: datetime,
+        actor_id=None,
+        patient_id=None,
+        source_entity_id=None,
+        payload: dict | None = None,
+    ) -> None:
         rows.append(
             ActivityJournalEntry(
                 clinic_id=clinic_id,
@@ -136,7 +144,11 @@ async def seed_activity_journal_demo(
             actor_id=receptionist_id,
             patient_id=patient_id,
             source_entity_id=payment_id,
-            payload={"payment_id": str(payment_id), "patient_id": str(patient_id), "amount": str(amount)},
+            payload={
+                "payment_id": str(payment_id),
+                "patient_id": str(patient_id),
+                "amount": str(amount),
+            },
         )
 
     for row in rows:

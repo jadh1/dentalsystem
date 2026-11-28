@@ -352,9 +352,7 @@ class CommunicationMessage(Base, TimestampMixin):
 
     # Manual-review resolution audit (bug A2 closure — migration notif_0009).
     # All three NULL means "never required/received manual resolution".
-    resolved_by_user_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("users.id"), default=None
-    )
+    resolved_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     resolution_action: Mapped[str | None] = mapped_column(
         String(30), default=None

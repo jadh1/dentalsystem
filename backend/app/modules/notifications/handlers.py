@@ -331,7 +331,9 @@ class NotificationHandlers:
                             "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
                             "appointment_time": appointment.start_time.strftime("%H:%M"),
                             "professional_name": professional_name,
-                            "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                            "clinic_name": clinic.name
+                            if clinic
+                            else settings.DENTISFLOW_PRODUCT_NAME,
                             "clinic_phone": clinic.phone if clinic else None,
                             "clinic_address": clinic.address if clinic else None,
                         }
@@ -403,7 +405,9 @@ class NotificationHandlers:
                 # it, not the helper, is responsible for ending it.
                 await db.commit()
         except Exception as e:  # noqa: BLE001 — own-session, never raise
-            logger.error(f"Error handling clinic.created (notification settings init): {e}", exc_info=True)
+            logger.error(
+                f"Error handling clinic.created (notification settings init): {e}", exc_info=True
+            )
 
     @staticmethod
     async def on_patient_created(data: dict[str, Any], *, db: AsyncSession) -> None:

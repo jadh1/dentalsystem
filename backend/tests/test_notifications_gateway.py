@@ -1,6 +1,7 @@
 """Tests for the multi-channel notification gateway + channel adapters."""
 
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
@@ -8,6 +9,8 @@ import pytest_asyncio
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.email.providers.base import EmailMessage, EmailStatus
+from app.core.email.service import EmailAvailability, email_service
 from app.modules.notifications.channels import (
     AdapterResult,
     Channel,
@@ -15,8 +18,6 @@ from app.modules.notifications.channels import (
     SendStatus,
     channel_registry,
 )
-from app.core.email.providers.base import EmailMessage, EmailStatus
-from app.core.email.service import EmailAvailability, email_service
 from app.modules.notifications.channels.email_adapter import EmailAdapter
 from app.modules.notifications.gateway import NotificationGateway, _backoff_seconds
 from app.modules.notifications.models import (
@@ -27,6 +28,9 @@ from app.modules.notifications.models import (
     NotificationTemplate,
 )
 from app.modules.notifications.service import NotificationService
+
+if TYPE_CHECKING:
+    from app.core.auth.models import User
 
 
 @pytest_asyncio.fixture
@@ -501,7 +505,9 @@ async def test_clinic_channels_missing_settings_row_is_email_only(db_session, te
     assert order == ["email"]
 
     settings = await NotificationService.get_clinic_settings(db_session, test_clinic.id)
-    assert settings is not None, "A5: a row must now exist after resolution, not stay permanently absent"
+    assert settings is not None, (
+        "A5: a row must now exist after resolution, not stay permanently absent"
+    )
     assert settings.preferred_channel == "email"
     assert settings.fallback_enabled is True
 
@@ -1279,9 +1285,7 @@ async def test_resolve_manual_review_rereads_the_row_under_its_own_lock(db_sessi
 
 
 @pytest.mark.asyncio
-async def test_clinic_scoped_send_templated_correctly_skips_when_disabled(
-    db_session, test_clinic
-):
+async def test_clinic_scoped_send_templated_correctly_skips_when_disabled(db_session, test_clinic):
     """Closure pass: distinguishes the auth/security-email exemption
     (test_password_reset_path_is_unaffected_by_clinic_email_settings,
     above) from the *correct*, opposite behavior every other clinic-

@@ -35,14 +35,18 @@ _REVIEWS: list[tuple[int, str]] = [
 async def seed_supplier_ratings_demo(db: AsyncSession, clinic_id: UUID) -> dict[str, int]:
     """Seed one communication review for most active suppliers."""
     suppliers = (
-        await db.execute(
-            select(Contact).where(
-                Contact.clinic_id == clinic_id,
-                Contact.contact_type == "supplier",
-                Contact.is_active.is_(True),
+        (
+            await db.execute(
+                select(Contact).where(
+                    Contact.clinic_id == clinic_id,
+                    Contact.contact_type == "supplier",
+                    Contact.is_active.is_(True),
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
 
     created = 0
     # Review every supplier but one, so the UI also shows an unrated vendor.

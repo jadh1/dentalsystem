@@ -26,12 +26,30 @@ from .models import DocumentStatus, DocumentType, GeneratedDocument
 
 _PLAN = [
     # (patient_index, document_type, title, status, days_ago)
-    (0, DocumentType.PRESCRIPTION, "Prescription - Amoxicillin 500mg", DocumentStatus.GENERATED, 60),
-    (1, DocumentType.MEDICAL_CERTIFICATE, "Fitness for dental surgery", DocumentStatus.GENERATED, 45),
+    (
+        0,
+        DocumentType.PRESCRIPTION,
+        "Prescription - Amoxicillin 500mg",
+        DocumentStatus.GENERATED,
+        60,
+    ),
+    (
+        1,
+        DocumentType.MEDICAL_CERTIFICATE,
+        "Fitness for dental surgery",
+        DocumentStatus.GENERATED,
+        45,
+    ),
     (2, DocumentType.REFERRAL, "Referral to oral surgeon", DocumentStatus.GENERATED, 40),
     (3, DocumentType.RADIOLOGY_REQUEST, "Panoramic X-ray request", DocumentStatus.GENERATED, 35),
     (4, DocumentType.PRESCRIPTION, "Prescription - Ibuprofen 400mg", DocumentStatus.GENERATED, 20),
-    (5, DocumentType.MEDICAL_CERTIFICATE, "Post-extraction rest certificate", DocumentStatus.DRAFT, 2),
+    (
+        5,
+        DocumentType.MEDICAL_CERTIFICATE,
+        "Post-extraction rest certificate",
+        DocumentStatus.DRAFT,
+        2,
+    ),
     (6, DocumentType.REFERRAL, "Referral to orthodontist", DocumentStatus.GENERATED, 15),
     (7, DocumentType.RADIOLOGY_REQUEST, "Periapical X-ray request", DocumentStatus.DRAFT, 1),
 ]
@@ -68,7 +86,10 @@ async def seed_documents_demo(
                 document_type=doc_type.value,
                 title=title,
                 status=status.value,
-                content={"summary": title, "patient_name": f"{patient.first_name} {patient.last_name}"},
+                content={
+                    "summary": title,
+                    "patient_name": f"{patient.first_name} {patient.last_name}",
+                },
                 file_path=(
                     f"documents/{clinic_id}/demo-{patient.id}-{doc_type.value}.pdf"
                     if is_generated

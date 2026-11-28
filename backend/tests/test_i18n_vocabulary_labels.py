@@ -80,6 +80,7 @@ def _frontend_root() -> Path:
         pytest.skip("host frontend not reachable from here")
     return root
 
+
 # i18n namespace -> the vocabulary whose members it must label.
 # A vocabulary may be read from more than one namespace (billing and the
 # reports tile share ``invoice.payments.methods`` through
