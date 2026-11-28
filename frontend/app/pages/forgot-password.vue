@@ -60,7 +60,7 @@ watch(email, () => {
     <div class="text-center mb-6">
       <img
         src="/logo-icon.svg"
-        alt="DentalPin"
+        alt="Dentisflow"
         width="56"
         height="56"
         class="mx-auto mb-3"
@@ -140,7 +140,7 @@ watch(email, () => {
     </UCard>
 
     <p class="text-center text-caption text-subtle mt-6">
-      &copy; {{ new Date().getFullYear() }} DentalPin
+      &copy; {{ new Date().getFullYear() }} Dentisflow
     </p>
   </div>
 </template>

@@ -25,7 +25,7 @@ useHead(() => ({
 }))
 
 useSeoMeta({
-  title: 'DentalPin',
+  title: 'Dentisflow',
   description: t('app.tagline')
 })
 </script>
