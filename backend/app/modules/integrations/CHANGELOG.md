@@ -84,7 +84,7 @@
   `client.py` also sets `follow_redirects=False` so a validated
   request can't be redirected to an unvalidated internal URL.
 - Signing header renamed `X-Integrations-Signature` →
-  `X-DentalPin-Signature` (a public contract, so committing to the
+  `X-Dentisflow-Signature` (a public contract, so committing to the
   product name rather than the internal module name).
 - Fixed `update_subscription`: `description` can now actually be
   cleared to `null` (was previously unclearable).

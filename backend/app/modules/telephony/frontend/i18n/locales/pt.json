@@ -16,7 +16,7 @@
     "webhook": "Webhook de eventos",
     "webhookHelp": "Configure o seu PBX ou Zapier para enviar eventos de chamada normalizados para este URL, assinados com o segredo.",
     "secret": "Segredo de assinatura",
-    "secretShownOnce": "Copie este segredo agora: só é mostrado uma vez. O seu PBX/automação assina cada evento com ele (X-DentalPin-Signature).",
+    "secretShownOnce": "Copie este segredo agora: só é mostrado uma vez. O seu PBX/automação assina cada evento com ele (X-Dentisflow-Signature).",
     "copy": "Copiar",
     "copied": "Copiado para a área de transferência",
     "saved": "Definições guardadas",

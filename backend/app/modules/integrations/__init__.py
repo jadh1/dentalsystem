@@ -43,7 +43,7 @@ class IntegrationsModule(BaseModule):
         "name": "integrations",
         "version": "0.1.0",
         "summary": "Webhook subscriptions (REST Hooks) for third-party automations.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["patients"],

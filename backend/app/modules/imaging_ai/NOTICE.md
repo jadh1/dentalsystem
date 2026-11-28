@@ -25,13 +25,13 @@ the weights dir. If you use the model, cite:
 ## dental-pano-ai (https://github.com/stmharry/dental-pano-ai) — MIT (code)
 
 Pano-findings backend (`PanoRunner` shells to its `main.py`; the default
-backend). Bring your own checkout via `DENTALPIN_PANO_APP` plus its S3
+backend). Bring your own checkout via `DENTISFLOW_PANO_APP` plus its S3
 weights tarball — neither is vendored.
 
 The checkout needs its own interpreter: its `main.py` imports torch,
 detectron2 and ultralytics (ultralytics is AGPL-3.0) and pins
 `pillow==9.5.0`, none of which belong in the backend image. Point
-`DENTALPIN_PANO_PYTHON` at the python of a virtualenv prepared from that
+`DENTISFLOW_PANO_PYTHON` at the python of a virtualenv prepared from that
 checkout's requirements (for example
 `<venv>/bin/python`); unset, the backend's own interpreter is used, which
 only works for a checkout that happens to share its site-packages. The

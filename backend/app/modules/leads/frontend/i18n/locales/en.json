@@ -71,7 +71,7 @@
     },
     "settings": {
       "title": "Website form",
-      "description": "Intake key and daily limit for the enquiries your website sends to DentalPin.",
+      "description": "Intake key and daily limit for the enquiries your website sends to Dentisflow.",
       "capLabel": "Daily limit",
       "capHint": "Maximum enquiries accepted per day. 0 = no limit.",
       "capSave": "Save limit",

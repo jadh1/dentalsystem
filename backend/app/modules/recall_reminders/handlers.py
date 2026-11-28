@@ -19,6 +19,8 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,7 +63,7 @@ async def _on_recall_created(payload: dict, *, db: AsyncSession) -> None:
 
         context = {
             "patient_name": f"{patient.first_name} {patient.last_name}",
-            "clinic_name": clinic.name if clinic else "DentalPin",
+            "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
             "reason": payload.get("reason"),
             "due_month": _humanize_due_month(payload.get("due_month")),
         }

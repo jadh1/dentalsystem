@@ -6,6 +6,7 @@ const { t, locale } = useI18n()
 const auth = useAuth()
 const { isAdmin } = usePermissions()
 const { users, isLoading, availableRoles, fetchUsers, createInviteLink, updateUser, deleteUser } = useUsers()
+const { public: { productName } } = useRuntimeConfig()
 
 const translatedRoles = computed(() =>
   availableRoles.map(role => ({
@@ -363,7 +364,7 @@ async function handleDelete() {
                 color="neutral"
                 variant="soft"
                 class="min-h-[44px] justify-center"
-                :to="`https://wa.me/?text=${encodeURIComponent(t('settings.invite.shareText', { name: invite.user.first_name, url: invite.url }))}`"
+                :to="`https://wa.me/?text=${encodeURIComponent(t('settings.invite.shareText', { name: invite.user.first_name, url: invite.url, productName }))}`"
                 target="_blank"
                 rel="noopener"
               >

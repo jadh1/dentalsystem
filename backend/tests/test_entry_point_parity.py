@@ -1,7 +1,7 @@
 """Every filesystem module must have a pyproject entry point (issue #324).
 
-Production runs with ``DENTALPIN_DEV_MODULE_SCAN=False`` and relies on
-``[project.entry-points."dentalpin.modules"]`` alone. Five modules —
+Production runs with ``DENTISFLOW_DEV_MODULE_SCAN=False`` and relies on
+``[project.entry-points."dentisflow.modules"]`` alone. Five modules —
 including the non-removable ``payments`` and ``clinical_notes`` — existed
 only via the dev filesystem scan and silently vanished in that mode.
 
@@ -27,7 +27,7 @@ MODULES_ROOT = Path(_modules_pkg.__file__).resolve().parent
 def _entry_points() -> dict[str, str]:
     with (BACKEND_ROOT / "pyproject.toml").open("rb") as fh:
         data = tomllib.load(fh)
-    return data["project"]["entry-points"]["dentalpin.modules"]
+    return data["project"]["entry-points"]["dentisflow.modules"]
 
 
 def _filesystem_modules() -> set[str]:
@@ -48,7 +48,7 @@ def test_every_filesystem_module_has_an_entry_point() -> None:
     if missing:
         problems.append(
             f"modules with no pyproject entry point (they vanish when "
-            f"DENTALPIN_DEV_MODULE_SCAN=False): {sorted(missing)}"
+            f"DENTISFLOW_DEV_MODULE_SCAN=False): {sorted(missing)}"
         )
     if stale:
         problems.append(f"entry points with no module directory behind them: {sorted(stale)}")

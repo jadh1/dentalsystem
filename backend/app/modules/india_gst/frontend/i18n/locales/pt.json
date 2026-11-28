@@ -86,7 +86,7 @@
       "autoconfigureDone": "{count} tratamento(s) definidos com SAC {sac}.",
       "autoconfigureError": "Não foi possível configurar automaticamente os códigos SAC",
       "einvoiceIntegration": "Integração de fatura eletrónica",
-      "einvoiceProfessionalNotice": "Confirme a elegibilidade e as obrigações regulamentares com um profissional fiscal indiano qualificado antes de ativar a faturação eletrónica. O Dentalpin não determina se ela se aplica à sua clínica.",
+      "einvoiceProfessionalNotice": "Confirme a elegibilidade e as obrigações regulamentares com um profissional fiscal indiano qualificado antes de ativar a faturação eletrónica. O Dentisflow não determina se ela se aplica à sua clínica.",
       "turnoverThreshold": "Limite de faturação",
       "turnoverThresholdHint": "Clínicas acima deste limite estão sujeitas à faturação eletrónica",
       "einvoiceNotConfigured": "Não configurada",

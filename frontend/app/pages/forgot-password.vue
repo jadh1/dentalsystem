@@ -12,6 +12,7 @@ definePageMeta({
 
 const { t, locale } = useI18n()
 const api = useApi()
+const { public: { productName } } = useRuntimeConfig()
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -59,8 +60,8 @@ watch(email, () => {
   <div class="w-full max-w-[400px] p-6">
     <div class="text-center mb-6">
       <img
-        src="/logo-icon.svg"
-        alt="Dentisflow"
+        src="/branding/logo-icon.svg"
+        :alt="productName"
         width="56"
         height="56"
         class="mx-auto mb-3"
@@ -140,7 +141,7 @@ watch(email, () => {
     </UCard>
 
     <p class="text-center text-caption text-subtle mt-6">
-      &copy; {{ new Date().getFullYear() }} Dentisflow
+      &copy; {{ new Date().getFullYear() }} {{ productName }}
     </p>
   </div>
 </template>

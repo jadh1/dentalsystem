@@ -69,7 +69,7 @@ async function onReauthVerify(payload: { method: string, value: string }) {
 }
 
 // Switch the locale in memory only. `setLocale` would also persist the
-// `dentalpin_locale` cookie (#235), overwriting the visitor's own language
+// `dentisflow_locale` cookie (#235), overwriting the visitor's own language
 // with the clinic's one on every public budget link they open.
 async function applyClinicLanguage() {
   const lang = meta.value?.clinic_language

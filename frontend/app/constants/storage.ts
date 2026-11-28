@@ -1,4 +1,4 @@
 export const STORAGE_KEYS = {
-  LOCALE: 'dentalpin:locale',
+  LOCALE: 'dentisflow:locale',
   DENSITY: 'ui:density'
 } as const

@@ -14,7 +14,7 @@ isolation, location switching, and location-scoped custom permissions here.
 `BASE_SYSTEM_FINDINGS.md` (B1–B7) and `BASE_SYSTEM_REPAIR_PLAN.md` Phase 2.
 A clinic business that operates several locations, with departments and
 staff assigned to them, is a base-system capability every customer may need
-— it is not specific to DentalPin operating a platform of such customers.
+— it is not specific to Dentisflow operating a platform of such customers.
 
 **This file's scope is now narrow and specifically commercial/platform:**
 
@@ -25,7 +25,7 @@ staff assigned to them, is a base-system capability every customer may need
 - Subscriptions and licensing — what a customer is entitled to, and
   enforcement of it.
 - Trials.
-- Hosting billing — what DentalPin charges a customer for running their
+- Hosting billing — what Dentisflow charges a customer for running their
   instance/data, as opposed to what a customer's own clinic charges its
   patients (billing/invoicing is already a base-system module and is
   unaffected by this).

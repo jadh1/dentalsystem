@@ -6,7 +6,7 @@ module's own `_request` helper (this repo's existing convention — see
 dependency exists here). One test (`test_create_event_request_shape`)
 goes a level deeper and swaps `httpx.AsyncClient` for one backed by
 `httpx.MockTransport`, asserting the exact method/URL/headers/JSON body
-DentalPin would send a real Google server.
+Dentisflow would send a real Google server.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from app.modules.calendar_sync.adapters.google import GoogleCalendarAdapter
 
 EVENT = CalendarEventData(
     summary="Cleaning",
-    description="DentalPin appointment",
+    description="Dentisflow appointment",
     start_time=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
     end_time=datetime(2026, 12, 1, 10, 30, tzinfo=UTC),
 )

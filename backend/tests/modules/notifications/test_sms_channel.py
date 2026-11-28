@@ -195,7 +195,7 @@ async def test_clinic_channels_sms_fallback_order(
     from app.config import settings
 
     # A VAPID key in the runner's env would append "push" to the order.
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", "")
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", "")
     clinic_id = test_clinic.id
     await _channel_settings(db_session, clinic_id, preferred="sms", fallback=True)
     order = await NotificationGateway._clinic_channels(db_session, clinic_id)

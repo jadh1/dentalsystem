@@ -210,7 +210,7 @@
   table (`notif_0006`, chained on the SMS `notif_0005`) + `push_enabled`
   preference + `push.read`/`push.write`
   permissions + subscription endpoints + VAPID public-key endpoint. One VAPID
-  pair per deployment (`DENTALPIN_VAPID_PRIVATE_KEY`, env only). Dead
+  pair per deployment (`DENTISFLOW_VAPID_PRIVATE_KEY`, env only). Dead
   endpoints (410/404) prune on send. Browser service worker is a follow-up.
 - fix(#326): the SMTP onboarding rule carries `permission: 'notifications.settings.read'`.
 

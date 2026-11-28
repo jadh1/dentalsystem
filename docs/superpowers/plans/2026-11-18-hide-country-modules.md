@@ -8,7 +8,7 @@
 
 **Tech Stack:** Vue 3 / Nuxt 4 composable (`useModuleAdmin.ts`), Vitest unit tests, existing Playwright e2e suite (`tests/e2e/settings-modules.spec.ts`).
 
-**Spec:** Supplied inline in the user's task description (no separate file) — "DentalPin — Hide Country-Specific Modules from Frontend Without Removing Code".
+**Spec:** Supplied inline in the user's task description (no separate file) — "Dentisflow — Hide Country-Specific Modules from Frontend Without Removing Code".
 
 ## Investigation findings (frontend-only path confirmed feasible)
 

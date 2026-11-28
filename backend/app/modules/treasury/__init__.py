@@ -15,7 +15,7 @@ class TreasuryModule(BaseModule):
         "name": "treasury",
         "version": "0.1.0",
         "summary": "Cash/bank accounts, transfers, and manual corrections.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": [],

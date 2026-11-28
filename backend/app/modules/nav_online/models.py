@@ -51,7 +51,7 @@ class NavOnlineSettings(Base, TimestampMixin):
     exchange_key_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
 
     # softwareId: 18 chars [0-9A-Z-], registered once per software at NAV.
-    software_id: Mapped[str] = mapped_column(String(18), default="DENTALPIN-00000001")
+    software_id: Mapped[str] = mapped_column(String(18), default="DENTISFLOW-00000001")
     software_dev_contact: Mapped[str | None] = mapped_column(String(200), default=None)
 
     last_nav_response_at: Mapped[datetime | None] = mapped_column(

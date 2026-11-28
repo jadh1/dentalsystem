@@ -923,7 +923,7 @@ async def get_vapid_public_key(
     if not public_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="WebPush is not configured (DENTALPIN_VAPID_PRIVATE_KEY)",
+            detail="WebPush is not configured (DENTISFLOW_VAPID_PRIVATE_KEY)",
         )
     return ApiResponse(data={"public_key": public_key})
 

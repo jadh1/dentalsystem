@@ -5,7 +5,7 @@
 set -e
 
 echo "============================================================"
-echo "DentalPin Full Demo Setup"
+echo "Dentisflow Full Demo Setup"
 echo "============================================================"
 echo ""
 

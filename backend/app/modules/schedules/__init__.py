@@ -42,7 +42,7 @@ class SchedulesModule(BaseModule):
             "Clinic + professional operating hours, overrides, availability, "
             "and occupancy analytics."
         ),
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["agenda"],

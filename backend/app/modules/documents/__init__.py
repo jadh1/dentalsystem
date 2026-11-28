@@ -21,7 +21,7 @@ class DocumentsModule(BaseModule):
             "letters and radiology requests as branded PDFs with "
             "configurable clinic letterhead."
         ),
-        "author": "DentalPin Contributors",
+        "author": "Dentisflow Contributors",
         "license": "BSL-1.1",
         "category": "official",
         # ``patients`` only — patient demographics feed the document

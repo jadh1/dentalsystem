@@ -80,7 +80,11 @@ export default defineNuxtConfig({
   },
   app: {
     head: {
-      title: 'Dentisflow',
+      // No static literal here — the real title is set reactively from
+      // the canonical runtimeConfig.public.productName in app.vue's
+      // useHead(), so there is one source, not two. This is only the
+      // pre-hydration fallback Nitro needs before that runs.
+      titleTemplate: '%s',
       link: [
         { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }
       ]
@@ -110,9 +114,17 @@ export default defineNuxtConfig({
       // Client-side (browser)
       apiBaseUrl: process.env.API_BASE_URL || 'http://localhost:8000',
       demoMode: process.env.NUXT_PUBLIC_DEMO_MODE === 'true',
+      // Single authoritative platform identity (mirrors the backend's
+      // DENTISFLOW_PRODUCT_NAME via the matching compose env mapping).
+      // Every other frontend surface that needs the product name reads
+      // this — never an independent literal.
+      productName: process.env.NUXT_PUBLIC_PRODUCT_NAME || 'Dentisflow',
       // Documentation portal origin used by the in-app help drawer
-      // (Fase 5 of issue #75). Empty disables the help button.
-      docsUrl: process.env.NUXT_PUBLIC_DOCS_URL || 'https://docs.dentalpin.com',
+      // (Fase 5 of issue #75). Empty disables the help button. No
+      // upstream domain default: this project does not operate
+      // docs.dentisflow.com, so an unconfigured deployment simply has no
+      // help button rather than silently linking to someone else's site.
+      docsUrl: process.env.NUXT_PUBLIC_DOCS_URL || '',
       // Module layers baked into this build. `usePermissions().can()`
       // hides their permissions while the backend reports the module as
       // not installed (prod bakes every layer — see Dockerfile.prod).
@@ -191,7 +203,7 @@ export default defineNuxtConfig({
     // cookie falls back to Accept-Language, then to `en`.
     detectBrowserLanguage: {
       useCookie: true,
-      cookieKey: 'dentalpin_locale',
+      cookieKey: 'dentisflow_locale',
       fallbackLocale: 'en'
     }
   },

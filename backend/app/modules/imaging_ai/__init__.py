@@ -26,7 +26,7 @@ class ImagingAiModule(BaseModule):
         "name": "imaging_ai",
         "version": "0.1.0",
         "summary": "On-demand AI segmentation jobs over imaging studies.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["media", "patients"],

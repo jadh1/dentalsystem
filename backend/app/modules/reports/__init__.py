@@ -21,7 +21,7 @@ class ReportsModule(BaseModule):
         "name": "reports",
         "version": "0.2.0",
         "summary": "Cross-module reporting: billing, budgets, scheduling.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": [

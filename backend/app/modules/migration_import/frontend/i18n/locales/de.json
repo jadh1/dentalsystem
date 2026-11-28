@@ -56,7 +56,7 @@
     },
     "proposals": {
       "title": "Katalogzuordnungen prüfen",
-      "subtitle": "Verknüpfen Sie vor dem Import jede Gesdén-Behandlung mit dem DentalPin-Katalog.",
+      "subtitle": "Verknüpfen Sie vor dem Import jede Gesdén-Behandlung mit dem Dentisflow-Katalog.",
       "build": "Vorschläge berechnen",
       "building": "Wird berechnet…",
       "summary": "{total} Vorschläge: {link} verknüpft, {fuzzy} unscharf, {create} neu anzulegen",

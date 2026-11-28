@@ -56,7 +56,7 @@
     },
     "proposals": {
       "title": "Katalógus-hozzárendelések áttekintése",
-      "subtitle": "Importálás előtt kapcsolja össze az egyes Gesdén-kezeléseket a DentalPin-katalógussal.",
+      "subtitle": "Importálás előtt kapcsolja össze az egyes Gesdén-kezeléseket a Dentisflow-katalógussal.",
       "build": "Javaslatok kiszámítása",
       "building": "Számítás…",
       "summary": "{total} javaslat: {link} összekapcsolva, {fuzzy} hozzávetőleges, {create} létrehozandó",

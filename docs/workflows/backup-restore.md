@@ -1,13 +1,13 @@
-# Backup & disaster recovery — DentalPin
+# Backup & disaster recovery — Dentisflow
 
 > **Audience:** clinic operators and self-hosters (not DBAs). If you run
-> DentalPin with real patient data, this page is mandatory reading.
+> Dentisflow with real patient data, this page is mandatory reading.
 > The one command that matters: `python -m app.cli db backup` (run
 > as `docker compose exec -T backend python -m app.cli db backup`;
-> there is no `dentalpin` binary on PATH — the entrypoint and all
+> there is no `dentisflow` binary on PATH — the entrypoint and all
 > docs use the `python -m` form).
 
-DentalPin keeps **two kinds of data in two places**, and a backup that
+Dentisflow keeps **two kinds of data in two places**, and a backup that
 covers only one of them will lose patient files:
 
 | What | Where | Example |
@@ -49,7 +49,7 @@ docker compose exec -T backend python -m app.cli db backup
 Schedule it nightly (host cron hitting the container is enough):
 
 ```bash
-0 2 * * * docker compose -f /srv/dentalpin/docker-compose.yml exec -T backend python -m app.cli db backup >> /var/log/dentalpin-backup.log 2>&1
+0 2 * * * docker compose -f /srv/dentisflow/docker-compose.yml exec -T backend python -m app.cli db backup >> /var/log/dentisflow-backup.log 2>&1
 ```
 
 ## 2. Getting backups off the machine

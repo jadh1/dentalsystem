@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- feat: initial scaffold. One-way sync (DentalPin → external only) of
+- feat: initial scaffold. One-way sync (Dentisflow → external only) of
   appointments to a staff member's personal Google Calendar or Microsoft
   Outlook (delegated Graph permissions). `CalendarConnection` (OAuth
   tokens, Fernet-encrypted) scoped `(clinic_id, user_id, provider)`;
@@ -31,8 +31,8 @@
   scope decision and what two-way sync would require.
 - **Known limitation (by design, v1)**: nothing is ever read back from
   the external calendar. A manual edit or deletion made directly in
-  Google Calendar/Outlook is invisible to DentalPin until the next
-  DentalPin-side change re-syncs that appointment.
+  Google Calendar/Outlook is invisible to Dentisflow until the next
+  Dentisflow-side change re-syncs that appointment.
 - **Not yet live**: this scaffold has no real `GOOGLE_CALENDAR_*`/
   `MICROSOFT_CALENDAR_*` OAuth client credentials configured anywhere —
   see the module CLAUDE.md "External setup" for the exact Google Cloud

@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import and_, select
 
+from app.config import settings as app_settings
 from app.database import async_session_maker
 
 logger = logging.getLogger(__name__)
@@ -184,7 +185,9 @@ async def process_appointment_reminders() -> None:
                         "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
                         "appointment_time": appointment.start_time.strftime("%H:%M"),
                         "professional_name": professional_name,
-                        "clinic_name": clinic.name if clinic else "DentalPin",
+                        "clinic_name": (
+                            clinic.name if clinic else app_settings.DENTISFLOW_PRODUCT_NAME
+                        ),
                         "clinic_phone": clinic.phone if clinic else None,
                         "clinic_address": clinic.address if clinic else None,
                         "appointment_id": str(appointment.id),  # For duplicate check
@@ -298,7 +301,7 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
                 "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
                 "appointment_time": appointment.start_time.strftime("%H:%M"),
                 "professional_name": professional_name,
-                "clinic_name": clinic.name if clinic else "DentalPin",
+                "clinic_name": clinic.name if clinic else app_settings.DENTISFLOW_PRODUCT_NAME,
                 "clinic_phone": clinic.phone if clinic else None,
                 "clinic_address": clinic.address if clinic else None,
                 "appointment_id": str(appointment.id),

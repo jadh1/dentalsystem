@@ -137,5 +137,5 @@
 - Registered `app/modules/gdpr` in `backend/alembic.ini` `version_locations`
   so the Alembic CLI graph (heads/upgrade) resolves `gdpr_0001` (CI parity).
 - Registered `gdpr` in `pyproject.toml` module entry points so the module is
-  discoverable in production (`DENTALPIN_DEV_MODULE_SCAN=False`); closes the
+  discoverable in production (`DENTISFLOW_DEV_MODULE_SCAN=False`); closes the
   entry-point parity gap reported by `tests/test_entry_point_parity.py`.

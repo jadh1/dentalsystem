@@ -6,6 +6,7 @@ definePageMeta({
 const { t } = useI18n()
 const auth = useAuth()
 const toast = useToast()
+const { public: { productName } } = useRuntimeConfig()
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -107,14 +108,14 @@ watch(() => formState.password, () => {
     <!-- Brand -->
     <div class="text-center mb-6">
       <img
-        src="/logo-icon.svg"
-        alt="Dentisflow"
+        src="/branding/logo-icon.svg"
+        :alt="productName"
         width="56"
         height="56"
         class="mx-auto mb-3"
       >
       <h1 class="text-h1 text-default">
-        Dentisflow
+        {{ productName }}
       </h1>
       <p class="text-caption text-muted mt-1">
         {{ t('app.tagline') }}
@@ -215,7 +216,7 @@ watch(() => formState.password, () => {
     <DemoCredentialsHint />
 
     <p class="text-center text-caption text-subtle mt-6">
-      &copy; {{ new Date().getFullYear() }} Dentisflow
+      &copy; {{ new Date().getFullYear() }} {{ productName }}
     </p>
   </div>
 </template>

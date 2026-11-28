@@ -69,7 +69,7 @@
     },
     "settings": {
       "title": "Weboldali űrlap",
-      "description": "Beküldési kulcs és napi limit a weboldaláról a DentalPinba érkező érdeklődésekhez.",
+      "description": "Beküldési kulcs és napi limit a weboldaláról a Dentisflowba érkező érdeklődésekhez.",
       "capLabel": "Napi limit",
       "capHint": "Naponta elfogadott érdeklődések maximális száma. 0 = nincs korlát.",
       "capSave": "Limit mentése",

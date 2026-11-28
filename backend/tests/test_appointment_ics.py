@@ -80,7 +80,7 @@ def test_uid_is_stable_and_domain_qualified() -> None:
     apt = _appointment()
     first = build_appointment_ics(apt, _clinic(), now=_NOW)
     second = build_appointment_ics(apt, _clinic(), now=_NOW)
-    assert f"UID:{apt.id}@dentalpin.com\r\n" in first
+    assert f"UID:{apt.id}@dentisflow.com\r\n" in first
     assert first == second
 
 
@@ -133,7 +133,7 @@ async def test_export_returns_parseable_vevent(
     assert f'filename="appointment-{apt.id}.ics"' in r.headers["content-disposition"]
     body = r.text
     assert "BEGIN:VEVENT" in body and "END:VEVENT" in body
-    assert f"UID:{apt.id}@dentalpin.com" in body
+    assert f"UID:{apt.id}@dentisflow.com" in body
     assert "DTSTART:20260902T090000Z" in body
 
 

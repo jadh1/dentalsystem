@@ -86,7 +86,7 @@
       "autoconfigureDone": "{count} kezelés beállítva a(z) {sac} SAC-kódra.",
       "autoconfigureError": "A SAC-kódok automatikus beállítása nem sikerült",
       "einvoiceIntegration": "E-számla-integráció",
-      "einvoiceProfessionalNotice": "Az e-számlázás engedélyezése előtt egyeztesse a jogosultságot és a szabályozási kötelezettségeket egy képzett indiai adószakértővel. A Dentalpin nem dönti el, hogy az e-számlázás vonatkozik-e az Ön rendelőjére.",
+      "einvoiceProfessionalNotice": "Az e-számlázás engedélyezése előtt egyeztesse a jogosultságot és a szabályozási kötelezettségeket egy képzett indiai adószakértővel. A Dentisflow nem dönti el, hogy az e-számlázás vonatkozik-e az Ön rendelőjére.",
       "turnoverThreshold": "Árbevételi küszöb",
       "turnoverThresholdHint": "Az e küszöb feletti rendelők számára kötelező az e-számlázás",
       "einvoiceNotConfigured": "Nincs beállítva",

@@ -25,7 +25,7 @@ class StaffTasksModule(BaseModule):
         "name": "staff_tasks",
         "version": "0.1.0",
         "summary": "Staff handoff board — internal tasks and handoffs between team members.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": [],

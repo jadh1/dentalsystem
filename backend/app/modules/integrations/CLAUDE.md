@@ -49,7 +49,7 @@ terminal state, not a per-subscriber circuit breaker.
 ## Signing
 
 `signing.py` — Stripe's exact scheme. Header
-`X-DentalPin-Signature`: `t=<unix_ts>,v1=<hex_hmac>`. Signed string
+`X-Dentisflow-Signature`: `t=<unix_ts>,v1=<hex_hmac>`. Signed string
 is `f"{timestamp}.{payload}"` over the raw body bytes (never a
 re-serialized copy). 5-minute tolerance on verify. A receiver already
 carrying a Stripe webhook verifier can reuse it unmodified, minus the

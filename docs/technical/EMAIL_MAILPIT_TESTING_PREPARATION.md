@@ -399,7 +399,7 @@ functionality that was never built.
 ```yaml
   mailpit:
     image: axllent/mailpit:v1.34.0
-    container_name: dentalpin-mailpit
+    container_name: dentisflow-mailpit
     ports:
       - "127.0.0.1:8025:8025"   # Web UI — loopback only, not 0.0.0.0
     # No SMTP port published to the host on purpose — only `backend`
@@ -474,8 +474,8 @@ EMAIL_SMTP_PORT=1025
 EMAIL_SMTP_TLS=false
 EMAIL_SMTP_USER=
 EMAIL_SMTP_PASSWORD=
-EMAIL_FROM_ADDRESS=noreply@dentalpin.local
-EMAIL_FROM_NAME=DentalPin (local)
+EMAIL_FROM_ADDRESS=noreply@dentisflow.local
+EMAIL_FROM_NAME=Dentisflow (local)
 ```
 
 `EMAIL_ENABLED=true` is now listed explicitly (previously implied as a
@@ -591,7 +591,7 @@ the `communication_messages` outbox table. Updated matrix:
 | # | Level | Scenario | Result |
 |---|---|---|---|
 | 1 | Transport | Global SMTP health | ✅ `EmailService.health_check()` → `True`, provider `smtp` |
-| 2 | Transport | Direct test send, global config | ✅ `POST /notifications/test` → success; confirmed landed in Mailpit, `From: DentalPin (local) <noreply@dentalpin.local>` |
+| 2 | Transport | Direct test send, global config | ✅ `POST /notifications/test` → success; confirmed landed in Mailpit, `From: Dentisflow (local) <noreply@dentisflow.local>` |
 | 3 | Transport | Clinic SMTP override — save then test | ✅ `PUT /smtp-settings` saved (password never echoed — `has_password: false` in the response, confirmed), `POST /smtp-settings/test` → success |
 | 4 | Transport | Clinic override `use_ssl=true` against Mailpit's plain port | ✅ Clean failure, not a crash: `"Error: [SSL: WRONG_VERSION_NUMBER] wrong version number"`, logged, not raised |
 | 5 | Workflow | `welcome` on `patient.created` | ✅ Delivered; this clinic had **no pre-existing `ClinicNotificationSettings` row at all** (synthetic clinic created outside the normal setup flow) — the self-healing lazy-create path (just repaired) handled it live, correctly, with no error |
@@ -617,7 +617,7 @@ the `communication_messages` outbox table. Updated matrix:
 | 28–32 | Workflow | The transaction-defect scenarios | ✅ **Now pass** (post-repair) — covered with real DB-level evidence by the 4 new automated tests in `test_notifications_gateway.py`, cross-checked live by #5 (first notification for a clinic with no pre-existing settings row, the exact #29 condition, succeeding live) |
 | 33 | Transport | SMTP acceptance ≠ real delivery | ✅ Explicitly not conflated anywhere above — every "delivered" claim in this table means "Mailpit's SMTP server accepted it and the message is visible in its inbox," never "a real Gmail/Outlook inbox would have accepted or displayed it" |
 | 34 | Template | No unresolved placeholders | ✅ Checked on both the `welcome` and `password_reset` live sends — no literal `{{`/`{%` found in either rendered HTML body |
-| 35 | Transport | Sender/reply-to headers | ✅ `From: DentalPin (local) <noreply@dentalpin.local>` on the global-path send, matching `EMAIL_FROM_NAME`/`EMAIL_FROM_ADDRESS` exactly |
+| 35 | Transport | Sender/reply-to headers | ✅ `From: Dentisflow (local) <noreply@dentisflow.local>` on the global-path send, matching `EMAIL_FROM_NAME`/`EMAIL_FROM_ADDRESS` exactly |
 | 36 | Transport | No accidental external delivery | ✅ Every `ClinicSmtpSettings` row created in this pass points at `mailpit:1025` (or is `disabled`) — none were left pointing at a real host; verified by direct query (`SELECT clinic_id, host FROM clinic_smtp_settings WHERE is_active`) before concluding this pass |
 
 **Not claimed**: this pass does not claim real-world inbox delivery,

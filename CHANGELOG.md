@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to DentalPin are documented here. Format loosely
+All notable changes to Dentisflow are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/) and the project
 uses [Semantic Versioning](https://semver.org/).
 
@@ -170,7 +170,7 @@ agenda, copilot and the odontogram. Thanks @ZoliQua and @lamanji.
   `STORAGE_BACKEND=s3`. If you switch an existing install, copy the
   storage volume into the bucket first, keep the volume (generated PDFs
   and migration imports stay on it), and back the bucket up on the
-  provider side: `dentalpin db backup` does not cover it and says so.
+  provider side: `dentisflow db backup` does not cover it and says so.
 
 ### Added
 
@@ -994,7 +994,7 @@ large correctness sweep (concurrency, tenant scoping, clinic-calendar dates,
 ### Fixed
 
 - Production deploy hardening (#351): `docker-compose.prod.yml` pulls
-  from `ghcr.io/dentalpin/dentalpin-*`, the namespace `release.yml`
+  from `ghcr.io/dentisflow/dentisflow-*`, the namespace `release.yml`
   actually publishes to, instead of the stale personal one; the frontend
   image installs with `npm ci` and runs as `node` instead of root; Caddy
   sets HSTS, `X-Content-Type-Options`, `Referrer-Policy` and
@@ -1313,7 +1313,7 @@ narrative version of that work belongs to the next major.
 ### Added
 
 - **Prebuilt images and a one-command install.** Tagging a release now
-  builds and publishes `ghcr.io/dentalpin/dentalpin-backend` and
+  builds and publishes `ghcr.io/dentisflow/dentisflow-backend` and
   `-frontend`, and publishes the GitHub Release with notes taken from
   this file. `docker-compose.prod.yml` runs the stack straight from those
   images with no clone and no build; a Caddy container fronts both

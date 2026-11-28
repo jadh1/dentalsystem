@@ -69,7 +69,7 @@
     },
     "settings": {
       "title": "Modulo web",
-      "description": "Chiave di ricezione e limite giornaliero per le richieste che il tuo sito invia a DentalPin.",
+      "description": "Chiave di ricezione e limite giornaliero per le richieste che il tuo sito invia a Dentisflow.",
       "capLabel": "Limite giornaliero",
       "capHint": "Numero massimo di richieste accettate al giorno. 0 = nessun limite.",
       "capSave": "Salva limite",

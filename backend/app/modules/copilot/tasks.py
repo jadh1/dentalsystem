@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings as app_settings
 from app.core.agents.context import AgentContext, AgentMode
 from app.core.agents.service import AgentService
 from app.core.agents.tools.registry import tool_registry
@@ -73,7 +74,7 @@ async def _clinic_locale(db: AsyncSession, clinic_id: UUID) -> str:
 
 async def _clinic_name(db: AsyncSession, clinic_id: UUID) -> str:
     name = await db.scalar(text("SELECT name FROM clinics WHERE id = :id"), {"id": clinic_id})
-    return name or "DentalPin"
+    return name or app_settings.DENTISFLOW_PRODUCT_NAME
 
 
 async def _clinic_tz(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:

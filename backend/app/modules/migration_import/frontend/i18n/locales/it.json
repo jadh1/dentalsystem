@@ -56,7 +56,7 @@
     },
     "proposals": {
       "title": "Rivedi le mappature del catalogo",
-      "subtitle": "Collega ogni trattamento Gesdén al catalogo DentalPin prima dell'importazione.",
+      "subtitle": "Collega ogni trattamento Gesdén al catalogo Dentisflow prima dell'importazione.",
       "build": "Calcola proposte",
       "building": "Calcolo…",
       "summary": "{total} proposte: {link} collegate, {fuzzy} approssimative, {create} da creare",

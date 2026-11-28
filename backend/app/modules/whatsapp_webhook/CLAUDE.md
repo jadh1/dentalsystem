@@ -40,7 +40,7 @@ maps the response to an `AdapterResult` (2xx ⇒ sent; the receiver's JSON
 
 ## Wire contract (documented — breaking to change)
 
-POST body, signed with `X-DentalPin-Signature` (`t=<ts>,v1=<hmac>`, same
+POST body, signed with `X-Dentisflow-Signature` (`t=<ts>,v1=<hmac>`, same
 Stripe scheme as the integrations module; verify against the raw bytes):
 
 ```json

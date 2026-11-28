@@ -18,9 +18,9 @@ from app.core.pdf_locales import LOCALE_BY_LANG, PDF_LOCALE_PATTERN, PDF_LOCALES
 
 def _host_locales() -> set[str]:
     # CI checks out the whole repo; the dev container mounts the host
-    # frontend at DENTALPIN_FRONTEND_ROOT instead.
+    # frontend at DENTISFLOW_FRONTEND_ROOT instead.
     candidates = (
-        Path(settings.DENTALPIN_FRONTEND_ROOT) / "nuxt.config.ts",
+        Path(settings.DENTISFLOW_FRONTEND_ROOT) / "nuxt.config.ts",
         Path(__file__).resolve().parents[2] / "frontend" / "nuxt.config.ts",
     )
     nuxt_config = next((c for c in candidates if c.is_file()), None)

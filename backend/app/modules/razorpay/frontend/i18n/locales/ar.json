@@ -31,7 +31,7 @@
       "lastWebhookEventType": "نوع آخر حدث",
       "lastWebhookError": "آخر خطأ في الويب هوك",
       "never": "أبدًا",
-      "professionalNotice": "تأكد من إعداد حساب Razorpay وتفاصيل التسوية مع دعم Razorpay أو محاسبك. لا تدير DentalPin عمليات التسوية أو التقارير القانونية.",
+      "professionalNotice": "تأكد من إعداد حساب Razorpay وتفاصيل التسوية مع دعم Razorpay أو محاسبك. لا تدير Dentisflow عمليات التسوية أو التقارير القانونية.",
       "saved": "تم حفظ الإعدادات",
       "saveError": "تعذّر حفظ الإعدادات",
       "loadError": "تعذّر تحميل الإعدادات",

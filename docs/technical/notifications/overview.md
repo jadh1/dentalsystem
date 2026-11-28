@@ -29,7 +29,7 @@ channel preferences, clinic settings, delivery logs, and a single
   transport backend.
 - **push** (issue #63) — browser WebPush via `pywebpush` (async send,
   10 s timeout, 24 h TTL, 4 KB payload cap). One VAPID pair per
-  deployment (`DENTALPIN_VAPID_PRIVATE_KEY`, env only). Patient flow:
+  deployment (`DENTISFLOW_VAPID_PRIVATE_KEY`, env only). Patient flow:
   a single-use token is minted via API
   (`POST /push/subscribe-tokens`, 24 h expiry); the patient opens
   `/p/push/<token>` and the browser redeems it with its subscription

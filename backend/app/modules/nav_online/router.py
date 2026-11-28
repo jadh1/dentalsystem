@@ -36,7 +36,7 @@ def _settings_response(s: NavOnlineSettings | None) -> NavSettingsResponse:
         has_password=bool(s and s.technical_user_password_encrypted),
         has_signature_key=bool(s and s.signature_key_encrypted),
         has_exchange_key=bool(s and s.exchange_key_encrypted),
-        software_id=s.software_id if s else "DENTALPIN-00000001",
+        software_id=s.software_id if s else "DENTISFLOW-00000001",
         software_dev_contact=s.software_dev_contact if s else None,
         last_nav_response_at=s.last_nav_response_at if s else None,
         next_send_after=s.next_send_after if s else None,

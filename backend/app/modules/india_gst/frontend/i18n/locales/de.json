@@ -86,7 +86,7 @@
       "autoconfigureDone": "{count} Behandlung(en) auf SAC {sac} gesetzt.",
       "autoconfigureError": "SAC-Codes konnten nicht automatisch konfiguriert werden",
       "einvoiceIntegration": "E-Rechnungsintegration",
-      "einvoiceProfessionalNotice": "Klären Sie vor der Aktivierung der E-Rechnung die Voraussetzungen und regulatorischen Pflichten mit einer qualifizierten indischen Steuerfachkraft. Dentalpin stellt nicht fest, ob die E-Rechnungspflicht für Ihre Praxis gilt.",
+      "einvoiceProfessionalNotice": "Klären Sie vor der Aktivierung der E-Rechnung die Voraussetzungen und regulatorischen Pflichten mit einer qualifizierten indischen Steuerfachkraft. Dentisflow stellt nicht fest, ob die E-Rechnungspflicht für Ihre Praxis gilt.",
       "turnoverThreshold": "Umsatzschwelle",
       "turnoverThresholdHint": "Praxen oberhalb dieser Schwelle unterliegen der E-Rechnungspflicht",
       "einvoiceNotConfigured": "Nicht konfiguriert",

@@ -51,7 +51,7 @@ async def validate_push_subscribe_token(
     if not public_key:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="WebPush is not configured (DENTALPIN_VAPID_PRIVATE_KEY)",
+            detail="WebPush is not configured (DENTISFLOW_VAPID_PRIVATE_KEY)",
         )
     return ApiResponse(
         data=PushSubscribeTokenValidate(

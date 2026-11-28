@@ -13,7 +13,7 @@ export default withNuxt(
   {
     // Mirror `nuxt/disables/routes`: routed components are allowed
     // single-word names (new.vue, index.vue, [id].vue).
-    name: 'dentalpin/module-layers/routes',
+    name: 'dentisflow/module-layers/routes',
     files: ['module_layers/*/frontend/{pages,layouts}/**/*.{js,ts,jsx,tsx,vue}'],
     rules: {
       'vue/multi-word-component-names': 'off'
@@ -27,7 +27,7 @@ export default withNuxt(
     // one-off sweep goes stale the moment a module lands (orthodontics
     // arrived with #505 carrying two fresh copies). `toISODate(d)` reads the
     // Y-M-D fields off the Date; `clinicToday(tz)` is the one for "today".
-    name: 'dentalpin/dates/no-utc-day-slicing',
+    name: 'dentisflow/dates/no-utc-day-slicing',
     files: ['app/**/*.{js,ts,vue}', 'module_layers/*/frontend/**/*.{js,ts,vue}'],
     rules: {
       'no-restricted-syntax': ['error',

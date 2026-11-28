@@ -22,7 +22,7 @@ class PatientRelationshipsModule(BaseModule):
         "name": "patient_relationships",
         "version": "0.2.0",
         "summary": "Patient family relationships (Lien de Parentée).",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": ["patients"],

@@ -1,30 +1,30 @@
-# 0045 — calendar_sync syncs one-way, DentalPin → external, in v1
+# 0045 — calendar_sync syncs one-way, Dentisflow → external, in v1
 
 - **Status:** accepted
 - **Date:** 2026-11-24
-- **Deciders:** DentalPin Core Team
+- **Deciders:** Dentisflow Core Team
 - **Tags:** modules, calendar_sync, agenda, architecture
 
 ## Context
 
-The `calendar_sync` module projects a staff member's DentalPin
+The `calendar_sync` module projects a staff member's Dentisflow
 appointments onto their personal Google Calendar or Microsoft Outlook
-calendar. `agenda` is DentalPin's own scheduling system and the
+calendar. `agenda` is Dentisflow's own scheduling system and the
 authoritative record of every appointment — it validates slot overlap,
 cabinet assignment, status transitions, and every other scheduling rule
 in this codebase depends on that authority holding. A calendar sync
-feature could, in principle, go either direction: push DentalPin's
+feature could, in principle, go either direction: push Dentisflow's
 appointments outward, or also pull external changes back in (full
 two-way sync).
 
 This module ships **outward only**: when an appointment is scheduled,
-updated, or cancelled in DentalPin, the change is projected onto the
+updated, or cancelled in Dentisflow, the change is projected onto the
 connected external calendar. Nothing is ever read back from Google or
-Microsoft into DentalPin.
+Microsoft into Dentisflow.
 
 ## Decision
 
-`calendar_sync` is one-way, DentalPin → external calendar, for v1. There
+`calendar_sync` is one-way, Dentisflow → external calendar, for v1. There
 is no polling, no webhook subscription to provider calendar changes, and
 no code path that writes to `agenda.Appointment` from this module at all.
 
@@ -36,8 +36,8 @@ no code path that writes to `agenda.Appointment` from this module at all.
   with no new path that could let an external change bypass its
   scheduling validation (slot overlap, cabinet rules, status machine).
 - No conflict-resolution logic is needed: there is never a case where
-  DentalPin's and the external calendar's view of an appointment can
-  legitimately disagree about which one wins — DentalPin always wins,
+  Dentisflow's and the external calendar's view of an appointment can
+  legitimately disagree about which one wins — Dentisflow always wins,
   by construction.
 - The provider adapters and outbox dispatcher stay simple: one direction
   of data flow, no incremental-sync tokens, no webhook signature
@@ -52,7 +52,7 @@ no code path that writes to `agenda.Appointment` from this module at all.
 
 - A change made directly in the external calendar (the user drags the
   event to a new time in Google Calendar, or deletes it there) is
-  invisible to DentalPin. The next DentalPin-side change to that
+  invisible to Dentisflow. The next Dentisflow-side change to that
   appointment will overwrite whatever the user did externally the next
   time the dispatcher runs.
 - Staff who expect "the two calendars stay in sync" in the colloquial,
@@ -74,15 +74,15 @@ no code path that writes to `agenda.Appointment` from this module at all.
   its own renewal lifecycle, a conflict-resolution policy for
   concurrent edits on both sides, and — the hardest part — a decision
   about whether an externally-created event is allowed to create a new
-  DentalPin appointment (and if so, through which validation path,
+  Dentisflow appointment (and if so, through which validation path,
   given `agenda`'s scheduling rules were never designed to be invoked
   from a provider webhook). None of this exists today; building it
   would roughly double the module's surface area for a use case
   (external-initiated changes) this version does not claim to support.
-- **Read-only import (external → DentalPin, no push)** — rejected as
-  solving the wrong problem: the ask here is "put my DentalPin
+- **Read-only import (external → Dentisflow, no push)** — rejected as
+  solving the wrong problem: the ask here is "put my Dentisflow
   appointments on my phone's calendar app", not "let me schedule
-  DentalPin appointments from Google Calendar".
+  Dentisflow appointments from Google Calendar".
 
 ## How to verify the rule still holds
 
@@ -102,9 +102,9 @@ no code path that writes to `agenda.Appointment` from this module at all.
 - Per-connection incremental sync state (`sync_token`/delta link) and a
   renewal job for provider push-notification subscriptions.
 - An explicit decision (its own ADR) on whether an externally-created
-  event is allowed to create a DentalPin appointment, and if so, which
+  event is allowed to create a Dentisflow appointment, and if so, which
   `agenda` service method it goes through — never a direct table write.
-- A conflict-resolution policy (likely "DentalPin wins" by default, with
+- A conflict-resolution policy (likely "Dentisflow wins" by default, with
   an explicit override surface) and a visible way for a user to see a
   detected conflict instead of it resolving silently.
 

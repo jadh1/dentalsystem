@@ -376,7 +376,7 @@ async def test_scan_then_approve_over_http(
     clinic_dir = watch_root / str(test_clinic.id)
     clinic_dir.mkdir(parents=True)
     (clinic_dir / "scan.dcm").write_bytes(b"fake-dicom-bytes")
-    monkeypatch.setenv("DENTALPIN_RVG_WATCH_DIR", str(watch_root))
+    monkeypatch.setenv("DENTISFLOW_RVG_WATCH_DIR", str(watch_root))
 
     scanned = await client.post(
         "/api/v1/imaging_viewer/rvg/scan",
@@ -500,7 +500,7 @@ async def test_same_filename_different_bytes_approves_its_own_bytes(
     watch_root = Path(str(tmp_path)) / "rvg-root"
     clinic_dir = watch_root / str(test_clinic.id)
     clinic_dir.mkdir(parents=True)
-    monkeypatch.setenv("DENTALPIN_RVG_WATCH_DIR", str(watch_root))
+    monkeypatch.setenv("DENTISFLOW_RVG_WATCH_DIR", str(watch_root))
 
     for payload in (b"capture-one", b"capture-two"):
         (clinic_dir / "IMG0001.dcm").write_bytes(payload)
@@ -554,7 +554,7 @@ async def test_approve_batch_approves_each_row_for_its_patient(
     clinic_dir.mkdir(parents=True)
     (clinic_dir / "one.dcm").write_bytes(b"batch-one")
     (clinic_dir / "two.dcm").write_bytes(b"batch-two")
-    monkeypatch.setenv("DENTALPIN_RVG_WATCH_DIR", str(watch))
+    monkeypatch.setenv("DENTISFLOW_RVG_WATCH_DIR", str(watch))
     counts = await RvgService.scan_watch_dir(db_session, test_clinic.id, str(clinic_dir))
     assert counts["pending"] == 2
 
@@ -629,7 +629,7 @@ async def test_approve_batch_degrades_per_item(
     (clinic_dir / "good.dcm").write_bytes(b"good")
     (clinic_dir / "decided.dcm").write_bytes(b"decided")
     (clinic_dir / "orphan-target.dcm").write_bytes(b"orphan-target")
-    monkeypatch.setenv("DENTALPIN_RVG_WATCH_DIR", str(watch))
+    monkeypatch.setenv("DENTISFLOW_RVG_WATCH_DIR", str(watch))
     counts = await RvgService.scan_watch_dir(db_session, test_clinic.id, str(clinic_dir))
     assert counts["pending"] == 3
 
@@ -710,7 +710,7 @@ async def test_approve_batch_over_http(
     clinic_dir.mkdir(parents=True)
     (clinic_dir / "http-one.dcm").write_bytes(b"http-one")
     (clinic_dir / "http-two.dcm").write_bytes(b"http-two")
-    monkeypatch.setenv("DENTALPIN_RVG_WATCH_DIR", str(watch))
+    monkeypatch.setenv("DENTISFLOW_RVG_WATCH_DIR", str(watch))
     scanned = await client.post(
         "/api/v1/imaging_viewer/rvg/scan",
         json={"retry_failed": False},

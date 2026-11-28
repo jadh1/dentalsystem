@@ -15,6 +15,7 @@ const emit = defineEmits<{ (e: 'update:open', v: boolean): void, (e: 'saved'): v
 const { t, locale } = useI18n()
 const toast = useToast()
 const { availableRoles, createUser, createInviteLink } = useUsers()
+const { public: { productName } } = useRuntimeConfig()
 
 const isOpen = computed({
   get: () => props.open,
@@ -84,7 +85,11 @@ async function copy() {
 
 const whatsappHref = computed(() => {
   if (!invite.value) return '#'
-  const text = t('settings.invite.shareText', { name: invite.value.name, url: invite.value.url })
+  const text = t('settings.invite.shareText', {
+    name: invite.value.name,
+    url: invite.value.url,
+    productName
+  })
   return `https://wa.me/?text=${encodeURIComponent(text)}`
 })
 

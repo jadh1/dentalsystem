@@ -14,7 +14,7 @@ as Veri*Factu (ES) and India GST.
    the full 11-digit `12345678-2-41`).
 3. The invoice currency must be **HUF** (phase 1).
 4. A `softwareId` — NAV requires the reporting software to be identified;
-   the default `DENTALPIN-00000001` is a placeholder the operator replaces
+   the default `DENTISFLOW-00000001` is a placeholder the operator replaces
    with the id registered for their deployment.
 
 Settings → Billing → *NAV Online Számla*: enter the above, **Test

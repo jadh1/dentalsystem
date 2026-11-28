@@ -39,7 +39,7 @@ class ClinicalNotesModule(BaseModule):
             "Polymorphic clinical notes (administrative, diagnosis, treatment, "
             "treatment plan) with author. Attachments delegated to media."
         ),
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["patients", "odontogram", "treatment_plan", "media", "agenda"],

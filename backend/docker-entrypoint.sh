@@ -26,7 +26,7 @@ SQL
 
   # Core heads + the branches of installed modules only (ADR 0020): an
   # uninstalled module's tables must not come back on restart (#91).
-  echo "[entrypoint] Running dentalpin db upgrade..."
+  echo "[entrypoint] Running dentisflow db upgrade..."
   python -m app.cli db upgrade
 fi
 

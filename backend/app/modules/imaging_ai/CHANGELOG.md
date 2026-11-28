@@ -34,7 +34,7 @@
   relative to cwd, and the subprocess inherited the backend's cwd, so the
   load failed before inference; it now runs with the checkout as cwd.
 - fix: the pano interpreter is operator-configurable via
-  `DENTALPIN_PANO_PYTHON`, so a checkout can run on its own venv. Its
+  `DENTISFLOW_PANO_PYTHON`, so a checkout can run on its own venv. Its
   `main.py` imports torch, detectron2 and ultralytics (AGPL) and pins
   `pillow==9.5.0`; the promise that those stay out of the backend image now
   holds instead of being documentation.
@@ -67,8 +67,8 @@
   from every path; stuck `running` jobs fail after 2 h. HTTP route no
   longer dispatches its own BackgroundTask.
 - feat: default backend is now `pano` (the path that runs end to end on
-  single-frame input); `nnunet` reads `DENTALPIN_NNUNET_WEIGHTS` +
-  `DENTALPIN_NNUNET_ALLOW_CPU`, refuses without weights/CUDA, takes a
+  single-frame input); `nnunet` reads `DENTISFLOW_NNUNET_WEIGHTS` +
+  `DENTISFLOW_NNUNET_ALLOW_CPU`, refuses without weights/CUDA, takes a
   DICOM series (≥2 slices) stacked to `<case>_0000.nii.gz` via the new
   `volume.py`, and both CLI contracts are pinned by argv tests.
 - feat: artifacts are drafts (compliance §4): kind `document` (never

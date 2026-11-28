@@ -10,8 +10,8 @@ push service, not the clinic). Operator generates once::
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption()).decode())"
 
-and sets ``DENTALPIN_VAPID_PRIVATE_KEY`` (PEM, env only — never committed)
-plus ``DENTALPIN_VAPID_SUBJECT`` (a ``mailto:`` contact). The public key
+and sets ``DENTISFLOW_VAPID_PRIVATE_KEY`` (PEM, env only — never committed)
+plus ``DENTISFLOW_VAPID_SUBJECT`` (a ``mailto:`` contact). The public key
 served to browsers for ``PushManager.subscribe`` is derived here from the
 private key, so only one secret is ever configured.
 """
@@ -25,15 +25,15 @@ from functools import lru_cache
 def _settings() -> tuple[str, str]:
     """Deployment VAPID pair from app settings (env-backed, Docker-safe).
 
-    ``app.config.Settings`` reads the same ``DENTALPIN_VAPID_*`` env
+    ``app.config.Settings`` reads the same ``DENTISFLOW_VAPID_*`` env
     vars, so a key in ``.env`` outside Docker is honoured too — unlike
     raw ``os.environ`` reads in a container without env passthrough.
     """
     from app.config import settings
 
     return (
-        (settings.DENTALPIN_VAPID_PRIVATE_KEY or "").strip(),
-        (settings.DENTALPIN_VAPID_SUBJECT or "mailto:admin@localhost").strip()
+        (settings.DENTISFLOW_VAPID_PRIVATE_KEY or "").strip(),
+        (settings.DENTISFLOW_VAPID_SUBJECT or "mailto:admin@localhost").strip()
         or "mailto:admin@localhost",
     )
 

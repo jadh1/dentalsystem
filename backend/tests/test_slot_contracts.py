@@ -70,12 +70,12 @@ def _frontend_root() -> Path:
 
     CI checks out the whole repo, so ``REPO_ROOT / "frontend"`` resolves
     there; the dev container mounts the host frontend at
-    ``settings.DENTALPIN_FRONTEND_ROOT`` instead (``/host_frontend`` —
+    ``settings.DENTISFLOW_FRONTEND_ROOT`` instead (``/host_frontend`` —
     see ``docker-compose.yml``'s ``backend`` service volumes), because
     only ``./backend:/app`` is bind-mounted, not the repo root. Same
     fallback order ``test_pdf_locales.py`` already established.
     """
-    candidates = (Path(settings.DENTALPIN_FRONTEND_ROOT), REPO_ROOT / "frontend")
+    candidates = (Path(settings.DENTISFLOW_FRONTEND_ROOT), REPO_ROOT / "frontend")
     root = next((c for c in candidates if (c / "app").is_dir()), None)
     if root is None:
         pytest.skip("host frontend not reachable from here")

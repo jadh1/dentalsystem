@@ -66,7 +66,7 @@ export function mergeLayerLocales(layers: { code: string, data: Json }[][]): Map
 }
 
 export default defineNuxtModule({
-  meta: { name: 'dentalpin:i18n-consolidate' },
+  meta: { name: 'dentisflow:i18n-consolidate' },
   setup(_options, nuxt) {
     // Dev keeps the per-layer files so editing one hot-reloads; the chunk
     // count only matters for the production bundle.
@@ -106,7 +106,7 @@ export default defineNuxtModule({
     if (fileCount === 0) return
     const merged = mergeLayerLocales(perLayer)
 
-    const outDir = join(nuxt.options.rootDir, 'node_modules', '.cache', 'dentalpin-i18n')
+    const outDir = join(nuxt.options.rootDir, 'node_modules', '.cache', 'dentisflow-i18n')
     mkdirSync(outDir, { recursive: true })
     const generated = new Map<string, string>()
     for (const [code, data] of merged) {

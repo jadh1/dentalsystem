@@ -2,7 +2,7 @@
 
 ## Intent and why
 
-DentalPin has no way for a user who forgets their password to get back in
+Dentisflow has no way for a user who forgets their password to get back in
 without an administrator. Today the only path is `POST
 /auth/users/{id}/invite-link`, which an admin must trigger and hand-deliver.
 This adds a `/auth/forgot-password` + `/auth/reset-password` flow a user can

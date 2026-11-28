@@ -46,7 +46,7 @@ patient, `created_by` attributes auto-imports) and `RvgImport` (unique clinic
 Matching scores national_id +60, DOB +25, name-token overlap up to +30;
 threshold 40, ties stay suggestion-less. A 90s scheduler tick
 (`get_scheduled_jobs` → `rvg_watch_tick`) scans
-`<DENTALPIN_RVG_WATCH_DIR>/<clinic_id>/`; unset root is a silent no-op.
+`<DENTISFLOW_RVG_WATCH_DIR>/<clinic_id>/`; unset root is a silent no-op.
 Handled files are filed by outcome: rows still awaiting a decision go to
 `pending/<content_hash>` (approve reads and hash-checks the bytes from
 there; approve/reject retire the file to `processed/`), rows the tick

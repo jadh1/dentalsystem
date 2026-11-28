@@ -26,7 +26,7 @@ class MedicationCatalogModule(BaseModule):
         "name": "medication_catalog",
         "version": "0.1.0",
         "summary": "Clinic-wide medication list with dose/unit/form, seeded with a 56-item dental starter set.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": [],

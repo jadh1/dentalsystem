@@ -39,7 +39,7 @@
 - `removable=True` - supports full uninstall with roundtrip tests.
 - Registered `app/modules/supplier_items` in `backend/alembic.ini`
   `version_locations` so the Alembic CLI graph (heads/upgrade) resolves
-  `sui_0001` (CI parity), and as a `dentalpin.modules` entry point in
+  `sui_0001` (CI parity), and as a `dentisflow.modules` entry point in
   `backend/pyproject.toml` (production loader parity).
 - Review fixes: `create_link` validates the `suppliers` row (FK target)
   rather than only the Contact, and revives a soft-deleted row for the same

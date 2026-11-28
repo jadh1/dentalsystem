@@ -11,7 +11,7 @@
     "delivering": "جارٍ التسليم",
     "lastErrorBadge": "خطأ في التسليم",
     "secret": "سرّ التوقيع",
-    "secretShownOnce": "انسخ هذا السرّ الآن — يُعرض مرة واحدة فقط. استخدمه للتحقق من ترويسة X-DentalPin-Signature في الأتمتة الخاصة بك.",
+    "secretShownOnce": "انسخ هذا السرّ الآن — يُعرض مرة واحدة فقط. استخدمه للتحقق من ترويسة X-Dentisflow-Signature في الأتمتة الخاصة بك.",
     "rotateSecret": "تدوير السرّ",
     "copy": "نسخ",
     "copied": "تم النسخ إلى الحافظة",

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}إعادة جدولة الموعد - {{ clinic_name | default('DentalPin') }}{% endblock %}
+{% block title %}إعادة جدولة الموعد - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
 <h2>مرحباً {{ patient_name }}،</h2>

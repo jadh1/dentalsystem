@@ -17,8 +17,8 @@ if TYPE_CHECKING:
 
     from .models import Appointment
 
-PRODID = "-//DentalPin//Agenda//EN"
-UID_DOMAIN = "dentalpin.com"
+PRODID = "-//Dentisflow//Agenda//EN"
+UID_DOMAIN = "dentisflow.com"
 
 # Appointment statuses that map to a cancelled VEVENT; everything else
 # ships as CONFIRMED (calendar clients have no richer vocabulary).

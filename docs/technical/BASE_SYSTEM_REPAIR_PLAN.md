@@ -486,7 +486,7 @@ vocabulary):*
     behavior for clinics with no logo), and the PDF letterhead
     (`documents/pdf.py`, switched to read the same centralized config
     instead of its own narrower lookup — one surface, not two).
-    "Powered by DentalPin" footer-branding stays as a flagged, licensing-
+    "Powered by Dentisflow" footer-branding stays as a flagged, licensing-
     adjacent decision (E8), not assumed away or kept by default.
 41. **Professional UI consistency, mobile responsiveness, en/fr/ar + RTL,
     accessibility (B46).** An audit-and-close-gaps pass across the

@@ -17,7 +17,7 @@ class PrescriptionsModule(BaseModule):
         "name": "prescriptions",
         "version": "0.1.0",
         "summary": "Clinical prescriptions with per-country compliance hooks.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["patients", "patients_clinical", "medical_reference"],

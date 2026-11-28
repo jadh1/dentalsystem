@@ -2,7 +2,7 @@
   "calendar_sync": {
     "settings": {
       "title": "Synchronisation du calendrier",
-      "description": "Synchronisez vos rendez-vous DentalPin à sens unique vers votre Google Agenda ou Outlook personnel. L'agenda DentalPin reste la source de vérité ; les modifications faites dans votre calendrier externe ne sont jamais importées."
+      "description": "Synchronisez vos rendez-vous Dentisflow à sens unique vers votre Google Agenda ou Outlook personnel. L'agenda Dentisflow reste la source de vérité ; les modifications faites dans votre calendrier externe ne sont jamais importées."
     },
     "providers": {
       "google": "Google Agenda",
@@ -14,7 +14,7 @@
       "disconnected": "Déconnecté"
     },
     "notConfigured": "Non configuré",
-    "notConfiguredHelp": "Ce fournisseur n'a pas encore été configuré sur cette instance DentalPin. Demandez à un administrateur de le configurer.",
+    "notConfiguredHelp": "Ce fournisseur n'a pas encore été configuré sur cette instance Dentisflow. Demandez à un administrateur de le configurer.",
     "notConnected": "Non connecté",
     "connect": "Connecter",
     "reconnect": "Reconnecter",

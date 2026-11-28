@@ -234,7 +234,7 @@ and consistent across documents:**
   earlier (per this task's own explicit restriction against introducing
   new functionality).
 - **The distinction in one sentence, for whoever needs to cite it going
-  forward:** DentalPin's "Organization" is an **ownership/location
+  forward:** Dentisflow's "Organization" is an **ownership/location
   grouping within one deployed instance** (e.g. a dental group with
   three branches sharing owner-level reporting); it is not the
   infrastructure for **hosting many unrelated clinics' data in one
@@ -786,7 +786,7 @@ That conclusion was wrong given the actual intended business model
 `README.md`'s "## License" section states, in the project's own words:
 
 > Business Source License 1.1 (BSL 1.1)
-> **Additional Use Grant:** You may use DentalPin in production, as
+> **Additional Use Grant:** You may use Dentisflow in production, as
 > long as you do not offer it as a commercial SaaS for dental clinic
 > management.
 > **Change Date:** 4 years from release
@@ -921,7 +921,7 @@ code inspection, and remains fully open.
 | Does any bundled dependency's license block commercial/closed hosting? | No AGPL found at the classifier level; two GPL-family hits are dual/tri-licensed with a permissive option | Partially verified — classifier-level only, not a full audit |
 | Does any bundled medical/dental dataset carry its own license? | Not established | Unverified |
 | Do the named third-party providers' ToS permit the assumed white-label use? | Not established | Unverified, matches E8's existing framing |
-| Is the "Powered by DentalPin" footer-branding decision a deliberate, approved choice? | Not established | Unverified, matches E8's existing framing |
+| Is the "Powered by Dentisflow" footer-branding decision a deliberate, approved choice? | Not established | Unverified, matches E8's existing framing |
 
 **Corrected bottom line: this is a potential commercial launch blocker
 for the stated SaaS/white-label business model, and must be tracked as

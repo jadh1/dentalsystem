@@ -16,7 +16,7 @@
     "webhook": "Event webhook",
     "webhookHelp": "Configure your PBX or Zapier to POST normalized call events to this URL, signed with the secret.",
     "secret": "Signing secret",
-    "secretShownOnce": "Copy this secret now — it is shown only once. Your PBX/automation signs each event with it (X-DentalPin-Signature).",
+    "secretShownOnce": "Copy this secret now — it is shown only once. Your PBX/automation signs each event with it (X-Dentisflow-Signature).",
     "copy": "Copy",
     "copied": "Copied to clipboard",
     "saved": "Settings saved",

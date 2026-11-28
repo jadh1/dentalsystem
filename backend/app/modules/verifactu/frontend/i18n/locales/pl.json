@@ -282,7 +282,7 @@
       "title": "Producent SIF",
       "subtitle": "Prawna identyfikacja podmiotu, który wdraża oprogramowanie na produkcję i podpisuje declaración responsable.",
       "legalIntroTitle": "Odpowiedzialność prawna",
-      "legalIntro": "RD 1007/2023 art. 13 wymaga, aby producent Sistema Informático de Facturación podpisał declaración responsable. Jeśli DentalPin jest oferowany jako zarządzany SaaS, producentem jest operator SaaS. Jeśli gabinet samodzielnie hostuje oprogramowanie (autodesarrollo), producentem jest sam gabinet. Jeśli wdraża je integrator, producentem jest integrator.",
+      "legalIntro": "RD 1007/2023 art. 13 wymaga, aby producent Sistema Informático de Facturación podpisał declaración responsable. Jeśli Dentisflow jest oferowany jako zarządzany SaaS, producentem jest operator SaaS. Jeśli gabinet samodzielnie hostuje oprogramowanie (autodesarrollo), producentem jest sam gabinet. Jeśli wdraża je integrator, producentem jest integrator.",
       "process": {
         "title": "Co musisz zrobić",
         "s1": "Ustal, kto jest producentem SIF (krok 1) — dane prawne, które pojawiają się w deklaracji i w każdym rekordzie wysyłanym do AEAT.",
@@ -319,7 +319,7 @@
         "heading": "Declaración responsable",
         "legalRef": "Sistema Informático de Facturación — Veri*Factu (RD 1007/2023, art. 13)",
         "preamble": "Zgodnie z artykułem 13 dekretu królewskiego 1007/2023 (RRSIF) oraz rozporządzeniem HAC/1177/2024:",
-        "identity": "{name}, z numerem NIF {nif}, działając jako producent Sistema Informático de Facturación o nazwie DentalPin (identyfikator systemu {idSistema}, wersja {version}), odpowiedzialnie oświadcza, że:",
+        "identity": "{name}, z numerem NIF {nif}, działając jako producent Sistema Informático de Facturación o nazwie Dentisflow (identyfikator systemu {idSistema}, wersja {version}), odpowiedzialnie oświadcza, że:",
         "item1": "System spełnia wymogi artykułu 29.2.j) ustawy 58/2003 (General Tributaria) oraz RRSIF.",
         "item2": "System gwarantuje integralność, zachowanie, dostępność, czytelność, identyfikowalność i niezmienność rekordów fakturowania.",
         "item3": "System realizuje ciągłą wysyłkę rekordów do AEAT w trybie Veri*Factu.",

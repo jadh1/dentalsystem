@@ -58,7 +58,7 @@ export async function login(page: Page, role: Role): Promise<void> {
       // authored against the English chrome (e.g. /New payment/i);
       // seeded *data* (patient and treatment names) stays Spanish
       // either way.
-      name: 'dentalpin_locale',
+      name: 'dentisflow_locale',
       value: 'en',
       url: origin
     }

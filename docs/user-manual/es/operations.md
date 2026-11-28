@@ -1,4 +1,4 @@
-# Operar una instancia de DentalPin
+# Operar una instancia de Dentisflow
 
 Guía para administradores y auto-alojados: instalar y eliminar módulos,
 provocar reinicios, hacer copias de seguridad, recuperarse de errores.
@@ -13,7 +13,7 @@ Cubre los comandos que ejecuta un operador — no los internos de Python.
 ## 1. Requisitos previos
 
 - Docker + Docker Compose en el host.
-- Repositorio de DentalPin clonado (o artefactos de despliegue equivalentes).
+- Repositorio de Dentisflow clonado (o artefactos de despliegue equivalentes).
 - `.env` rellenado con `POSTGRES_PASSWORD`, `SECRET_KEY`, etc.
 - Un stack en marcha: `docker compose up -d`.
 - **¿La aplicación y la API en hosts distintos?** Entonces deben ser
@@ -73,7 +73,7 @@ curl -s http://localhost:8000/health
 ### Listar módulos
 
 ```bash
-./bin/dentalpin modules list
+./bin/dentisflow modules list
 ```
 
 Salida (recortada):
@@ -85,12 +85,12 @@ budget          0.1.0    installed   official  clinical,catalog
 clinical        0.1.0    installed   official  -
 ```
 
-Variante JSON: `./bin/dentalpin modules list --json`.
+Variante JSON: `./bin/dentisflow modules list --json`.
 
 ### Inspeccionar un módulo
 
 ```bash
-./bin/dentalpin modules info billing
+./bin/dentisflow modules info billing
 ```
 
 Muestra versión, estado, revisión aplicada, último cambio de estado y
@@ -99,7 +99,7 @@ errores. Forma JSON: el mismo comando con `--json`.
 ### Resumen de estado
 
 ```bash
-./bin/dentalpin modules status
+./bin/dentisflow modules status
 ```
 
 Recuentos por estado más las listas de pendientes y con error.
@@ -107,7 +107,7 @@ Recuentos por estado más las listas de pendientes y con error.
 ### Chequeo de salud
 
 ```bash
-./bin/dentalpin modules doctor
+./bin/dentisflow modules doctor
 ```
 
 Detecta:
@@ -127,23 +127,23 @@ problema; ideal para scripts de monitorización.
 
 ### Módulos oficiales
 
-Vienen incluidos en cada versión de DentalPin. Se instalan
+Vienen incluidos en cada versión de Dentisflow. Se instalan
 automáticamente en el primer arranque de una base de datos nueva.
 Reinstala si quedaron en `uninstalled`:
 
 ```bash
-./bin/dentalpin modules install billing
-./bin/dentalpin modules restart
+./bin/dentisflow modules install billing
+./bin/dentisflow modules restart
 ```
 
 ### Módulos de la comunidad
 
 ```bash
 # 1. Instalar el paquete Python en el contenedor del backend
-docker compose exec backend pip install dentalpin-my-module
+docker compose exec backend pip install dentisflow-my-module
 
 # 2. Programar la instalación
-./bin/dentalpin modules install my_module
+./bin/dentisflow modules install my_module
 
 # 3. Reiniciar el backend — aplica migraciones + seed + ciclo de vida
 docker compose restart backend
@@ -169,8 +169,8 @@ Actualiza el paquete del módulo (`pip install -U ...`) para que la nueva
 versión aparezca en disco, y después:
 
 ```bash
-./bin/dentalpin modules upgrade my_module
-./bin/dentalpin modules restart
+./bin/dentisflow modules upgrade my_module
+./bin/dentisflow modules restart
 ```
 
 El reinicio ejecuta las nuevas migraciones, vuelve a aplicar los seeds y
@@ -184,7 +184,7 @@ termina con "Module is already at the declared version."
 ## 5. Desinstalar un módulo
 
 ```bash
-./bin/dentalpin modules uninstall my_module
+./bin/dentisflow modules uninstall my_module
 docker compose restart backend
 ```
 
@@ -219,7 +219,7 @@ Tres vías, efecto idéntico (SIGTERM al backend y Docker lo relanza):
 
 | Canal | Comando |
 |-------|---------|
-| Pista del CLI | `./bin/dentalpin modules restart` imprime el siguiente paso |
+| Pista del CLI | `./bin/dentisflow modules restart` imprime el siguiente paso |
 | REST | `POST /api/v1/modules/-/restart` (token de admin) |
 | Host | `docker compose restart backend` |
 
@@ -247,7 +247,7 @@ Si el frontend arranca pero un módulo no aparece:
 
 1. Inspecciona `frontend/modules.json` — debería listar la ruta de la
    capa del módulo.
-2. Ejecuta `./bin/dentalpin modules sync-frontend` para regenerar el
+2. Ejecuta `./bin/dentisflow modules sync-frontend` para regenerar el
    archivo.
 3. Confirma que el usuario tiene el permiso listado en
    `navigation[].permission`.
@@ -302,12 +302,12 @@ versionado o la replicación). Consulta también
 
 ### Una instalación fallida
 
-`dentalpin modules doctor` lista el módulo con su error. Opciones:
+`dentisflow modules doctor` lista el módulo con su error. Opciones:
 
 1. Corrige la causa raíz (normalmente un bug de migración o seed) y
-   después `dentalpin modules install <name>` + reinicio para
+   después `dentisflow modules install <name>` + reinicio para
    reintentar.
-2. Ríndete: `dentalpin modules orphan <name>` (lo marca como
+2. Ríndete: `dentisflow modules orphan <name>` (lo marca como
    desinstalado sin ejecutar el flujo de desinstalación). Hazlo solo
    cuando el módulo no estaba realmente presente en disco.
 
@@ -337,11 +337,11 @@ Orphan modules (in DB, missing from disk):
 
 Opciones:
 
-- Restaurar el paquete (`pip install dentalpin-ghost`).
+- Restaurar el paquete (`pip install dentisflow-ghost`).
 - Marcarlo como desinstalado:
 
   ```bash
-  ./bin/dentalpin modules orphan ghost
+  ./bin/dentisflow modules orphan ghost
   ```
 
 La vía de huérfano **no** ejecuta los pasos de desinstalación (no se
@@ -396,7 +396,7 @@ DELETE FROM alembic_version;
 | Módulo atascado en `to_install` | Fallo a mitad de un paso | Inspeccionar `core_module_operation_log`, reiniciar el backend |
 | `403 Permission denied: billing.read` | El rol carece del permiso | Revisar `ROLE_PERMISSIONS`, confirmar el `/me` cacheado |
 | Barra lateral del frontend vacía | `/api/v1/modules/-/active` falló (¿token inválido?) | Revisar la consola del navegador, volver a iniciar sesión |
-| Página de módulo comunitario 404 | Falta la ruta de la capa en `modules.json` | `./bin/dentalpin modules sync-frontend` + reconstruir el frontend |
+| Página de módulo comunitario 404 | Falta la ruta de la capa en `modules.json` | `./bin/dentisflow modules sync-frontend` + reconstruir el frontend |
 | Desinstalación bloqueada: "no Alembic branch" | Módulo legacy de la Fase A | No soportado; esperar a la Fase B |
 | Desinstalación bloqueada: "required by ..." | Existe una dependencia inversa | Desinstalar primero los dependientes, o `--force` |
 | Sesión cerrada en cada recarga, aunque navegar funciona | Aplicación y API en hosts distintos con `COOKIE_DOMAIN` vacío: las cookies de sesión nunca llegan a la aplicación | Fijar `COOKIE_DOMAIN` al dominio padre compartido (p. ej. `.example.com`) y reiniciar el backend |
@@ -408,12 +408,12 @@ DELETE FROM alembic_version;
 
 ## 12. Dónde reportar errores
 
-GitHub: https://github.com/dentalpin/dentalpin/issues — incluye la
+GitHub: https://github.com/jadh1/dentalsystem/issues — incluye la
 salida de:
 
 ```bash
-./bin/dentalpin modules doctor --json
-./bin/dentalpin modules info <affected-module> --json
+./bin/dentisflow modules doctor --json
+./bin/dentisflow modules info <affected-module> --json
 docker compose logs backend --tail 100
 ```
 

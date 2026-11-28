@@ -20,7 +20,7 @@ class ExpensesModule(BaseModule):
         "name": "expenses",
         "version": "0.1.0",
         "summary": "Fixed/recurring office expense tracking with monthly category totals.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": [],

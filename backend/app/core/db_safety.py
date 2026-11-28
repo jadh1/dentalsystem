@@ -223,7 +223,7 @@ async def ensure_live_verified_async(test_url: str, app_url: str) -> None:
 #: Only code that already carries that authorization sets it — a bare
 #: terminal session doesn't have it unless someone deliberately exports it,
 #: which is itself an explicit, visible decision.
-MIGRATION_SOURCE_ENV = "DENTALPIN_MIGRATION_SOURCE"
+MIGRATION_SOURCE_ENV = "DENTISFLOW_MIGRATION_SOURCE"
 AUTHORIZED_MIGRATION_SOURCE = "module_lifecycle"
 
 #: Set this to the exact database name from the error message to proceed
@@ -231,7 +231,7 @@ AUTHORIZED_MIGRATION_SOURCE = "module_lifecycle"
 #: authorized application path. A value, not a boolean — the operator must
 #: read the real target name and type it back, which a copy-pasted "yes"
 #: or a stray `true` cannot satisfy by accident.
-CONFIRM_MIGRATION_DB_ENV = "DENTALPIN_CONFIRM_MIGRATION_DB"
+CONFIRM_MIGRATION_DB_ENV = "DENTISFLOW_CONFIRM_MIGRATION_DB"
 
 #: Alembic commands that mutate schema in a way that can destroy data.
 #: `upgrade` is deliberately excluded — module installs/upgrades run
@@ -292,7 +292,7 @@ def assert_safe_migration(
     3. For a destructive action (`downgrade`) against anything other than
        a test database: allow unconditionally if the already-authorized
        application path (`_alembic_cmd`) issued it; otherwise require
-       `DENTALPIN_CONFIRM_MIGRATION_DB` to equal the target database name
+       `DENTISFLOW_CONFIRM_MIGRATION_DB` to equal the target database name
        exactly.
     """
     db_name = _identity(database_url)[2]

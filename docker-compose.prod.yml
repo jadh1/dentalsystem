@@ -1,8 +1,8 @@
 # Production stack from prebuilt images. No repo clone, no build.
 #
-#   curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-#   curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-#   curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+#   curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+#   curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+#   curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 #   # edit .env, then:
 #   docker compose -f docker-compose.prod.yml up -d
 #
@@ -28,7 +28,13 @@ services:
     restart: unless-stopped
 
   backend:
-    image: ghcr.io/dentalpin/dentalpin-backend:${DENTALPIN_VERSION:-latest}
+    # No assumed registry or namespace — not even ghcr.io/dentisflow.
+    # Compose fails the `up` command immediately with this message if the
+    # operator hasn't set it, rather than silently pulling anyone's real
+    # published image. Set it to whatever registry/namespace/tag you
+    # actually use (GHCR, Docker Hub, a private registry, or a locally
+    # built image).
+    image: ${DENTISFLOW_BACKEND_IMAGE:?Set DENTISFLOW_BACKEND_IMAGE to your backend image reference, e.g. ghcr.io/yourorg/dentisflow-backend:1.0.0}
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-dental}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-dental_clinic}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
@@ -53,8 +59,12 @@ services:
       EMAIL_SMTP_TLS: ${EMAIL_SMTP_TLS:-true}
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
-      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentalpin.com}
-      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-DentalPin}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # EMAIL_FROM_NAME is derived from DENTISFLOW_PRODUCT_NAME, not
+      # forwarded as its own setting. config.py's production validator
+      # refuses to boot if EMAIL_FROM_ADDRESS is left at this placeholder
+      # — set a real address in your .env before going live.
+      DENTISFLOW_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
       # Required in production since #538 (config.py refuses to boot
       # without them): generate each with `openssl rand -hex 32`.
       BUDGET_PUBLIC_SECRET_KEY: ${BUDGET_PUBLIC_SECRET_KEY:?Set BUDGET_PUBLIC_SECRET_KEY in your .env}
@@ -102,13 +112,19 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: ghcr.io/dentalpin/dentalpin-frontend:${DENTALPIN_VERSION:-latest}
+    # Same correction as the backend image above — no assumed registry
+    # or namespace.
+    image: ${DENTISFLOW_FRONTEND_IMAGE:?Set DENTISFLOW_FRONTEND_IMAGE to your frontend image reference, e.g. ghcr.io/yourorg/dentisflow-frontend:1.0.0}
     environment:
       # Nuxt overrides runtimeConfig.public.apiBaseUrl from this at boot,
       # so one image serves every deployment — nothing is baked in.
       NUXT_PUBLIC_API_BASE_URL: ${PUBLIC_URL:-http://localhost}
       API_BASE_URL_SERVER: http://backend:8000
-      NUXT_PUBLIC_DOCS_URL: ${DOCS_URL:-https://docs.dentalpin.com}
+      NUXT_PUBLIC_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
+      # No upstream domain default — see nuxt.config.ts's own docsUrl
+      # comment: empty disables the help button rather than linking to a
+      # site this project doesn't operate.
+      NUXT_PUBLIC_DOCS_URL: ${DOCS_URL:-}
       # Content-Security-Policy rollout (#355): report | enforce | off.
       # Report-Only by default; violations are logged by the backend
       # (`grep "csp violation"`). Flip to enforce once the log is quiet.

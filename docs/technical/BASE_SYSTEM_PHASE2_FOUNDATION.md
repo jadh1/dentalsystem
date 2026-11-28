@@ -250,7 +250,7 @@ model to exist first (an entitlement belongs to an organization, not a
 single clinic/location), so it is sequenced after, not implemented here.
 
 **Third-party licensing verification, explicitly requested, genuinely
-open**: whether DentalPin's BSL 1.1 license and each integrated provider's
+open**: whether Dentisflow's BSL 1.1 license and each integrated provider's
 terms of service (Resend, Kapso, OpenRouter, a to-be-selected SMS/telephony
 provider, Google and Microsoft's own API terms of service for the OAuth
 applications now being prepared) permit the intended white-label resale
@@ -472,7 +472,7 @@ sharing), after Batch 2 (organization/location foundation) lands.
 destroyed after use — not `db`, not `db_test`):**
 - Fresh-DB `alembic upgrade heads` through `0011`: clean, all branches.
 - Real-data round-trip: downgraded core to `0010` inside the disposable
-  container (required an explicit `DENTALPIN_CONFIRM_MIGRATION_DB`
+  container (required an explicit `DENTISFLOW_CONFIRM_MIGRATION_DB`
   override — `db_safety`'s own destructive-downgrade guard correctly
   fired first), inserted two real pre-existing `Clinic` rows plus a
   `User`/`ClinicMembership`, then upgraded to `0011`:
@@ -660,7 +660,7 @@ checked out at the last real commit (`81c2c401`) with the Phase 1 +
 closure-pass uncommitted files overlaid on top (reproducing exactly the
 pre-Batch-2, pre-isolation-fix state — Batch 2's own files and this
 isolation fix deliberately excluded), run against its own dedicated
-disposable Postgres container via the already-built `dentalpin-backend`
+disposable Postgres container via the already-built `dentisflow-backend`
 image with the worktree's source bind-mounted in — fully isolated from
 every other container and container this pass used.
 

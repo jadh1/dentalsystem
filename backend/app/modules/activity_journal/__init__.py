@@ -76,7 +76,7 @@ class ActivityJournalModule(BaseModule):
         "name": "activity_journal",
         "version": "0.1.0",
         "summary": "Append-only staff activity log recorded from module events.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": [],

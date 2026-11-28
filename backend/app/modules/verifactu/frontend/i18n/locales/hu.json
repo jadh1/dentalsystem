@@ -282,7 +282,7 @@
       "title": "SIF-gyártó",
       "subtitle": "Annak jogi azonosítása, aki a szoftvert éles üzembe állítja, és aláírja a declaración responsable nyilatkozatot.",
       "legalIntroTitle": "Jogi felelősség",
-      "legalIntro": "Az RD 1007/2023 13. cikke előírja, hogy a Sistema Informático de Facturación gyártója declaración responsable nyilatkozatot írjon alá. Ha a DentalPin felügyelt SaaS-ként működik, a gyártó a SaaS üzemeltetője. Ha egy rendelő saját maga üzemelteti (autodesarrollo), a gyártó maga a rendelő. Ha egy integrátor telepíti, a gyártó az integrátor.",
+      "legalIntro": "Az RD 1007/2023 13. cikke előírja, hogy a Sistema Informático de Facturación gyártója declaración responsable nyilatkozatot írjon alá. Ha a Dentisflow felügyelt SaaS-ként működik, a gyártó a SaaS üzemeltetője. Ha egy rendelő saját maga üzemelteti (autodesarrollo), a gyártó maga a rendelő. Ha egy integrátor telepíti, a gyártó az integrátor.",
       "process": {
         "title": "Az Ön teendői",
         "s1": "Határozza meg, ki a SIF-gyártó (1. lépés) — ezek a jogi adatok szerepelnek a nyilatkozatban és minden, az AEAT felé küldött rekordban.",
@@ -319,7 +319,7 @@
         "heading": "Declaración responsable",
         "legalRef": "Sistema Informático de Facturación — Veri*Factu (RD 1007/2023, 13. cikk)",
         "preamble": "Az 1007/2023. sz. királyi rendelet (RRSIF) 13. cikke és a HAC/1177/2024 rendelet alapján:",
-        "identity": "{name} ({nif} NIF-fel), a DentalPin nevű Sistema Informático de Facturación gyártójaként ({idSistema} rendszerazonosító, {version} verzió) felelőssége tudatában kijelenti, hogy:",
+        "identity": "{name} ({nif} NIF-fel), a Dentisflow nevű Sistema Informático de Facturación gyártójaként ({idSistema} rendszerazonosító, {version} verzió) felelőssége tudatában kijelenti, hogy:",
         "item1": "A rendszer megfelel az 58/2003. sz. törvény (Ley General Tributaria) 29.2.j) cikkében és az RRSIF-ben foglalt követelményeknek.",
         "item2": "A rendszer garantálja a számlázási rekordok sértetlenségét, megőrzését, hozzáférhetőségét, olvashatóságát, nyomon követhetőségét és megváltoztathatatlanságát.",
         "item3": "A rendszer Veri*Factu módban megvalósítja a rekordok folyamatos beküldését az AEAT felé.",

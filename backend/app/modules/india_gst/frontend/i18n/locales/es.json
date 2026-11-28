@@ -86,7 +86,7 @@
       "autoconfigureDone": "{count} tratamiento(s) con SAC {sac}.",
       "autoconfigureError": "No se pudieron configurar los códigos SAC",
       "einvoiceIntegration": "Integración e-invoice",
-      "einvoiceProfessionalNotice": "Confirma la elegibilidad y las obligaciones normativas con un asesor fiscal indio cualificado antes de activar el e-invoice. Dentalpin no determina si el e-invoice aplica a tu clínica.",
+      "einvoiceProfessionalNotice": "Confirma la elegibilidad y las obligaciones normativas con un asesor fiscal indio cualificado antes de activar el e-invoice. Dentisflow no determina si el e-invoice aplica a tu clínica.",
       "turnoverThreshold": "Umbral de facturación",
       "turnoverThresholdHint": "Las clínicas por encima de este umbral requieren e-invoice",
       "einvoiceNotConfigured": "No configurado",

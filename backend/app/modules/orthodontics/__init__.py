@@ -19,7 +19,7 @@ class OrthodonticsModule(BaseModule):
         "name": "orthodontics",
         "version": "0.1.0",
         "summary": "Orthodontic case tracking — monthly controls, wires, photo evolution.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["patients", "agenda", "media", "recalls", "treatment_plan"],

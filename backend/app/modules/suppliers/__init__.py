@@ -22,7 +22,7 @@ class SuppliersModule(BaseModule):
         "name": "suppliers",
         "version": "0.1.0",
         "summary": "Procurement vendors and suppliers (extends contacts).",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["contacts"],

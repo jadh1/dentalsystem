@@ -35,7 +35,7 @@ class NavOnlineModule(BaseModule):
         "name": "nav_online",
         "version": "0.1.0",
         "summary": "NAV Online Számla — valós idejű számlaadat-szolgáltatás (HU).",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["billing"],

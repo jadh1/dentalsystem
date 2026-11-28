@@ -54,7 +54,7 @@ def _test_documents_root() -> Path:
     global _test_documents_root_cache
     if _test_documents_root_cache is None:
         _test_documents_root_cache = (
-            Path(tempfile.mkdtemp(prefix="dentalpin_test_documents_")) / "documents"
+            Path(tempfile.mkdtemp(prefix="dentisflow_test_documents_")) / "documents"
         )
     return _test_documents_root_cache
 

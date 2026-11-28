@@ -27,7 +27,7 @@ class GdprModule(BaseModule):
         "name": "gdpr",
         "version": "0.1.0",
         "summary": "Data-subject rights, consents, retention and breach reporting (GDPR).",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["patients"],

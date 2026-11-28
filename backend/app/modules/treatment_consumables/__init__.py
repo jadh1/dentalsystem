@@ -24,7 +24,7 @@ class TreatmentConsumablesModule(BaseModule):
         "name": "treatment_consumables",
         "version": "0.1.0",
         "summary": "Maps catalog treatments to inventory items with quantity per link.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": ["catalog", "inventory"],

@@ -131,7 +131,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(
-    title="DentalPin API",
+    title=f"{settings.DENTISFLOW_PRODUCT_NAME} API",
     description="Open source dental clinic management software",
     version="2.0.0",
     lifespan=lifespan,
@@ -312,7 +312,7 @@ async def readiness_check(
     Probes a core table so monitoring catches the case where the DB volume
     gets recreated under a running container (schema gone, every business
     endpoint 500s). Recovery from that state belongs in the entrypoint
-    (`dentalpin db upgrade`) plus an explicit container restart — not in
+    (`dentisflow db upgrade`) plus an explicit container restart — not in
     the proxy healthcheck, since Docker's `restart: unless-stopped` does
     not auto-restart on healthcheck failure.
     """
@@ -331,7 +331,8 @@ async def readiness_check(
 async def api_root() -> dict:
     """API root endpoint."""
     return {
-        "message": "DentalPin API",
+        "message": f"{settings.DENTISFLOW_PRODUCT_NAME} API",
+        "product_name": settings.DENTISFLOW_PRODUCT_NAME,
         "version": "2.0.0",
         "docs": "/docs" if settings.ENVIRONMENT == "development" else None,
     }

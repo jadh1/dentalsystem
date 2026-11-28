@@ -42,7 +42,7 @@ table.
 expands to `billing.read`, `billing.write` and `billing.admin` — the same
 admin-tier reach `admin` has. This is intended and is deliberately not
 narrowed ([maintainer confirmation on issue
-#542](https://github.com/dentalpin/dentalpin/issues/542#issuecomment-6172678909)):
+#542](https://github.com/jadh1/dentalsystem/issues/542#issuecomment-6172678909)):
 
 - The irreversible, AEAT-chained actions are **not** admin-tier. Issuing
   an invoice and issuing a credit note (how an already-issued invoice is

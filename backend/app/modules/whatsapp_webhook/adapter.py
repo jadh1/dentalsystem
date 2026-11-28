@@ -8,7 +8,7 @@ n8n hook that routes it onward. Zero vendor onboarding for the clinic:
 paste a hook URL, done.
 
 Pure wire: load per-clinic config, build the payload, sign it
-(``X-DentalPin-Signature``, Stripe scheme — same as the integrations
+(``X-Dentisflow-Signature``, Stripe scheme — same as the integrations
 module's outbound webhooks, from ``app.core.webhooks``), map the response
 to an ``AdapterResult``. No business logic.
 """

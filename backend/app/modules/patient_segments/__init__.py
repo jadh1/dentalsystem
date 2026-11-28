@@ -15,7 +15,7 @@ class PatientSegmentsModule(BaseModule):
         "name": "patient_segments",
         "version": "0.1.0",
         "summary": "Clinic-local patient tags for grouping and campaigns.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": ["patients"],

@@ -15,7 +15,7 @@ class StaffAttendanceModule(BaseModule):
         "name": "staff_attendance",
         "version": "0.1.0",
         "summary": "Clock in/out events, current state, and daily pairing report.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": [],

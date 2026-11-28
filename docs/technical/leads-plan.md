@@ -454,7 +454,7 @@ class LeadsModule(BaseModule):
         "name": "leads",
         "version": "0.1.0",
         "summary": "Inbound leads from external forms: new enquiries become leads, known patients become recalls.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         # recalls: matched enquiries are routed to the call list (D8).
@@ -899,7 +899,7 @@ call. Set `exposes_free_text=True` on any tool whose result is prose
 ### 4.7 The three registrations outside the module
 
 1. **`backend/pyproject.toml`** → append to
-   `[project.entry-points."dentalpin.modules"]`:
+   `[project.entry-points."dentisflow.modules"]`:
    `leads = "app.modules.leads:LeadsModule"`.
    `test_entry_point_parity.py` fails without it.
 2. **`backend/alembic.ini`** → append

@@ -35,7 +35,7 @@ class SdiItModule(BaseModule):
         "name": "sdi_it",
         "version": "0.1.0",
         "summary": "FatturaPA / SDI — fatturazione elettronica B2B per l'Italia.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["billing"],

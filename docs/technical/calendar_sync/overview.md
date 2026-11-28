@@ -5,8 +5,8 @@ last_verified_commit: d22eff27
 
 # calendar_sync — overview
 
-One-way sync of DentalPin appointments to a staff member's **personal**
-Google Calendar or Microsoft Outlook calendar. DentalPin's own `agenda`
+One-way sync of Dentisflow appointments to a staff member's **personal**
+Google Calendar or Microsoft Outlook calendar. Dentisflow's own `agenda`
 module stays the sole source of truth for appointments — nothing is ever
 read back from the external calendar. See
 [`docs/adr/0045-calendar-sync-one-way.md`](../../adr/0045-calendar-sync-one-way.md)
@@ -24,7 +24,7 @@ verified live OAuth exchange.
 ## What it is
 
 Each staff member can connect their own Google Calendar and/or Outlook
-account. Once connected, DentalPin projects their appointment lifecycle
+account. Once connected, Dentisflow projects their appointment lifecycle
 (create, reschedule, cancel) onto one calendar on that account. The
 connection is personal, not clinic-shared — two dentists in the same
 clinic each connect their own account independently.
@@ -107,4 +107,4 @@ Cloud Console / Microsoft Entra admin center steps (OAuth consent screen,
 client ID/secret, redirect URI, API permissions). Until both providers
 are configured via `GOOGLE_CALENDAR_*`/`MICROSOFT_CALENDAR_*` env vars,
 the settings page reports "Not configured" and the Connect button stays
-disabled, with no effect on any other DentalPin feature.
+disabled, with no effect on any other Dentisflow feature.

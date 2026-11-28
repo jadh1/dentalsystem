@@ -46,7 +46,7 @@ class SistemaTsModule(BaseModule):
         "name": "sistema_ts",
         "version": "0.1.0",
         "summary": "Sistema Tessera Sanitaria — invio delle spese sanitarie dei pazienti (IT).",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
         "depends": ["billing", "patients", "catalog", "payments"],

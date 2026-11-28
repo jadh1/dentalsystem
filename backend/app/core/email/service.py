@@ -189,6 +189,7 @@ class EmailService:
         """
         from sqlalchemy import select
 
+        from app.config import settings as app_settings
         from app.core.email.encryption import decrypt_password
         from app.modules.notifications.models import ClinicSmtpSettings
 
@@ -238,7 +239,7 @@ class EmailService:
                 use_tls=settings.use_tls,
                 use_ssl=settings.use_ssl,
                 default_from_email=settings.from_email or "",
-                default_from_name=settings.from_name or "DentalPin",
+                default_from_name=settings.from_name or app_settings.EMAIL_FROM_NAME,
             )
 
         # Unrecognized provider value — a genuine misconfiguration, not an
@@ -392,6 +393,12 @@ class EmailService:
             # Guarded here too: a disabled instance must not render (and then
             # fail on) a template it is never going to deliver.
             return self._disabled_result()
+
+        # Single authoritative branding source for every template's
+        # ``default('Dentisflow')``-style fallback — not a literal baked
+        # into each template. A caller-supplied ``context`` never collides
+        # with this key today, but caller values still win if it ever does.
+        context = {"product_name": settings.DENTISFLOW_PRODUCT_NAME, **context}
 
         # Render HTML template
         body_html = self._render_template(

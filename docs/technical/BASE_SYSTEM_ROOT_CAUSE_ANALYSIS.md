@@ -23,7 +23,7 @@ items, since they're integration-specific). Full cross-reference:
 
 ## Investigation baseline
 
-- Repository: local working copy at `/home/jad/dev/dentalpin/dentalpin`.
+- Repository: local working copy at `/home/jad/dev/dentisflow/dentisflow`.
 - Branch: `main`.
 - `HEAD`: `81c2c401699c0acf679b9355ad14cc06e8c3c51f`.
 - Working tree at the start of this pass: 3 untracked files only

@@ -31,7 +31,7 @@
       "lastWebhookEventType": "Ostatni typ zdarzenia",
       "lastWebhookError": "Ostatni błąd webhooka",
       "never": "Nigdy",
-      "professionalNotice": "Potwierdź konfigurację konta Razorpay i szczegóły rozliczeń z pomocą techniczną Razorpay lub księgowym. DentalPin nie zarządza rozliczeniami ani raportowaniem podatkowym.",
+      "professionalNotice": "Potwierdź konfigurację konta Razorpay i szczegóły rozliczeń z pomocą techniczną Razorpay lub księgowym. Dentisflow nie zarządza rozliczeniami ani raportowaniem podatkowym.",
       "saved": "Ustawienia zapisane",
       "saveError": "Nie udało się zapisać ustawień",
       "loadError": "Nie udało się wczytać ustawień",

@@ -29,7 +29,7 @@ class TelephonyModule(BaseModule):
         "name": "telephony",
         "version": "0.1.0",
         "summary": "CTI: aviso en pantalla de llamadas entrantes + registro de llamadas.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": ["patients"],

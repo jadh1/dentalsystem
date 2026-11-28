@@ -15,7 +15,7 @@ class LabOrdersModule(BaseModule):
         "name": "lab_orders",
         "version": "0.1.0",
         "summary": "Track lab work orders per patient — from sent to received.",
-        "author": "DentalPin Core Team",
+        "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
         "depends": ["patients", "contacts"],

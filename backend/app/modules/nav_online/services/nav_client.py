@@ -29,7 +29,7 @@ ENDPOINTS = {
 }
 _TIMEOUT = 30.0
 
-SOFTWARE_NAME = "DentalPin"
+SOFTWARE_NAME = "Dentisflow"
 SOFTWARE_VERSION = "2.0.0"
 
 
@@ -99,7 +99,7 @@ def _header_user_software(
         "<softwareOperation>LOCAL_SOFTWARE</softwareOperation>"
         f"<softwareMainVersion>{SOFTWARE_VERSION}</softwareMainVersion>"
         f"<softwareDevName>{SOFTWARE_NAME}</softwareDevName>"
-        f"<softwareDevContact>{escape(creds.software_dev_contact or 'support@dentalpin.com')}</softwareDevContact>"
+        f"<softwareDevContact>{escape(creds.software_dev_contact or 'support@dentisflow.com')}</softwareDevContact>"
         "<softwareDevCountryCode>HU</softwareDevCountryCode>"
         "</software>"
     )

@@ -31,7 +31,7 @@
       "lastWebhookEventType": "Utolsó eseménytípus",
       "lastWebhookError": "Utolsó webhook hiba",
       "never": "Soha",
-      "professionalNotice": "Egyeztesse a Razorpay fiók beállítását és az elszámolási adatokat a Razorpay ügyfélszolgálatával vagy könyvelőjével. A DentalPin nem kezeli az elszámolást vagy a jogszabályi jelentéstételt.",
+      "professionalNotice": "Egyeztesse a Razorpay fiók beállítását és az elszámolási adatokat a Razorpay ügyfélszolgálatával vagy könyvelőjével. A Dentisflow nem kezeli az elszámolást vagy a jogszabályi jelentéstételt.",
       "saved": "Beállítások mentve",
       "saveError": "A beállításokat nem sikerült menteni",
       "loadError": "A beállításokat nem sikerült betölteni",

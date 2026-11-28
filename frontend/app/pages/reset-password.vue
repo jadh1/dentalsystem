@@ -13,6 +13,7 @@ definePageMeta({
 const { t } = useI18n()
 const route = useRoute()
 const api = useApi()
+const { public: { productName } } = useRuntimeConfig()
 
 const token = computed(() => (typeof route.query.token === 'string' ? route.query.token : ''))
 const password = ref('')
@@ -61,8 +62,8 @@ async function onSubmit() {
   <div class="w-full max-w-[440px] p-4 sm:p-6">
     <div class="text-center mb-6">
       <img
-        src="/logo-icon.svg"
-        alt="Dentisflow"
+        src="/branding/logo-icon.svg"
+        :alt="productName"
         width="56"
         height="56"
         class="mx-auto mb-3"

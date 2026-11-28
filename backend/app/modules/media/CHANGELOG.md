@@ -25,7 +25,7 @@
   factory guards.
 
 - docs: S3 cutover notes for the maintainer's pre-merge review. In
-  `STORAGE_BACKEND=s3` mode `dentalpin db backup` now prints a line
+  `STORAGE_BACKEND=s3` mode `dentisflow db backup` now prints a line
   naming the bucket and saying the media must be backed up on the
   provider side (versioning or replication) - the storage tarball only
   ever covered the local volume. The same note went into

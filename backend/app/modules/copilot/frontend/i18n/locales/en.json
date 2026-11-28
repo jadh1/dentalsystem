@@ -88,7 +88,7 @@
       },
       "engine": {
         "title": "Engine",
-        "description": "Which AI provider and model answer this clinic's chat. Pick a provider already configured by whoever deploys DentalPin, or paste this clinic's own API key below.",
+        "description": "Which AI provider and model answer this clinic's chat. Pick a provider already configured by whoever deploys Dentisflow, or paste this clinic's own API key below.",
         "provider": "Provider",
         "providerUnconfigured": "{label} (not configured)",
         "model": "Model",
@@ -105,7 +105,7 @@
       },
       "providerUsage": {
         "title": "OpenRouter key usage",
-        "description": "Live usage and remaining limit for this clinic's OpenRouter API key, reported by OpenRouter itself — separate from DentalPin's own monthly budget above.",
+        "description": "Live usage and remaining limit for this clinic's OpenRouter API key, reported by OpenRouter itself — separate from Dentisflow's own monthly budget above.",
         "usage": "Used so far",
         "limit": "This key's limit",
         "limitHelp": "The spending cap configured on this API key — not your OpenRouter account's total credit balance.",

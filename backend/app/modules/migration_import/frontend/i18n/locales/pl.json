@@ -56,7 +56,7 @@
     },
     "proposals": {
       "title": "Przejrzyj mapowania katalogu",
-      "subtitle": "Przed importem powiąż każdy zabieg z Gesdén z katalogiem DentalPin.",
+      "subtitle": "Przed importem powiąż każdy zabieg z Gesdén z katalogiem Dentisflow.",
       "build": "Oblicz propozycje",
       "building": "Obliczanie…",
       "summary": "{total} propozycji: {link} powiązane, {fuzzy} przybliżone, {create} do utworzenia",

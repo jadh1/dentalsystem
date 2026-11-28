@@ -86,7 +86,7 @@
       "autoconfigureDone": "{count} उपचारों पर SAC {sac} लगाया गया।",
       "autoconfigureError": "SAC कोड स्वतः कॉन्फ़िगर नहीं हो सके",
       "einvoiceIntegration": "ई-चालान एकीकरण",
-      "einvoiceProfessionalNotice": "ई-चालान सक्षम करने से पहले योग्य भारतीय कर विशेषज्ञ से पात्रता और नियामक दायित्वों की पुष्टि करें। Dentalpin यह तय नहीं करता कि आपके क्लिनिक पर ई-चालान लागू होता है या नहीं।",
+      "einvoiceProfessionalNotice": "ई-चालान सक्षम करने से पहले योग्य भारतीय कर विशेषज्ञ से पात्रता और नियामक दायित्वों की पुष्टि करें। Dentisflow यह तय नहीं करता कि आपके क्लिनिक पर ई-चालान लागू होता है या नहीं।",
       "turnoverThreshold": "टर्नओवर सीमा",
       "turnoverThresholdHint": "इस सीमा से ऊपर के क्लिनिकों के लिए ई-चालान आवश्यक है",
       "einvoiceNotConfigured": "कॉन्फ़िगर नहीं",

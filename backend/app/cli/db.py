@@ -1,4 +1,4 @@
-"""``dentalpin db ...`` subcommands.
+"""``dentisflow db ...`` subcommands.
 
 ``db upgrade`` is what the container entrypoint runs before uvicorn
 instead of ``alembic upgrade heads`` (ADR 0020): it applies the core

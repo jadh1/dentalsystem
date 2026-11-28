@@ -25,10 +25,10 @@ def _load_generator():
     # the container). Pin the roots to the actual ``app`` package so the
     # source scan works regardless of layout.
     backend_root = Path(app.__file__).resolve().parents[1]
-    prev_backend_root = os.environ.get("DENTALPIN_BACKEND_ROOT")
-    prev_repo_root = os.environ.get("DENTALPIN_REPO_ROOT")
-    os.environ["DENTALPIN_BACKEND_ROOT"] = str(backend_root)
-    os.environ["DENTALPIN_REPO_ROOT"] = str(backend_root.parent)
+    prev_backend_root = os.environ.get("DENTISFLOW_BACKEND_ROOT")
+    prev_repo_root = os.environ.get("DENTISFLOW_REPO_ROOT")
+    os.environ["DENTISFLOW_BACKEND_ROOT"] = str(backend_root)
+    os.environ["DENTISFLOW_REPO_ROOT"] = str(backend_root.parent)
     try:
         spec = importlib.util.spec_from_file_location("_gen_catalogs", _SCRIPT)
         module = importlib.util.module_from_spec(spec)
@@ -39,13 +39,13 @@ def _load_generator():
         # session (e.g. test_module_docs.py's docs_coverage fixture) read
         # this same env var and must not see it repointed at "/".
         if prev_backend_root is None:
-            os.environ.pop("DENTALPIN_BACKEND_ROOT", None)
+            os.environ.pop("DENTISFLOW_BACKEND_ROOT", None)
         else:
-            os.environ["DENTALPIN_BACKEND_ROOT"] = prev_backend_root
+            os.environ["DENTISFLOW_BACKEND_ROOT"] = prev_backend_root
         if prev_repo_root is None:
-            os.environ.pop("DENTALPIN_REPO_ROOT", None)
+            os.environ.pop("DENTISFLOW_REPO_ROOT", None)
         else:
-            os.environ["DENTALPIN_REPO_ROOT"] = prev_repo_root
+            os.environ["DENTISFLOW_REPO_ROOT"] = prev_repo_root
 
 
 def test_dynamic_and_enum_publishers_are_attributed() -> None:

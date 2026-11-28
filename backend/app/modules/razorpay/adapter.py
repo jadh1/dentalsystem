@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from app.config import settings as app_settings
 from app.core.auth.models import Clinic
 from app.modules.payment_gateways.adapters import (
     GatewayCheckoutResult,
@@ -81,7 +82,7 @@ class RazorpayAdapter:
     ) -> GatewayCheckoutResult:
         key_id, key_secret = await self._credentials(db, request.clinic_id)
         clinic = await db.get(Clinic, request.clinic_id)
-        clinic_name = (clinic.name if clinic else None) or "DentalPin"
+        clinic_name = (clinic.name if clinic else None) or app_settings.DENTISFLOW_PRODUCT_NAME
         reference_id = str(request.id)
 
         if request.requested_method in ("upi", "card"):

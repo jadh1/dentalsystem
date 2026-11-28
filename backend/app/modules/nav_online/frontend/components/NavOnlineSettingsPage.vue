@@ -18,7 +18,7 @@ const form = reactive({
   technical_user_password: '',
   signature_key: '',
   exchange_key: '',
-  software_id: 'DENTALPIN-00000001',
+  software_id: 'DENTISFLOW-00000001',
   software_dev_contact: '',
   enabled: false
 })

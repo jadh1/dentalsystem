@@ -5,7 +5,7 @@ OpenRouter's own ``/key`` endpoint (``provider_usage.fetch_key_info``):
 usage, the key's own spending limit (never the account's total credit
 balance), remaining, whether the key is unlimited, the last *successful*
 sync time, and the last sync error (if any). Distinct from the existing
-``period_*`` columns, which are DentalPin's own self-tracked estimate
+``period_*`` columns, which are Dentisflow's own self-tracked estimate
 from ``agent_audit_logs`` and are untouched by this migration.
 
 Revision ID: cop_0007

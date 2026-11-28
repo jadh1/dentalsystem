@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-19
-- **Deciders:** Ramón Martínez (DentalPin Core)
+- **Deciders:** Ramón Martínez (Dentisflow Core)
 - **Tags:** modules, lifecycle, migrations
 
 ## Context
@@ -66,7 +66,7 @@ uninstalled module's branch (and tables) came back on the next restart.
 
 - Deployments whose DB has an in-use module in `uninstalled` (possible on
   instances reconciled before `auto_install` existed) go dark for that module
-  after upgrading. Mitigation: `dentalpin modules list` before deploying;
+  after upgrading. Mitigation: `dentisflow modules list` before deploying;
   `modules install <name>` + restart for anything in use (idempotent: migrate
   is a no-op, seed + lifecycle hook + finalize run).
 - A module `installed` in the DB whose dependency is not active (only reachable

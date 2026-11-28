@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-11-24
-- **Deciders:** DentalPin Core Team
+- **Deciders:** Dentisflow Core Team
 - **Tags:** modules, calendar_sync, security, microsoft-graph
 
 ## Context
@@ -36,7 +36,7 @@ this module requests or uses an application permission or a
 ### Good
 
 - Matches the actual feature: "connect **your** calendar", not "give
-  DentalPin access to every mailbox in the organization."
+  Dentisflow access to every mailbox in the organization."
 - No tenant-admin consent is required to connect a single user's
   calendar (admin consent may still be required by the tenant's own
   policy for the `Calendars.ReadWrite` scope — that's between the
