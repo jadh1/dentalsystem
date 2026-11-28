@@ -113,8 +113,13 @@ services:
       EMAIL_SMTP_TLS: ${EMAIL_SMTP_TLS:-true}
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
-      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentalpin.com}
-      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-DentalPin}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # EMAIL_FROM_NAME is no longer a standalone setting — it's always
+      # derived from DENTISFLOW_PRODUCT_NAME below. Not forwarded here.
+      # Single authoritative platform identity, read by both the backend
+      # (directly) and the frontend (mapped to Nuxt's required env-var
+      # name below) — one operator-facing value, not two.
+      DENTISFLOW_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
     ports:
       - "8000:8000"
     depends_on:
@@ -162,6 +167,11 @@ services:
       # .env (plus the same origin in ALLOWED_ORIGINS) to reach the app
       # from a phone or another machine.
       NUXT_PUBLIC_API_BASE_URL: ${API_BASE_URL:-http://localhost:8000}
+      # Same operator-facing value as the backend's DENTISFLOW_PRODUCT_NAME
+      # above, mapped to the environment-variable name Nuxt's own
+      # runtimeConfig-from-env convention requires — one source, read by
+      # both runtimes under the name each actually needs.
+      NUXT_PUBLIC_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
       NODE_OPTIONS: --max-old-space-size=4096
       # Set NUXT_DEVTOOLS=false for a stable local e2e run — devtools
       # full-page reloads abort Playwright navigation (#260).

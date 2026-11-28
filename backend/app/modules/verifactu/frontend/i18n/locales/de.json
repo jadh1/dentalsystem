@@ -282,7 +282,7 @@
       "title": "SIF-Produzent",
       "subtitle": "Rechtliche Identifikation desjenigen, der die Software in Produktion bringt und die declaración responsable unterzeichnet.",
       "legalIntroTitle": "Rechtliche Verantwortung",
-      "legalIntro": "RD 1007/2023 Art. 13 verlangt, dass der Produzent des Sistema Informático de Facturación eine declaración responsable unterzeichnet. Wird DentalPin als verwaltetes SaaS angeboten, ist der SaaS-Betreiber der Produzent. Betreibt eine Praxis die Software selbst (autodesarrollo), ist die Praxis selbst der Produzent. Stellt ein Integrator die Software bereit, ist der Integrator der Produzent.",
+      "legalIntro": "RD 1007/2023 Art. 13 verlangt, dass der Produzent des Sistema Informático de Facturación eine declaración responsable unterzeichnet. Wird Dentisflow als verwaltetes SaaS angeboten, ist der SaaS-Betreiber der Produzent. Betreibt eine Praxis die Software selbst (autodesarrollo), ist die Praxis selbst der Produzent. Stellt ein Integrator die Software bereit, ist der Integrator der Produzent.",
       "process": {
         "title": "Das müssen Sie tun",
         "s1": "Ermitteln Sie, wer der SIF-Produzent ist (Schritt 1) — rechtliche Daten, die in der Erklärung und in jedem an die AEAT gesendeten Datensatz erscheinen.",
@@ -319,7 +319,7 @@
         "heading": "Declaración responsable",
         "legalRef": "Sistema Informático de Facturación — Veri*Factu (RD 1007/2023, Art. 13)",
         "preamble": "Gemäß Artikel 13 des Königlichen Dekrets 1007/2023 (RRSIF) und der Verordnung HAC/1177/2024:",
-        "identity": "{name}, mit NIF {nif}, in der Eigenschaft als Produzent des Sistema Informático de Facturación mit dem Namen DentalPin (Systemkennung {idSistema}, Version {version}), erklärt verantwortlich, dass:",
+        "identity": "{name}, mit NIF {nif}, in der Eigenschaft als Produzent des Sistema Informático de Facturación mit dem Namen Dentisflow (Systemkennung {idSistema}, Version {version}), erklärt verantwortlich, dass:",
         "item1": "Das System erfüllt die Anforderungen des Artikels 29.2.j) des Gesetzes 58/2003 (Ley General Tributaria) und des RRSIF.",
         "item2": "Das System gewährleistet die Integrität, Aufbewahrung, Zugänglichkeit, Lesbarkeit, Nachverfolgbarkeit und Unveränderbarkeit der Rechnungsdatensätze.",
         "item3": "Das System implementiert die kontinuierliche Übermittlung der Datensätze an die AEAT im Veri*Factu-Modus.",

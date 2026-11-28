@@ -16,7 +16,7 @@
     "webhook": "Webhook degli eventi",
     "webhookHelp": "Configura il centralino o Zapier per inviare a questo URL gli eventi di chiamata normalizzati, firmati con il segreto.",
     "secret": "Segreto di firma",
-    "secretShownOnce": "Copia questo segreto adesso: viene mostrato una sola volta. Il centralino/automazione firma ogni evento con esso (X-DentalPin-Signature).",
+    "secretShownOnce": "Copia questo segreto adesso: viene mostrato una sola volta. Il centralino/automazione firma ogni evento con esso (X-Dentisflow-Signature).",
     "copy": "Copia",
     "copied": "Copiato negli appunti",
     "saved": "Impostazioni salvate",

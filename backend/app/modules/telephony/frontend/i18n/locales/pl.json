@@ -16,7 +16,7 @@
     "webhook": "Webhook zdarzeń",
     "webhookHelp": "Skonfiguruj centralę lub Zapier, aby wysyłały znormalizowane zdarzenia połączeń na ten adres, podpisane sekretem.",
     "secret": "Sekret podpisu",
-    "secretShownOnce": "Skopiuj ten sekret teraz — jest wyświetlany tylko raz. Centrala/automatyzacja podpisuje nim każde zdarzenie (X-DentalPin-Signature).",
+    "secretShownOnce": "Skopiuj ten sekret teraz — jest wyświetlany tylko raz. Centrala/automatyzacja podpisuje nim każde zdarzenie (X-Dentisflow-Signature).",
     "copy": "Kopiuj",
     "copied": "Skopiowano do schowka",
     "saved": "Ustawienia zapisane",

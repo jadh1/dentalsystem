@@ -19,7 +19,7 @@ const VUE_DIR = fileURLToPath(new URL("../node_modules/vue", import.meta.url));
 // existing markdown is rendered without copies. The portal folder itself
 // is excluded so VitePress does not try to render its own scaffolding.
 export default defineConfig({
-  title: "DentalPin Docs",
+  title: "Dentisflow Docs",
   description:
     "Open-source dental clinic management software — developer reference and user manual.",
   lang: "en-US",
@@ -81,17 +81,17 @@ export default defineConfig({
     socialLinks: [
       {
         icon: "github",
-        link: "https://github.com/dentalpin/dentalpin",
+        link: "https://github.com/jadh1/dentalsystem",
       },
     ],
     editLink: {
       pattern:
-        "https://github.com/dentalpin/dentalpin/edit/main/docs/:path",
+        "https://github.com/jadh1/dentalsystem/edit/main/docs/:path",
       text: "Edit this page on GitHub",
     },
     footer: {
       message:
-        'Source: <a href="https://github.com/dentalpin/dentalpin">github.com/dentalpin/dentalpin</a>',
+        'Source: <a href="https://github.com/jadh1/dentalsystem">github.com/jadh1/dentalsystem</a>',
       copyright: "BSL 1.1 (converts to Apache 2.0 after 4 years)",
     },
   },

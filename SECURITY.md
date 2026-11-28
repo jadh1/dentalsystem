@@ -7,7 +7,7 @@ default.
 ## Reporting a vulnerability
 
 Report privately through
-[GitHub Security Advisories](https://github.com/dentalpin/dentalpin/security/advisories/new).
+[GitHub Security Advisories](https://github.com/jadh1/dentalsystem/security/advisories/new).
 Never open a public issue for a vulnerability.
 
 Expect an acknowledgement within 72 hours. We will tell you what we found,
@@ -17,7 +17,7 @@ ask us not to.
 ## Supported versions
 
 The latest release on `main`. There are no long-term support branches yet;
-if you run a pinned `DENTALPIN_VERSION`, upgrading is the fix path.
+if you run a pinned `DENTISFLOW_VERSION`, upgrading is the fix path.
 
 ## What we consider a vulnerability
 

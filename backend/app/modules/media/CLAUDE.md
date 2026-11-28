@@ -100,7 +100,7 @@ through `attachment_registry`.
   or `mc mirror`) - otherwise existing documents 404. `documents/`
   (generated PDFs) and `migration-import/` always stay on the local
   volume, so the volume is still required in S3 mode; for the same
-  reason `dentalpin db backup` still tars it and reminds that the
+  reason `dentisflow db backup` still tars it and reminds that the
   bucket needs provider-side backup (versioning or replication).
 - **Thumbnails** are precomputed on upload (`thumbnails.py`) at two
   sizes (`{path}.thumb.jpg`, `{path}.medium.jpg`). Originals stay

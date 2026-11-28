@@ -2,6 +2,7 @@
 import { fr, es, en, pt, pt_br, de, hu, pl, it, ar } from '@nuxt/ui/locale'
 
 const { t, locale } = useI18n()
+const { public: { productName } } = useRuntimeConfig()
 
 // @nuxt/ui does not ship Tamil or Telugu locales yet; fall back to English for
 // built-in UI labels while vue-i18n still serves the app's ta/te messages.
@@ -25,7 +26,7 @@ useHead(() => ({
 }))
 
 useSeoMeta({
-  title: 'DentalPin',
+  title: productName,
   description: t('app.tagline')
 })
 </script>

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from babel.numbers import format_decimal as _babel_format_decimal
 
+from app.config import settings
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
 
@@ -773,7 +774,7 @@ class InvoicePDFService:
             {legal_notices_html}
 
             <div class="footer">
-                {labels["generated_by"]} DentalPin | {generated_at}
+                {labels["generated_by"]} {settings.DENTISFLOW_PRODUCT_NAME} | {generated_at}
             </div>
             {invoice_footer_html}
         </body>

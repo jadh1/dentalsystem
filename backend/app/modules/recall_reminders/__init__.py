@@ -55,7 +55,7 @@ class RecallRemindersModule(BaseModule):
     def get_event_handlers(self) -> dict:
         # The official extension point — called exactly once per final
         # (deduplicated) module instance. A manual subscribe() in
-        # __init__ double-fires under DENTALPIN_DEV_MODULE_SCAN's
+        # __init__ double-fires under DENTISFLOW_DEV_MODULE_SCAN's
         # filesystem-scan fallback, which briefly instantiates (and
         # discards) a second copy of this module — its __init__ still
         # runs before the duplicate is thrown away. Same fix as `tasks`.

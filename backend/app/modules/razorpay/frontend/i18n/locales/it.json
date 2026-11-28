@@ -31,7 +31,7 @@
       "lastWebhookEventType": "Ultimo tipo di evento",
       "lastWebhookError": "Ultimo errore webhook",
       "never": "Mai",
-      "professionalNotice": "Conferma la configurazione del tuo account Razorpay e i dettagli di liquidazione con il supporto Razorpay o il tuo commercialista. DentalPin non gestisce la liquidazione né la rendicontazione fiscale.",
+      "professionalNotice": "Conferma la configurazione del tuo account Razorpay e i dettagli di liquidazione con il supporto Razorpay o il tuo commercialista. Dentisflow non gestisce la liquidazione né la rendicontazione fiscale.",
       "saved": "Impostazioni salvate",
       "saveError": "Impossibile salvare le impostazioni",
       "loadError": "Impossibile caricare le impostazioni",

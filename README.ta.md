@@ -102,9 +102,9 @@ DentalPin ஒரு உள்ளமைக்கப்பட்ட **ஏஜென
 முன்பே கட்டமைக்கப்பட்ட இமேஜ்கள் — clone தேவையில்லை, build தேவையில்லை. Docker உள்ள எந்த சர்வரிலும்:
 
 ```bash
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 
 # .env இல் PUBLIC_URL, POSTGRES_PASSWORD மற்றும் SECRET_KEY ஐ அமைத்து, பிறகு:
 # BUDGET_PUBLIC_SECRET_KEY: openssl rand -hex 32
@@ -117,8 +117,8 @@ docker compose -f docker-compose.prod.yml up -d
 வழங்குகிறது, எனவே CORS பிரச்சனை இல்லை, புதுப்பிக்க வேண்டிய சான்றிதழும் இல்லை. நேரடி
 பயன்பாட்டிற்கு முன் டெமோ கிளினிக்கை ஏற்றிச் சுற்றிப் பார்க்க `SEED_ON_STARTUP=1` ஐ அமைக்கவும்.
 
-இமேஜ்கள்: [`dentalpin-backend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-backend) ·
-[`dentalpin-frontend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-frontend)
+இமேஜ்கள்: [`dentalpin-backend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-backend) ·
+[`dentalpin-frontend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-frontend)
 
 ## விரைவு தொடக்கம் (மேம்பாடு)
 
@@ -217,7 +217,7 @@ http://localhost:3000 ஐத் திறக்கவும்
 பணியாளர் UI மொழியிலிருந்து சுயாதீனமாக அதன் தகவல்தொடர்பு மொழியைத் தேர்வு செய்கிறது.
 
 உங்கள் மொழி வேண்டுமா? ஒரு மொழியைச் சேர்ப்பது மொழிபெயர்ப்பு-மட்டும் பங்களிப்பு —
-[i18n issues](https://github.com/dentalpin/dentalpin/issues?q=label%3Ai18n) ஐப்
+[i18n issues](https://github.com/jadh1/dentalsystem/issues?q=label%3Ai18n) ஐப்
 பார்க்கவும் அல்லது புதிதாக ஒன்றைத் திறக்கவும்.
 
 ## மேம்பாடு

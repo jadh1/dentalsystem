@@ -12,6 +12,7 @@ const route = useRoute()
 const api = useApi()
 const auth = useAuth()
 const toast = useToast()
+const { public: { productName } } = useRuntimeConfig()
 
 const token = computed(() => (typeof route.query.token === 'string' ? route.query.token : ''))
 const password = ref('')
@@ -41,7 +42,7 @@ async function onSubmit() {
       { skipAuth: true, errorToast: false }
     )
     await auth.applyTokens(res.access_token, res.refresh_token)
-    toast.add({ title: t('setup.success'), color: 'success' })
+    toast.add({ title: t('setup.success', { name: productName }), color: 'success' })
     await navigateTo('/')
   } catch (error: unknown) {
     const status = (error as { statusCode?: number }).statusCode
@@ -56,8 +57,8 @@ async function onSubmit() {
   <div class="w-full max-w-[440px] p-4 sm:p-6">
     <div class="text-center mb-6">
       <img
-        src="/logo-icon.svg"
-        alt="DentalPin"
+        src="/branding/logo-icon.svg"
+        :alt="productName"
         width="56"
         height="56"
         class="mx-auto mb-3"
@@ -66,7 +67,7 @@ async function onSubmit() {
         {{ t('settings.invite.setPasswordTitle') }}
       </h1>
       <p class="text-caption text-muted mt-1">
-        {{ t('settings.invite.setPasswordSubtitle') }}
+        {{ t('settings.invite.setPasswordSubtitle', { productName }) }}
       </p>
     </div>
 

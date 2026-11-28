@@ -13,7 +13,7 @@ MIN_SECRET_KEY_LENGTH = 32
 # readers (docker compose interpolation, Nuxt). Anything outside this set
 # that is not a Settings field is almost certainly a misspelled app
 # setting, which ``extra="ignore"`` would otherwise swallow in silence.
-FOREIGN_ENV_PREFIXES = ("POSTGRES_", "NUXT_", "DENTALPIN_", "SEED_", "COMPOSE_", "VITE_")
+FOREIGN_ENV_PREFIXES = ("POSTGRES_", "NUXT_", "DENTISFLOW_", "SEED_", "COMPOSE_", "VITE_")
 # FORWARDED_ALLOW_IPS is uvicorn's, not ours (#623): uvicorn reads it
 # directly when --forwarded-allow-ips is absent, so it belongs in the
 # templates without being a Settings field.
@@ -160,18 +160,18 @@ class Settings(BaseSettings):
     SENTRY_TRACES_SAMPLE_RATE: float = 0.0
 
     # WebPush (notifications push channel). One VAPID pair per deployment:
-    # set DENTALPIN_VAPID_PRIVATE_KEY (PEM, env only) + DENTALPIN_VAPID_SUBJECT
+    # set DENTISFLOW_VAPID_PRIVATE_KEY (PEM, env only) + DENTISFLOW_VAPID_SUBJECT
     # (mailto contact). Unset = push channel resolves nothing.
-    DENTALPIN_VAPID_PRIVATE_KEY: str = ""
-    DENTALPIN_VAPID_SUBJECT: str = "mailto:admin@localhost"
+    DENTISFLOW_VAPID_PRIVATE_KEY: str = ""
+    DENTISFLOW_VAPID_SUBJECT: str = "mailto:admin@localhost"
 
     # Module system
-    DENTALPIN_DEV_MODULE_SCAN: bool = True  # Fallback filesystem scan for dev
+    DENTISFLOW_DEV_MODULE_SCAN: bool = True  # Fallback filesystem scan for dev
     # Host-mounted path where `frontend/modules.json` lives. The backend
     # writes this file whenever a module with a Nuxt layer is
     # installed/uninstalled so the Nuxt host picks up `extends` on next
     # build. docker-compose mounts `./frontend` → `/host_frontend`.
-    DENTALPIN_FRONTEND_ROOT: str = "/host_frontend"
+    DENTISFLOW_FRONTEND_ROOT: str = "/host_frontend"
     # Absolute path INSIDE the frontend container where
     # `backend/app/modules` is mounted (see docker-compose). The writer
     # uses this prefix when rendering layer paths in `modules.json` so
@@ -179,11 +179,11 @@ class Settings(BaseSettings):
     # production (single container / bundled deploy) this can be set to
     # the same path the backend sees for modules, in which case no
     # translation happens.
-    DENTALPIN_MODULE_LAYERS_MOUNT: str = "/module_layers"
+    DENTISFLOW_MODULE_LAYERS_MOUNT: str = "/module_layers"
     # The backend-container path at which module packages live. Stripped
     # from absolute layer paths before the MOUNT prefix is applied. Rare
     # to override; exists for non-standard container layouts.
-    DENTALPIN_MODULE_PKG_ROOT: str = "/app/app/modules"
+    DENTISFLOW_MODULE_PKG_ROOT: str = "/app/app/modules"
 
     # Storage configuration
     STORAGE_BACKEND: str = "local"
@@ -201,6 +201,13 @@ class Settings(BaseSettings):
         """Parse allowed MIME types as list."""
         return [t.strip() for t in self.STORAGE_ALLOWED_MIME_TYPES.split(",")]
 
+    # Default platform product identity — the single authoritative source
+    # consumed by the FastAPI title, email default-fallback rendering, the
+    # PDF footer builder, and (via the matching NUXT_PUBLIC_PRODUCT_NAME
+    # compose mapping) the frontend. Falls back under per-clinic branding
+    # overrides; never a second, independently-maintained literal.
+    DENTISFLOW_PRODUCT_NAME: str = "Dentisflow"
+
     # Email configuration
     EMAIL_ENABLED: bool = True
     EMAIL_PROVIDER: str = "console"  # console, smtp (sendgrid, mailgun in future)
@@ -212,9 +219,23 @@ class Settings(BaseSettings):
     EMAIL_SMTP_USER: str = ""
     EMAIL_SMTP_PASSWORD: str = ""
 
-    # Default sender
-    EMAIL_FROM_ADDRESS: str = "noreply@dentalpin.com"
-    EMAIL_FROM_NAME: str = "DentalPin"
+    # Default sender. The address has no real-world default (see
+    # DENTISFLOW_PRODUCT_NAME below and _validate_email_from_address):
+    # "noreply@dentalpin.com" belonged to a different operator's real,
+    # live domain, and silently sending as someone else's identity is
+    # exactly what this placeholder exists to avoid. ``.invalid`` is the
+    # IANA/RFC 2606-reserved TLD guaranteed to never resolve.
+    EMAIL_FROM_ADDRESS: str = "noreply@dentisflow.invalid"
+
+    @property
+    def EMAIL_FROM_NAME(self) -> str:  # noqa: N802 - matches existing field-style access
+        """Sender display name — always the canonical product identity.
+
+        Not an independently-set field: a second, separately-maintained
+        literal here would be exactly the "competing source of identity"
+        the single DENTISFLOW_PRODUCT_NAME setting exists to prevent.
+        """
+        return self.DENTISFLOW_PRODUCT_NAME
 
     # calendar_sync module: Google Calendar / Microsoft Outlook OAuth
     # client credentials. Optional — empty-string defaults never raise at
@@ -332,6 +353,35 @@ class Settings(BaseSettings):
                     f"{name} must be at least {MIN_SECRET_KEY_LENGTH} characters "
                     "(see .env.example: openssl rand -hex 32)."
                 )
+        return self
+
+    #: Sentinel placeholder values that must never reach production email
+    #: sending — presence means the operator has not configured a real
+    #: sender address yet.
+    _UNCONFIGURED_EMAIL_FROM_ADDRESSES: ClassVar[tuple[str, ...]] = (
+        "",
+        "noreply@dentisflow.invalid",
+    )
+
+    @model_validator(mode="after")
+    def _validate_email_from_address(self) -> "Settings":
+        """Refuse to boot in production with no real sender address set.
+
+        The safety mechanism here is a loud, app-level startup failure —
+        not reliance on a downstream SMTP server bouncing an unconfigured
+        or placeholder "From" address. Dev/test are unaffected: the local
+        Mailpit catcher accepts any From address with nothing actually
+        delivered outside its own container, so the placeholder is fine
+        there and this check does not run for those environments.
+        """
+        if self.ENVIRONMENT != "production":
+            return self
+        if self.EMAIL_FROM_ADDRESS.strip() in self._UNCONFIGURED_EMAIL_FROM_ADDRESSES:
+            raise ValueError(
+                "EMAIL_FROM_ADDRESS is required in production: refusing to start "
+                "with no sender address configured, or with the unconfigured "
+                "placeholder still set (noreply@dentisflow.invalid)."
+            )
         return self
 
     #: Valid ENVIRONMENT values (#530). Anything else (a typo like

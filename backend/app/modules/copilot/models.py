@@ -169,7 +169,7 @@ class CopilotSettings(Base):
 
     # Live usage/remaining-limit as OpenRouter's own /key endpoint reports
     # it right now — distinct from the period_* self-tracked counters
-    # above, which are DentalPin's own estimate from agent_audit_logs.
+    # above, which are Dentisflow's own estimate from agent_audit_logs.
     # OpenRouter's "limit" is the KEY's own configured spending cap, never
     # the account's total credit balance (see provider_usage.py). Only
     # meaningful when provider == "openrouter"; untouched for every other

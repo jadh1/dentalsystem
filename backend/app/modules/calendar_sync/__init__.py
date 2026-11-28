@@ -1,6 +1,6 @@
-"""calendar_sync — one-way DentalPin → Google Calendar / Outlook sync.
+"""calendar_sync — one-way Dentisflow → Google Calendar / Outlook sync.
 
-Community, installable/removable. DentalPin's own agenda (`backend/app/
+Community, installable/removable. Dentisflow's own agenda (`backend/app/
 modules/agenda/`) stays the sole source of truth for appointments; this
 module only *projects* appointment lifecycle events onto each connected
 staff member's personal external calendar. See
@@ -36,7 +36,7 @@ class CalendarSyncModule(BaseModule):
     manifest = {
         "name": "calendar_sync",
         "version": "0.1.0",
-        "summary": "One-way sync of DentalPin appointments to a staff member's Google Calendar or Outlook.",
+        "summary": "One-way sync of Dentisflow appointments to a staff member's Google Calendar or Outlook.",
         "author": "DentalPin Core Team",
         "license": "BSL-1.1",
         "category": "community",

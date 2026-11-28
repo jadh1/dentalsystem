@@ -100,7 +100,7 @@ class WebhookService:
                 "type": "notification.test",
                 "to": to_number,
                 "clinic_id": str(clinic_id),
-                "text": "DentalPin webhook test",
+                "text": "Dentisflow webhook test",
                 "occurred_at": datetime.now(UTC).isoformat(),
             },
             ensure_ascii=False,

@@ -101,9 +101,9 @@ Join our [**Telegram channel**](https://t.me/dentalpin) for support, installatio
 Prebuilt images, no clone, no build. On any server with Docker:
 
 ```bash
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 
 # Set PUBLIC_URL, POSTGRES_PASSWORD and SECRET_KEY in .env, then:
 # BUDGET_PUBLIC_SECRET_KEY: openssl rand -hex 32
@@ -116,8 +116,8 @@ provisioned on first boot — Caddy fronts both services on a single origin, so
 there is no CORS and no certificate to renew. Set `SEED_ON_STARTUP=1` to load
 the demo clinic and look around before going live.
 
-Images: [`dentalpin-backend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-backend) ·
-[`dentalpin-frontend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-frontend)
+Images: [`dentalpin-backend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-backend) ·
+[`dentalpin-frontend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-frontend)
 
 ## Quick Start (development)
 
@@ -219,7 +219,7 @@ every UI language, plus
 each clinic picks its communication language independently of the staff UI language.
 
 Want your language? Adding one is a translation-only contribution — see the
-[i18n issues](https://github.com/dentalpin/dentalpin/issues?q=label%3Ai18n) or
+[i18n issues](https://github.com/jadh1/dentalsystem/issues?q=label%3Ai18n) or
 open a new one.
 
 ## Development

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}{{ subject | default('DentalPin') }}{% endblock %}</title>
+    <title>{% block title %}{{ subject | default(product_name) }}{% endblock %}</title>
     <style>
         /* Reset styles */
         body, table, td, p, a, li {
@@ -239,7 +239,7 @@
         <div class="email-card">
             <!-- Header -->
             <div class="email-header">
-                <span class="logo">{{ clinic_name | default('DentalPin') }}</span>
+                <span class="logo">{{ clinic_name | default(product_name) }}</span>
             </div>
 
             <!-- Body -->
@@ -250,7 +250,7 @@
             <!-- Footer -->
             <div class="email-footer">
                 {% block footer %}
-                <p>{{ footer_sent_by | default('Este email fue enviado por ' ~ (clinic_name | default('DentalPin'))) }}</p>
+                <p>{{ footer_sent_by | default('Este email fue enviado por ' ~ (clinic_name | default(product_name))) }}</p>
                 {% if clinic_phone %}
                 <p>Tel: <span dir="ltr">{{ clinic_phone }}</span></p>
                 {% endif %}

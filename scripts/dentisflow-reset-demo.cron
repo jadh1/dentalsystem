@@ -1,0 +1,15 @@
+# Daily demo DB reset + reseed at 04:00 Europe/Madrid.
+# Deploy to /etc/cron.d/dentisflow-reset-demo on the demo host.
+#
+# COOLIFY_PROJECT and CONFIRM_DEMO_RESET_TARGET must both be set to the
+# SAME real project id before this cron entry can do anything — the
+# script refuses to run (fails closed) if either is unset or if they
+# disagree. There is no default: fill in the real value for your demo
+# host below, in both places, before deploying this file.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+COOLIFY_PROJECT=REPLACE_WITH_REAL_PROJECT_ID
+CONFIRM_DEMO_RESET_TARGET=REPLACE_WITH_REAL_PROJECT_ID
+
+0 4 * * * root /usr/local/bin/dentisflow-reset-demo.sh es >> /var/log/dentisflow-reset.log 2>&1

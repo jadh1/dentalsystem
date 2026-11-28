@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "DentalPin",
     "tagline": "பல் மருத்துவமனை மேலாண்மை"
   },
   "demo": {
@@ -81,7 +80,7 @@
     "next": "அடுத்து",
     "back": "பின்",
     "submit": "எனது கிளினிக்கை உருவாக்கு",
-    "success": "அனைத்தும் தயார்! DentalPin-க்கு வரவேற்கிறோம்",
+    "success": "அனைத்தும் தயார்! {name}-க்கு வரவேற்கிறோம்",
     "firstNameRequired": "முதல் பெயரை உள்ளிடவும்",
     "lastNameRequired": "கடைசி பெயரை உள்ளிடவும்",
     "emailRequired": "மின்னஞ்சலை உள்ளிடவும்",
@@ -1043,7 +1042,7 @@
       "afternoon": "மதிய வணக்கம்",
       "evening": "மாலை வணக்கம்"
     },
-    "welcome": "DentalPin-க்கு வரவேற்கிறோம்",
+    "welcome": "{name}-க்கு வரவேற்கிறோம்",
     "welcomeMessage": "உங்கள் முதல் நோயாளியை உருவாக்குவதன் மூலம் தொடங்குங்கள்.",
     "quickActions": {
       "newAppointment": "புதிய சந்திப்பு",
@@ -1149,11 +1148,21 @@
       }
     },
     "supergroups": {
-      "clinicalSetup": { "label": "மருத்துவ அமைப்பு" },
-      "clinicalManagement": { "label": "மருத்துவ மேலாண்மை" },
-      "financialConfiguration": { "label": "நிதி உள்ளமைவு" },
-      "systemAddons": { "label": "அமைப்பு மற்றும் துணைநிரல்கள்" },
-      "myPreferences": { "label": "என் விருப்பங்கள்" }
+      "clinicalSetup": {
+        "label": "மருத்துவ அமைப்பு"
+      },
+      "clinicalManagement": {
+        "label": "மருத்துவ மேலாண்மை"
+      },
+      "financialConfiguration": {
+        "label": "நிதி உள்ளமைவு"
+      },
+      "systemAddons": {
+        "label": "அமைப்பு மற்றும் துணைநிரல்கள்"
+      },
+      "myPreferences": {
+        "label": "என் விருப்பங்கள்"
+      }
     },
     "search": {
       "placeholder": "அமைப்புகளைத் தேடு…",
@@ -1351,14 +1360,14 @@
       "copy": "இணைப்பை நகலெடு",
       "copied": "இணைப்பு நகலெடுக்கப்பட்டது",
       "whatsapp": "WhatsApp மூலம் அனுப்பு",
-      "shareText": "வணக்கம் {name}, இதோ உங்கள் DentalPin அணுகல். திறந்து உங்கள் கடவுச்சொல்லைத் தேர்ந்தெடுக்கவும்: {url}",
+      "shareText": "வணக்கம் {name}, இதோ உங்கள் {productName} அணுகல். திறந்து உங்கள் கடவுச்சொல்லைத் தேர்ந்தெடுக்கவும்: {url}",
       "secretNote": "கடவுச்சொல் போலக் கருதுங்கள்: இணைப்பு உள்ள எவரும் இந்தக் கணக்கில் உள்நுழையலாம்.",
       "passwordOptionalHelp": "WhatsApp அல்லது மின்னஞ்சல் மூலம் அனுப்பக்கூடிய அணுகல் இணைப்பை உருவாக்க காலியாக விடவும்.",
       "passwordOptionalPlaceholder": "விருப்பத்தேர்வு",
       "createAndLink": "உருவாக்கி இணைப்பை உருவாக்கு",
       "rowAction": "அணுகல் இணைப்பு",
       "setPasswordTitle": "உங்கள் கடவுச்சொல்லைத் தேர்ந்தெடுக்கவும்",
-      "setPasswordSubtitle": "DentalPin-க்கு அழைக்கப்பட்டுள்ளீர்கள். உள்நுழைய உங்கள் கடவுச்சொல்லை உருவாக்கவும்.",
+      "setPasswordSubtitle": "{productName}-க்கு அழைக்கப்பட்டுள்ளீர்கள். உள்நுழைய உங்கள் கடவுச்சொல்லை உருவாக்கவும்.",
       "setPasswordSubmit": "சேமித்து உள்நுழை",
       "invalidToken": "இந்த இணைப்பு செல்லாதது அல்லது ஏற்கனவே பயன்படுத்தப்பட்டது. உங்கள் கிளினிக் நிர்வாகியிடம் புதியதைக் கேளுங்கள்."
     }

@@ -16,7 +16,7 @@
     "webhook": "Ereignis-Webhook",
     "webhookHelp": "Konfigurieren Sie Ihre Telefonanlage oder Zapier so, dass normalisierte Anrufereignisse signiert an diese URL gesendet werden.",
     "secret": "Signaturgeheimnis",
-    "secretShownOnce": "Kopieren Sie dieses Geheimnis jetzt — es wird nur einmal angezeigt. Ihre Anlage/Automatisierung signiert jedes Ereignis damit (X-DentalPin-Signature).",
+    "secretShownOnce": "Kopieren Sie dieses Geheimnis jetzt — es wird nur einmal angezeigt. Ihre Anlage/Automatisierung signiert jedes Ereignis damit (X-Dentisflow-Signature).",
     "copy": "Kopieren",
     "copied": "In die Zwischenablage kopiert",
     "saved": "Einstellungen gespeichert",

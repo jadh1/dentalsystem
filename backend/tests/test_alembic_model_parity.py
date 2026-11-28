@@ -6,7 +6,7 @@ disagrees with ``get_models()``: both rebuilds are equally wrong. Nothing
 else closes that loop either — the test suite builds its schema from
 metadata, so a column the migrations never create (or create with the
 wrong nullability) is invisible until a real deployment runs
-``dentalpin db upgrade``.
+``dentisflow db upgrade``.
 
 Alembic can answer the question directly: ``compare_metadata`` diffs the
 live schema against ``Base.metadata``. Two tables were drifting when this
@@ -68,7 +68,7 @@ def _sync_dsn() -> str:
     return settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
 
 
-SCRATCH_DB = "dentalpin_model_parity"
+SCRATCH_DB = "dentisflow_model_parity"
 
 
 def _dsn_for(database: str) -> str:

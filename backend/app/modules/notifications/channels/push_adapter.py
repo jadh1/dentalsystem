@@ -82,7 +82,7 @@ class PushAdapter:
             return AdapterResult(
                 status=SendStatus.FAILED,
                 provider="webpush",
-                error_message="WebPush is not configured (DENTALPIN_VAPID_PRIVATE_KEY)",
+                error_message="WebPush is not configured (DENTISFLOW_VAPID_PRIVATE_KEY)",
             )
         payload = json.dumps(
             {"title": msg.subject or msg.template_key, "body": body}, ensure_ascii=False

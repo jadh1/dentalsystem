@@ -2,7 +2,7 @@
 
 Settings + call log are JWT/RBAC-gated. ``POST /events/{clinic_id}`` is
 PUBLIC (auth is per-route): the PBX / Zapier posts normalized CTI events
-there, verified by the clinic's HMAC signature (``X-DentalPin-Signature``,
+there, verified by the clinic's HMAC signature (``X-Dentisflow-Signature``,
 same Stripe scheme as the outbound webhooks — ``app.core.webhooks``).
 """
 

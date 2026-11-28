@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-Working notes for AI agents on DentalPin.
+Working notes for AI agents on Dentisflow.
 
 ## Project
 
-DentalPin — source-available (BSL 1.1) dental clinic management software with a modular plugin architecture.
+Dentisflow — source-available (BSL 1.1) dental clinic management software with a modular plugin architecture.
 
 | Component | Tech |
 |-----------|------|
@@ -20,7 +20,7 @@ License: BSL 1.1 (converts to Apache 2.0 after 4 years).
 
 ## Modular architecture (read first)
 
-DentalPin is built as independent modules under `backend/app/modules/<name>/` with matching Nuxt layers. Treat the boundary as a contract.
+Dentisflow is built as independent modules under `backend/app/modules/<name>/` with matching Nuxt layers. Treat the boundary as a contract.
 
 **Hard rules:**
 - Respect module isolation. Do **not** create cross-module dependencies that are not declared in the module's `manifest.depends`.
@@ -104,7 +104,7 @@ cd frontend && npm run lint
 cd frontend && npm run typecheck:layers   # vue-tsc over host + all module layers (stop the frontend container first; modules.json is auto-restored, and CI guards it — see #264)
 
 # Reset DB + reseed demo data (use after tests wipe tables)
-./scripts/reset-db.sh        # drop, dentalpin db upgrade (core + installed modules)
+./scripts/reset-db.sh        # drop, dentisflow db upgrade (core + installed modules)
 ./scripts/seed-demo.sh       # demo clinic, users, sample data
 ./scripts/seed-demo.sh --lang ta                  # + India GST demo (Tamil UI; module must be installed)
 ./scripts/seed-demo.sh --lang te                  # + India GST demo (Telugu UI, Hyderabad/Telangana; module must be installed)

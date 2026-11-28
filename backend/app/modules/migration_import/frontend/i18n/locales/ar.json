@@ -56,7 +56,7 @@
     },
     "proposals": {
       "title": "مراجعة ارتباطات الكتالوج",
-      "subtitle": "اربط كل علاج Gesdén بكتالوج DentalPin قبل الاستيراد.",
+      "subtitle": "اربط كل علاج Gesdén بكتالوج Dentisflow قبل الاستيراد.",
       "build": "حساب الاقتراحات",
       "building": "جارٍ الحساب…",
       "summary": "من أصل {total} اقتراح: {link} مرتبط، {fuzzy} تقريبي، {create} للإنشاء",

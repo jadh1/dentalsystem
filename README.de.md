@@ -102,9 +102,9 @@ Treten Sie unserem [**Telegram-Kanal**](https://t.me/dentalpin) bei — für Sup
 Vorgefertigte Images, kein Clone, kein Build. Auf jedem Server mit Docker:
 
 ```bash
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 
 # PUBLIC_URL, POSTGRES_PASSWORD und SECRET_KEY in .env setzen, dann:
 # BUDGET_PUBLIC_SECRET_KEY: openssl rand -hex 32
@@ -118,8 +118,8 @@ Diensten auf einem einzigen Origin, es gibt also kein CORS und kein Zertifikat z
 erneuern. Setzen Sie `SEED_ON_STARTUP=1`, um die Demo-Praxis zu laden und sich
 umzusehen, bevor Sie live gehen.
 
-Images: [`dentalpin-backend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-backend) ·
-[`dentalpin-frontend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-frontend)
+Images: [`dentalpin-backend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-backend) ·
+[`dentalpin-frontend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-frontend)
 
 ## Schnellstart (Entwicklung)
 
@@ -215,7 +215,7 @@ Patientengerichtete Kommunikation (E-Mail-Vorlagen, PDFs) wird derzeit in
 Kommunikationssprache unabhängig von der UI-Sprache des Teams.
 
 Ihre Sprache fehlt? Eine Sprache hinzuzufügen ist ein reiner Übersetzungsbeitrag —
-sehen Sie sich die [i18n-Issues](https://github.com/dentalpin/dentalpin/issues?q=label%3Ai18n)
+sehen Sie sich die [i18n-Issues](https://github.com/jadh1/dentalsystem/issues?q=label%3Ai18n)
 an oder eröffnen Sie ein neues.
 
 ## Entwicklung

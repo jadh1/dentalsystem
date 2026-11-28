@@ -32,13 +32,13 @@ logger = logging.getLogger(__name__)
 async def rvg_watch_tick() -> None:
     """Scheduler tick: scan every clinic's RVG watch subdir (best-effort).
 
-    Layout ``<DENTALPIN_RVG_WATCH_DIR>/<clinic_id>/`` keeps files isolated by
+    Layout ``<DENTISFLOW_RVG_WATCH_DIR>/<clinic_id>/`` keeps files isolated by
     construction. Unset root or missing per-clinic dir → silent no-op.
     """
     from app.core.auth.models import Clinic
     from app.database import async_session_maker
 
-    root = os.environ.get("DENTALPIN_RVG_WATCH_DIR", "")
+    root = os.environ.get("DENTISFLOW_RVG_WATCH_DIR", "")
     if not root or not os.path.isdir(root):
         return
     async with async_session_maker() as db:

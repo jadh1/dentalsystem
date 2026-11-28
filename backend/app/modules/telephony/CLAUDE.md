@@ -24,7 +24,7 @@ Routes at `/api/v1/telephony/`:
 
 ## Ingest contract (documented — breaking to change)
 
-`POST /events/{clinic_id}`, body signed with `X-DentalPin-Signature`
+`POST /events/{clinic_id}`, body signed with `X-Dentisflow-Signature`
 (`t=<ts>,v1=<hmac>` over the raw bytes, `app.core.webhooks.signing` —
 a Stripe webhook signer works unmodified):
 

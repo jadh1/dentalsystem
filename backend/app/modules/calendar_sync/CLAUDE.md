@@ -1,7 +1,7 @@
 # calendar_sync module
 
-One-way sync of DentalPin appointments to a staff member's personal Google
-Calendar or Microsoft Outlook. DentalPin's `agenda` module stays the sole
+One-way sync of Dentisflow appointments to a staff member's personal Google
+Calendar or Microsoft Outlook. Dentisflow's `agenda` module stays the sole
 source of truth; nothing is ever imported back from the external calendar.
 
 **Scaffold status**: backend architecture, data model, migrations, OAuth
@@ -142,7 +142,7 @@ create:
    / `MICROSOFT_CALENDAR_TENANT` / `MICROSOFT_CALENDAR_REDIRECT_URI`.
 
 Until both are done, the settings page shows "Not configured" for that
-provider and its Connect button stays disabled — no other DentalPin
+provider and its Connect button stays disabled — no other Dentisflow
 feature is affected either way.
 
 ## Gotchas

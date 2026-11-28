@@ -1,6 +1,6 @@
 # Email & Notifications Module
 
-Documentation for the email and notifications system in DentalPin.
+Documentation for the email and notifications system in Dentisflow.
 
 ## Overview
 
@@ -205,7 +205,7 @@ from app.core.email.providers.base import EmailMessage
 async def send_report_email(db, clinic_id, to_email, report_html):
     message = EmailMessage(
         to_email=to_email,
-        subject="Monthly Report - DentalPin",
+        subject="Monthly Report - Dentisflow",
         body_html=report_html,
         body_text="Please view this email in an HTML-capable client.",
     )
@@ -565,7 +565,7 @@ EMAIL_SMTP_USER=user@example.com
 EMAIL_SMTP_PASSWORD=password
 EMAIL_SMTP_TLS=true
 EMAIL_FROM_ADDRESS=noreply@example.com
-EMAIL_FROM_NAME=DentalPin
+EMAIL_FROM_NAME=Dentisflow
 ```
 
 `EMAIL_ENABLED=false` is the instance-wide master switch: it disables the

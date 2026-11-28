@@ -2,7 +2,7 @@
   "calendar_sync": {
     "settings": {
       "title": "مزامنة التقويم",
-      "description": "مزامنة مواعيد DentalPin في اتجاه واحد إلى تقويم Google أو Outlook الشخصي. تظل أجندة DentalPin هي المصدر الموثوق؛ التغييرات التي تتم في التقويم الخارجي لا يتم استيرادها مطلقًا."
+      "description": "مزامنة مواعيد Dentisflow في اتجاه واحد إلى تقويم Google أو Outlook الشخصي. تظل أجندة Dentisflow هي المصدر الموثوق؛ التغييرات التي تتم في التقويم الخارجي لا يتم استيرادها مطلقًا."
     },
     "providers": {
       "google": "تقويم Google",
@@ -14,7 +14,7 @@
       "disconnected": "غير متصل"
     },
     "notConfigured": "غير مُهيَّأ",
-    "notConfiguredHelp": "لم يتم تهيئة هذا المزوّد على نسخة DentalPin هذه بعد. اطلب من المسؤول تهيئته.",
+    "notConfiguredHelp": "لم يتم تهيئة هذا المزوّد على نسخة Dentisflow هذه بعد. اطلب من المسؤول تهيئته.",
     "notConnected": "غير متصل",
     "connect": "ربط",
     "reconnect": "إعادة الربط",

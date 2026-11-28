@@ -30,6 +30,7 @@ const api = useApi()
 const auth = useAuth()
 const toast = useToast()
 const { currentLocale, availableLocales, changeLocale } = useLocale()
+const { public: { productName } } = useRuntimeConfig()
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 // Languages the backend accepts as clinic communication language
@@ -228,7 +229,7 @@ async function onSubmit() {
     // inyectar los tokens a mano — una request barata y reusa fetchUser.
     await auth.login({ email: form.email.trim(), password: form.password })
 
-    toast.add({ title: t('setup.success'), color: 'success' })
+    toast.add({ title: t('setup.success', { name: productName }), color: 'success' })
     await navigateTo('/')
   } catch (error: unknown) {
     const status = (error as { statusCode?: number }).statusCode
@@ -250,8 +251,8 @@ async function onSubmit() {
     <div class="flex items-start justify-between gap-3 mb-6">
       <div class="flex items-center gap-3">
         <img
-          src="/logo-icon.svg"
-          alt="DentalPin"
+          src="/branding/logo-icon.svg"
+          :alt="productName"
           width="44"
           height="44"
         >
@@ -670,7 +671,7 @@ async function onSubmit() {
     </UCard>
 
     <p class="text-center text-caption text-subtle mt-6">
-      &copy; {{ new Date().getFullYear() }} DentalPin
+      &copy; {{ new Date().getFullYear() }} {{ productName }}
     </p>
   </div>
 </template>

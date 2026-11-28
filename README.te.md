@@ -100,9 +100,9 @@ DentalPin లో అంతర్నిర్మిత **ఏజెంటిక్
 ముందే నిర్మించిన ఇమేజ్‌లు — క్లోన్ అవసరం లేదు, బిల్డ్ అవసరం లేదు. Docker ఉన్న ఏ సర్వర్‌లోనైనా:
 
 ```bash
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 
 # .env లో PUBLIC_URL, POSTGRES_PASSWORD మరియు SECRET_KEY సెట్ చేసి, తర్వాత:
 # BUDGET_PUBLIC_SECRET_KEY: openssl rand -hex 32
@@ -115,8 +115,8 @@ docker compose -f docker-compose.prod.yml up -d
 CORS సమస్య లేదు, పునరుద్ధరించాల్సిన సర్టిఫికెట్ లేదు. లైవ్‌కు వెళ్ళే ముందు డెమో క్లినిక్‌ను
 లోడ్ చేసి చూడటానికి `SEED_ON_STARTUP=1` సెట్ చేయండి.
 
-ఇమేజ్‌లు: [`dentalpin-backend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-backend) ·
-[`dentalpin-frontend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-frontend)
+ఇమేజ్‌లు: [`dentalpin-backend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-backend) ·
+[`dentalpin-frontend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-frontend)
 
 ## త్వరిత ప్రారంభం (డెవలప్‌మెంట్)
 
@@ -214,7 +214,7 @@ http://localhost:3000 తెరవండి
 తన సంప్రదింపుల భాషను ఎంచుకుంటుంది.
 
 మీ భాష కావాలా? కొత్త భాషను జోడించడం కేవలం అనువాద సహకారం మాత్రమే — 
-[i18n issues](https://github.com/dentalpin/dentalpin/issues?q=label%3Ai18n) చూడండి లేదా
+[i18n issues](https://github.com/jadh1/dentalsystem/issues?q=label%3Ai18n) చూడండి లేదా
 కొత్తది తెరవండి.
 
 ## డెవలప్‌మెంట్

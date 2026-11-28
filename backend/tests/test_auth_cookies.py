@@ -419,7 +419,7 @@ async def test_no_warning_for_one_host_or_when_cookie_domain_is_set(
 def test_shared_parent_needs_two_common_labels() -> None:
     from app.core.auth.cookies import _shared_parent
 
-    assert _shared_parent("demo.dentalpin.com", "api-demo.dentalpin.com") == ".dentalpin.com"
+    assert _shared_parent("demo.dentisflow.com", "api-demo.dentisflow.com") == ".dentisflow.com"
     assert (
         _shared_parent("app.clinic.example.org", "api.clinic.example.org") == ".clinic.example.org"
     )

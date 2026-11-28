@@ -19,7 +19,7 @@ async def test_legacy_report_uri_format_is_logged(client: AsyncClient, caplog) -
             "line-number": 12,
         }
     }
-    with caplog.at_level(logging.WARNING, logger="dentalpin.csp"):
+    with caplog.at_level(logging.WARNING, logger="dentisflow.csp"):
         res = await client.post(
             URL, content=json.dumps(body), headers={"content-type": "application/csp-report"}
         )
@@ -43,7 +43,7 @@ async def test_reporting_api_batch_format_is_logged(client: AsyncClient, caplog)
             },
         }
     ]
-    with caplog.at_level(logging.WARNING, logger="dentalpin.csp"):
+    with caplog.at_level(logging.WARNING, logger="dentisflow.csp"):
         res = await client.post(
             URL, content=json.dumps(body), headers={"content-type": "application/reports+json"}
         )

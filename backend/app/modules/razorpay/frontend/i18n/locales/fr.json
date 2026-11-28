@@ -31,7 +31,7 @@
       "lastWebhookEventType": "Dernier type d'événement",
       "lastWebhookError": "Dernière erreur de webhook",
       "never": "Jamais",
-      "professionalNotice": "Confirmez la configuration de votre compte Razorpay et les détails de règlement avec le support Razorpay ou votre comptable. DentalPin ne gère ni le règlement ni la déclaration fiscale.",
+      "professionalNotice": "Confirmez la configuration de votre compte Razorpay et les détails de règlement avec le support Razorpay ou votre comptable. Dentisflow ne gère ni le règlement ni la déclaration fiscale.",
       "saved": "Paramètres enregistrés",
       "saveError": "Impossible d'enregistrer les paramètres",
       "loadError": "Impossible de charger les paramètres",

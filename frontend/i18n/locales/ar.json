@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "DentalPin",
     "tagline": "إدارة عيادات الأسنان"
   },
   "demo": {
@@ -95,7 +94,7 @@
     "next": "التالي",
     "back": "رجوع",
     "submit": "إنشاء عيادتي",
-    "success": "كل شيء جاهز! مرحبًا بك في DentalPin",
+    "success": "كل شيء جاهز! مرحبًا بك في {name}",
     "firstNameRequired": "أدخل الاسم الأول",
     "lastNameRequired": "أدخل اسم العائلة",
     "emailRequired": "أدخل البريد الإلكتروني",
@@ -1062,7 +1061,7 @@
       "afternoon": "مساء الخير",
       "evening": "مساء الخير"
     },
-    "welcome": "مرحبًا بك في DentalPin",
+    "welcome": "مرحبًا بك في {name}",
     "welcomeMessage": "ابدأ بإنشاء أول مريض.",
     "quickActions": {
       "newAppointment": "موعد جديد",
@@ -1168,11 +1167,21 @@
       }
     },
     "supergroups": {
-      "clinicalSetup": { "label": "إعدادات العيادة" },
-      "clinicalManagement": { "label": "إدارة العيادة" },
-      "financialConfiguration": { "label": "الإعدادات المالية" },
-      "systemAddons": { "label": "النظام والإضافات" },
-      "myPreferences": { "label": "تفضيلاتي" }
+      "clinicalSetup": {
+        "label": "إعدادات العيادة"
+      },
+      "clinicalManagement": {
+        "label": "إدارة العيادة"
+      },
+      "financialConfiguration": {
+        "label": "الإعدادات المالية"
+      },
+      "systemAddons": {
+        "label": "النظام والإضافات"
+      },
+      "myPreferences": {
+        "label": "تفضيلاتي"
+      }
     },
     "search": {
       "placeholder": "ابحث في الإعدادات…",
@@ -1399,14 +1408,14 @@
       "copy": "نسخ الرابط",
       "copied": "تم نسخ الرابط",
       "whatsapp": "إرسال عبر واتساب",
-      "shareText": "مرحبًا {name}، هذا رابط وصولك إلى DentalPin. افتحه واختر كلمة مرورك: {url}",
+      "shareText": "مرحبًا {name}، هذا رابط وصولك إلى {productName}. افتحه واختر كلمة مرورك: {url}",
       "secretNote": "تعامل معه ككلمة مرور: أي شخص لديه الرابط يستطيع الدخول إلى هذا الحساب.",
       "passwordOptionalHelp": "اتركه فارغًا لتوليد رابط وصول يمكنك إرساله عبر واتساب أو البريد الإلكتروني.",
       "passwordOptionalPlaceholder": "اختياري",
       "createAndLink": "إنشاء وتوليد الرابط",
       "rowAction": "رابط الوصول",
       "setPasswordTitle": "اختر كلمة مرورك",
-      "setPasswordSubtitle": "تمت دعوتك إلى DentalPin. أنشئ كلمة مرورك لتسجيل الدخول.",
+      "setPasswordSubtitle": "تمت دعوتك إلى {productName}. أنشئ كلمة مرورك لتسجيل الدخول.",
       "setPasswordSubmit": "حفظ وتسجيل الدخول",
       "invalidToken": "هذا الرابط غير صالح أو استُخدم مسبقًا. اطلب من مسؤول عيادتك رابطًا جديدًا."
     }

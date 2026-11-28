@@ -19,7 +19,7 @@ from app.modules.calendar_sync.adapters.outlook import OutlookCalendarAdapter
 
 EVENT = CalendarEventData(
     summary="Cleaning",
-    description="DentalPin appointment",
+    description="Dentisflow appointment",
     start_time=datetime(2026, 12, 1, 10, 0, tzinfo=UTC),
     end_time=datetime(2026, 12, 1, 10, 30, tzinfo=UTC),
 )

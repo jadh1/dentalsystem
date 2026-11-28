@@ -282,7 +282,7 @@
       "title": "Produttore del SIF",
       "subtitle": "Identificazione legale di chi mette il software in produzione e firma la declaración responsable.",
       "legalIntroTitle": "Responsabilità legale",
-      "legalIntro": "Il RD 1007/2023, art. 13, richiede che il produttore del Sistema Informático de Facturación firmi una declaración responsable. Se DentalPin è offerto come SaaS gestito, il produttore è l'operatore del SaaS. Se uno studio ospita autonomamente il software (autodesarrollo), il produttore è lo studio stesso. Se lo installa un integratore, il produttore è l'integratore.",
+      "legalIntro": "Il RD 1007/2023, art. 13, richiede che il produttore del Sistema Informático de Facturación firmi una declaración responsable. Se Dentisflow è offerto come SaaS gestito, il produttore è l'operatore del SaaS. Se uno studio ospita autonomamente il software (autodesarrollo), il produttore è lo studio stesso. Se lo installa un integratore, il produttore è l'integratore.",
       "process": {
         "title": "Cosa devi fare",
         "s1": "Identifica chi è il produttore del SIF (passaggio 1) — dati legali che compaiono nella dichiarazione e in ogni registrazione inviata all'AEAT.",
@@ -319,7 +319,7 @@
         "heading": "Declaración responsable",
         "legalRef": "Sistema Informático de Facturación — Veri*Factu (RD 1007/2023, art. 13)",
         "preamble": "Ai sensi dell'articolo 13 del Regio Decreto 1007/2023 (RRSIF) e dell'Ordine HAC/1177/2024:",
-        "identity": "{name}, con NIF {nif}, in qualità di produttore del Sistema Informático de Facturación denominato DentalPin (identificatore di sistema {idSistema}, versione {version}), dichiara responsabilmente che:",
+        "identity": "{name}, con NIF {nif}, in qualità di produttore del Sistema Informático de Facturación denominato Dentisflow (identificatore di sistema {idSistema}, versione {version}), dichiara responsabilmente che:",
         "item1": "Il sistema soddisfa i requisiti dell'articolo 29.2.j) della Legge 58/2003 (General Tributaria) e del RRSIF.",
         "item2": "Il sistema garantisce l'integrità, la conservazione, l'accessibilità, la leggibilità, la tracciabilità e l'inalterabilità delle registrazioni di fatturazione.",
         "item3": "Il sistema implementa l'invio continuo delle registrazioni all'AEAT in modalità Veri*Factu.",

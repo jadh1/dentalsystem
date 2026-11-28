@@ -8,6 +8,7 @@ from io import BytesIO
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from app.config import settings
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
 
@@ -624,7 +625,7 @@ class BudgetPDFService:
             {BudgetPDFService._render_signature_section(signature, labels, locale, clinic_tz)}
 
             <div class="footer">
-                {labels["generated_by"]} DentalPin | {generated_at}
+                {labels["generated_by"]} {settings.DENTISFLOW_PRODUCT_NAME} | {generated_at}
             </div>
         </body>
         </html>

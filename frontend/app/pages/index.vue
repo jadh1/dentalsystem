@@ -16,6 +16,7 @@ const hasAnyContent = computed(() =>
 )
 
 const { t } = useI18n()
+const { public: { productName } } = useRuntimeConfig()
 </script>
 
 <template>
@@ -83,7 +84,7 @@ const { t } = useI18n()
       <UCard v-if="!hasAnyContent">
         <EmptyState
           icon="i-lucide-smile"
-          :title="t('dashboard.welcome')"
+          :title="t('dashboard.welcome', { name: productName })"
           :description="t('dashboard.welcomeMessage')"
         />
       </UCard>

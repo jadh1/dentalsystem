@@ -19,7 +19,7 @@ from fastapi import APIRouter, Request, Response, status
 
 from app.core.auth.router import limiter
 
-logger = logging.getLogger("dentalpin.csp")
+logger = logging.getLogger("dentisflow.csp")
 router = APIRouter(prefix="/security", tags=["security"])
 
 _MAX_BODY = 16 * 1024

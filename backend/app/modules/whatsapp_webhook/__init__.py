@@ -2,7 +2,7 @@
 
 Community, removable. The lowest-friction WhatsApp path from issue #63:
 instead of a vendor API (kapso / Cloud API), the clinic pastes a Zapier /
-Make / n8n hook URL and DentalPin POSTs each rendered WhatsApp
+Make / n8n hook URL and Dentisflow POSTs each rendered WhatsApp
 notification there as signed JSON; the clinic's automation routes it to
 WhatsApp (or Telegram, SMS, anything).
 

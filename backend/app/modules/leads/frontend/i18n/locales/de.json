@@ -69,7 +69,7 @@
     },
     "settings": {
       "title": "Website-Formular",
-      "description": "Zugangsschlüssel und Tageslimit für die Anfragen, die Ihre Website an DentalPin sendet.",
+      "description": "Zugangsschlüssel und Tageslimit für die Anfragen, die Ihre Website an Dentisflow sendet.",
       "capLabel": "Tageslimit",
       "capHint": "Maximale Anzahl akzeptierter Anfragen pro Tag. 0 = kein Limit.",
       "capSave": "Limit speichern",

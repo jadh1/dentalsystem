@@ -88,7 +88,7 @@
       },
       "engine": {
         "title": "Moteur",
-        "description": "Quel fournisseur d'IA et quel modèle répondent dans le chat de cette clinique. Choisissez un fournisseur déjà configuré par qui déploie DentalPin, ou collez la propre clé API de cette clinique ci-dessous.",
+        "description": "Quel fournisseur d'IA et quel modèle répondent dans le chat de cette clinique. Choisissez un fournisseur déjà configuré par qui déploie Dentisflow, ou collez la propre clé API de cette clinique ci-dessous.",
         "provider": "Fournisseur",
         "providerUnconfigured": "{label} (non configuré)",
         "model": "Modèle",
@@ -105,7 +105,7 @@
       },
       "providerUsage": {
         "title": "Utilisation de la clé OpenRouter",
-        "description": "Utilisation en direct et limite restante pour la clé API OpenRouter de cette clinique, rapportées par OpenRouter lui-même — distinct du budget mensuel propre à DentalPin ci-dessus.",
+        "description": "Utilisation en direct et limite restante pour la clé API OpenRouter de cette clinique, rapportées par OpenRouter lui-même — distinct du budget mensuel propre à Dentisflow ci-dessus.",
         "usage": "Utilisé jusqu'ici",
         "limit": "Limite de cette clé",
         "limitHelp": "Le plafond de dépenses configuré sur cette clé API — pas le solde total de crédit de votre compte OpenRouter.",

@@ -69,7 +69,7 @@
     },
     "settings": {
       "title": "Formulário web",
-      "description": "Chave de receção e limite diário para os pedidos que o seu site envia para o DentalPin.",
+      "description": "Chave de receção e limite diário para os pedidos que o seu site envia para o Dentisflow.",
       "capLabel": "Limite diário",
       "capHint": "Máximo de pedidos aceites por dia. 0 = sem limite.",
       "capSave": "Guardar limite",

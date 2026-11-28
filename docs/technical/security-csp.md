@@ -90,7 +90,7 @@ that lands.
 1. **Report-Only in prod** — `NUXT_CSP_MODE=report` (the compose
    default). Violations POST to `/api/v1/security/csp-report`, which
    logs one structured `WARNING` line per report
-   (`dentalpin.csp` logger): `grep "csp violation"` in the backend logs.
+   (`dentisflow.csp` logger): `grep "csp violation"` in the backend logs.
 2. Tighten what the reports show (a forgotten external font, a
    `blob:` worker…), keep the directives minimal.
 3. **Enforce** — flip to `NUXT_CSP_MODE=enforce` once a week of reports

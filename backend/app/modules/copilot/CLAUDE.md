@@ -1,6 +1,6 @@
 # Copilot module
 
-Conversational AI agent over DentalPin (issue #81). A thin **surface**
+Conversational AI agent over Dentisflow (issue #81). A thin **surface**
 over the core agentic engine (`app/core/agents` + `app/core/llm`): it
 persists conversations, streams chat over SSE, and gates writes with
 inline confirmation. RBAC parity is the whole point — the agent can
@@ -120,7 +120,7 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
   (`CopilotMetricsService`) joins audit logs to copilot agents
   (`agents.type == "copilot"`); there's no copilot-owned metrics table.
 - **Provider usage is two distinct numbers, never conflated.** The
-  `period_*` columns on `copilot_settings` are DentalPin's own estimate
+  `period_*` columns on `copilot_settings` are Dentisflow's own estimate
   (computed from `agent_audit_logs`, reset monthly by `_roll_period`).
   The `provider_usage_*` columns (`cop_0007`, `provider_usage.py`) are
   OpenRouter's own live answer to "how much of *this key's* configured

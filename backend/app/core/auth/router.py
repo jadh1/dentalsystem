@@ -758,7 +758,7 @@ async def forgot_password(
                 to_email=user.email,
                 template_key="password_reset",
                 context={"user_name": user.full_name, "reset_url": reset_url},
-                subject="Reset your DentalPin password",
+                subject=f"Reset your {settings.DENTISFLOW_PRODUCT_NAME} password",
                 locale=locale,
                 to_name=user.full_name,
             )

@@ -161,11 +161,11 @@ async def archive_study(
 def _rvg_watch_path(ctx: ClinicContext) -> str:
     import os
 
-    root = os.environ.get("DENTALPIN_RVG_WATCH_DIR", "")
+    root = os.environ.get("DENTISFLOW_RVG_WATCH_DIR", "")
     if not root:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="RVG watch folder is not configured (DENTALPIN_RVG_WATCH_DIR)",
+            detail="RVG watch folder is not configured (DENTISFLOW_RVG_WATCH_DIR)",
         )
     return os.path.join(root, str(ctx.clinic_id))
 

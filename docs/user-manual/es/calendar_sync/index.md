@@ -6,13 +6,13 @@ last_verified_commit: d22eff27
 # Sincronización de calendario
 
 Este módulo opcional permite conectar tu **Google Calendar o Microsoft
-Outlook personal** a DentalPin. Una vez conectado, tus citas de
-DentalPin aparecen automáticamente en ese calendario.
+Outlook personal** a Dentisflow. Una vez conectado, tus citas de
+Dentisflow aparecen automáticamente en ese calendario.
 
-La agenda de DentalPin es siempre la fuente de verdad. La sincronización
-va **en un solo sentido**: DentalPin → tu calendario externo. Si editas o
-borras el evento directamente en Google Calendar u Outlook, DentalPin no
-detecta ese cambio — la próxima actualización hecha dentro de DentalPin
+La agenda de Dentisflow es siempre la fuente de verdad. La sincronización
+va **en un solo sentido**: Dentisflow → tu calendario externo. Si editas o
+borras el evento directamente en Google Calendar u Outlook, Dentisflow no
+detecta ese cambio — la próxima actualización hecha dentro de Dentisflow
 lo sobrescribirá.
 
 ## Pantallas

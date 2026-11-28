@@ -1,4 +1,4 @@
-/* DentalPin WebPush service worker (notifications module, T6).
+/* Dentisflow WebPush service worker (notifications module, T6).
  *
  * Lives in the module layer (backend/app/modules/notifications/frontend/
  * public/) so uninstalling the module drops it from the next build.
@@ -7,7 +7,7 @@
  * the /p/push/<token> page as its scope owner.
  */
 self.addEventListener('push', (event) => {
-  let title = 'DentalPin'
+  let title = 'Dentisflow'
   let body = ''
   let url = '/'
   try {
@@ -21,8 +21,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: '/logo-icon.svg',
-      tag: 'dentalpin-reminder',
+      icon: '/branding/logo-icon.svg',
+      tag: 'dentisflow-reminder',
       data: { url }
     })
   )

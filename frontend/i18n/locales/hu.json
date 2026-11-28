@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "DentalPin",
     "tagline": "Fogorvosi rendelő ügyvitele"
   },
   "demo": {
@@ -81,7 +80,7 @@
     "next": "Tovább",
     "back": "Vissza",
     "submit": "Rendelő létrehozása",
-    "success": "Kész! Üdvözöljük a DentalPinben",
+    "success": "Kész! Üdvözöljük a {name}ben",
     "firstNameRequired": "Adja meg a keresztnevet",
     "lastNameRequired": "Adja meg a vezetéknevet",
     "emailRequired": "Adja meg az e-mail-címet",
@@ -1043,7 +1042,7 @@
       "afternoon": "Jó napot",
       "evening": "Jó estét"
     },
-    "welcome": "Üdvözöljük a DentalPinben",
+    "welcome": "Üdvözöljük a {name}ben",
     "welcomeMessage": "Kezdje az első páciense felvételével.",
     "quickActions": {
       "newAppointment": "Új időpont",
@@ -1149,11 +1148,21 @@
       }
     },
     "supergroups": {
-      "clinicalSetup": { "label": "Rendelő beállításai" },
-      "clinicalManagement": { "label": "Rendelő kezelése" },
-      "financialConfiguration": { "label": "Pénzügyi beállítások" },
-      "systemAddons": { "label": "Rendszer és kiegészítők" },
-      "myPreferences": { "label": "Saját beállítások" }
+      "clinicalSetup": {
+        "label": "Rendelő beállításai"
+      },
+      "clinicalManagement": {
+        "label": "Rendelő kezelése"
+      },
+      "financialConfiguration": {
+        "label": "Pénzügyi beállítások"
+      },
+      "systemAddons": {
+        "label": "Rendszer és kiegészítők"
+      },
+      "myPreferences": {
+        "label": "Saját beállítások"
+      }
     },
     "search": {
       "placeholder": "Keresés a beállításokban…",
@@ -1351,14 +1360,14 @@
       "copy": "Link másolása",
       "copied": "Link vágólapra másolva",
       "whatsapp": "Küldés WhatsAppon",
-      "shareText": "Szia {name}, itt a DentalPin-hozzáférésed. Nyisd meg és válassz jelszót: {url}",
+      "shareText": "Szia {name}, itt a {productName}-hozzáférésed. Nyisd meg és válassz jelszót: {url}",
       "secretNote": "Kezelje jelszóként: bárki, akinél a link van, be tud jelentkezni ebbe a fiókba.",
       "passwordOptionalHelp": "Hagyja üresen, ha WhatsAppon vagy e-mailben küldhető hozzáférési linket szeretne.",
       "passwordOptionalPlaceholder": "Opcionális",
       "createAndLink": "Létrehozás és link generálása",
       "rowAction": "Hozzáférési link",
       "setPasswordTitle": "Válasszon jelszót",
-      "setPasswordSubtitle": "Meghívást kapott a DentalPinbe. A bejelentkezéshez hozza létre a jelszavát.",
+      "setPasswordSubtitle": "Meghívást kapott a {productName}be. A bejelentkezéshez hozza létre a jelszavát.",
       "setPasswordSubmit": "Mentés és bejelentkezés",
       "invalidToken": "Ez a link érvénytelen vagy már felhasználták. Kérjen újat a rendelő adminisztrátorától."
     }

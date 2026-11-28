@@ -511,7 +511,7 @@ def _alembic_cmd(args: list[str]) -> str | None:
     # this apart from a human running `alembic downgrade` directly in a
     # terminal, which carries none of those protections and is the case
     # that guard exists to catch.
-    env = {**os.environ, "DENTALPIN_MIGRATION_SOURCE": "module_lifecycle"}
+    env = {**os.environ, "DENTISFLOW_MIGRATION_SOURCE": "module_lifecycle"}
 
     try:
         # 5 min cap per Alembic step. Modules with very long migrations

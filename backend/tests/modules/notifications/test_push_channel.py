@@ -31,8 +31,8 @@ async def push_adapter():
 
 @pytest.fixture()
 def vapid_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", _test_private_pem())
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_SUBJECT", "mailto:test@example.com")
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", _test_private_pem())
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_SUBJECT", "mailto:test@example.com")
 
 
 def _test_private_pem() -> str:
@@ -69,7 +69,7 @@ def test_vapid_public_key_derivation(vapid_env: None) -> None:
     # Re-derive independently: the helper must match the raw uncompressed point.
     from cryptography.hazmat.primitives import serialization
 
-    pem = settings.DENTALPIN_VAPID_PRIVATE_KEY
+    pem = settings.DENTISFLOW_VAPID_PRIVATE_KEY
     key = serialization.load_pem_private_key(pem.encode(), password=None)
     nums = key.public_key().public_numbers()
     raw = b"\x04" + nums.x.to_bytes(32, "big") + nums.y.to_bytes(32, "big")
@@ -77,7 +77,7 @@ def test_vapid_public_key_derivation(vapid_env: None) -> None:
 
 
 def test_vapid_public_key_none_when_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", "")
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", "")
     assert vapid_public_key() is None
 
 
@@ -110,9 +110,9 @@ async def test_adapter_supports_only_when_configured(
     test_clinic: Clinic, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     adapter = PushAdapter()
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", "")
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", "")
     assert await adapter.supports(db_session, test_clinic.id) is False
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", _test_private_pem())
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", _test_private_pem())
     assert await adapter.supports(db_session, test_clinic.id) is True
 
 
@@ -161,7 +161,7 @@ async def test_adapter_supports_depends_on_parsable_key(
     test_clinic: Clinic, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     adapter = PushAdapter()
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", "not-a-key")
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", "not-a-key")
     assert await adapter.supports(db_session, test_clinic.id) is False
 
 
@@ -471,11 +471,11 @@ async def test_vapid_public_key_endpoint(
     test_clinic: Clinic,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", "")
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", "")
     missing = await client.get("/api/v1/notifications/push/vapid-public-key", headers=auth_headers)
     assert missing.status_code == 503
 
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", _test_private_pem())
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", _test_private_pem())
     present = await client.get("/api/v1/notifications/push/vapid-public-key", headers=auth_headers)
     assert present.status_code == 200
     assert len(present.json()["data"]["public_key"]) > 80
@@ -508,7 +508,7 @@ async def test_subscribe_token_flow(
     test_patient: Patient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", _test_private_pem())
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", _test_private_pem())
     minted = await client.post(
         "/api/v1/notifications/push/subscribe-tokens",
         json={"patient_id": str(test_patient.id)},
@@ -562,7 +562,7 @@ async def test_public_redeem_rejects_http_endpoint(
     test_patient: Patient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "DENTALPIN_VAPID_PRIVATE_KEY", _test_private_pem())
+    monkeypatch.setattr(settings, "DENTISFLOW_VAPID_PRIVATE_KEY", _test_private_pem())
     minted = await client.post(
         "/api/v1/notifications/push/subscribe-tokens",
         json={"patient_id": str(test_patient.id)},

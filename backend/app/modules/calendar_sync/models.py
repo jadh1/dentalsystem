@@ -101,7 +101,7 @@ class CalendarConnection(Base, TimestampMixin):
 class CalendarEventMapping(Base, TimestampMixin):
     """Outbox row + audit record: syncing one appointment to one connection.
 
-    One-way (DentalPin → external) only — see
+    One-way (Dentisflow → external) only — see
     ``docs/adr/0045-calendar-sync-one-way.md``. ``external_event_id`` is
     null until the first successful ``create_event`` call.
     """

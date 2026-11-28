@@ -56,7 +56,7 @@
     },
     "proposals": {
       "title": "कैटलॉग मैपिंग की समीक्षा करें",
-      "subtitle": "आयात से पहले हर Gesdén उपचार को DentalPin कैटलॉग से जोड़ें।",
+      "subtitle": "आयात से पहले हर Gesdén उपचार को Dentisflow कैटलॉग से जोड़ें।",
       "build": "प्रस्ताव तैयार करें",
       "building": "तैयार हो रहा है…",
       "summary": "{total} प्रस्ताव: {link} जुड़े, {fuzzy} अनुमानित, {create} बनाने हैं",

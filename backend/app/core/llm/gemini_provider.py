@@ -9,7 +9,7 @@ dotted tool names map ``.`` <-> ``-`` exactly like the OpenAI provider.
 
 Quota/terms note: a Gemini API key from AI Studio serves the free tier,
 whose data-use terms the clinic operator accepts in Google AI Studio.
-DentalPin always offers Gemini opt-in (deployment key + per-clinic
+Dentisflow always offers Gemini opt-in (deployment key + per-clinic
 selection) and the mandatory PHI redactor runs upstream of every provider.
 """
 

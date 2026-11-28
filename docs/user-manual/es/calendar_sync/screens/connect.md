@@ -38,17 +38,17 @@ propia cuenta.
 
 ## Desconectar
 
-Haz clic en **Desconectar** junto a un proveedor conectado. DentalPin
+Haz clic en **Desconectar** junto a un proveedor conectado. Dentisflow
 deja de sincronizar con él inmediatamente; los eventos que ya existan en
 ese calendario se dejan tal cual (no se eliminan).
 
 ## Cosas que debes saber
 
-- La sincronización es **en un solo sentido**: DentalPin → tu calendario,
+- La sincronización es **en un solo sentido**: Dentisflow → tu calendario,
   nunca en la otra dirección. Editar el evento directamente en
-  Google/Outlook no cambia nada en DentalPin.
+  Google/Outlook no cambia nada en Dentisflow.
 - Una cita cancelada elimina el evento correspondiente de tu calendario
   externo.
 - Es personal: conectar tu calendario nunca comparte tu agenda con otros
   miembros del personal más allá de lo que ya podrían ver en la agenda de
-  DentalPin.
+  Dentisflow.

@@ -1,4 +1,4 @@
-"""``dentalpin db upgrade`` respects install state across restarts (ADR 0020).
+"""``dentisflow db upgrade`` respects install state across restarts (ADR 0020).
 
 The bug from issue #91: uninstall downgraded a module's branch, and the
 next boot's ``alembic upgrade heads`` recreated its tables with the row

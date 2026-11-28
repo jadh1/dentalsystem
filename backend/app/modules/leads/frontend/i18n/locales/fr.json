@@ -71,7 +71,7 @@
     },
     "settings": {
       "title": "Formulaire web",
-      "description": "Clé d'entrée et limite quotidienne pour les demandes que votre site web envoie à DentalPin.",
+      "description": "Clé d'entrée et limite quotidienne pour les demandes que votre site web envoie à Dentisflow.",
       "capLabel": "Limite quotidienne",
       "capHint": "Nombre maximum de demandes acceptées par jour. 0 = sans limite.",
       "capSave": "Enregistrer la limite",

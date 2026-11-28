@@ -89,7 +89,7 @@ def test_footer_prints_real_time_in_clinic_timezone(monkeypatch) -> None:
 
 def test_footer_falls_back_to_utc_on_bad_timezone() -> None:
     html = _html(_invoice(), _clinic(timezone="Not/AZone"))
-    assert "DentalPin" in html  # rendered without raising
+    assert "Dentisflow" in html  # rendered without raising
 
 
 def test_vat_rate_formats_like_the_amounts() -> None:

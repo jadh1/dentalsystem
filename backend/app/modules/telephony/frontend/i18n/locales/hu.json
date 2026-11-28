@@ -16,7 +16,7 @@
     "webhook": "Esemény-webhook",
     "webhookHelp": "Állítsa be az alközpontot vagy a Zapiert, hogy a normalizált híváseseményeket aláírva erre az URL-re küldje.",
     "secret": "Aláíró titok",
-    "secretShownOnce": "Másolja ki ezt a titkot most — csak egyszer jelenik meg. Az alközpont/automatizáció ezzel írja alá az eseményeket (X-DentalPin-Signature).",
+    "secretShownOnce": "Másolja ki ezt a titkot most — csak egyszer jelenik meg. Az alközpont/automatizáció ezzel írja alá az eseményeket (X-Dentisflow-Signature).",
     "copy": "Másolás",
     "copied": "Vágólapra másolva",
     "saved": "Beállítások mentve",

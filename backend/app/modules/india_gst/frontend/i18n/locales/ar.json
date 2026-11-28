@@ -86,7 +86,7 @@
       "autoconfigureDone": "ضُبط {count} علاج/علاجات على SAC {sac}.",
       "autoconfigureError": "تعذرت التهيئة التلقائية لرموز SAC",
       "einvoiceIntegration": "تكامل الفاتورة الإلكترونية",
-      "einvoiceProfessionalNotice": "أكّد الأهلية والالتزامات التنظيمية مع خبير ضرائب هندي مؤهل قبل تفعيل الفاتورة الإلكترونية. لا تحدد DentalPin ما إذا كانت الفاتورة الإلكترونية تنطبق على عيادتك.",
+      "einvoiceProfessionalNotice": "أكّد الأهلية والالتزامات التنظيمية مع خبير ضرائب هندي مؤهل قبل تفعيل الفاتورة الإلكترونية. لا تحدد Dentisflow ما إذا كانت الفاتورة الإلكترونية تنطبق على عيادتك.",
       "turnoverThreshold": "حد حجم الأعمال",
       "turnoverThresholdHint": "العيادات الأعلى من هذا الحد تتطلب الفاتورة الإلكترونية",
       "einvoiceNotConfigured": "غير مهيأ",

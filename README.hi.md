@@ -100,9 +100,9 @@ DentalPin के साथ एक अंतर्निहित **एजें�
 पहले से बनी इमेज, न क्लोन, न बिल्ड। Docker वाले किसी भी सर्वर पर:
 
 ```bash
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 
 # .env में PUBLIC_URL, POSTGRES_PASSWORD और SECRET_KEY सेट करें, फिर:
 docker compose -f docker-compose.prod.yml up -d
@@ -113,8 +113,8 @@ docker compose -f docker-compose.prod.yml up -d
 इसलिए न CORS की समस्या है और न ही कोई प्रमाणपत्र नवीनीकृत करना पड़ता है। लाइव होने से पहले
 डेमो क्लिनिक लोड करके देखने के लिए `SEED_ON_STARTUP=1` सेट करें।
 
-इमेज: [`dentalpin-backend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-backend) ·
-[`dentalpin-frontend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-frontend)
+इमेज: [`dentalpin-backend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-backend) ·
+[`dentalpin-frontend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-frontend)
 
 ## त्वरित शुरुआत (डेवलपमेंट)
 
@@ -210,7 +210,7 @@ http://localhost:3000 खोलें
 मरीज़ों को भेजे जाने वाले संचार (ईमेल टेम्पलेट, PDF) अभी **छह भाषाओं** (es, en, fr, pt, ta, hi)
 में बनते हैं; हर क्लिनिक स्टाफ़ इंटरफ़ेस की भाषा से अलग अपनी संचार भाषा चुनता है।
 
-अपनी भाषा चाहिए? नई भाषा जोड़ना केवल अनुवाद का योगदान है — [i18n issues](https://github.com/dentalpin/dentalpin/issues?q=label%3Ai18n)
+अपनी भाषा चाहिए? नई भाषा जोड़ना केवल अनुवाद का योगदान है — [i18n issues](https://github.com/jadh1/dentalsystem/issues?q=label%3Ai18n)
 देखें या नया issue खोलें।
 
 ## डेवलपमेंट

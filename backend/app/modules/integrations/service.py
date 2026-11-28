@@ -29,7 +29,7 @@ _SECRET_BYTES = 32
 # fast indexable lookup by hash — see models.ApiToken docstring.
 _TOKEN_BYTES = 32
 # Recognizable prefix so secret-scanning tools (and humans skimming a
-# leaked log) can recognize a dentalpin API token on sight, same idea
+# leaked log) can recognize an API token on sight, same idea
 # as Stripe's `sk_`/GitHub's `ghp_`.
 _TOKEN_PREFIX = "dp_"
 

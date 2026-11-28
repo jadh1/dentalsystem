@@ -35,17 +35,17 @@ use this page for their own account.
 
 ## Disconnecting
 
-Click **Disconnect** next to a connected provider. DentalPin stops
+Click **Disconnect** next to a connected provider. Dentisflow stops
 syncing to it immediately; existing events already on that calendar are
 left as they are (not deleted).
 
 ## Things to know
 
-- Sync is **one-way**: DentalPin → your calendar, never the other
+- Sync is **one-way**: Dentisflow → your calendar, never the other
   direction. Editing the event directly on Google/Outlook does not
-  change anything in DentalPin.
+  change anything in Dentisflow.
 - A cancelled appointment removes the matching event from your external
   calendar.
 - This is personal: connecting your calendar never shares your schedule
   with other staff members beyond what they could already see in
-  DentalPin's agenda.
+  Dentisflow's agenda.

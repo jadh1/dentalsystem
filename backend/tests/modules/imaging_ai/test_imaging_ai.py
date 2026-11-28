@@ -636,7 +636,7 @@ async def test_pano_runner_fails_when_cwd_is_not_the_checkout(tmp_path) -> None:
 async def test_pano_runner_uses_the_configured_interpreter(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DENTALPIN_PANO_PYTHON points at the checkout's own venv; a missing
+    """DENTISFLOW_PANO_PYTHON points at the checkout's own venv; a missing
     interpreter is refused with an actionable error before upstream runs."""
     import shutil
 
@@ -645,7 +645,7 @@ async def test_pano_runner_uses_the_configured_interpreter(
     app_dir = tmp_path / "app"
     app_dir.mkdir()
     (app_dir / "main.py").write_text(UPSTREAM_STUB_MAIN)
-    monkeypatch.setenv("DENTALPIN_PANO_PYTHON", str(tmp_path / "venv" / "bin" / "python"))
+    monkeypatch.setenv("DENTISFLOW_PANO_PYTHON", str(tmp_path / "venv" / "bin" / "python"))
     app_dir_env, python_exe = runner_module.pano_env()
     assert app_dir_env is None
     assert python_exe == str(tmp_path / "venv" / "bin" / "python")
@@ -655,7 +655,7 @@ async def test_pano_runner_uses_the_configured_interpreter(
         app_dir=app_dir, python_exe=str(tmp_path / "venv" / "bin" / "python")
     ).run(_tiny_dicom_bytes(), tmp_path / "work")
     assert result.ok is False
-    assert "DENTALPIN_PANO_PYTHON" in (result.error or "")
+    assert "DENTISFLOW_PANO_PYTHON" in (result.error or "")
 
 
 @pytest.mark.asyncio
@@ -666,7 +666,7 @@ async def test_pano_runner_refuses_without_app(
 
     result = await PanoRunner(app_dir=tmp_path / "missing").run(b"whatever", tmp_path)
     assert result.ok is False
-    assert "DENTALPIN_PANO_APP" in (result.error or "")
+    assert "DENTISFLOW_PANO_APP" in (result.error or "")
 
 
 # ------------------------------------------------------------------
@@ -760,7 +760,7 @@ async def test_nnunet_runner_refuses_without_weights(
     monkeypatch.setattr(shutil, "which", lambda _: "/fake/nnUNetv2_predict")
     result = await SubprocessNnunetRunner(weights_dir=None).run(b"whatever", tmp_path)
     assert result.ok is False
-    assert "DENTALPIN_NNUNET_WEIGHTS" in (result.error or "")
+    assert "DENTISFLOW_NNUNET_WEIGHTS" in (result.error or "")
 
 
 @pytest.mark.asyncio
@@ -779,7 +779,7 @@ async def test_nnunet_runner_refuses_without_cuda(
         b"whatever", tmp_path
     )
     assert result.ok is False
-    assert "DENTALPIN_NNUNET_ALLOW_CPU" in (result.error or "")
+    assert "DENTISFLOW_NNUNET_ALLOW_CPU" in (result.error or "")
 
 
 @pytest.mark.asyncio
@@ -800,7 +800,7 @@ async def test_nnunet_runner_cpu_opt_in_passes_gates(
         b"whatever", tmp_path
     )
     assert result.ok is False
-    assert "DENTALPIN_NNUNET" not in (result.error or "")
+    assert "DENTISFLOW_NNUNET" not in (result.error or "")
     assert "CUDA" not in (result.error or "")
 
 
@@ -817,8 +817,8 @@ def test_nnunet_child_env_carries_the_weights_dir(tmp_path, monkeypatch) -> None
     env = nnunet_child_env(weights)
     assert env["nnUNet_results"] == str(weights)
     # It extends the real environment rather than replacing it.
-    monkeypatch.setenv("DENTALPIN_PROBE", "kept")
-    assert nnunet_child_env(weights)["DENTALPIN_PROBE"] == "kept"
+    monkeypatch.setenv("DENTISFLOW_PROBE", "kept")
+    assert nnunet_child_env(weights)["DENTISFLOW_PROBE"] == "kept"
 
 
 # ------------------------------------------------------------------

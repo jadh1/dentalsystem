@@ -24,7 +24,7 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 // docs/portal/.vitepress/ → repo root is two levels above docs/.
 const REPO_ROOT = resolve(HERE, "..", "..", "..");
 
-const GH_REPO = "https://github.com/dentalpin/dentalpin";
+const GH_REPO = "https://github.com/jadh1/dentalsystem";
 
 const GIT_LOG_CACHE = new Map<string, string[]>();
 

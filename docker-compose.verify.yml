@@ -1,0 +1,23 @@
+name: dentisflow-verify
+
+# Compose merges `ports` lists across -f files by concatenation, not
+# replacement — without `!override` here, this file would ADD these
+# ports alongside docker-compose.yml's originals (8000, 3000, 5433,
+# 5434), which would collide with the real, currently-running dentalpin
+# dev stack instead of staying isolated from it.
+services:
+  db:
+    ports: !override
+      - "5543:5432"
+
+  db_test:
+    ports: !override
+      - "5544:5432"
+
+  backend:
+    ports: !override
+      - "8100:8000"
+
+  frontend:
+    ports: !override
+      - "3100:3000"

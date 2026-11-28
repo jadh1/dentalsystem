@@ -1,13 +1,13 @@
 # RVG auto-import design (imaging_viewer increment, T1)
 
 > Idea source: apexo-flutter 0.14.x DICOM/RVG hardening (GPL-3.0 —
-> ideas only, clean-room reimplementation in DentalPin module patterns).
+> ideas only, clean-room reimplementation in Dentisflow module patterns).
 > Compliant with `docs/technical/compliance-posture.md` §3.
 
 ## Flow
 
 1. **Watch.** `get_scheduled_jobs()` declares `rvg_watch_tick` (interval,
-   90s). The tick scans `<DENTALPIN_RVG_WATCH_DIR>/<clinic_id>/` per clinic
+   90s). The tick scans `<DENTISFLOW_RVG_WATCH_DIR>/<clinic_id>/` per clinic
    (per-clinic subdir = isolation by layout; a clinic without a dir is
    skipped). A manual `POST /rvg/scan` covers setups without the scheduler.
    Handled files are filed by outcome: a row still waiting for a human goes

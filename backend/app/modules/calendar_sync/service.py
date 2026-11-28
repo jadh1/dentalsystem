@@ -368,10 +368,11 @@ class CalendarSyncService:
 
     @staticmethod
     def _event_data(appointment: Appointment) -> CalendarEventData:
-        summary = appointment.treatment_type or "DentalPin appointment"
+        product_name = settings.DENTISFLOW_PRODUCT_NAME
+        summary = appointment.treatment_type or f"{product_name} appointment"
         description = (
-            f"DentalPin appointment ({appointment.status}). "
-            "Managed by DentalPin — edits made here are not reflected back."
+            f"{product_name} appointment ({appointment.status}). "
+            f"Managed by {product_name} — edits made here are not reflected back."
         )
         return CalendarEventData(
             summary=summary,

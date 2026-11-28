@@ -8,6 +8,7 @@ const { navigationItems, ensureLoaded } = useModules()
 const { init: initDensity } = useDensity()
 const { isTablet } = useBreakpoint()
 const route = useRoute()
+const { public: { productName } } = useRuntimeConfig()
 
 // Pull the backend-driven nav on mount + on every route change, so
 // sidebar reflects module installs/upgrades without a full reload.
@@ -134,10 +135,10 @@ function isActive(to: string): boolean {
         <NuxtLink
           to="/"
           class="flex items-center gap-2 overflow-hidden"
-          aria-label="DentalPin"
+          :aria-label="productName"
         >
           <img
-            src="/logo-icon.svg"
+            src="/branding/logo-icon.svg"
             alt=""
             width="32"
             height="32"
@@ -147,7 +148,7 @@ function isActive(to: string): boolean {
             v-if="!isSidebarCollapsed"
             class="text-h2 text-default truncate"
           >
-            DentalPin
+            {{ productName }}
           </span>
         </NuxtLink>
       </div>
@@ -263,17 +264,17 @@ function isActive(to: string): boolean {
             <NuxtLink
               to="/"
               class="flex items-center gap-2 overflow-hidden"
-              aria-label="DentalPin"
+              :aria-label="productName"
               @click="mobileNavOpen = false"
             >
               <img
-                src="/logo-icon.svg"
+                src="/branding/logo-icon.svg"
                 alt=""
                 width="32"
                 height="32"
                 class="shrink-0"
               >
-              <span class="text-h2 text-default truncate">DentalPin</span>
+              <span class="text-h2 text-default truncate">{{ productName }}</span>
             </NuxtLink>
             <UButton
               variant="ghost"

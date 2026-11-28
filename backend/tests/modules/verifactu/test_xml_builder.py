@@ -27,7 +27,7 @@ def _well_formed(s: str) -> etree._Element:
 
 def _make_payload(*, tipo_factura: str = "F1", with_destinatario: bool = True):
     si = xml_builder.SistemaInformatico(
-        nombre_razon="DentalPin S.L.",
+        nombre_razon="Dentisflow S.L.",
         nif="B00000000",
         numero_instalacion="abc-123",
     )

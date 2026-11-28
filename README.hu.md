@@ -103,9 +103,9 @@ Csatlakozzon a [**Telegram-csatornánkhoz**](https://t.me/dentalpin) támogatás
 Előre elkészített image-ek, klónozás és build nélkül. Bármely Dockerrel futó szerveren:
 
 ```bash
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/docker-compose.prod.yml
-curl -O https://raw.githubusercontent.com/dentalpin/dentalpin/main/Caddyfile
-curl -o .env https://raw.githubusercontent.com/dentalpin/dentalpin/main/.env.prod.example
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/docker-compose.prod.yml
+curl -O https://raw.githubusercontent.com/jadh1/dentalsystem/main/Caddyfile
+curl -o .env https://raw.githubusercontent.com/jadh1/dentalsystem/main/.env.prod.example
 
 # Állítsa be a PUBLIC_URL, POSTGRES_PASSWORD és SECRET_KEY értékét a .env fájlban, majd:
 # BUDGET_PUBLIC_SECRET_KEY: openssl rand -hex 32
@@ -119,8 +119,8 @@ originről szolgálja ki mindkét szolgáltatást, így nincs CORS és nincs meg
 tanúsítvány. Állítsa be a `SEED_ON_STARTUP=1` értéket a demórendelő betöltéséhez,
 hogy élesítés előtt körülnézhessen.
 
-Image-ek: [`dentalpin-backend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-backend) ·
-[`dentalpin-frontend`](https://github.com/dentalpin/dentalpin/pkgs/container/dentalpin-frontend)
+Image-ek: [`dentalpin-backend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-backend) ·
+[`dentalpin-frontend`](https://github.com/jadh1/dentalsystem/pkgs/container/dentalpin-frontend)
 
 ## Gyors kezdés (fejlesztés)
 
@@ -216,7 +216,7 @@ A páciensek felé irányuló kommunikáció (e-mail-sablonok, PDF-ek) jelenleg
 nyelvétől függetlenül választja meg a kommunikáció nyelvét.
 
 Hiányzik az Ön nyelve? Egy új nyelv hozzáadása kizárólag fordítási feladat — nézze
-meg az [i18n issue-kat](https://github.com/dentalpin/dentalpin/issues?q=label%3Ai18n),
+meg az [i18n issue-kat](https://github.com/jadh1/dentalsystem/issues?q=label%3Ai18n),
 vagy nyisson újat.
 
 ## Fejlesztés

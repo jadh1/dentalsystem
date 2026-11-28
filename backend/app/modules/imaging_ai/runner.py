@@ -1,6 +1,6 @@
 """Runner backends for AI jobs: pano by default, nnU-Net for volumes.
 
-The ``Runner`` protocol is the only seam between DentalPin and the heavy
+The ``Runner`` protocol is the only seam between Dentisflow and the heavy
 ML stack (torch/nnU-Net/CUDA stay OUT of the backend image). Runners are
 clinic-agnostic pure functions of (input bytes, work dir); tenancy lives
 in the service. Every failure encodes into ``RunnerResult(ok=False, ...)``
@@ -165,10 +165,10 @@ class SubprocessNnunetRunner:
     DICOM series via :mod:`volume` first — a lone frame fails there with
     an actionable message, never here). Weights are operator-provided
     (Zenodo ``Dataset112_DentalSegmentator``, CC-BY-4.0 — see NOTICE.md)
-    via the ``DENTALPIN_NNUNET_WEIGHTS`` dir, and the runner refuses
+    via the ``DENTISFLOW_NNUNET_WEIGHTS`` dir, and the runner refuses
     without them (nnUNet requires ``-d``/``-c``). Without CUDA the runner
     refuses unless the operator explicitly opts into CPU via
-    ``DENTALPIN_NNUNET_ALLOW_CPU=1`` (no silent CPU crawl).
+    ``DENTISFLOW_NNUNET_ALLOW_CPU=1`` (no silent CPU crawl).
     """
 
     name = "nnunet"
@@ -194,14 +194,14 @@ class SubprocessNnunetRunner:
         if self.weights_dir is None or not self.weights_dir.exists():
             return RunnerResult(
                 ok=False,
-                error="nnU-Net weights missing: set DENTALPIN_NNUNET_WEIGHTS to the "
+                error="nnU-Net weights missing: set DENTISFLOW_NNUNET_WEIGHTS to the "
                 "Dataset112_DentalSegmentator dir (see NOTICE.md)",
             )
         if not self.allow_cpu and not _has_cuda():
             return RunnerResult(
                 ok=False,
                 error="no CUDA device found and CPU not opted in: set "
-                "DENTALPIN_NNUNET_ALLOW_CPU=1 to run on CPU (slow) or use "
+                "DENTISFLOW_NNUNET_ALLOW_CPU=1 to run on CPU (slow) or use "
                 "the pano backend for single frames",
             )
         work_dir.mkdir(parents=True, exist_ok=True)
@@ -283,8 +283,8 @@ class PanoRunner:
 
     Weights are operator-provided (S3 tarball, no stated terms — the
     clinic must confirm the license before production use, see NOTICE.md);
-    the checkout path comes from ``DENTALPIN_PANO_APP`` and the interpreter
-    from ``DENTALPIN_PANO_PYTHON`` (the checkout needs its own venv: its
+    the checkout path comes from ``DENTISFLOW_PANO_APP`` and the interpreter
+    from ``DENTISFLOW_PANO_PYTHON`` (the checkout needs its own venv: its
     main.py imports torch/detectron2/ultralytics, which stay out of the
     backend image by design). DICOM input is rendered to PNG first
     (single-frame panos). Overlay images AND the per-FDI findings CSV
@@ -308,7 +308,7 @@ class PanoRunner:
         if self.app_dir is None or not (self.app_dir / "main.py").exists():
             return RunnerResult(
                 ok=False,
-                error="dental-pano-ai checkout missing: set DENTALPIN_PANO_APP "
+                error="dental-pano-ai checkout missing: set DENTISFLOW_PANO_APP "
                 "to the app dir with downloaded weights (see NOTICE.md)",
             )
         try:
@@ -328,7 +328,7 @@ class PanoRunner:
             return RunnerResult(
                 ok=False,
                 error=f"pano interpreter not found: {python_exe!r} — set "
-                "DENTALPIN_PANO_PYTHON to the dental-pano-ai venv python "
+                "DENTISFLOW_PANO_PYTHON to the dental-pano-ai venv python "
                 "(see NOTICE.md)",
             )
         cmd = build_pano_cmd(python_exe, self.app_dir / "main.py", in_dir / "study.png", out_dir)
@@ -380,22 +380,22 @@ def nnunet_child_env(weights_dir: Path) -> dict[str, str]:
 
 def nnunet_env() -> tuple[Path | None, bool]:
     """Read the nnU-Net operator env (single place — docs mirror this)."""
-    raw_dir = os.environ.get("DENTALPIN_NNUNET_WEIGHTS")
+    raw_dir = os.environ.get("DENTISFLOW_NNUNET_WEIGHTS")
     weights = Path(raw_dir) if raw_dir else None
-    allow_cpu = os.environ.get("DENTALPIN_NNUNET_ALLOW_CPU") == "1"
+    allow_cpu = os.environ.get("DENTISFLOW_NNUNET_ALLOW_CPU") == "1"
     return weights, allow_cpu
 
 
 def pano_env() -> tuple[Path | None, str | None]:
     """Read the pano operator env (single place — docs mirror this).
 
-    ``DENTALPIN_PANO_APP`` is the checkout dir; ``DENTALPIN_PANO_PYTHON`` is
+    ``DENTISFLOW_PANO_APP`` is the checkout dir; ``DENTISFLOW_PANO_PYTHON`` is
     the interpreter that can import that checkout's dependencies (torch,
     detectron2, ultralytics), which by design never enter the backend image.
     ``None`` for the interpreter means "use the backend's own", which is only
     correct for a checkout that happens to share its site-packages.
     """
-    raw_dir = os.environ.get("DENTALPIN_PANO_APP")
+    raw_dir = os.environ.get("DENTISFLOW_PANO_APP")
     app_dir = Path(raw_dir) if raw_dir else None
-    python_exe = os.environ.get("DENTALPIN_PANO_PYTHON") or None
+    python_exe = os.environ.get("DENTISFLOW_PANO_PYTHON") or None
     return app_dir, python_exe

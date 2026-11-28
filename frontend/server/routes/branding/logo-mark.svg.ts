@@ -1,5 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" role="img" aria-label="DentalPin mark">
-  <!-- Transparent mark (no backdrop) — for dark surfaces or compact headers -->
+/**
+ * Dynamically-rendered logo-mark.svg. See logo-icon.svg.ts for the
+ * design rationale (dynamic aria-label, comment removed not escaped).
+ */
+export default defineEventHandler((event) => {
+  const config = useRuntimeConfig(event)
+  const label = escapeXmlAttribute(`${String(config.public.productName)} mark`)
+
+  setResponseHeader(event, 'Content-Type', 'image/svg+xml')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" role="img" aria-label="${label}">
   <path d="M24 10
            c -4.5 0 -7.5 2.2 -9 2.2
            c -2.3 0 -4.5 2.2 -4.5 6.7
@@ -20,3 +28,5 @@
         stroke-linecap="round"/>
   <circle cx="24" cy="19.5" r="2.8" fill="currentColor"/>
 </svg>
+`
+})

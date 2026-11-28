@@ -2,7 +2,7 @@
   "calendar_sync": {
     "settings": {
       "title": "Calendar sync",
-      "description": "Sync your DentalPin appointments one-way to your personal Google Calendar or Outlook. DentalPin's agenda stays the source of truth; changes made in your external calendar are never imported back."
+      "description": "Sync your Dentisflow appointments one-way to your personal Google Calendar or Outlook. Dentisflow's agenda stays the source of truth; changes made in your external calendar are never imported back."
     },
     "providers": {
       "google": "Google Calendar",
@@ -14,7 +14,7 @@
       "disconnected": "Disconnected"
     },
     "notConfigured": "Not configured",
-    "notConfiguredHelp": "This provider has not been set up on this DentalPin instance yet. Ask an administrator to configure it.",
+    "notConfiguredHelp": "This provider has not been set up on this Dentisflow instance yet. Ask an administrator to configure it.",
     "notConnected": "Not connected",
     "connect": "Connect",
     "reconnect": "Reconnect",

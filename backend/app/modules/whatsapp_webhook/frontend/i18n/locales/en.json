@@ -11,7 +11,7 @@
     "delivering": "Delivering",
     "lastErrorBadge": "Delivery error",
     "secret": "Signing secret",
-    "secretShownOnce": "Copy this secret now — it is shown only once. Use it to verify the X-DentalPin-Signature header in your automation.",
+    "secretShownOnce": "Copy this secret now — it is shown only once. Use it to verify the X-Dentisflow-Signature header in your automation.",
     "rotateSecret": "Rotate secret",
     "copy": "Copy",
     "copied": "Copied to clipboard",

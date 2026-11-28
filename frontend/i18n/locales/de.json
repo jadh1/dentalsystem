@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "DentalPin",
     "tagline": "Praxisverwaltung für Zahnarztpraxen"
   },
   "demo": {
@@ -81,7 +80,7 @@
     "next": "Weiter",
     "back": "Zurück",
     "submit": "Praxis erstellen",
-    "success": "Fertig! Willkommen bei DentalPin",
+    "success": "Fertig! Willkommen bei {name}",
     "firstNameRequired": "Geben Sie den Vornamen ein",
     "lastNameRequired": "Geben Sie den Nachnamen ein",
     "emailRequired": "Geben Sie die E-Mail-Adresse ein",
@@ -1043,7 +1042,7 @@
       "afternoon": "Guten Tag",
       "evening": "Guten Abend"
     },
-    "welcome": "Willkommen bei DentalPin",
+    "welcome": "Willkommen bei {name}",
     "welcomeMessage": "Legen Sie zunächst Ihren ersten Patienten an.",
     "quickActions": {
       "newAppointment": "Neuer Termin",
@@ -1149,11 +1148,21 @@
       }
     },
     "supergroups": {
-      "clinicalSetup": { "label": "Klinikeinrichtung" },
-      "clinicalManagement": { "label": "Klinikverwaltung" },
-      "financialConfiguration": { "label": "Finanzkonfiguration" },
-      "systemAddons": { "label": "System und Erweiterungen" },
-      "myPreferences": { "label": "Meine Einstellungen" }
+      "clinicalSetup": {
+        "label": "Klinikeinrichtung"
+      },
+      "clinicalManagement": {
+        "label": "Klinikverwaltung"
+      },
+      "financialConfiguration": {
+        "label": "Finanzkonfiguration"
+      },
+      "systemAddons": {
+        "label": "System und Erweiterungen"
+      },
+      "myPreferences": {
+        "label": "Meine Einstellungen"
+      }
     },
     "search": {
       "placeholder": "Einstellungen durchsuchen…",
@@ -1351,14 +1360,14 @@
       "copy": "Link kopieren",
       "copied": "Link kopiert",
       "whatsapp": "Per WhatsApp senden",
-      "shareText": "Hallo {name}, hier ist Ihr DentalPin-Zugang. Öffnen Sie den Link und wählen Sie Ihr Passwort: {url}",
+      "shareText": "Hallo {name}, hier ist Ihr {productName}-Zugang. Öffnen Sie den Link und wählen Sie Ihr Passwort: {url}",
       "secretNote": "Behandeln Sie ihn wie ein Passwort: Jeder mit diesem Link kann sich bei diesem Konto anmelden.",
       "passwordOptionalHelp": "Leer lassen, um einen Zugangslink zu erzeugen, den Sie per WhatsApp oder E-Mail senden können.",
       "passwordOptionalPlaceholder": "Optional",
       "createAndLink": "Anlegen und Link erzeugen",
       "rowAction": "Zugangslink",
       "setPasswordTitle": "Wählen Sie Ihr Passwort",
-      "setPasswordSubtitle": "Sie wurden zu DentalPin eingeladen. Erstellen Sie Ihr Passwort, um sich anzumelden.",
+      "setPasswordSubtitle": "Sie wurden zu {productName} eingeladen. Erstellen Sie Ihr Passwort, um sich anzumelden.",
       "setPasswordSubmit": "Speichern und anmelden",
       "invalidToken": "Dieser Link ist ungültig oder wurde bereits verwendet. Bitten Sie Ihren Praxisadministrator um einen neuen."
     }

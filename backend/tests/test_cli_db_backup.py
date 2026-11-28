@@ -1,4 +1,4 @@
-"""Tests for the ``dentalpin db backup`` CLI command.
+"""Tests for the ``dentisflow db backup`` CLI command.
 
 The pg_dump/storage helpers are pure filesystem + subprocess calls, so
 they run without a database: ``pg_dump`` is faked via monkeypatched
@@ -239,7 +239,7 @@ def test_cmd_backup_s3_prints_bucket_notice_but_still_tars(
     assert code == 0
     out = capsys.readouterr().out
     assert "STORAGE_BACKEND=s3" in out
-    assert "dentalpin-media-test" in out
+    assert "dentisflow-media-test" in out
     assert "NOT in this backup" in out
     # The local volume is still snapshotted: documents/ and
     # migration-import/ stay there even in S3 mode.
@@ -315,7 +315,7 @@ class _Settings:
 
 
 class _S3Settings(_Settings):
-    def __init__(self, storage: Path, bucket: str = "dentalpin-media-test"):
+    def __init__(self, storage: Path, bucket: str = "dentisflow-media-test"):
         super().__init__(storage, storage / "backups")
         self.STORAGE_BACKEND = "s3"
         self.STORAGE_S3_BUCKET = bucket

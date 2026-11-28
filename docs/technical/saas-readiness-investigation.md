@@ -1,13 +1,13 @@
-# DentalPin SaaS readiness investigation
+# Dentisflow SaaS readiness investigation
 
 **Status:** Investigation and planning document; no SaaS implementation is implied by this file  
 **Snapshot date:** 2026-11-24  
-**Repository inspected:** `/home/jad/dev/dentalpin/dentalpin` (WSL Ubuntu)  
+**Repository inspected:** `/home/jad/dev/dentisflow/dentisflow` (WSL Ubuntu)  
 **Branch/commit:** `main` at `8d492b00b36178ce395a4d0545c10235e6aedaa7` (`Initial commit`)
 
 ## 1. Purpose
 
-This document records what DentalPin currently has, what is only scaffolded, and what is still required before operating it as a multi-customer SaaS platform.
+This document records what Dentisflow currently has, what is only scaffolded, and what is still required before operating it as a multi-customer SaaS platform.
 
 It is intentionally an investigation, not an authorization to implement, migrate databases, change infrastructure, or deploy anything. It also does not replace a threat model, a legal/compliance assessment, or a capacity test.
 
@@ -15,7 +15,7 @@ The worktree was not clean during this inspection. Findings describe the files a
 
 ## 2. Executive conclusion
 
-DentalPin can become one logical SaaS product serving many clinics. It does **not** need one separately maintained application server for every clinic. However, the current repository is still primarily a self-hosted, single-database deployment with multiple clinic rows inside that database.
+Dentisflow can become one logical SaaS product serving many clinics. It does **not** need one separately maintained application server for every clinic. However, the current repository is still primarily a self-hosted, single-database deployment with multiple clinic rows inside that database.
 
 The codebase already provides valuable foundations:
 
@@ -67,7 +67,7 @@ The following terms must remain distinct.
 | **Organization** | Optional business grouping of clinics/branches | Not implemented as a first-class entity |
 | **Tenant** | SaaS subscription and database-isolation unit; may own one or more clinics | Contract/scaffold only |
 | **Control plane** | Global SaaS service/catalog that knows tenants, database locations, plans, state, and routing | Not implemented |
-| **Data plane** | The DentalPin application and the tenant's clinical database/storage | Current application is the beginning of this layer |
+| **Data plane** | The Dentisflow application and the tenant's clinical database/storage | Current application is the beginning of this layer |
 | **Deployment stamp** | A repeatable group of app, database, queue/cache, and storage resources serving a tenant cohort | Not implemented |
 
 The existing tenancy documentation correctly warns that **tenant is not clinic**. A clinic remains a row-level business unit inside a tenant database. See [ADR 0012](../adr/0012-multi-tenancy-brief.md) and [the current tenancy contract](multi-tenancy.md).
@@ -195,7 +195,7 @@ The authentication response and `/me` can return all clinic memberships. However
 - no clinic switcher and complete switch/reset workflow was found;
 - many module `useState` keys, such as appointments, invoices, payments, catalog, reports, and notification settings, are not clinic-namespaced.
 
-Before exposing multi-clinic access, DentalPin must define an active-clinic transport contract and clear or namespace every clinic-sensitive client cache on switch. Otherwise one clinic's previously fetched data can remain visible in the browser after selecting another clinic, even if the backend remains secure.
+Before exposing multi-clinic access, Dentisflow must define an active-clinic transport contract and clear or namespace every clinic-sensitive client cache on switch. Otherwise one clinic's previously fetched data can remain visible in the browser after selecting another clinic, even if the backend remains secure.
 
 Evidence: [`frontend/app/composables/useClinic.ts`](../../frontend/app/composables/useClinic.ts) and [`backend/app/core/auth/router.py`](../../backend/app/core/auth/router.py).
 
@@ -233,7 +233,7 @@ Evidence: [`backend/app/database.py`](../../backend/app/database.py) and [`backe
 
 ### 7.5 Module system is database-global, not subscription-aware
 
-DentalPin's plugin system is mature for a modular self-hosted product:
+Dentisflow's plugin system is mature for a modular self-hosted product:
 
 - package entry-point discovery;
 - persistent module state in `core_module`;
@@ -306,7 +306,7 @@ SlowAPI is configured without a shared Redis-style storage backend in the inspec
 
 The backend has a few deliberate in-process `lru_cache` uses for static/discovery/configuration work, but no general shared cache. Any future tenant-aware cache must include tenant identity in every key and must define invalidation behaviour.
 
-Redis libraries appearing inside `frontend/node_modules` are transitive frontend tooling and are not evidence of a configured DentalPin backend Redis service.
+Redis libraries appearing inside `frontend/node_modules` are transitive frontend tooling and are not evidence of a configured Dentisflow backend Redis service.
 
 ### 7.9 Migrations are modular but not fleet-managed
 
@@ -390,7 +390,7 @@ Do not add an organization table merely because SaaS is planned. First decide wh
 
 ## 8. Architecture options
 
-| Option | Isolation | Operational cost | Fit for DentalPin |
+| Option | Isolation | Operational cost | Fit for Dentisflow |
 |---|---:|---:|---|
 | Shared app + shared schema/database | Lowest | Lowest initially | Fastest, but makes every missed clinic filter a cross-customer risk and complicates per-tenant restore |
 | Shared app + schema per tenant | Medium | Medium-high | Schema count and migrations become cumbersome; limited benefit over DB-per-tenant |

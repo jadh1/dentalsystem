@@ -31,7 +31,7 @@
       "lastWebhookEventType": "Letzter Ereignistyp",
       "lastWebhookError": "Letzter Webhook-Fehler",
       "never": "Nie",
-      "professionalNotice": "Bestätigen Sie die Einrichtung Ihres Razorpay-Kontos und die Abrechnungsdetails mit dem Razorpay-Support oder Ihrem Steuerberater. DentalPin verwaltet weder die Abrechnung noch die gesetzliche Berichterstattung.",
+      "professionalNotice": "Bestätigen Sie die Einrichtung Ihres Razorpay-Kontos und die Abrechnungsdetails mit dem Razorpay-Support oder Ihrem Steuerberater. Dentisflow verwaltet weder die Abrechnung noch die gesetzliche Berichterstattung.",
       "saved": "Einstellungen gespeichert",
       "saveError": "Einstellungen konnten nicht gespeichert werden",
       "loadError": "Einstellungen konnten nicht geladen werden",

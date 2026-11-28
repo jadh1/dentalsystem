@@ -1,6 +1,5 @@
 {
   "app": {
-    "name": "DentalPin",
     "tagline": "डेंटल क्लिनिक प्रबंधन"
   },
   "demo": {
@@ -81,7 +80,7 @@
     "next": "आगे",
     "back": "पीछे",
     "submit": "मेरा क्लिनिक बनाएँ",
-    "success": "सब तैयार है! DentalPin में आपका स्वागत है",
+    "success": "सब तैयार है! {name} में आपका स्वागत है",
     "firstNameRequired": "पहला नाम दर्ज करें",
     "lastNameRequired": "उपनाम दर्ज करें",
     "emailRequired": "ईमेल दर्ज करें",
@@ -1043,7 +1042,7 @@
       "afternoon": "नमस्कार",
       "evening": "शुभ संध्या"
     },
-    "welcome": "DentalPin में आपका स्वागत है",
+    "welcome": "{name} में आपका स्वागत है",
     "welcomeMessage": "अपना पहला मरीज़ बनाकर शुरुआत करें।",
     "quickActions": {
       "newAppointment": "नया अपॉइंटमेंट",
@@ -1361,14 +1360,14 @@
       "copy": "लिंक कॉपी करें",
       "copied": "लिंक कॉपी किया गया",
       "whatsapp": "WhatsApp से भेजें",
-      "shareText": "नमस्ते {name}, यह आपकी DentalPin पहुँच है। इसे खोलें और अपना पासवर्ड चुनें: {url}",
+      "shareText": "नमस्ते {name}, यह आपकी {productName} पहुँच है। इसे खोलें और अपना पासवर्ड चुनें: {url}",
       "secretNote": "इसे पासवर्ड की तरह सुरक्षित रखें: लिंक वाला कोई भी व्यक्ति इस खाते में साइन इन कर सकता है।",
       "passwordOptionalHelp": "WhatsApp या ईमेल से भेजने योग्य पहुँच लिंक बनाने के लिए खाली छोड़ें।",
       "passwordOptionalPlaceholder": "वैकल्पिक",
       "createAndLink": "बनाएँ और लिंक तैयार करें",
       "rowAction": "पहुँच लिंक",
       "setPasswordTitle": "अपना पासवर्ड चुनें",
-      "setPasswordSubtitle": "आपको DentalPin में आमंत्रित किया गया है। साइन इन करने के लिए अपना पासवर्ड बनाएँ।",
+      "setPasswordSubtitle": "आपको {productName} में आमंत्रित किया गया है। साइन इन करने के लिए अपना पासवर्ड बनाएँ।",
       "setPasswordSubmit": "सहेजें और साइन इन करें",
       "invalidToken": "यह लिंक अमान्य है या पहले ही उपयोग हो चुका है। अपने क्लिनिक व्यवस्थापक से नया लिंक माँगें।"
     }

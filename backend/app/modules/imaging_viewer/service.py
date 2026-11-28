@@ -46,7 +46,7 @@ WATCH_PROCESSED_DIR = "processed"
 
 def _watch_clinic_dir(clinic_id: UUID) -> str | None:
     """Configured clinic watch dir, or None when the watch is unset."""
-    root = os.environ.get("DENTALPIN_RVG_WATCH_DIR", "").strip()
+    root = os.environ.get("DENTISFLOW_RVG_WATCH_DIR", "").strip()
     return os.path.join(root, str(clinic_id)) if root else None
 
 

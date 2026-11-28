@@ -44,15 +44,15 @@ def _locate_repo_root() -> Path:
 
     Order:
 
-    1. ``DENTALPIN_REPO_ROOT`` env var if set and it holds both ``docs/``
+    1. ``DENTISFLOW_REPO_ROOT`` env var if set and it holds both ``docs/``
        and ``backend/`` (useful in Docker where ``/app`` is the backend
        mount and ``/docs`` is mounted separately — historically set
-       ``DENTALPIN_REPO_ROOT=/`` with ``/docs`` + ``/backend`` available).
+       ``DENTISFLOW_REPO_ROOT=/`` with ``/docs`` + ``/backend`` available).
        A stale/mis-pointed override is tolerated and skipped rather than
        hard-failing the script (some deploy layouts bind only the backend).
     2. Walk up from this file until we find both ``docs/`` and ``backend/``.
     """
-    override = os.environ.get("DENTALPIN_REPO_ROOT")
+    override = os.environ.get("DENTISFLOW_REPO_ROOT")
     if override:
         root = Path(override).resolve()
         if (root / "docs").is_dir() and (root / "backend").is_dir():
@@ -63,8 +63,8 @@ def _locate_repo_root() -> Path:
             return candidate
     raise RuntimeError(
         f"Could not locate repo root from {here} "
-        f"(DENTALPIN_REPO_ROOT={override!r} is not a valid checkout). "
-        "Set DENTALPIN_REPO_ROOT or run the script from a checkout that "
+        f"(DENTISFLOW_REPO_ROOT={override!r} is not a valid checkout). "
+        "Set DENTISFLOW_REPO_ROOT or run the script from a checkout that "
         "contains both `docs/` and `backend/`."
     )
 
@@ -87,7 +87,7 @@ def _bootstrap_env() -> None:
     os.environ.setdefault("SECRET_KEY", "docs-coverage-stub-key-32chars-minimum")
     os.environ.setdefault("ENVIRONMENT", "test")
     os.environ.setdefault("TESTING", "true")
-    os.environ.setdefault("DENTALPIN_DEV_MODULE_SCAN", "true")
+    os.environ.setdefault("DENTISFLOW_DEV_MODULE_SCAN", "true")
     sys.path.insert(0, str(BACKEND_ROOT))
 
 
@@ -552,7 +552,7 @@ def run(strict: bool) -> int:
     modules = list(discover_modules())
     if not modules:
         findings.err(
-            "No modules discovered. Ensure DENTALPIN_DEV_MODULE_SCAN=true and "
+            "No modules discovered. Ensure DENTISFLOW_DEV_MODULE_SCAN=true and "
             "the backend is installed."
         )
 

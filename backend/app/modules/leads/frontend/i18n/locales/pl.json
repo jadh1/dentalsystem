@@ -69,7 +69,7 @@
     },
     "settings": {
       "title": "Formularz na stronie",
-      "description": "Klucz przyjmowania zgłoszeń i dzienny limit dla zgłoszeń, które Twoja strona wysyła do DentalPin.",
+      "description": "Klucz przyjmowania zgłoszeń i dzienny limit dla zgłoszeń, które Twoja strona wysyła do Dentisflow.",
       "capLabel": "Dzienny limit",
       "capHint": "Maksymalna liczba zgłoszeń przyjmowanych dziennie. 0 = bez limitu.",
       "capSave": "Zapisz limit",

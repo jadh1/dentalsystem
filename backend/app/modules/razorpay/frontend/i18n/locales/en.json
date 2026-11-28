@@ -31,7 +31,7 @@
       "lastWebhookEventType": "Last event type",
       "lastWebhookError": "Last webhook error",
       "never": "Never",
-      "professionalNotice": "Confirm your Razorpay account setup and settlement details with Razorpay support or your accountant. DentalPin does not manage settlement or statutory reporting.",
+      "professionalNotice": "Confirm your Razorpay account setup and settlement details with Razorpay support or your accountant. Dentisflow does not manage settlement or statutory reporting.",
       "saved": "Settings saved",
       "saveError": "Could not save settings",
       "loadError": "Could not load settings",

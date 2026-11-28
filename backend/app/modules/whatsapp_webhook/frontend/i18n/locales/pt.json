@@ -11,7 +11,7 @@
     "delivering": "A entregar",
     "lastErrorBadge": "Erro de entrega",
     "secret": "Segredo de assinatura",
-    "secretShownOnce": "Copie este segredo agora: só é mostrado uma vez. Use-o para verificar o cabeçalho X-DentalPin-Signature na sua automação.",
+    "secretShownOnce": "Copie este segredo agora: só é mostrado uma vez. Use-o para verificar o cabeçalho X-Dentisflow-Signature na sua automação.",
     "rotateSecret": "Rodar segredo",
     "copy": "Copiar",
     "copied": "Copiado para a área de transferência",
