@@ -28,8 +28,15 @@ OVERLAY_LOCALES = {"pt-BR"}
 # every locale) — the reference locale "es" never ships it, so every
 # locale in RESET_EMAIL_LOCALES legitimately has it as an "extra".
 _PASSWORD_RESET_TEMPLATES = {"password_reset.html", "password_reset.txt"}
+# appointment_reschedule ships in English, French and Arabic only (by
+# product decision, not every locale) — the reference locale "es" never
+# ships it either, same shape as password_reset above. Coincidentally
+# the same three locales as RESET_EMAIL_LOCALES, so union rather than
+# overwrite that mapping.
+_APPOINTMENT_RESCHEDULE_TEMPLATES = {"appointment_reschedule.html"}
 LOCALE_ONLY_TEMPLATES: dict[str, set[str]] = {
-    locale: _PASSWORD_RESET_TEMPLATES for locale in RESET_EMAIL_LOCALES
+    locale: _PASSWORD_RESET_TEMPLATES | _APPOINTMENT_RESCHEDULE_TEMPLATES
+    for locale in RESET_EMAIL_LOCALES
 }
 
 # Country-specific templates a locale deliberately does not ship: Telugu

@@ -21,6 +21,7 @@ def test_generated_document_keeps_patient_and_issuer_visible(locale):
         tax_id="",
         settings={},
         timezone="UTC",
+        logo=None,
     )
     patient = N(first_name="Fictional", last_name="Patient", id="TEST-123", date_of_birth=None)
     document = N(
