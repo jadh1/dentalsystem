@@ -59,6 +59,10 @@ FOLDERS_ALLOWED: frozenset[str] = frozenset(
         # It owns the build pipeline only — no documentation content lives
         # here. See docs/portal/README.md.
         "portal",
+        # Dated planning/investigation snapshots from superpowers-skill
+        # brainstorming sessions (plans/, specs/) — historical record of
+        # a decision as of its own time, same spirit as docs/adr/.
+        "superpowers",
     }
 )
 
