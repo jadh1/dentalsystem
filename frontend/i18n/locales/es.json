@@ -2973,6 +2973,8 @@
       "appointment_confirmation_desc": "Email de confirmación cuando se agenda una cita",
       "appointment_cancelled": "Cancelación de cita",
       "appointment_cancelled_desc": "Email de aviso cuando se cancela una cita",
+      "appointment_reschedule": "Cita reprogramada",
+      "appointment_reschedule_desc": "Email de aviso cuando se reprograma una cita",
       "appointment_reminder": "Recordatorio de cita",
       "appointment_reminder_desc": "Email de recordatorio antes de la cita",
       "budget_sent": "Envío de presupuesto",

@@ -75,19 +75,24 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 - `appointment.scheduled` / `appointment.updated` / `appointment.cancelled`
 - `budget.sent` / `budget.accepted` / `budget.reminder_sent`
 - `invoice.sent`
-- `appointment.updated` fires on a pure time-only reschedule (no status
-  change — a status change goes through `appointment.status_changed`
-  instead, which this module does not subscribe to). The payload carries
-  no `start_time`, so `handlers.on_appointment_updated` re-reads the
-  appointment and calls `NotificationGateway.retract_appointment_reminders`
-  to retract any reminder already queued for the OLD slot; it does not
-  enqueue a new one itself — the slot-aware `dedup_key` below lets the
-  normal 5-minute sweep (`tasks.process_appointment_reminders`) pick up
-  the new `start_time` on its own. `on_appointment_cancelled` calls the
-  same retraction helper so a cancellation retracts an already-queued
-  reminder too, not just stops future sweeps from selecting the
-  appointment (issue: `dispatch_outbox` ticks every 45s independently of
-  either handler and would otherwise still send a stale queued reminder).
+- `appointment.updated` fires on any plain field edit (no status change
+  — a status change goes through `appointment.status_changed` instead,
+  which this module does not subscribe to). `handlers.on_appointment_updated`
+  always re-reads the appointment and calls `NotificationGateway
+  .retract_appointment_reminders` to retract any reminder already queued
+  for the OLD slot; it does not enqueue a new reminder itself — the
+  slot-aware `dedup_key` below lets the normal 5-minute sweep
+  (`tasks.process_appointment_reminders`) pick up the new `start_time`
+  on its own. When `agenda/service.py` detects the edit actually changed
+  `start_time` (a real reschedule, not e.g. a `treatment_type` edit), the
+  payload additionally carries `rescheduled: true` +
+  `old_start_time`/`new_start_time` (ISO) — in that case the handler also
+  enqueues `appointment_reschedule`, same consent/settings gating as any
+  other type. `on_appointment_cancelled` calls the same retraction helper
+  so a cancellation retracts an already-queued reminder too, not just
+  stops future sweeps from selecting the appointment (issue:
+  `dispatch_outbox` ticks every 45s independently of either handler and
+  would otherwise still send a stale queued reminder).
 - `gdpr.erasure.executed` is **not** subscribed. The module exposes a
   `NotificationsErasureContributor` (`erasure.py`), pulled by `gdpr`
   inside the erasure transaction: it redacts recipient, subject, body,

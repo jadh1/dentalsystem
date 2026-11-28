@@ -2,7 +2,7 @@
 
 Thin wrapper over the existing ``app.core.email.email_service`` — no SMTP
 logic moves here; per-clinic provider resolution stays in
-``email_service.create_provider_for_clinic``. This makes email "just
+``email_service.resolve_email_availability``. This makes email "just
 another channel" behind :class:`ChannelAdapter` with no behavioural change.
 """
 
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from app.core.email.providers.base import EmailStatus
-from app.core.email.service import email_service
+from app.core.email.service import EmailAvailability, email_service
 
 from .base import AdapterResult, Channel, OutboundMessage, SendStatus
 
@@ -33,10 +33,19 @@ class EmailAdapter:
     adapter_name = "email"
 
     async def supports(self, db: AsyncSession, clinic_id: UUID) -> bool:
-        # ponytail: email is always a viable fallback — a global provider
-        # exists even without per-clinic SMTP. Clinic enable/disable is
-        # governed by clinic_notification_settings + email_enabled, not here.
-        return True
+        # Bugs A1/A7: this used to unconditionally return True, so the
+        # channel resolver never knew to skip to the next eligible channel
+        # when email was actually disabled or misconfigured for the
+        # clinic. Delegates to the same classification send() itself
+        # uses (resolve_email_availability, not describe_availability —
+        # this runs during enqueue(), inside a request, and must not make
+        # a live health-check network call; see notifications/CLAUDE.md's
+        # "no outbound network calls during a request").
+        availability, _provider = await email_service.resolve_email_availability(db, clinic_id)
+        return availability in (
+            EmailAvailability.AVAILABLE,
+            EmailAvailability.GLOBAL_FALLBACK,
+        )
 
     async def send(self, db: AsyncSession, msg: OutboundMessage) -> AdapterResult:
         result = await email_service.send_templated(

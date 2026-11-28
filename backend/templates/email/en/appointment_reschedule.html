@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Appointment rescheduled - {{ clinic_name | default('DentalPin') }}{% endblock %}
+
+{% block content %}
+<h2>Your appointment has been rescheduled</h2>
+
+<p>Hello {{ patient_name }},</p>
+
+<p>Your appointment at <strong>{{ clinic_name | default('DentalPin') }}</strong> has a new date and time:</p>
+
+{% if old_appointment_date and old_appointment_time %}
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Previous date</div>
+            <div class="value">{{ old_appointment_date }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Previous time</div>
+            <div class="value">{{ old_appointment_time }}</div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">New date</div>
+            <div class="value">{{ appointment_date }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">New time</div>
+            <div class="value">{{ appointment_time }}</div>
+        </div>
+    </div>
+    {% if professional_name %}
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Professional</div>
+            <div class="value">{{ professional_name }}</div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<p>If this new time does not work for you, please contact us as soon as possible.</p>
+{% endblock %}

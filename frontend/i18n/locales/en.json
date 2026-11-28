@@ -2509,6 +2509,8 @@
       "appointment_confirmation_desc": "Confirmation email when an appointment is scheduled",
       "appointment_cancelled": "Appointment cancellation",
       "appointment_cancelled_desc": "Notification email when an appointment is cancelled",
+      "appointment_reschedule": "Appointment rescheduled",
+      "appointment_reschedule_desc": "Notification email when an appointment's date or time changes",
       "appointment_reminder": "Appointment reminder",
       "appointment_reminder_desc": "Reminder email before the appointment",
       "budget_sent": "Quote sending",

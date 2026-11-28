@@ -280,6 +280,17 @@ class EventType:
     COPILOT_SESSION_ENDED = "copilot.session.ended"
     COPILOT_TOOL_INVOKED = "copilot.tool.invoked"
     COPILOT_BUDGET_THRESHOLD_REACHED = "copilot.budget.threshold_reached"
+    # Bug A3: copilot's own digest send used to bypass the notifications
+    # outbox entirely (no consent gate — correctly staff-shaped, so N/A
+    # here — no dedup_key, no retry/backoff, no audit row). ``copilot``
+    # deliberately keeps ``manifest.depends = []`` (ADR 0003), so it
+    # cannot import ``notifications.gateway`` directly; this event is the
+    # decoupled seam instead — ``copilot`` publishes the fully-resolved
+    # send request (recipient email already looked up, template context
+    # already built), ``notifications`` subscribes and calls
+    # ``NotificationGateway.enqueue`` with the carried payload, needing no
+    # access to copilot's own models. No dependency added either way.
+    COPILOT_DIGEST_REQUESTED = "copilot.digest.requested"
     COPILOT_DIGEST_SENT = "copilot.digest.sent"
 
     # Inventory events (inventory module — stock list with low-stock

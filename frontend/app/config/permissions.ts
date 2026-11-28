@@ -56,6 +56,7 @@ export const PERMISSIONS = {
     preferencesRead: 'notifications.preferences.read',
     preferencesWrite: 'notifications.preferences.write',
     logsRead: 'notifications.logs.read',
+    logsResolve: 'notifications.logs.resolve',
     send: 'notifications.send',
     settingsRead: 'notifications.settings.read',
     settingsWrite: 'notifications.settings.write'

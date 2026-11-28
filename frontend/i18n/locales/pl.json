@@ -2425,6 +2425,8 @@
       "appointment_confirmation_desc": "E-mail z potwierdzeniem przy umawianiu wizyty",
       "appointment_cancelled": "Odwołanie wizyty",
       "appointment_cancelled_desc": "E-mail z powiadomieniem o odwołaniu wizyty",
+      "appointment_reschedule": "Zmiana terminu wizyty",
+      "appointment_reschedule_desc": "E-mail z powiadomieniem o zmianie terminu wizyty",
       "appointment_reminder": "Przypomnienie o wizycie",
       "appointment_reminder_desc": "E-mail z przypomnieniem przed wizytą",
       "budget_sent": "Wysyłka kosztorysu",

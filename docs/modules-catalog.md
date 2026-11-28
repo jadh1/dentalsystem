@@ -15,6 +15,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `agenda` | 0.4.0 | official | patients, catalog, odontogram | auto | no | 4 | 11 | 1 | yes |
 | `billing` | 0.1.0 | official | patients, catalog, budget, payments | auto | no | 3 | 3 | 3 | yes |
 | `budget` | 0.1.0 | official | patients, catalog, odontogram | auto | no | 5 | 9 | 3 | yes |
+| `calendar_sync` | 0.1.0 | community | agenda | manual | yes | 2 | 0 | 3 | yes |
 | `catalog` | 0.1.0 | official | — | auto | no | 3 | 0 | 1 | yes |
 | `clinical_notes` | 0.2.0 | official | patients, odontogram, treatment_plan, media, agenda | auto | no | 2 | 6 | 0 | yes |
 | `contacts` | 0.1.0 | community | — | manual | yes | 2 | 0 | 0 | yes |
@@ -35,7 +36,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `medication_catalog` | 0.1.0 | community | — | manual | yes | 2 | 0 | 1 | yes |
 | `migration_import` | 0.1.0 | official | patients, patients_clinical, clinical_notes, agenda, schedules, recalls, catalog, budget, odontogram, treatment_plan, billing, payments, media | manual | yes | 4 | 5 | 0 | yes |
 | `nav_online` | 0.1.0 | official | billing | manual | yes | 4 | 0 | 0 | yes |
-| `notifications` | 0.1.0 | official | patients, agenda, budget, billing, catalog | auto | no | 10 | 7 | 7 | yes |
+| `notifications` | 0.1.0 | official | patients, agenda, budget, billing, catalog | auto | no | 10 | 7 | 10 | yes |
 | `odontogram` | 0.3.0 | official | patients, catalog | auto | no | 4 | 7 | 0 | yes |
 | `orthodontics` | 0.1.0 | official | patients, agenda, media, recalls, treatment_plan | manual | yes | 4 | 3 | 0 | yes |
 | `patient_relationships` | 0.2.0 | community | patients | manual | yes | 2 | 0 | 0 | yes |
@@ -223,6 +224,26 @@ Dental treatment quotes, versioning, signatures.
   - `treatment_plan.treatment_removed`
 - **Module CLAUDE.md:** [`backend/app/modules/budget/CLAUDE.md`](../backend/app/modules/budget/CLAUDE.md)
 
+### `calendar_sync` — v0.1.0
+
+One-way sync of DentalPin appointments to a staff member's Google Calendar or Outlook.
+
+- **Author:** DentalPin Core Team
+- **License:** BSL-1.1
+- **Category:** community
+- **Install policy:** installable=True · auto_install=False · removable=True
+- **Depends:** `agenda`
+- **Frontend layer:** `frontend`
+- **Permissions:**
+  - `calendar_sync.settings.read`
+  - `calendar_sync.settings.write`
+- **Events emitted:** —
+- **Events consumed:**
+  - `appointment.cancelled`
+  - `appointment.scheduled`
+  - `appointment.updated`
+- **Module CLAUDE.md:** [`backend/app/modules/calendar_sync/CLAUDE.md`](../backend/app/modules/calendar_sync/CLAUDE.md)
+
 ### `catalog` — v0.1.0
 
 Treatment catalog, categories, VAT types.
@@ -299,7 +320,7 @@ Conversational AI agent over DentalPin, scoped to the caller's permissions.
   - `copilot.history.read_all`
   - `copilot.supervise`
 - **Events emitted:**
-  - `copilot.digest.sent`
+  - `copilot.digest.requested`
   - `copilot.session.ended`
   - `copilot.session.started`
 - **Events consumed:**
@@ -668,9 +689,12 @@ Email templates, preferences, SMTP, event-driven sending.
 - **Events consumed:**
   - `appointment.cancelled`
   - `appointment.scheduled`
+  - `appointment.updated`
   - `budget.accepted`
   - `budget.reminder_sent`
   - `budget.sent`
+  - `clinic.created`
+  - `copilot.digest.requested`
   - `invoice.sent`
   - `patient.created`
 - **Module CLAUDE.md:** [`backend/app/modules/notifications/CLAUDE.md`](../backend/app/modules/notifications/CLAUDE.md)

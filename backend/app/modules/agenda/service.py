@@ -545,6 +545,7 @@ class AppointmentService:
         status.
         """
         requested_status = data.pop("status", None)
+        old_start_time = appointment.start_time
 
         planned_item_ids = data.pop("planned_item_ids", None)
 
@@ -620,14 +621,20 @@ class AppointmentService:
                 db, appointment, requested_status, changed_by=changed_by
             )
         else:
-            await event_bus.publish(
-                EventType.APPOINTMENT_UPDATED,
-                {
-                    "appointment_id": str(appointment.id),
-                    "clinic_id": str(appointment.clinic_id),
-                    "patient_id": (str(appointment.patient_id) if appointment.patient_id else None),
-                },
-            )
+            payload: dict = {
+                "appointment_id": str(appointment.id),
+                "clinic_id": str(appointment.clinic_id),
+                "patient_id": (str(appointment.patient_id) if appointment.patient_id else None),
+            }
+            # Only a genuine time change counts as a reschedule — a field-only
+            # edit (e.g. treatment_type) publishes the same event for the
+            # reminder-retraction side effect but must not also trigger a
+            # reschedule notification (notifications.handlers.on_appointment_updated).
+            if appointment.start_time != old_start_time:
+                payload["rescheduled"] = True
+                payload["old_start_time"] = old_start_time.isoformat()
+                payload["new_start_time"] = appointment.start_time.isoformat()
+            await event_bus.publish(EventType.APPOINTMENT_UPDATED, payload)
 
         return appointment
 

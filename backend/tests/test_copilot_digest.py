@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
@@ -197,7 +197,7 @@ async def test_digest_skips_disabled_clinics(db_session: AsyncSession, test_clin
     await db_session.commit()
 
     seen: list[dict] = []
-    event_bus.subscribe(EventType.COPILOT_DIGEST_SENT, lambda data: seen.append(data))
+    event_bus.subscribe(EventType.COPILOT_DIGEST_REQUESTED, lambda data: seen.append(data))
     await send_morning_digests(datetime(2032, 1, 5, 8, 0))
     assert seen == []
 
@@ -225,7 +225,7 @@ async def test_digest_sends_for_enabled_clinic(
     await db_session.commit()
 
     seen: list[dict] = []
-    event_bus.subscribe(EventType.COPILOT_DIGEST_SENT, lambda data: seen.append(data))
+    event_bus.subscribe(EventType.COPILOT_DIGEST_REQUESTED, lambda data: seen.append(data))
 
     # Hour mismatch → nothing.
     await send_morning_digests(datetime(2032, 1, 5, 9, 0, tzinfo=UTC))
@@ -290,7 +290,7 @@ async def test_digest_hour_is_clinic_timezone(
     await db_session.commit()
 
     seen: list[dict] = []
-    event_bus.subscribe(EventType.COPILOT_DIGEST_SENT, lambda data: seen.append(data))
+    event_bus.subscribe(EventType.COPILOT_DIGEST_REQUESTED, lambda data: seen.append(data))
 
     # 11:00 UTC would match a naive server-local gate but is 16:00 local.
     await send_morning_digests(datetime(2032, 1, 6, 11, 0, tzinfo=UTC))
@@ -344,10 +344,132 @@ async def test_digest_sends_one_email_per_recipient(
     await db_session.commit()
 
     seen: list[dict] = []
-    event_bus.subscribe(EventType.COPILOT_DIGEST_SENT, lambda data: seen.append(data))
+    event_bus.subscribe(EventType.COPILOT_DIGEST_REQUESTED, lambda data: seen.append(data))
     await send_morning_digests(datetime(2032, 1, 5, 8, 0, tzinfo=UTC))
     recipients = {e["recipient_user_id"] for e in seen}
     assert recipients == {admin_id, str(other.id)}
+
+
+# --------------------------------------------------------------------------- #
+# Bug A3 — the digest used to bypass the notifications outbox entirely.
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_digest_is_durably_enqueued_through_the_gateway(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic
+) -> None:
+    """The digest must land as a real, auditable CommunicationMessage row
+    with a dedup_key — not a direct, untracked EmailService call."""
+    from uuid import UUID
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    user_id = me.json()["data"]["user"]["id"]
+    await _set_clinic_tz(db_session, test_clinic.id, "UTC")
+    await CopilotSettingsService.update(
+        db_session,
+        test_clinic.id,
+        {"digest_enabled": True, "digest_hour": 8},
+        acting_user_id=UUID(user_id),
+    )
+    await db_session.commit()
+
+    await send_morning_digests(datetime(2032, 1, 5, 8, 0, tzinfo=UTC))
+
+    msg = (
+        await db_session.execute(
+            select(CommunicationMessage).where(
+                CommunicationMessage.clinic_id == test_clinic.id,
+                CommunicationMessage.template_key == "copilot_morning_digest",
+            )
+        )
+    ).scalar_one()
+    assert msg.status == "queued"
+    assert msg.channel == "email"
+    assert msg.patient_id is None, "staff recipient — must never be patient-shaped"
+    assert msg.dedup_key == f"copilot_digest:{test_clinic.id}:{user_id}:2032-01-05"
+
+
+@pytest.mark.asyncio
+async def test_digest_double_fire_is_deduplicated_not_doubled(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic
+) -> None:
+    """A scheduler double-fire (the multi-replica risk this job's own
+    row-less cron has no claim to prevent on its own) must collapse to
+    one queued message via the shared dedup_key, not send the digest
+    twice — verified by actually invoking the task twice, not asserted
+    from design alone."""
+    from uuid import UUID
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    user_id = me.json()["data"]["user"]["id"]
+    await _set_clinic_tz(db_session, test_clinic.id, "UTC")
+    await CopilotSettingsService.update(
+        db_session,
+        test_clinic.id,
+        {"digest_enabled": True, "digest_hour": 8},
+        acting_user_id=UUID(user_id),
+    )
+    await db_session.commit()
+
+    at = datetime(2032, 1, 5, 8, 0, tzinfo=UTC)
+    await send_morning_digests(at)
+    await send_morning_digests(at)  # the double-fire
+
+    count = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(CommunicationMessage)
+            .where(
+                CommunicationMessage.clinic_id == test_clinic.id,
+                CommunicationMessage.template_key == "copilot_morning_digest",
+            )
+        )
+    ).scalar_one()
+    assert count == 1, "double-fire must collapse to one queued message via dedup_key"
+
+
+@pytest.mark.asyncio
+async def test_digest_double_fire_does_not_duplicate_the_agent_session(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic
+) -> None:
+    """Closure pass: the notifications-side dedup_key already prevented a
+    second email. This verifies the *logical execution* itself — the
+    AgentSession + its tool-call audit trail — is also not duplicated,
+    distinguishing "ran twice" from "one logical run"."""
+    from uuid import UUID
+
+    from app.core.agents.models import AgentSession
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    user_id = me.json()["data"]["user"]["id"]
+    await _set_clinic_tz(db_session, test_clinic.id, "UTC")
+    await CopilotSettingsService.update(
+        db_session,
+        test_clinic.id,
+        {"digest_enabled": True, "digest_hour": 8},
+        acting_user_id=UUID(user_id),
+    )
+    await db_session.commit()
+
+    at = datetime(2032, 1, 5, 8, 0, tzinfo=UTC)
+    await send_morning_digests(at)
+    await send_morning_digests(at)  # the double-fire
+
+    count = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(AgentSession)
+            .where(
+                AgentSession.clinic_id == test_clinic.id,
+                AgentSession.session_metadata["dedup_key"].astext
+                == f"copilot_digest:{test_clinic.id}:{user_id}:2032-01-05",
+            )
+        )
+    ).scalar_one()
+    assert count == 1, "a double-fire must not create a second logical-execution record"
 
 
 @pytest.mark.asyncio

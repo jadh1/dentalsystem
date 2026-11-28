@@ -137,7 +137,11 @@ class NotificationsModule(BaseModule):
         return tools.get_tools()
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
-        from .tasks import dispatch_outbox, process_appointment_reminders
+        from .tasks import (
+            dispatch_outbox,
+            process_appointment_reminders,
+            recover_stuck_sending,
+        )
 
         return [
             ScheduledJob(
@@ -154,6 +158,13 @@ class NotificationsModule(BaseModule):
                 trigger_args={"seconds": 45},
                 name="Dispatch the notifications outbox (every 45s)",
             ),
+            ScheduledJob(
+                id="notifications_recover_stuck_sending",
+                func=recover_stuck_sending,
+                trigger="interval",
+                trigger_args={"minutes": 5},
+                name="Recover messages stuck in 'sending' (bug A2, every 5 minutes)",
+            ),
         ]
 
     def get_permissions(self) -> list[str]:
@@ -163,6 +174,7 @@ class NotificationsModule(BaseModule):
             "preferences.read",  # View notification preferences
             "preferences.write",  # Edit notification preferences
             "logs.read",  # View email logs
+            "logs.resolve",  # Resolve a needs_manual_review message (bug A2 closure; admin-only via role_permissions)
             "send",  # Send emails manually
             "push.read",  # View push subscriptions
             "push.write",  # Register/remove push subscriptions
@@ -174,6 +186,8 @@ class NotificationsModule(BaseModule):
         from .handlers import NotificationHandlers
 
         return {
+            EventType.CLINIC_CREATED: NotificationHandlers.on_clinic_created,
+            EventType.COPILOT_DIGEST_REQUESTED: NotificationHandlers.on_copilot_digest_requested,
             EventType.APPOINTMENT_SCHEDULED: NotificationHandlers.on_appointment_scheduled,
             EventType.APPOINTMENT_UPDATED: NotificationHandlers.on_appointment_updated,
             EventType.APPOINTMENT_CANCELLED: NotificationHandlers.on_appointment_cancelled,

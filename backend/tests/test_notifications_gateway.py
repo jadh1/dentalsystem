@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.notifications.channels import (
@@ -15,9 +15,13 @@ from app.modules.notifications.channels import (
     SendStatus,
     channel_registry,
 )
+from app.core.email.providers.base import EmailMessage, EmailStatus
+from app.core.email.service import EmailAvailability, email_service
 from app.modules.notifications.channels.email_adapter import EmailAdapter
 from app.modules.notifications.gateway import NotificationGateway, _backoff_seconds
 from app.modules.notifications.models import (
+    ClinicNotificationSettings,
+    ClinicSmtpSettings,
     CommunicationMessage,
     NotificationPreference,
     NotificationTemplate,
@@ -483,9 +487,23 @@ async def test_reply_outside_window_is_blocked(db_session, test_patient, whatsap
 # --------------------------------------------------------------------------- #
 @pytest.mark.asyncio
 async def test_clinic_channels_missing_settings_row_is_email_only(db_session, test_clinic):
-    """Ponytail: a clinic without a settings row stays email-only."""
+    """A clinic with no settings row (and no other channel configured)
+    still resolves email-only — unchanged surface behavior.
+
+    Strengthened for bug A5: the old implementation left this permanent —
+    a row never got created, so the clinic stayed silently degraded even
+    after an admin configured WhatsApp/SMS elsewhere, until someone
+    happened to save the settings page once. The fix makes this
+    self-healing: calling _clinic_channels() now creates the row (via
+    get_or_create_clinic_settings) with the same safe defaults, so it
+    stops being a one-way trap."""
     order = await NotificationGateway._clinic_channels(db_session, test_clinic.id)
     assert order == ["email"]
+
+    settings = await NotificationService.get_clinic_settings(db_session, test_clinic.id)
+    assert settings is not None, "A5: a row must now exist after resolution, not stay permanently absent"
+    assert settings.preferred_channel == "email"
+    assert settings.fallback_enabled is True
 
 
 @pytest.mark.asyncio
@@ -698,3 +716,585 @@ async def test_explicit_whatsapp_opt_out_blocks_even_force_send(
     )
     assert msg.status == "skipped"
     assert msg.error_message == "no_viable_channel"
+
+
+# --------------------------------------------------------------------------- #
+# Bugs A1 / A1c / A7 — shared root cause: EmailAdapter.supports() used to
+# unconditionally return True, so (a) a disabled clinic's email still fell
+# back to the global provider (A1), and (b) the channel resolver never
+# advanced past email to a genuinely configured alternative (A7). Fixed via
+# one shared resolver, EmailService.resolve_email_availability /
+# describe_availability, used by send(), supports(), and the /test
+# endpoint (A1c) alike.
+# --------------------------------------------------------------------------- #
+async def _smtp_settings(db: AsyncSession, clinic_id, **overrides):
+    settings = ClinicSmtpSettings(clinic_id=clinic_id, **overrides)
+    db.add(settings)
+    await db.commit()
+    return settings
+
+
+@pytest.mark.asyncio
+async def test_clinic_channels_fallback_skips_unavailable_email(
+    db_session, test_clinic, whatsapp_adapter
+):
+    """Bug A7: preferred=whatsapp + fallback on, but the clinic's email is
+    explicitly disabled — the fallback order must not advertise email as
+    a viable next channel. Symmetric with the existing
+    test_clinic_channels_fallback_skips_unavailable_whatsapp, which only
+    ever exercised the WhatsApp-unavailable direction because
+    EmailAdapter.supports() always returned True."""
+    await _channel_settings(db_session, test_clinic.id, preferred="whatsapp", fallback=True)
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    order = await NotificationGateway._clinic_channels(db_session, test_clinic.id)
+    assert order == ["whatsapp"]
+
+
+@pytest.mark.asyncio
+async def test_email_adapter_supports_false_when_clinic_disabled(db_session, test_clinic):
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    assert await EmailAdapter().supports(db_session, test_clinic.id) is False
+
+
+@pytest.mark.asyncio
+async def test_email_adapter_supports_false_when_smtp_incomplete(db_session, test_clinic):
+    """INVALID_CONFIG (provider=smtp selected but no host) must also read
+    as unsupported, not just DISABLED — a clinic mid-setup is just as
+    unavailable as one that opted out."""
+    await _smtp_settings(db_session, test_clinic.id, provider="smtp", host=None)
+    assert await EmailAdapter().supports(db_session, test_clinic.id) is False
+
+
+@pytest.mark.asyncio
+async def test_email_adapter_supports_true_with_no_override_row(db_session, test_clinic):
+    """No row at all ⇒ GLOBAL_FALLBACK, the authorized default — still
+    supported, not confused with DISABLED."""
+    assert await EmailAdapter().supports(db_session, test_clinic.id) is True
+
+
+@pytest.mark.asyncio
+async def test_email_send_skips_disabled_clinic_without_global_fallback(db_session, test_clinic):
+    """Bug A1: a disabled clinic's email must never silently use the
+    global provider."""
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    result = await email_service.send(
+        EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>"),
+        db=db_session,
+        clinic_id=test_clinic.id,
+    )
+    assert result.status == EmailStatus.SKIPPED
+    assert result.provider == "none"
+
+
+@pytest.mark.asyncio
+async def test_email_send_skips_invalid_config_without_global_fallback(db_session, test_clinic):
+    await _smtp_settings(db_session, test_clinic.id, provider="smtp", host=None)
+    result = await email_service.send(
+        EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>"),
+        db=db_session,
+        clinic_id=test_clinic.id,
+    )
+    assert result.status == EmailStatus.SKIPPED
+
+
+@pytest.mark.asyncio
+async def test_resolve_email_availability_classifies_every_state(db_session, test_clinic):
+    """One shared resolver, one shared vocabulary — exercised directly so
+    a future change to one branch can't silently drift from the others."""
+    resolve = email_service.resolve_email_availability
+
+    availability, provider = await resolve(db_session, test_clinic.id)
+    assert availability is EmailAvailability.GLOBAL_FALLBACK
+    assert provider is None
+
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    availability, provider = await resolve(db_session, test_clinic.id)
+    assert availability is EmailAvailability.DISABLED
+    assert provider is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_email_availability_available_with_complete_smtp(db_session, test_clinic):
+    await _smtp_settings(
+        db_session,
+        test_clinic.id,
+        provider="smtp",
+        host="smtp.example.com",
+        port=587,
+        from_email="clinic@example.com",
+    )
+    availability, provider = await email_service.resolve_email_availability(
+        db_session, test_clinic.id
+    )
+    assert availability is EmailAvailability.AVAILABLE
+    assert provider is not None
+
+
+@pytest.mark.asyncio
+async def test_a1c_test_endpoint_uses_clinics_own_settings_not_global(db_session, test_clinic):
+    """Bug A1c: test_email_connection used to call email_service.send()
+    with no db/clinic_id, always exercising the global provider — a
+    clinic's own disabled setting was invisible to this endpoint."""
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    result = await NotificationService.test_email_connection(
+        "someone@example.com", db_session, test_clinic.id
+    )
+    assert result.status == EmailStatus.SKIPPED
+
+
+@pytest.mark.asyncio
+async def test_password_reset_path_is_unaffected_by_clinic_email_settings(db_session, test_clinic):
+    """Explicit correction: account-recovery email must never be governed
+    by a clinic's notification settings. forgot_password never threads
+    clinic_id through email_service at all — confirm a global-only send
+    (db/clinic_id both None, exactly forgot_password's call shape) still
+    goes through the global provider, unaffected by this clinic's
+    disablement, because clinic_id is never passed for that class of send
+    in the first place."""
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    result = await email_service.send(
+        EmailMessage(to_email="user@example.com", subject="x", body_html="<p>x</p>")
+    )
+    assert result.status in (EmailStatus.SUCCESS, EmailStatus.FAILED)
+
+
+# --------------------------------------------------------------------------- #
+# Bug A5 — notification settings never initialized at clinic creation.
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_on_clinic_created_eagerly_initializes_settings(db_session, test_clinic):
+    from app.modules.notifications.handlers import NotificationHandlers
+
+    # No row exists yet for this clinic.
+    assert await NotificationService.get_clinic_settings(db_session, test_clinic.id) is None
+
+    await NotificationHandlers.on_clinic_created({"clinic_id": str(test_clinic.id)})
+
+    settings = await NotificationService.get_clinic_settings(db_session, test_clinic.id)
+    assert settings is not None
+    assert settings.preferred_channel == "email"
+    assert settings.fallback_enabled is True
+
+
+@pytest.mark.asyncio
+async def test_on_clinic_created_malformed_payload_is_swallowed_not_raised(db_session):
+    """Own-session contract: a malformed payload must never raise."""
+    from app.modules.notifications.handlers import NotificationHandlers
+
+    await NotificationHandlers.on_clinic_created({})  # no clinic_id at all
+    await NotificationHandlers.on_clinic_created({"clinic_id": "not-a-uuid"})
+
+
+@pytest.mark.asyncio
+async def test_recover_stuck_sending_moves_stale_row_to_manual_review(db_session, test_clinic):
+    """Bug A2: a row stuck in 'sending' past the crash-recovery threshold
+    must move to needs_manual_review — never silently resent, never
+    switched to a different channel."""
+    from sqlalchemy import update as sa_update
+
+    msg = CommunicationMessage(
+        clinic_id=test_clinic.id,
+        channel="email",
+        to_address="patient@example.com",
+        template_key="appointment_confirmation",
+        message_kind="template",
+        status="sending",
+        attempts=1,
+    )
+    db_session.add(msg)
+    await db_session.commit()
+    # Backdate past the threshold via a bulk UPDATE — assigning the ORM
+    # attribute and committing would just re-trigger the onupdate hook.
+    await db_session.execute(
+        sa_update(CommunicationMessage)
+        .where(CommunicationMessage.id == msg.id)
+        .values(updated_at=datetime.now(UTC) - timedelta(minutes=15))
+    )
+    await db_session.commit()
+
+    recovered = await NotificationGateway.recover_stuck_sending(db_session)
+    assert recovered == 1
+
+    await db_session.refresh(msg)
+    assert msg.status == "needs_manual_review"
+    assert msg.channel == "email", "must never be switched to a different channel"
+
+
+@pytest.mark.asyncio
+async def test_recover_stuck_sending_leaves_recent_sends_alone(db_session, test_clinic):
+    """A send that only just started must not be touched — the sweep is
+    a crash-recovery backstop, not a race against a normal-speed send."""
+    msg = CommunicationMessage(
+        clinic_id=test_clinic.id,
+        channel="email",
+        to_address="patient@example.com",
+        template_key="appointment_confirmation",
+        message_kind="template",
+        status="sending",
+        attempts=1,
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    recovered = await NotificationGateway.recover_stuck_sending(db_session)
+    assert recovered == 0
+
+    await db_session.refresh(msg)
+    assert msg.status == "sending"
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_clinic_settings_is_concurrency_safe(db_session, test_clinic):
+    """Genuine concurrency, not just repeated calls: two independent
+    sessions (e.g. the clinic.created handler's own-session call racing a
+    concurrent _clinic_channels() read in a request) both try to insert
+    the row for the same clinic. The unique constraint must resolve the
+    loser via the caught IntegrityError + re-read path, not a crash or a
+    silent duplicate row."""
+    import asyncio
+
+    from app.database import async_session_maker
+
+    async def create_in_own_session():
+        async with async_session_maker() as db:
+            settings = await NotificationService.get_or_create_clinic_settings(db, test_clinic.id)
+            # get_or_create_clinic_settings itself only flushes, never
+            # commits (so it's safe to call from inside someone else's
+            # ambient transaction too) — this own, standalone session has
+            # no other commit point, so this caller must be the one that
+            # ends it, exactly like the real clinic.created handler does.
+            await db.commit()
+            return settings
+
+    results = await asyncio.gather(
+        create_in_own_session(), create_in_own_session(), return_exceptions=True
+    )
+    for r in results:
+        if isinstance(r, Exception):
+            raise r
+
+    assert results[0].id == results[1].id
+
+    async with async_session_maker() as verify_db:
+        count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(ClinicNotificationSettings)
+                .where(ClinicNotificationSettings.clinic_id == test_clinic.id)
+            )
+        ).scalar_one()
+    assert count == 1, "exactly one row must exist, never a silent duplicate"
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_clinic_settings_never_breaks_an_ambient_transaction(
+    db_session, test_clinic
+):
+    """Direct regression test for the original bug: a caller further up
+    the stack (the gateway, in production) keeps using the same session
+    for other work *after* get_or_create_clinic_settings runs, inside
+    the same still-open transaction — this must not raise
+    `InvalidRequestError: Can't operate on closed transaction inside
+    context manager`, which a direct `db.commit()` used to cause."""
+    from app.core.auth.models import Clinic
+    from app.database import async_session_maker
+
+    other_clinic = Clinic(
+        id=uuid4(), name="Ambient Txn Other Clinic", tax_id="B-AMBIENT-1", settings={}
+    )
+    db_session.add(other_clinic)
+    await db_session.flush()  # same ambient transaction, prior work
+
+    settings = await NotificationService.get_or_create_clinic_settings(db_session, test_clinic.id)
+    assert settings is not None
+
+    # The ambient transaction must still be fully usable afterward — the
+    # exact operation that used to raise.
+    await db_session.refresh(settings)
+    db_session.add(
+        Clinic(id=uuid4(), name="Ambient Txn Later Clinic", tax_id="B-AMBIENT-2", settings={})
+    )
+    await db_session.flush()
+    await db_session.commit()
+
+    async with async_session_maker() as verify_db:
+        assert (await verify_db.get(Clinic, other_clinic.id)) is not None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_settings_creation_never_rolls_back_the_callers_earlier_work(
+    db_session, test_clinic
+):
+    """The fix's own safety claim, verified directly: when
+    get_or_create_clinic_settings hits the concurrent-creation
+    IntegrityError path and calls `db.rollback()` to recover the
+    Session's bookkeeping, that rollback must resolve to the SAVEPOINT
+    only — never to the start of the caller's own, already-flushed
+    earlier work in the same ambient transaction."""
+    from app.core.auth.models import Clinic
+    from app.database import async_session_maker
+
+    other_clinic = Clinic(
+        id=uuid4(), name="Race Recovery Other Clinic", tax_id="B-RACE-1", settings={}
+    )
+    db_session.add(other_clinic)
+    await db_session.flush()  # prior work in the SAME ambient transaction
+
+    # Force the exact race: insert the row directly first, so the
+    # function's own insert attempt hits the unique constraint and takes
+    # the IntegrityError + rollback + re-read path.
+    existing = ClinicNotificationSettings(clinic_id=test_clinic.id)
+    db_session.add(existing)
+    await db_session.flush()
+
+    settings = await NotificationService.get_or_create_clinic_settings(db_session, test_clinic.id)
+    assert settings.id == existing.id  # re-read the real row, not a duplicate
+
+    # The earlier, unrelated work in this same ambient transaction must
+    # have survived the recovery rollback — the whole point of using a
+    # SAVEPOINT instead of a plain commit/rollback.
+    await db_session.commit()
+    async with async_session_maker() as verify_db:
+        assert (await verify_db.get(Clinic, other_clinic.id)) is not None
+
+
+@pytest.mark.asyncio
+async def test_originating_transaction_rollback_takes_the_settings_row_with_it(test_clinic):
+    """Atomicity, the fix's main improvement over the old behavior:
+    if something else in the SAME ambient transaction fails later and
+    the whole thing rolls back, the lazily-created settings row must
+    roll back with it — not persist alone, durably, the way the old
+    direct `db.commit()` made it do. Uses its own standalone session
+    throughout (not the shared `db_session` fixture) so the explicit
+    mid-test `rollback()` below can't interact with anything else the
+    fixture itself holds open."""
+    from app.database import async_session_maker
+
+    async with async_session_maker() as db:
+        assert await NotificationService.get_clinic_settings(db, test_clinic.id) is None
+
+        settings = await NotificationService.get_or_create_clinic_settings(db, test_clinic.id)
+        assert settings is not None  # visible within the still-open transaction
+
+        # Something else in the same transaction now fails; the caller
+        # rolls back everything, exactly like `get_db`'s own except-path
+        # does.
+        await db.rollback()
+
+    async with async_session_maker() as verify_db:
+        assert (
+            await verify_db.execute(
+                select(ClinicNotificationSettings).where(
+                    ClinicNotificationSettings.clinic_id == test_clinic.id
+                )
+            )
+        ).scalar_one_or_none() is None, (
+            "the settings row must not survive a rollback of the transaction "
+            "that created it — the old premature db.commit() incorrectly let it"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# needs_manual_review resolution lifecycle (A2 closure pass).
+# --------------------------------------------------------------------------- #
+async def _needs_review_message(db: AsyncSession, clinic_id) -> CommunicationMessage:
+    msg = CommunicationMessage(
+        clinic_id=clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        template_key="appointment_confirmation",
+        message_kind="template",
+        status="needs_manual_review",
+        attempts=1,
+        error_message="stuck in 'sending'...",
+    )
+    db.add(msg)
+    await db.commit()
+    return msg
+
+
+async def _make_admin_user(db: AsyncSession) -> "User":
+    from app.core.auth.models import User
+
+    user = User(
+        email=f"admin-{uuid4().hex[:8]}@test.clinic",
+        password_hash="not-a-real-hash",
+        first_name="Admin",
+        last_name="User",
+        is_active=True,
+    )
+    db.add(user)
+    await db.commit()
+    return user
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_confirmed_sent(db_session, test_clinic):
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+
+    resolved = await NotificationService.resolve_manual_review(
+        db_session, test_clinic.id, msg.id, "confirmed_sent", admin.id
+    )
+    assert resolved.status == "sent"
+    assert resolved.resolution_action == "confirmed_sent"
+    assert resolved.resolved_by_user_id == admin.id
+    assert resolved.resolved_at is not None
+    assert resolved.error_message is None
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_confirmed_not_sent_requeues(db_session, test_clinic):
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+
+    resolved = await NotificationService.resolve_manual_review(
+        db_session, test_clinic.id, msg.id, "confirmed_not_sent_requeued", admin.id
+    )
+    assert resolved.status == "queued"
+    assert resolved.channel == "email", "must stay on its original channel, never switched"
+    assert resolved.next_attempt_at is not None
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_rejects_unknown_action(db_session, test_clinic):
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+    with pytest.raises(ValueError):
+        await NotificationService.resolve_manual_review(
+            db_session, test_clinic.id, msg.id, "just_resend_it", admin.id
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_rejects_already_resolved(db_session, test_clinic):
+    """A row not actually awaiting review (e.g. already resolved, or a
+    normal queued/sent row) must not be silently re-resolved."""
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+    await NotificationService.resolve_manual_review(
+        db_session, test_clinic.id, msg.id, "confirmed_sent", admin.id
+    )
+    with pytest.raises(ValueError):
+        await NotificationService.resolve_manual_review(
+            db_session, test_clinic.id, msg.id, "confirmed_not_sent_requeued", admin.id
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_enforces_tenant_isolation(db_session, test_clinic):
+    from app.core.auth.models import Clinic
+
+    other_clinic = Clinic(
+        id=uuid4(),
+        name="Other Clinic",
+        tax_id="B99999995",
+        address={"street": "Otra", "city": "Madrid"},
+        settings={},
+    )
+    db_session.add(other_clinic)
+    await db_session.commit()
+
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+
+    with pytest.raises(LookupError):
+        await NotificationService.resolve_manual_review(
+            db_session, other_clinic.id, msg.id, "confirmed_sent", admin.id
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_is_concurrency_safe(db_session, test_clinic):
+    """Two admins racing to resolve the same ambiguous row (one
+    confirming sent, one confirming requeue) must not both succeed —
+    the row lock + status re-check must let exactly one decision win."""
+    import asyncio
+
+    from app.database import async_session_maker
+
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+
+    async def resolve_as(action: str):
+        async with async_session_maker() as db:
+            return await NotificationService.resolve_manual_review(
+                db, test_clinic.id, msg.id, action, admin.id
+            )
+
+    results = await asyncio.gather(
+        resolve_as("confirmed_sent"),
+        resolve_as("confirmed_not_sent_requeued"),
+        return_exceptions=True,
+    )
+    successes = [r for r in results if not isinstance(r, Exception)]
+    failures = [r for r in results if isinstance(r, Exception)]
+    assert len(successes) == 1, "exactly one resolution must win the race"
+    assert len(failures) == 1
+    assert isinstance(failures[0], ValueError)
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_rereads_the_row_under_its_own_lock(db_session, test_clinic):
+    """A session that already has the message cached in its identity map
+    from an earlier, unrelated read must not act on that stale instance
+    once a wholly independent session has genuinely resolved the row.
+
+    `.with_for_update()` alone correctly blocks until the other
+    transaction commits, then re-reads the current row from Postgres —
+    but without `.execution_options(populate_existing=True)`, SQLAlchemy
+    discards that freshly-read row and hands back the session's existing
+    (stale) Python object instead. The `status != "needs_manual_review"`
+    guard would then see the stale cached status and wrongly let a second
+    resolution through on an already-resolved row.
+    """
+    from app.database import async_session_maker
+
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+
+    # An earlier, unrelated read puts the row into db_session's identity
+    # map while it's still pending.
+    cached = (
+        await db_session.execute(
+            select(CommunicationMessage).where(CommunicationMessage.id == msg.id)
+        )
+    ).scalar_one()
+    assert cached.status == "needs_manual_review"
+
+    # A second admin resolves the same row for real, through a wholly
+    # independent session/connection.
+    async with async_session_maker() as other_db:
+        await NotificationService.resolve_manual_review(
+            other_db, test_clinic.id, msg.id, "confirmed_sent", admin.id
+        )
+
+    # db_session's identity map still holds the pre-resolution instance.
+    # Resolving again on THIS session must see the row's current,
+    # already-resolved state under its own lock, not the stale cache.
+    with pytest.raises(ValueError):
+        await NotificationService.resolve_manual_review(
+            db_session, test_clinic.id, msg.id, "confirmed_not_sent_requeued", admin.id
+        )
+
+
+@pytest.mark.asyncio
+async def test_clinic_scoped_send_templated_correctly_skips_when_disabled(
+    db_session, test_clinic
+):
+    """Closure pass: distinguishes the auth/security-email exemption
+    (test_password_reset_path_is_unaffected_by_clinic_email_settings,
+    above) from the *correct*, opposite behavior every other clinic-
+    scoped caller gets — verifactu's cert-expiry alerts call
+    send_templated() with db=/clinic_id= exactly like this, and must be
+    skipped when the clinic disabled email, not exempted."""
+    await _smtp_settings(db_session, test_clinic.id, provider="disabled")
+    result = await email_service.send_templated(
+        to_email="admin@example.com",
+        template_key="verifactu_cert_expiry",
+        context={"clinic_name": "Test", "days_left": 5, "is_expired": False},
+        subject="Tu certificado Verifactu caduca pronto",
+        db=db_session,
+        clinic_id=test_clinic.id,
+    )
+    assert result.status == EmailStatus.SKIPPED

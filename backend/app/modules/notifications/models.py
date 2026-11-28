@@ -45,19 +45,38 @@ NotificationType = Literal[
     "appointment_confirmation",
     "appointment_reminder",
     "appointment_cancelled",
+    "appointment_reschedule",
     "budget_sent",
     "budget_accepted",
     "budget_reminder",
     "invoice_sent",
     "recall_reminder",
     "welcome",
+    "copilot_morning_digest",
 ]
 NOTIFICATION_TYPES: tuple[str, ...] = get_args(NotificationType)
 
+# Types whose ``patient_id`` is always None (handlers.py's
+# on_copilot_digest_requested: a staff recipient, addressed by email
+# directly, with force_send=True — copilot's own digest_enabled +
+# recipient-list settings are the real gate). These must never surface as
+# a patient opt-out preference, a patient-targeted manual/agent send
+# choice, or a clinic-level per-type toggle this module owns — all of
+# which assume a patient recipient.
+STAFF_NOTIFICATION_TYPES: tuple[str, ...] = ("copilot_morning_digest",)
+
+PATIENT_NOTIFICATION_TYPES: tuple[str, ...] = tuple(
+    t for t in NOTIFICATION_TYPES if t not in STAFF_NOTIFICATION_TYPES
+)
+PatientNotificationType = Literal[*PATIENT_NOTIFICATION_TYPES]
+
 
 def default_type_preferences() -> dict[str, bool]:
-    """Every type opted in: the stored record of what the patient was asked."""
-    return dict.fromkeys(NOTIFICATION_TYPES, True)
+    """Every patient-facing type opted in: the stored record of what the
+    patient was asked. Staff-only types (see ``STAFF_NOTIFICATION_TYPES``)
+    are deliberately excluded — a patient cannot opt in or out of a
+    notification they never receive."""
+    return dict.fromkeys(PATIENT_NOTIFICATION_TYPES, True)
 
 
 class NotificationTemplate(Base, TimestampMixin):
@@ -197,10 +216,13 @@ class ClinicNotificationSettings(Base, TimestampMixin):
     fallback_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true")
     )
-    # Max SMS parts queued per clinic per UTC day (cost guard — SMS is
-    # billed per message, unlike email). Enforced in enqueue; admins
-    # adjust it via clinic settings. No equivalent cap exists for
-    # email/whatsapp (flat-rate transports).
+    # Max SMS parts queued per clinic per clinic-local day (cost guard —
+    # SMS is billed per message, unlike email). Enforced in enqueue via
+    # NotificationGateway._sms_within_limit, which resolves the day
+    # boundary through clinic_day_bounds_for — the clinic's own local
+    # day, not the server's UTC day. Admins adjust it via clinic
+    # settings. No equivalent cap exists for email/whatsapp (flat-rate
+    # transports).
     sms_daily_limit: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
     manual_channels: Mapped[list] = mapped_column(
         JSONB, default=lambda: ["email"], server_default=text("'[\"email\"]'::jsonb")
@@ -212,6 +234,7 @@ class ClinicNotificationSettings(Base, TimestampMixin):
             "appointment_confirmation": {"auto_send": True, "enabled": True},
             "appointment_cancelled": {"auto_send": True, "enabled": True},
             "appointment_reminder": {"auto_send": True, "enabled": True, "hours_before": 24},
+            "appointment_reschedule": {"auto_send": True, "enabled": True},
             "budget_sent": {"auto_send": False, "enabled": True},
             "budget_accepted": {"auto_send": True, "enabled": True},
             "welcome": {"auto_send": False, "enabled": True},
@@ -314,7 +337,7 @@ class CommunicationMessage(Base, TimestampMixin):
     # Lifecycle
     status: Mapped[str] = mapped_column(
         String(20), default="queued", index=True
-    )  # queued, sending, sent, failed, skipped, delivered, read
+    )  # queued, sending, sent, simulated, failed, skipped, delivered, read, needs_manual_review
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=5)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
@@ -326,6 +349,16 @@ class CommunicationMessage(Base, TimestampMixin):
 
     # Idempotency
     dedup_key: Mapped[str | None] = mapped_column(String(200), default=None)
+
+    # Manual-review resolution audit (bug A2 closure — migration notif_0009).
+    # All three NULL means "never required/received manual resolution".
+    resolved_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id"), default=None
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    resolution_action: Mapped[str | None] = mapped_column(
+        String(30), default=None
+    )  # confirmed_sent | confirmed_not_sent_requeued
 
     # Timestamps (created_at/updated_at via TimestampMixin)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

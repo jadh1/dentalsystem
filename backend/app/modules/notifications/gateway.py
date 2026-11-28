@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
+from app.core.utils.dates import clinic_day_bounds_for
 
 from .channels import Channel, OutboundMessage, SendStatus, channel_registry
 from .models import CommunicationMessage
@@ -28,6 +29,11 @@ logger = logging.getLogger(__name__)
 _BACKOFF_CAP_SECONDS = 3600
 _DISPATCH_BATCH = 50
 _SESSION_WINDOW = timedelta(hours=24)
+# Bug A2: how long a row may sit in "sending" before being treated as
+# stuck. Generous relative to any adapter's real timeout (SMTP/HTTP calls
+# in this codebase all fail well under a minute) — this is a crash-
+# recovery backstop, not a normal-path timeout.
+_STUCK_SENDING_AFTER = timedelta(minutes=10)
 
 
 def _backoff_seconds(attempts: int) -> int:
@@ -67,11 +73,18 @@ class NotificationGateway:
         force_send: bool = False,
         message_kind: str | None = None,
         body_text: str | None = None,
+        subject: str | None = None,
         triggered_by_event: str | None = None,
         triggered_by_user_id: UUID | None = None,
         dedup_key: str | None = None,
     ) -> CommunicationMessage | None:
         """Queue a notification for delivery.
+
+        ``subject`` overrides the template-derived subject when given —
+        for callers whose subject needs caller-side data a stored
+        template can't express (e.g. the copilot digest's per-locale,
+        per-clinic-name subject). Every existing caller leaves this
+        ``None`` and is unaffected.
 
         Returns the queued ``CommunicationMessage`` (status ``queued`` or
         ``skipped``), or ``None`` when a row with the same ``dedup_key``
@@ -212,12 +225,12 @@ class NotificationGateway:
         # Subject is resolved now (email) for the logs view; the body is
         # (re)rendered at dispatch time. Session (free-form) sends carry the
         # literal text in body_text and need no template.
-        subject = None
-        if resolved_kind == "template":
+        resolved_subject = subject
+        if resolved_subject is None and resolved_kind == "template":
             template = await NotificationService.get_template(
                 db, clinic_id, notification_type, locale, channel=channel.value
             )
-            subject = template.subject if template else None
+            resolved_subject = template.subject if template else None
 
         msg = CommunicationMessage(
             clinic_id=clinic_id,
@@ -226,7 +239,7 @@ class NotificationGateway:
             patient_id=patient_id,
             template_key=notification_type,
             message_kind=resolved_kind,
-            subject=subject,
+            subject=resolved_subject,
             body_text=body_text,
             status="queued",
             # stash the resolved locale so dispatch renders in the right language
@@ -345,15 +358,85 @@ class NotificationGateway:
         return attempted
 
     @staticmethod
+    async def recover_stuck_sending(db: AsyncSession, limit: int = _DISPATCH_BATCH) -> int:
+        """Bug A2: a row that crashed between the pre-send ``sending``
+        commit (``_dispatch_one``, before the network call) and the
+        terminal-status commit (after it) would otherwise stay ``sending``
+        forever — invisible to ``dispatch_outbox``, which only selects
+        ``queued``/``failed``.
+
+        This never guesses the outcome and never auto-resends: no
+        provider wired in this codebase today (console/SMTP, the
+        sms_gateway ``log`` placeholder) exposes a way to verify, after
+        the fact, whether an in-flight send actually reached the carrier —
+        verified by inspecting each provider's adapter, not assumed.
+        Every stuck row is therefore moved to ``needs_manual_review``,
+        where a person — who can check a real sent-mail log or a
+        provider's dashboard — makes the only call that can be made
+        safely: confirm it sent (leave it) or confirm it didn't (requeue
+        it). Never both automatically, and never a channel switch either —
+        an ambiguous send might have gone out on its original channel,
+        so retrying over a *different* one is a second, independent risk
+        of duplicate delivery, not a mitigation of the first.
+
+        ``FOR UPDATE SKIP LOCKED``, same shape as ``dispatch_outbox`` —
+        safe to run from multiple replicas without double-claiming a row.
+        """
+        cutoff = datetime.now(UTC) - _STUCK_SENDING_AFTER
+        rows = (
+            (
+                await db.execute(
+                    select(CommunicationMessage)
+                    .where(
+                        CommunicationMessage.status == "sending",
+                        CommunicationMessage.updated_at < cutoff,
+                    )
+                    .order_by(CommunicationMessage.updated_at)
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for msg in rows:
+            msg.status = "needs_manual_review"
+            msg.error_message = (
+                f"stuck in 'sending' for over {_STUCK_SENDING_AFTER}; outcome could not be "
+                "determined automatically — confirm with the provider/mail log before "
+                "resending or marking delivered"
+            )
+        if rows:
+            await db.commit()
+        return len(rows)
+
+    @staticmethod
     async def _sms_within_limit(db: AsyncSession, clinic_id: UUID) -> bool:
-        """Per-clinic SMS daily cap (UTC day, skips don't consume)."""
+        """Per-clinic SMS daily cap (the clinic's own local day, skips
+        don't consume).
+
+        Bug A6 closure: the cap exists to protect against real-world SMS
+        cost ("flat-rate transports are uncapped" — the comment above the
+        caller already names this as a cost guard). A ``simulated`` send
+        never reached a real carrier and cost nothing, so it must not
+        consume this budget any more than a ``skipped`` one does — a
+        clinic exercising the dev/test placeholder should never be able
+        to trip a cap that exists to protect money it never spent.
+
+        The cap's "day" is the clinic's own local day, not the server's
+        UTC day — a clinic several hours from UTC would otherwise see
+        its daily count reset at a moment with no relation to its actual
+        business day, and be wrongly over/under its limit for hours
+        around its own midnight (timezone architecture review finding).
+        """
         settings = await NotificationService.get_clinic_settings(db, clinic_id)
         limit = (
             settings.sms_daily_limit if settings and settings.sms_daily_limit is not None else 100
         )
         if limit <= 0:
             return False
-        day_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day_start, _day_end = await clinic_day_bounds_for(db, clinic_id)
         used = (
             await db.execute(
                 select(func.count())
@@ -362,7 +445,7 @@ class NotificationGateway:
                     CommunicationMessage.clinic_id == clinic_id,
                     CommunicationMessage.channel == Channel.SMS.value,
                     CommunicationMessage.direction == "outbound",
-                    CommunicationMessage.status != "skipped",
+                    CommunicationMessage.status.not_in(("skipped", "simulated")),
                     CommunicationMessage.created_at >= day_start,
                 )
             )
@@ -430,6 +513,19 @@ class NotificationGateway:
             msg.error_message = None
             await db.commit()
             await NotificationGateway._publish(msg, EventType.NOTIFICATION_SENT)
+        elif result.status == SendStatus.SIMULATED:
+            # Bug A6: a dev/test placeholder backend accepted this
+            # locally but never transmitted it. Recorded as its own
+            # status — never "sent" — so nothing downstream (the logs
+            # view, the integration-health page, NOTIFICATION_SENT
+            # subscribers like patient_timeline) can represent this as a
+            # genuinely delivered message. No NOTIFICATION_SENT publish.
+            msg.status = "simulated"
+            msg.sent_at = result.sent_at or datetime.now(UTC)
+            msg.provider = result.provider
+            msg.provider_message_id = result.provider_message_id
+            msg.error_message = "simulated — accepted locally, not transmitted to a real carrier"
+            await db.commit()
         elif result.status == SendStatus.SKIPPED:
             # The adapter resolved but had nothing to do (email globally
             # disabled, or a push with an empty body). That is an expected
@@ -698,10 +794,18 @@ class NotificationGateway:
         ``preferred_channel`` first; when ``fallback_enabled``, the other
         installed-and-connected channel follows. Never fan-out — the resolver
         picks the first viable entry.
+
+        Bug A5: this used to read via the non-creating ``get_clinic_settings``
+        and silently treat a missing row as permanent email-only. Reading via
+        ``get_or_create_clinic_settings`` instead makes a missing row
+        self-healing — the row is created with the exact same email-only
+        defaults the old fallback assumed, but as a real row other readers
+        (the settings page, future callers) also see, rather than a
+        permanent, un-correctable default baked into this one function. This
+        is the same fix for clinics created before this landed as for new
+        ones — no backfill migration needed, idempotent by construction.
         """
-        settings = await NotificationService.get_clinic_settings(db, clinic_id)
-        if settings is None:
-            return ["email"]  # ponytail: missing row ⇒ email-only
+        settings = await NotificationService.get_or_create_clinic_settings(db, clinic_id)
         preferred = settings.preferred_channel or "email"
         order = [preferred]
         if settings.fallback_enabled:

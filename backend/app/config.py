@@ -13,7 +13,17 @@ MIN_SECRET_KEY_LENGTH = 32
 # readers (docker compose interpolation, Nuxt). Anything outside this set
 # that is not a Settings field is almost certainly a misspelled app
 # setting, which ``extra="ignore"`` would otherwise swallow in silence.
-FOREIGN_ENV_PREFIXES = ("POSTGRES_", "NUXT_", "DENTALPIN_", "SEED_", "COMPOSE_", "VITE_")
+FOREIGN_ENV_PREFIXES = (
+    "POSTGRES_",
+    "NUXT_",
+    "DENTALPIN_",
+    "SEED_",
+    "COMPOSE_",
+    "VITE_",
+    # db_test service credentials (docker-compose.yml) — never read via
+    # Settings, only substituted into that service's own environment.
+    "TEST_POSTGRES_",
+)
 # FORWARDED_ALLOW_IPS is uvicorn's, not ours (#623): uvicorn reads it
 # directly when --forwarded-allow-ips is absent, so it belongs in the
 # templates without being a Settings field.

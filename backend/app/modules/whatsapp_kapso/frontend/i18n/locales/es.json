@@ -38,6 +38,7 @@
       "appointment_confirmation": "Confirmación de cita",
       "appointment_reminder": "Recordatorio de cita",
       "appointment_cancelled": "Cancelación de cita",
+      "appointment_reschedule": "Cita reprogramada",
       "budget_sent": "Presupuesto enviado",
       "budget_accepted": "Presupuesto aceptado",
       "budget_reminder": "Recordatorio de presupuesto",

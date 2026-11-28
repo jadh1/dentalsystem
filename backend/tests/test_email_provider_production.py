@@ -243,13 +243,21 @@ def test_smtp_provider_in_production_boots_clean(monkeypatch):
 
 
 def test_console_provider_outside_production_boots_silently(monkeypatch):
-    """Console is the documented dev default — no warning noise on every boot."""
+    """Console is the documented dev default — no warning noise on every boot.
+
+    Isolated from whatever the developer's own environment has configured
+    (e.g. this repo's own ``.env`` sets ``EMAIL_PROVIDER=smtp`` once Mailpit
+    is activated for local testing): both the real OS env var and the real
+    ``.env`` file are bypassed, so this checks the field's actual pydantic
+    default rather than the active local dev setup.
+    """
     import warnings
 
     # The unknown-key warning is about the operator's root .env, not about
     # the email settings under test.
     monkeypatch.setattr("app.config.warn_unknown_env_keys", lambda *a, **k: None)
+    monkeypatch.delenv("EMAIL_PROVIDER", raising=False)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        settings = _make_settings(ENVIRONMENT="development")
+        settings = _make_settings(ENVIRONMENT="development", _env_file=None)
     assert settings.EMAIL_PROVIDER == "console"

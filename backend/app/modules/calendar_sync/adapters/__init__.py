@@ -7,6 +7,7 @@ contract. Adapters are pure wire + OAuth: no DB access, no business logic —
 
 from .base import (
     CalendarAuthError,
+    CalendarEventAlreadyExistsError,
     CalendarEventData,
     CalendarProviderAdapter,
     CalendarProviderAdapterError,
@@ -17,6 +18,7 @@ from .outlook import OutlookCalendarAdapter
 
 __all__ = [
     "CalendarAuthError",
+    "CalendarEventAlreadyExistsError",
     "CalendarEventData",
     "CalendarProviderAdapter",
     "CalendarProviderAdapterError",

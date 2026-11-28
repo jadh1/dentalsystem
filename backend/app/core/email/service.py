@@ -6,6 +6,7 @@ selection.
 """
 
 import logging
+from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
 
@@ -25,6 +26,56 @@ logger = logging.getLogger(__name__)
 
 # Template directory path
 TEMPLATES_DIR = Path(__file__).parent.parent.parent.parent / "templates" / "email"
+
+
+class EmailAvailability(StrEnum):
+    """The one authoritative classification of "can this clinic send email
+    right now, and through what", shared by channel-availability checks
+    (``EmailAdapter.supports()``), actual delivery (``EmailService.send()``),
+    and connection testing (``/test``, ``/smtp-settings/test``).
+
+    Resolving these as one shared enum — instead of each caller re-deriving
+    its own notion of "available" from ``ClinicSmtpSettings`` — is what
+    closes bugs A1/A1c/A7 together: every caller that needs to know
+    whether email is viable for a clinic asks this one function, so they
+    cannot disagree with each other again.
+    """
+
+    AVAILABLE = "available"
+    """Clinic has its own configured, complete provider settings."""
+
+    GLOBAL_FALLBACK = "global_fallback"
+    """Clinic has no override (no row, or an inactive row) — the
+    deployment's global default provider is the *authorized* choice, not
+    a bug. Distinct from DISABLED, which must never reach this state."""
+
+    DISABLED = "disabled"
+    """Clinic explicitly turned email off (``provider="disabled"``), or
+    the deployment's global ``EMAIL_ENABLED`` is false. Must never fall
+    back to the global provider — that was the A1 bug."""
+
+    UNCONFIGURED = "unconfigured"
+    """No clinic override and no usable global provider either (e.g. the
+    global provider is itself ``console`` in a context that requires a
+    real send) — distinct from GLOBAL_FALLBACK, which assumes the global
+    provider is a legitimate choice to use."""
+
+    INVALID_CONFIG = "invalid_config"
+    """Clinic selected a provider type (e.g. ``smtp``) but is missing
+    required fields (e.g. no host). Must never silently fall back to the
+    global provider — that would send from a different, unexpected
+    identity for a clinic that explicitly tried to configure its own.
+    Must be loud (logged, surfaced), not silent."""
+
+    TEMPORARILY_UNAVAILABLE = "temporarily_unavailable"
+    """Clinic's own provider is configured and was previously verified,
+    but its most recent ``health_check()`` failed. Diagnostic-only today
+    (surfaced by ``describe_availability`` for the integration-health view
+    and connection testing) — the hot send path treats a configured
+    provider as AVAILABLE regardless, since falling back to global for a
+    transient failure would itself send from an unexpected identity; a
+    transient failure should retry the clinic's own provider, not swap
+    providers underneath the clinic."""
 
 
 class EmailService:
@@ -115,23 +166,26 @@ class EmailService:
             raise RuntimeError("Email service not properly initialized")
         return self._provider
 
-    async def create_provider_for_clinic(
+    async def resolve_email_availability(
         self,
         db: AsyncSession,
         clinic_id: UUID,
-    ) -> EmailProvider | None:
-        """Create an email provider for a specific clinic.
+    ) -> tuple[EmailAvailability, EmailProvider | None]:
+        """The one authoritative resolution of a clinic's email availability.
 
-        Reads the clinic's SMTP settings from the database and creates
-        an appropriate provider. Falls back to global config if no
-        clinic-specific settings are configured.
+        Returns the classification *and* the provider to use for AVAILABLE
+        (the clinic's own) — callers needing only the classification
+        (``supports()``, connection-testing) can ignore the provider;
+        ``send()`` uses both. Never returns a provider for DISABLED,
+        UNCONFIGURED, or INVALID_CONFIG — those must never silently use the
+        global provider (that was bug A1/A1c's shared root cause with A7).
 
         Args:
             db: Database session.
             clinic_id: Clinic UUID.
 
         Returns:
-            EmailProvider configured for the clinic, or None to use global.
+            ``(EmailAvailability, EmailProvider | None)``.
         """
         from sqlalchemy import select
 
@@ -145,16 +199,30 @@ class EmailService:
         settings = result.scalar_one_or_none()
 
         if not settings or not settings.is_active:
-            # No clinic-specific settings, use global
-            return None
+            # No override (or an administrator deactivated one without
+            # deleting it) — the deployment's global default is the
+            # *authorized* fallback, not a bug. Distinct from DISABLED.
+            return EmailAvailability.GLOBAL_FALLBACK, None
 
         if settings.provider == "disabled":
-            # Email disabled for this clinic
+            # Email explicitly disabled for this clinic. Never falls back
+            # to global — that silent fallback was the A1 bug.
             logger.info(f"Email disabled for clinic {clinic_id}")
-            return None
+            return EmailAvailability.DISABLED, None
 
         if settings.provider == "console":
-            return ConsoleProvider()
+            return EmailAvailability.AVAILABLE, ConsoleProvider()
+
+        if settings.provider == "smtp" and not settings.host:
+            # Clinic selected SMTP but never finished configuring it.
+            # Never falls back to global — that would send from a
+            # different, unexpected identity than the clinic set up.
+            logger.warning(
+                f"Clinic {clinic_id} has an incomplete SMTP configuration "
+                "(provider=smtp, no host) — email will not be sent, and "
+                "will not fall back to the global provider."
+            )
+            return EmailAvailability.INVALID_CONFIG, None
 
         if settings.provider == "smtp" and settings.host:
             # Decrypt password if set
@@ -162,7 +230,7 @@ class EmailService:
             if settings.password_encrypted:
                 password = decrypt_password(settings.password_encrypted)
 
-            return SMTPProvider(
+            return EmailAvailability.AVAILABLE, SMTPProvider(
                 host=settings.host,
                 port=settings.port,
                 username=settings.username,
@@ -173,8 +241,34 @@ class EmailService:
                 default_from_name=settings.from_name or "DentalPin",
             )
 
-        # Fallback to global
-        return None
+        # Unrecognized provider value — a genuine misconfiguration, not an
+        # authorized "no override" case. Never silently uses global.
+        logger.warning(f"Clinic {clinic_id} has an unrecognized email provider value")
+        return EmailAvailability.INVALID_CONFIG, None
+
+    async def describe_availability(self, db: AsyncSession, clinic_id: UUID) -> EmailAvailability:
+        """Classification only, for callers that don't need a provider:
+        ``EmailAdapter.supports()`` and connection-testing endpoints. One
+        extra check this adds beyond ``resolve_email_availability``:
+        health-checking a clinic's own, otherwise-AVAILABLE provider, so a
+        previously-working provider that is currently failing reports
+        TEMPORARILY_UNAVAILABLE rather than a plain AVAILABLE a caller
+        might misread as "definitely works right now".
+        """
+        from app.config import settings as app_settings
+
+        if not app_settings.EMAIL_ENABLED:
+            return EmailAvailability.DISABLED
+
+        availability, provider = await self.resolve_email_availability(db, clinic_id)
+        if availability is EmailAvailability.AVAILABLE and provider is not None:
+            try:
+                healthy = await provider.health_check()
+            except Exception:  # noqa: BLE001 — a broken health check must not look like a crash
+                healthy = False
+            if not healthy:
+                return EmailAvailability.TEMPORARILY_UNAVAILABLE
+        return availability
 
     @staticmethod
     def _disabled_result() -> EmailResult:
@@ -211,13 +305,34 @@ class EmailService:
             # network. The outbox records this as a skip, not a failure.
             return self._disabled_result()
 
-        # Try to get clinic-specific provider
+        # Resolve provider via the one shared availability policy. Calls
+        # with no db/clinic_id (e.g. password-reset — an identity/security
+        # concern, never a per-clinic notification preference) are
+        # deliberately out of scope for this resolution and always use the
+        # global provider, gated only by the global EMAIL_ENABLED check
+        # above — exactly today's behavior, unchanged.
         provider = self.provider  # Default to global
         if db and clinic_id:
-            clinic_provider = await self.create_provider_for_clinic(db, clinic_id)
-            if clinic_provider:
+            availability, clinic_provider = await self.resolve_email_availability(db, clinic_id)
+            if availability in (
+                EmailAvailability.DISABLED,
+                EmailAvailability.INVALID_CONFIG,
+                EmailAvailability.UNCONFIGURED,
+            ):
+                # Never fall back to global here — that silent fallback
+                # was bugs A1/A1c's shared root cause. A clinic that
+                # disabled email, or whose own config is incomplete, gets
+                # a skip, not a send from an identity it never chose.
+                return EmailResult(
+                    status=EmailStatus.SKIPPED,
+                    provider="none",
+                    error_message=f"email not available for clinic {clinic_id} ({availability.value})",
+                )
+            if availability is EmailAvailability.AVAILABLE and clinic_provider is not None:
                 provider = clinic_provider
                 logger.info(f"Using clinic-specific email provider for clinic {clinic_id}")
+            # GLOBAL_FALLBACK: provider stays the global default — the
+            # authorized case, unchanged from today.
 
         # Apply default from address if not set
         if not message.from_email:

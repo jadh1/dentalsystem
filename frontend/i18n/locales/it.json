@@ -2425,6 +2425,8 @@
       "appointment_confirmation_desc": "E-mail di conferma alla creazione di un appuntamento",
       "appointment_cancelled": "Annullamento appuntamento",
       "appointment_cancelled_desc": "E-mail di notifica all'annullamento di un appuntamento",
+      "appointment_reschedule": "Riprogrammazione appuntamento",
+      "appointment_reschedule_desc": "E-mail di notifica alla riprogrammazione di un appuntamento",
       "appointment_reminder": "Promemoria appuntamento",
       "appointment_reminder_desc": "E-mail di promemoria prima dell'appuntamento",
       "budget_sent": "Invio del preventivo",

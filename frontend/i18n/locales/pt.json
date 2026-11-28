@@ -2425,6 +2425,8 @@
       "appointment_confirmation_desc": "Email de confirmação quando uma consulta é agendada",
       "appointment_cancelled": "Cancelamento de consulta",
       "appointment_cancelled_desc": "Email de aviso quando uma consulta é cancelada",
+      "appointment_reschedule": "Reagendamento de consulta",
+      "appointment_reschedule_desc": "Email de aviso quando uma consulta é reagendada",
       "appointment_reminder": "Lembrete de consulta",
       "appointment_reminder_desc": "Email de lembrete antes da consulta",
       "budget_sent": "Envio de orçamento",

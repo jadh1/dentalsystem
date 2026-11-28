@@ -2425,6 +2425,8 @@
       "appointment_confirmation_desc": "Visszaigazoló e-mail időpont foglalásakor",
       "appointment_cancelled": "Időpont lemondása",
       "appointment_cancelled_desc": "Értesítő e-mail időpont lemondásakor",
+      "appointment_reschedule": "Időpont áthelyezése",
+      "appointment_reschedule_desc": "Értesítő e-mail időpont áthelyezésekor",
       "appointment_reminder": "Időpont-emlékeztető",
       "appointment_reminder_desc": "Emlékeztető e-mail az időpont előtt",
       "budget_sent": "Árajánlat küldése",

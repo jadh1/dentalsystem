@@ -48,6 +48,12 @@ export function useNotificationSettings() {
       supportsHoursBefore: false
     },
     {
+      key: 'appointment_reschedule',
+      label: t('notifications.types.appointment_reschedule'),
+      description: t('notifications.types.appointment_reschedule_desc'),
+      supportsHoursBefore: false
+    },
+    {
       key: 'appointment_reminder',
       label: t('notifications.types.appointment_reminder'),
       description: t('notifications.types.appointment_reminder_desc'),

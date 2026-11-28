@@ -14,7 +14,6 @@ DentalPin — source-available (BSL 1.1) dental clinic management software with 
 | Auth | JWT (access + refresh) |
 | Container | Docker Compose |
 
-License: BSL 1.1 (converts to Apache 2.0 after 4 years).
 
 ---
 

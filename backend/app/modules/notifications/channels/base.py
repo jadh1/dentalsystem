@@ -43,6 +43,14 @@ class SendStatus(StrEnum):
     SENT = "sent"
     FAILED = "failed"
     SKIPPED = "skipped"
+    SIMULATED = "simulated"
+    """Bug A6: a dev/test placeholder provider (``sms_gateway``'s ``log``
+    backend) accepted the message locally but never transmitted it to a
+    real carrier. Distinct from SENT so this can never be represented, in
+    the UI, the API, or the audit trail, as a message that was genuinely
+    delivered — the placeholder's legitimate dev/test purpose stays
+    intact (it still lets the outbox pipeline be exercised end to end),
+    but its outcome can no longer be mistaken for a real one."""
 
 
 @dataclass

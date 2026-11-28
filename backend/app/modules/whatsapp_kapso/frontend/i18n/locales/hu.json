@@ -38,6 +38,7 @@
       "appointment_confirmation": "Időpont-visszaigazolás",
       "appointment_reminder": "Időpont-emlékeztető",
       "appointment_cancelled": "Időpont lemondása",
+      "appointment_reschedule": "Időpont áthelyezése",
       "budget_sent": "Árajánlat elküldve",
       "budget_accepted": "Árajánlat elfogadva",
       "budget_reminder": "Árajánlat-emlékeztető",

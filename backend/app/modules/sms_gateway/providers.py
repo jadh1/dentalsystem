@@ -27,6 +27,12 @@ class SmsProvider(Protocol):
     """A wire backend for one SMS provider."""
 
     name: str
+    # Bug A6: True for a backend that accepts the message locally but
+    # never transmits it to a real carrier (the dev/test placeholder).
+    # The adapter uses this — not a hardcoded provider-name check — so
+    # any future placeholder backend gets the same, correct treatment
+    # with no adapter change.
+    simulated: bool
 
     async def send(
         self, db: AsyncSession, clinic_id: UUID, msg: OutboundMessage
@@ -36,13 +42,28 @@ class SmsProvider(Protocol):
 
 
 class LogSmsProvider:
-    """Placeholder backend: logs and reports success. Sends nothing."""
+    """Placeholder backend: logs and reports local acceptance. Sends
+    nothing to a real carrier — see ``simulated``."""
 
     name = "log"
+    simulated = True
 
     async def send(
         self, db: AsyncSession, clinic_id: UUID, msg: OutboundMessage
     ) -> tuple[bool, str | None, str | None]:
+        from app.config import settings as app_settings
+
+        if app_settings.ENVIRONMENT == "production":
+            # Bug A6: never silently use the simulated placeholder as a
+            # real carrier in production — loud, not silent, mirroring
+            # the existing EMAIL_PROVIDER=console-in-production pattern
+            # (core/email/service.py).
+            logger.error(
+                "sms_gateway: clinic %s is using the 'log' (simulated) SMS "
+                "provider in a production environment — no SMS is actually "
+                "being transmitted to any carrier.",
+                clinic_id,
+            )
         logger.info(
             "sms_gateway[log] clinic=%s to=%s kind=%s text=%.120s (NOT SENT — placeholder)",
             clinic_id,

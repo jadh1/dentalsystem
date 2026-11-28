@@ -81,7 +81,8 @@ DESTRUCTIVE). Invalid transitions return the allowed next states from
 ## Events emitted
 
 - `appointment.scheduled` — new appointment
-- `appointment.updated` — generic update
+- `appointment.updated` — generic update; carries `rescheduled: true` +
+  `old_start_time`/`new_start_time` when `start_time` actually changed
 - `appointment.status_changed` — published alongside specific status events; payload carries `from_status`/`to_status`/`changed_at`/`changed_by`
 - `appointment.cabinet_changed` — cabinet (re)assignment, payload includes `from_cabinet_id`/`to_cabinet_id` (nullable)
 - `agenda.visit_note_updated` — visit-level note (reuses `AppointmentTreatment.notes`)

@@ -9,6 +9,8 @@ os.environ["TESTING"] = "true"
 from app.config import settings
 from app.core.db_safety import (
     assert_safe_test_database_static,
+    create_isolated_session_database,
+    drop_isolated_session_database,
     ensure_live_verified,
     ensure_live_verified_async,
 )
@@ -52,8 +54,53 @@ TEST_DATABASE_URL = settings.TEST_DATABASE_URL
 # is the real application database to compare TEST_DATABASE_URL against
 # once ensure_live_verified actually runs (see the db_session fixture).
 _REAL_APP_DATABASE_URL = settings.DATABASE_URL
+
+# Per-process test database isolation (2026-11-25 fix — see db_safety.py's
+# "Per-session test database isolation" section for the full incident and
+# design rationale). Each pytest *process* gets its own uniquely-named
+# sibling of TEST_DATABASE_URL's database on the same Postgres server, so
+# two concurrent pytest invocations never race each other's per-test
+# `create_all`/`drop_all` schema DDL against one shared database — this
+# was previously possible and has been directly reproduced (deadlocks and
+# "relation does not exist" errors from one process's schema teardown
+# interleaving with another's setup).
+#
+# `create_isolated_session_database` returns `None`, never raising, if
+# the server can't even be reached — the exact case the manifest/catalog
+# CI jobs rely on (a deliberately unreachable `DATABASE_URL=.../stub`,
+# no Postgres anywhere in the job, and no test in that job ever requests
+# `db_session`). That case falls through unchanged, below, to the exact
+# same `TEST_DATABASE_URL` this file has always used. Any other failure
+# (a reachable server where `CREATE DATABASE` itself fails) is a real
+# misconfiguration and is allowed to raise here, loudly, rather than
+# silently falling back to the shared database this fix exists to stop
+# using.
+_ISOLATED_SESSION_DATABASE_URL = create_isolated_session_database(TEST_DATABASE_URL)
+if _ISOLATED_SESSION_DATABASE_URL is not None:
+    TEST_DATABASE_URL = _ISOLATED_SESSION_DATABASE_URL
+    # Re-validate the derived URL with the same static check as the base
+    # one above — cheap (no network) defense-in-depth against a bug in
+    # the derivation itself, not because the base check already passing
+    # leaves any real doubt.
+    assert_safe_test_database_static(TEST_DATABASE_URL, settings.DATABASE_URL, settings.ENVIRONMENT)
+    settings.TEST_DATABASE_URL = TEST_DATABASE_URL
+    os.environ["TEST_DATABASE_URL"] = TEST_DATABASE_URL
+
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 settings.DATABASE_URL = TEST_DATABASE_URL
+
+
+def pytest_sessionfinish() -> None:
+    """Drop this process's isolated session database, if one was
+    created. Runs once, at the very end of the whole pytest session —
+    including after test failures, not just a clean run. Best-effort: a
+    session killed outright (SIGKILL) never reaches this, which is why
+    `create_isolated_session_database`'s own startup sweep (next
+    session's, not this one's) reclaims it instead.
+    """
+    if _ISOLATED_SESSION_DATABASE_URL is not None:
+        drop_isolated_session_database(_ISOLATED_SESSION_DATABASE_URL)
+
 
 import pytest
 import pytest_asyncio

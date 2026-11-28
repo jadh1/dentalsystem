@@ -2492,6 +2492,8 @@
       "appointment_confirmation_desc": "بريد تأكيد عند جدولة موعد",
       "appointment_cancelled": "إلغاء الموعد",
       "appointment_cancelled_desc": "بريد إشعار عند إلغاء موعد",
+      "appointment_reschedule": "إعادة جدولة الموعد",
+      "appointment_reschedule_desc": "بريد إشعار عند إعادة جدولة موعد",
       "appointment_reminder": "تذكير بالموعد",
       "appointment_reminder_desc": "بريد تذكير قبل الموعد",
       "budget_sent": "إرسال عرض السعر",

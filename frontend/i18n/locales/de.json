@@ -2425,6 +2425,8 @@
       "appointment_confirmation_desc": "Bestätigungs-E-Mail beim Anlegen eines Termins",
       "appointment_cancelled": "Terminabsage",
       "appointment_cancelled_desc": "Benachrichtigungs-E-Mail bei Absage eines Termins",
+      "appointment_reschedule": "Terminverschiebung",
+      "appointment_reschedule_desc": "Benachrichtigungs-E-Mail bei Verschiebung eines Termins",
       "appointment_reminder": "Terminerinnerung",
       "appointment_reminder_desc": "Erinnerungs-E-Mail vor dem Termin",
       "budget_sent": "Kostenvoranschlag-Versand",

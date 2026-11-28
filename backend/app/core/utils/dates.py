@@ -7,7 +7,7 @@ date a clinic will read (an invoice's issue date, the year in its
 number) must ask the clinic's clock instead.
 """
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -39,3 +39,26 @@ async def clinic_zone_for(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
 async def clinic_today_for(db: AsyncSession, clinic_id: UUID) -> date:
     """``clinic_today`` for a clinic known only by id (one indexed read)."""
     return datetime.now(await clinic_zone_for(db, clinic_id)).date()
+
+
+def clinic_day_bounds(timezone: str | None, day: date | None = None) -> tuple[datetime, datetime]:
+    """UTC instants bounding one local calendar day in the clinic's
+    timezone (today's, unless ``day`` is given).
+
+    Each bound is built as its own wall-clock instant in the clinic's
+    zone — not by adding a fixed 24h to the start — so a day that is 23
+    or 25 real UTC hours long on a DST transition date still gets the
+    correct bounds.
+    """
+    zone = clinic_zone(timezone)
+    local_day = day or datetime.now(zone).date()
+    next_day = local_day + timedelta(days=1)
+    start = datetime(local_day.year, local_day.month, local_day.day, tzinfo=zone)
+    end = datetime(next_day.year, next_day.month, next_day.day, tzinfo=zone)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
+async def clinic_day_bounds_for(db: AsyncSession, clinic_id: UUID) -> tuple[datetime, datetime]:
+    """``clinic_day_bounds`` for a clinic known only by id (one indexed read)."""
+    timezone = await db.scalar(select(Clinic.timezone).where(Clinic.id == clinic_id))
+    return clinic_day_bounds(timezone)

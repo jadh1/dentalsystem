@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}إعادة جدولة الموعد - {{ clinic_name | default('DentalPin') }}{% endblock %}
+
+{% block content %}
+<h2>مرحباً {{ patient_name }}،</h2>
+
+<p>نود إعلامك بأنه تمت إعادة جدولة موعدك.</p>
+
+{% if old_appointment_date and old_appointment_time %}
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">التاريخ السابق</div>
+            <div class="value">{{ old_appointment_date }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">الوقت السابق</div>
+            <div class="value">{{ old_appointment_time }}</div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">التاريخ الجديد</div>
+            <div class="value">{{ appointment_date }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">الوقت الجديد</div>
+            <div class="value">{{ appointment_time }}</div>
+        </div>
+    </div>
+    {% if professional_name %}
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">الطبيب</div>
+            <div class="value">{{ professional_name }}</div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<p>إذا لم يناسبك هذا الوقت الجديد، يرجى التواصل معنا في أقرب وقت ممكن.</p>
+{% endblock %}

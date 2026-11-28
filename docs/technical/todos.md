@@ -29,7 +29,7 @@ DentalPin is open source dental clinic management software designed to be:
 ### Priority Tags
 
 | Tag | Meaning | Timeline |
-|-----|---------|----------|
+| ----- | --------- | ---------- |
 | 🔴 P0 | Blocks first clinic in production | Immediate |
 | 🟠 P1 | Required for 10 clinics + legal compliance | 3-6 months |
 | 🟡 P2 | Enables ecosystem growth | 6-12 months |
@@ -51,7 +51,7 @@ DentalPin is open source dental clinic management software designed to be:
 What is **NOT** a module. The foundation everything else builds on.
 
 | Component | Status | Description |
-|-----------|--------|-------------|
+| ----------- | -------- | ------------- |
 | Plugin System | ✅ | Auto-discovery, dependency resolution |
 | Auth + RBAC | ✅ | JWT, 5 roles, wildcard permissions |
 | Event Bus | ✅ | Pub/sub for module communication |
@@ -65,7 +65,7 @@ What is **NOT** a module. The foundation everything else builds on.
 Included by default. Functionality every clinic needs.
 
 | Module | Status | Function |
-|--------|--------|----------|
+| -------- | -------- | ---------- |
 | `clinical` | ⚠️ Partial | Patients, appointments (basic) |
 | `odontogram` | ✅ | Interactive FDI dental chart |
 | `catalog` | ✅ | Treatment catalog with VAT types |
@@ -88,6 +88,7 @@ The current patient record is basic. Implementation divided into 4 phases:
 ##### Phase 1: Core Patient Data + Medical History + Alerts ✅
 
 Extended `clinical` module with:
+
 - Patient demographics (gender, national_id, profession, workplace, address)
 - Emergency contact with legal guardian support
 - Medical history JSONB (allergies, medications, systemic diseases, surgical history, special conditions)
@@ -102,6 +103,7 @@ Extended `clinical` module with:
 **Scope:** New `media` module with storage abstraction. Patient documents functionality.
 
 **Architecture Decisions:**
+
 - Separate `media` module (reusable for images, X-rays, attachments)
 - StorageBackend protocol: LocalStorage (shipped), S3 (`storage/s3.py`,
   shipped with `STORAGE_BACKEND=s3`)
@@ -111,7 +113,7 @@ Extended `clinical` module with:
 **Backend Tasks:**
 
 | Task | Status | Description |
-|------|--------|-------------|
+| ------ | -------- | ------------- |
 | Create media module | ✅ | BaseModule subclass with dependencies: ["patients"] |
 | StorageBackend protocol | ✅ | upload, download, delete, exists methods |
 | LocalStorage implementation | ✅ | Docker volume mount, path-based storage |
@@ -126,7 +128,7 @@ Extended `clinical` module with:
 **Frontend Tasks:**
 
 | Task | Status | Description |
-|------|--------|-------------|
+| ------ | -------- | ------------- |
 | useDocuments composable | ✅ | fetchDocuments, uploadDocument, downloadDocument, deleteDocument, updateDocument |
 | DocumentUpload component | ✅ | Drag-drop zone, progress indicator, type selector |
 | DocumentGallery component | ✅ | Grid view, type filter, pagination |
@@ -138,7 +140,7 @@ Extended `clinical` module with:
 **Document Types:**
 
 | Type | Description | Icon |
-|------|-------------|------|
+| ------ | ------------- | ------ |
 | consent | Signed consent forms | file-signature |
 | id_scan | DNI/NIE/Passport scan | id-card |
 | insurance | Insurance card | shield |
@@ -162,6 +164,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 ```
 
 **Files Created/Modified:**
+
 - `backend/app/modules/media/` — New module (models, router, schemas, service, storage)
 - `backend/alembic/versions/o5p6q7r8s9t0_add_documents_table.py` — Migration
 - `backend/tests/test_media.py` — Backend tests
@@ -177,6 +180,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Scope:** Extend media module with clinical image organization and treatment linkage.
 
 **Architecture Decisions:**
+
 - ClinicalImage extends Document with category and treatment association
 - Thumbnail generation on upload (pillow/PIL)
 - Before/after pairing via paired_image_id
@@ -185,7 +189,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Backend Tasks:**
 
 | Task | Description |
-|------|-------------|
+| ------ | ------------- |
 | ClinicalImage model | Extends Document: image_category, associated_treatment_id (FK ToothTreatment), is_before_image, paired_image_id, thumbnail_path |
 | Thumbnail service | Generate thumbnails on upload (300x300), store alongside original |
 | Category endpoints | GET /patients/{id}/clinical-images?category=intraoral_frontal |
@@ -195,7 +199,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Frontend Tasks:**
 
 | Task | Description |
-|------|-------------|
+| ------ | ------------- |
 | useClinicalImages composable | fetchImages, uploadImage, categorize, pair |
 | ImageGallery component | Masonry grid, category tabs, date grouping |
 | ImageViewer component | Lightbox with zoom, pan, navigation |
@@ -206,7 +210,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Image Categories:**
 
 | Category | Code | Description |
-|----------|------|-------------|
+| ---------- | ------ | ------------- |
 | Intraoral Frontal | intraoral_frontal | Front view of teeth closed |
 | Intraoral Left | intraoral_left | Left lateral view |
 | Intraoral Right | intraoral_right | Right lateral view |
@@ -225,6 +229,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Scope:** X-ray image support with DICOM awareness (no full viewer in this phase).
 
 **Architecture Decisions:**
+
 - Xray model extends ClinicalImage with radiography-specific fields
 - DICOM metadata extraction (pydicom library)
 - Convert DICOM to web-viewable format (JPEG preview)
@@ -234,7 +239,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Backend Tasks:**
 
 | Task | Description |
-|------|-------------|
+| ------ | ------------- |
 | Xray model | Extends ClinicalImage: xray_type, tooth_numbers[], acquisition_date, dicom_metadata (JSONB), is_dicom |
 | DICOM service | Extract metadata (study date, modality, patient info), convert to JPEG preview |
 | Temporal comparison endpoint | GET /patients/{id}/xrays/compare?tooth=11&dates=2024-01,2025-01 |
@@ -243,7 +248,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **Frontend Tasks:**
 
 | Task | Description |
-|------|-------------|
+| ------ | ------------- |
 | useXrays composable | fetchXrays, uploadXray, compare |
 | XrayGallery component | Grid with type filter, tooth filter |
 | XrayViewer component | Zoom, contrast adjustment, measurement tools (basic) |
@@ -254,7 +259,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **X-ray Types:**
 
 | Type | Code | Description |
-|------|------|-------------|
+| ------ | ------ | ------------- |
 | Panoramic | panoramic | Full mouth panoramic |
 | Periapical | periapical | Single tooth detailed view |
 | Bite Wing | bite_wing | Interproximal view |
@@ -264,7 +269,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 **DICOM Metadata to Extract:**
 
 | Tag | Field | Use |
-|-----|-------|-----|
+| ----- | ------- | ----- |
 | (0008,0020) | Study Date | acquisition_date |
 | (0008,0060) | Modality | xray_type hint |
 | (0010,0010) | Patient Name | validation |
@@ -273,6 +278,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 | (0028,0011) | Columns | image dimensions |
 
 **Future Integration Points (not in Phase 4):**
+
 - OHIF Viewer integration for CBCT
 - cornerstone.js for web DICOM viewing
 - AI-assisted pathology detection
@@ -283,7 +289,7 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 #### Treatment Catalog (`catalog`) ✅ Implemented
 
 | Feature | Status | Description |
-|---------|--------|-------------|
+| --------- | -------- | ------------- |
 | Internal codes | ✅ | Per-clinic internal treatment codes |
 | Multi-language | ✅ | Localized names and descriptions (i18n) |
 | Categories | ✅ | Hierarchical categories with icons |
@@ -303,9 +309,9 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 #### Budgets (`budgets`) ✅ P0
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Linked lines | ✅ Catalog + tooth/surface from odontogram |
-| Discounts |🔴 Per line and global |
+| Discounts | 🔴 Per line and global |
 | Workflow | ✅ Draft → Presented → Accepted → In progress → Completed |
 | Partial acceptance | Patient accepts some lines | (Not for MVP, adds complexity)
 | Validity | ✅ Expiration period |
@@ -318,15 +324,15 @@ STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 #### Billing (`billing`) ✅ P0
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | From budget | ✅ Auto-populate from budget |
 | Manual | ✅ Direct creation |
 | Status | ✅ Draft → Issued → Paid → Partial → Cancelled/Credit note |
 | Multi-tax | ✅ VAT exempt (healthcare) vs taxable (cosmetic) |
 | Payments | ✅ Record payments (cash, card, transfer) |
 | Verifactu-ready | ✅ Fields prepared (hash, QR) |
-| PDF |✅ With legal requirements |
-| Series |🟠 Configurable numbering | (series need to be defined from the console. We need to do an UI to define series.)
+| PDF | ✅ With legal requirements |
+| Series | 🟠 Configurable numbering | (series need to be defined from the console. We need to do an UI to define series.)
 
 ---
 
@@ -337,7 +343,7 @@ Opportunities for developers, equipment manufacturers, labs, and insurers.
 #### Compliance (by country)
 
 | Module | Country | Description |
-|--------|---------|-------------|
+| -------- | --------- | ------------- |
 | `verifactu-es` | 🇪🇸 Spain | Hash chain, QR, AEAT submission |
 | `factur-x-fr` | 🇫🇷 France | French electronic invoicing |
 | `sdi-it` | 🇮🇹 Italy | Sistema di Interscambio |
@@ -346,7 +352,7 @@ Opportunities for developers, equipment manufacturers, labs, and insurers.
 #### Clinical Integrations
 
 | Module | Type | Description |
-|--------|------|-------------|
+| -------- | ------ | ------------- |
 | `dicom-viewer` | Radiology | Embedded DICOM viewer |
 | `lab-orders` | Labs | Orders to prosthetic labs |
 | `insurance-claims` | Insurance | Claims processing |
@@ -355,7 +361,7 @@ Opportunities for developers, equipment manufacturers, labs, and insurers.
 #### Communications
 
 | Module | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `sms-twilio` | Twilio SMS integration |
 | `whatsapp-business` | WhatsApp Business API |
 | `email-sendgrid` | SendGrid/Mailgun |
@@ -363,7 +369,7 @@ Opportunities for developers, equipment manufacturers, labs, and insurers.
 #### Clinical Specialties
 
 | Module | Specialty | Description |
-|--------|-----------|-------------|
+| -------- | ----------- | ------------- |
 | `ortho-tracking` | Orthodontics | Cephalometry, aligner tracking |
 | `perio-charting` | Periodontics | Probing, PSR/BPE |
 | `implant-planning` | Implantology | Planning, implant registry |
@@ -372,7 +378,7 @@ Opportunities for developers, equipment manufacturers, labs, and insurers.
 #### AI
 
 | Module | Description |
-|--------|-------------|
+| -------- | ------------- |
 | `imaging-ai` | Assisted pathology detection in X-rays |
 | `voice-dictation` | Clinical note dictation |
 | `smart-scheduling` | ML-based schedule optimization |
@@ -386,7 +392,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### For Dental Equipment Manufacturers
 
 | Equipment Type | Example Manufacturers | Events to consume |
-|----------------|----------------------|-------------------|
+| ---------------- | ---------------------- | ------------------- |
 | Radiology/DICOM | Planmeca, Vatech, Carestream | `patient.opened`, `treatment.planned` |
 | Intraoral cameras | Dentsply Sirona, Acteon | `appointment.started` |
 | CAD/CAM | CEREC, 3Shape | `treatment.completed` |
@@ -397,7 +403,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### For Prosthetic Labs
 
 | Module | Function |
-|--------|----------|
+| -------- | ---------- |
 | `lab-orders` | Send cases from patient record |
 | `lab-tracking` | Real-time work status |
 | `digital-impressions` | STL file management |
@@ -408,7 +414,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### For Insurance Companies
 
 | Module | Function |
-|--------|----------|
+| -------- | ---------- |
 | `insurance-coverage` | Automatic pre-authorizations |
 | `insurance-billing` | Direct billing to insurer |
 | `coverage-calculator` | Coverage simulation in budget |
@@ -419,7 +425,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### For Communication Companies
 
 | Module | Function |
-|--------|----------|
+| -------- | ---------- |
 | `sms-reminders` | Twilio, MessageBird, Vonage |
 | `whatsapp-business` | Bidirectional communication |
 | `email-campaigns` | Recalls, dental marketing |
@@ -428,7 +434,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### For Independent Developers
 
 | Module | Complexity | Impact |
-|--------|------------|--------|
+| -------- | ------------ | -------- |
 | Translations (FR, PT, DE) | Low | High |
 | Export ICS (Google Calendar) | Low | Medium |
 | Dark mode | Low | Medium |
@@ -445,7 +451,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 **What's already built:**
 
 | Component | Status |
-|-----------|--------|
+| ----------- | -------- |
 | Backend FastAPI + SQLAlchemy | ✅ |
 | Frontend Nuxt 3 + Nuxt UI | ✅ |
 | Plugin system with auto-discovery | ✅ |
@@ -464,7 +470,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 **Goal:** A small clinic can operate day to day.
 
 | Module | Status | Key Deliverables |
-|--------|--------|------------------|
+| -------- | -------- | ------------------ |
 | `patient-record` | 🔴 | Complete record: anamnesis, alerts, documents |
 | `catalog` | ✅ | Treatment catalog with VAT types, odontogram mapping |
 | `budgets` | ✅ | Budgets with complete workflow + PDF |
@@ -479,7 +485,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 **Goal:** Ready for 10 real clinics. Legal compliance.
 
 | Module | Key Deliverables | Deadline |
-|--------|------------------|----------|
+| -------- | ------------------ | ---------- |
 | `verifactu-es` | Hash chain, QR, AEAT submission | **January 2027** |
 | `booking` | Embeddable widget, standalone page | |
 | `communications` | Reminders SMS/email/WhatsApp | |
@@ -495,7 +501,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 **Goal:** Third parties build on the platform.
 
 | Component | Key Deliverables |
-|-----------|------------------|
+| ----------- | ------------------ |
 | Marketplace v1 | Module browser, install/uninstall |
 | Developer Portal | SDK, docs, module templates |
 | Partner Program | Partner portal, certification |
@@ -511,7 +517,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 **Goal:** DentalPin is the industry standard.
 
 | Component | Key Deliverables |
-|-----------|------------------|
+| ----------- | ------------------ |
 | Specialty modules | Ortho, perio, implants, endo |
 | International | FR, PT, DE, IT locales + compliance |
 | AI Clinical | Decision support, imaging analysis |
@@ -525,7 +531,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### Adoption Metrics
 
 | Milestone | Target | Validation |
-|-----------|--------|------------|
+| ----------- | -------- | ------------ |
 | First clinic | Month 3 | 1 clinic using daily |
 | Validation | Months 1-6 | 3-5 trusted clinics + feedback |
 | Product-market fit | Month 6 | 20 clinics, churn <5% |
@@ -535,7 +541,7 @@ DentalPin is designed so the **entire dental industry** can build modules.
 ### Community Metrics
 
 | Metric | Month 6 | Month 12 | Month 24 |
-|--------|---------|----------|----------|
+| -------- | --------- | ---------- | ---------- |
 | GitHub Stars | 50 | 500 | 2,000 |
 | External contributors | 3 | 10 | 50 |
 | Third-party modules | 1 | 5 | 20 |
@@ -587,7 +593,7 @@ Small, well-scoped features for new contributors.
 **Legal deadline: January 2027 (companies), July 2027 (freelancers)**
 
 | Component | Description |
-|-----------|-------------|
+| ----------- | ------------- |
 | Hash chain | SHA-256 chained from previous invoice |
 | QR code | Generation on each invoice |
 | AEAT submission | Real-time or batched submission |
@@ -602,7 +608,7 @@ Small, well-scoped features for new contributors.
 ### Clinical Notes (`clinical-notes`) 🟠 P1
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Rich text | With attachments (images, files) |
 | Templates | By treatment type (endo, implant, etc.) |
 | Quick vs structured | Toggle by preference |
@@ -615,7 +621,7 @@ Small, well-scoped features for new contributors.
 ### Online Booking (`booking`) 🟠 P1
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Embeddable widget | For clinic website |
 | Standalone page | With clinic branding |
 | Configurable slots | By treatment type |
@@ -630,7 +636,7 @@ Small, well-scoped features for new contributors.
 **Critical:** Without migration, nobody switches software.
 
 | Source | Format |
-|--------|--------|
+| -------- | -------- |
 | Gesden | Specific export |
 | Clinic Cloud | Specific export |
 | CS R4 | Specific export |
@@ -638,7 +644,7 @@ Small, well-scoped features for new contributors.
 | FHIR | For interoperability |
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Mapping tool | Map source fields → DentalPin |
 | Dry-run | Preview before commit |
 | Validation | Detect errors and conflicts |
@@ -653,7 +659,7 @@ Tracked in issue #42. Phase 1 landed the core contract; Phase 2/3 extend the sys
 **Phase 1 — Core Contract ✅ (shipped)**
 
 | Component | Status | Description |
-|-----------|--------|-------------|
+| ----------- | -------- | ------------- |
 | `ToolRegistry` | ✅ | Namespaced registry, JSON Schema helper, single-chokepoint `call()` |
 | `BaseAgent` + `AgentContext` | ✅ | Abstract base, mode enum, execution context |
 | `BaseModule.get_tools()` | ✅ | Mandatory abstract on every module (all 13 stubbed) |
@@ -692,7 +698,7 @@ Tracked in issue #42. Phase 1 landed the core contract; Phase 2/3 extend the sys
 ### GDPR 🟠 P1
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Consent management | Consent tracking by channel |
 | Right of access | Patient data export |
 | Right to erasure | Anonymization/deletion workflow |
@@ -702,7 +708,7 @@ Tracked in issue #42. Phase 1 landed the core contract; Phase 2/3 extend the sys
 ### Audit Log 🔴 P0
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Immutable | Append-only, no tampering |
 | Complete | Who, what, when, where, before/after |
 | Searchable | Filterable by user, entity, date |
@@ -712,7 +718,7 @@ Tracked in issue #42. Phase 1 landed the core contract; Phase 2/3 extend the sys
 ### Backup & DR 🟠 P1
 
 | Feature | Description |
-|---------|-------------|
+| --------- | ------------- |
 | Automated daily | Database + files |
 | Point-in-time | WAL-based recovery |
 | Cross-region | Optional replication |
@@ -771,7 +777,7 @@ def get_event_handlers(self) -> dict:
 ### Frontend Extension Points
 
 | Extension Point | Use |
-|-----------------|-----|
+| ----------------- | ----- |
 | Navigation | Register menu items |
 | Patient tabs | Add tabs to patient record |
 | Dashboard widgets | Cards on main dashboard |
@@ -785,6 +791,7 @@ def get_event_handlers(self) -> dict:
 ### What is DentalPin
 
 Open source dental clinic management software:
+
 - **Free core** generates adoption and ecosystem
 - **Modular architecture** enables third-party integrations
 - **BSL 1.1 license** protects against SaaS competitors while allowing free use

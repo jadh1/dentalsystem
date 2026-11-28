@@ -92,6 +92,11 @@ def _event_body(event: CalendarEventData) -> dict:
 
 class OutlookCalendarAdapter(CalendarProviderAdapter):
     provider = "microsoft"
+    # Verified, not assumed (this module's own research record):
+    # the Event resource documents a real transactionId property for
+    # exactly this purpose. Unverified against a live account — see
+    # base.py's docstring on supports_transaction_id.
+    supports_transaction_id = True
 
     def build_authorization_url(self, *, state: str, redirect_uri: str) -> str:
         params = {
@@ -161,13 +166,34 @@ class OutlookCalendarAdapter(CalendarProviderAdapter):
         ]
 
     async def create_event(
-        self, *, access_token: str, calendar_id: str, event: CalendarEventData
+        self,
+        *,
+        access_token: str,
+        calendar_id: str,
+        event: CalendarEventData,
+        event_id: str | None = None,
+        transaction_id: str | None = None,
     ) -> str:
+        # event_id: no caller-chosen `id` is documented for Outlook's
+        # Events API — accepted only for interface compatibility, never
+        # used. transaction_id: verified, not assumed — the Event
+        # resource documents this field for exactly this purpose ("avoid
+        # redundant POST operations in case of client retries to create
+        # the same event"). Passed through verbatim; trusting the
+        # server's documented behavior is this adapter's whole
+        # contribution here — this codebase has no way to independently
+        # confirm a retry didn't create a duplicate (no filterable
+        # identity to check against, per the extensibility research
+        # already on record), which is why this is disclosed as
+        # unverified rather than claimed as a tested guarantee.
+        body = _event_body(event)
+        if transaction_id is not None:
+            body["transactionId"] = transaction_id
         resp = await _request(
             "POST",
             f"{GRAPH_BASE}/me/calendars/{calendar_id}/events",
             headers={"Authorization": f"Bearer {access_token}"},
-            json=_event_body(event),
+            json=body,
         )
         return resp.json()["id"]
 

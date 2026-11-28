@@ -2425,6 +2425,8 @@
       "appointment_confirmation_desc": "சந்திப்பு திட்டமிடப்படும்போது உறுதிப்படுத்தல் மின்னஞ்சல்",
       "appointment_cancelled": "சந்திப்பு ரத்து",
       "appointment_cancelled_desc": "சந்திப்பு ரத்து செய்யப்படும்போது அறிவிப்பு மின்னஞ்சல்",
+      "appointment_reschedule": "சந்திப்பு மறுசீரமைப்பு",
+      "appointment_reschedule_desc": "சந்திப்பு மறுசீரமைக்கப்படும்போது அறிவிப்பு மின்னஞ்சல்",
       "appointment_reminder": "சந்திப்பு நினைவூட்டல்",
       "appointment_reminder_desc": "சந்திப்பிற்கு முன் நினைவூட்டல் மின்னஞ்சல்",
       "budget_sent": "மதிப்பீடு அனுப்புதல்",

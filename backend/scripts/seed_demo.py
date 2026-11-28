@@ -35,7 +35,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth.models import Clinic, ClinicMembership, User
+from app.core.auth.models import Clinic, ClinicMembership, Organization, User
 from app.core.auth.rbac import resolve_role_id
 from app.core.auth.service import hash_password
 from app.database import async_session_maker
@@ -187,8 +187,13 @@ async def seed_clinic(db: AsyncSession) -> Clinic:
     from app.modules.agenda.models import Cabinet
 
     clinic_data = get_clinic_data()
+    organization = Organization(name=clinic_data["name"])
+    db.add(organization)
+    await db.flush()
+
     clinic = Clinic(
         id=clinic_data["id"],
+        organization_id=organization.id,
         name=clinic_data["name"],
         tax_id=clinic_data["tax_id"],
         address=clinic_data["address"],

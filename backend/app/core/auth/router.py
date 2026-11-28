@@ -37,7 +37,7 @@ from .dependencies import (
     get_current_user,
     require_permission,
 )
-from .models import Clinic, ClinicMembership, Role, User
+from .models import Clinic, ClinicMembership, Organization, Role, User
 from .permissions import (
     CORE_PERMISSIONS,
     PROFESSIONAL_ROLES,
@@ -211,7 +211,18 @@ async def setup(
         }.items()
         if value
     }
+    # Phase 2: every clinic belongs to an organization. A single-location
+    # signup never sees this as a separate step — one Organization is
+    # auto-created here, named after the clinic, exactly matching the
+    # requirement that a single-location organization must work without
+    # unnecessary configuration. An administrator can rename it, or add a
+    # second location to it, independently afterward.
+    organization = Organization(name=data.clinic_name)
+    db.add(organization)
+    await db.flush()
+
     clinic = Clinic(
+        organization_id=organization.id,
         name=data.clinic_name,
         tax_id=data.clinic_tax_id,
         timezone=timezone,

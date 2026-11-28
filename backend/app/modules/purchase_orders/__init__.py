@@ -26,7 +26,7 @@ class PurchaseOrdersModule(BaseModule):
         "author": "lamanji",
         "license": "BSL-1.1",
         "category": "official",
-        "depends": ["contacts", "inventory", "suppliers"],
+        "depends": ["contacts", "inventory", "suppliers", "supplier_items"],
         "installable": True,
         "auto_install": False,
         "removable": True,

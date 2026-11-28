@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- feat: `update_appointment` now diffs `start_time` before and after a
+  plain field edit. When it actually changed, `appointment.updated`'s
+  payload carries `rescheduled: true` plus `old_start_time`/
+  `new_start_time` (ISO), so `notifications` can tell a real reschedule
+  apart from any other field-only edit (e.g. `treatment_type`) and send
+  the new `appointment_reschedule` notification only for the former.
+
 - fix: the only booking-conflict guard, `idx_appointment_slot` (unique on `clinic_id, cabinet_id, professional_id, start_time`), had three gaps: (1) it only matched identical `start_time`, so 09:00-10:00 and 09:30-10:30 for the same professional/cabinet never collided; (2) Postgres treats `NULL <> NULL`, so it never fired once `cabinet_id` is NULL — the common case, since cabinet assignment is deferred by design (#51); (3) it keyed on `clinic_id`, so a professional who belongs to two clinics could be double-booked at the same instant in both. Replaced it with two `EXCLUDE USING gist` constraints (migration `ag_0007`, needs `btree_gist`): `excl_appointment_professional_overlap` is deliberately **global** (no `clinic_id` in its key — closes both #1 and #3 in one constraint; see ADR 0043), `excl_appointment_cabinet_overlap` stays per-clinic (`WHERE cabinet_id IS NOT NULL` — rooms *are* clinic-specific; NULL-cabinet appointments are the professional constraint's job, not this one's). Both exempt terminal statuses (`cancelled`/`completed`/`no_show`), same as the index they replace. `idx_appointment_slot` is dropped — fully redundant now. Also added `ck_appointment_end_after_start` (`end_time > start_time`) plus a matching Pydantic validator on `AppointmentCreate`/`AppointmentUpdate`, closing a fourth gap: nothing previously rejected a zero- or negative-duration appointment. `router.py`'s existing `except IntegrityError` 409 handling already covers the new exclusion-violation errors (asyncpg maps `ExclusionViolationError` to the same `IntegrityError` base as the old unique-violation), and now also distinguishes the check-constraint case to answer 400 "end_time must be after start_time" instead of a misleading 409.
 
 - fix(ui): the appointment modal's date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.

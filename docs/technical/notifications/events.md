@@ -25,9 +25,11 @@ Published by the gateway (`gateway.py`) across the outbox lifecycle:
 
 ## Subscribed
 
-All eight are **transactional** (ADR 0019): they queue a `CommunicationMessage`
+Eight are **transactional** (ADR 0019): they queue a `CommunicationMessage`
 on the publisher's session inside a savepoint, and the outbox tick does the
-sending. A rolled-back request queues nothing (issue #183).
+sending. A rolled-back request queues nothing (issue #183). Two more
+(`clinic.created`, `copilot.digest.requested`) are **own-session** — their
+publisher does not pass `db=`, so each opens its own session instead.
 
 GDPR erasure is not an event subscription: the module exposes a
 `NotificationsErasureContributor` (`erasure.py`), pulled by `gdpr` inside
@@ -36,13 +38,15 @@ the erasure transaction (ADR 0038, #546).
 | Event | Handler | Effect |
 |-------|---------|--------|
 | `appointment.scheduled` | `handlers.on_appointment_scheduled` | Enqueue `appointment_confirmation`. |
-| `appointment.updated` | `handlers.on_appointment_updated` | Pure time-only reschedule (no status change). Retract any reminder already queued for the OLD slot (`NotificationGateway.retract_appointment_reminders`); the normal 5-min sweep enqueues a fresh one for the new slot on its own, now unblocked by the slot-aware `dedup_key`. |
+| `appointment.updated` | `handlers.on_appointment_updated` | Any plain field edit (no status change). Always retracts any reminder already queued for the OLD slot (`NotificationGateway.retract_appointment_reminders`); the normal 5-min sweep enqueues a fresh one for the new slot on its own, now unblocked by the slot-aware `dedup_key`. When the payload carries `rescheduled: true` (a genuine `start_time` change, not e.g. a `treatment_type` edit), additionally enqueues `appointment_reschedule`. |
 | `appointment.cancelled` | `handlers.on_appointment_cancelled` | Enqueue `appointment_cancelled`, and retract any reminder already queued for this appointment. |
 | `patient.created` | `handlers.on_patient_created` | Enqueue `welcome`. |
 | `budget.sent` | `handlers.on_budget_sent` | Enqueue `budget_sent` (only when `send_method` is `email` or `whatsapp`; staff pick is honoured exactly). |
 | `budget.accepted` | `handlers.on_budget_accepted` | Enqueue `budget_accepted`. |
 | `budget.reminder_sent` | `handlers.on_budget_reminder_sent` | Enqueue `budget_reminder` with the public quote link (#287 bug 7). |
 | `invoice.sent` | `handlers.on_invoice_sent` | Enqueue `invoice_sent` (only when `send_method` is `email` or `whatsapp`). |
+| `clinic.created` | `handlers.on_clinic_created` | Bug A5: eagerly create the clinic's `ClinicNotificationSettings` row (same safe, email-only defaults as the fallback it replaces) — own-session, matching every other module's `clinic.created` seeder. Not the only safety net: `_clinic_channels` also self-heals via `get_or_create_clinic_settings`. |
+| `copilot.digest.requested` | `handlers.on_copilot_digest_requested` | Bug A3: `copilot` (which keeps `manifest.depends = []`, ADR 0003) publishes the fully-resolved digest send request instead of importing `NotificationGateway` directly. Enqueues as a staff recipient (`patient_id` never set — the patient consent path does not run), `force_send=True` (copilot's own `digest_enabled` + recipient list already gated this upstream), `channels=["email"]` (WhatsApp/SMS/Push all require a `Patient` today — not attempted), with the carried `dedup_key` collapsing a scheduler double-fire to one queued message. |
 
 ## Adding a new event
 

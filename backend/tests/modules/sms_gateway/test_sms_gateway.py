@@ -44,7 +44,12 @@ async def test_settings_roundtrip_masked(db_session: AsyncSession, test_clinic: 
 
 @pytest.mark.asyncio
 async def test_adapter_log_provider_sends(db_session: AsyncSession, test_clinic: Clinic):
-    from app.modules.notifications.channels import OutboundMessage
+    """Bug A6: the log placeholder accepts locally but never transmits —
+    strengthened from asserting "sent" (which this engine previously
+    reported, indistinguishably from a real carrier) to asserting the new
+    "simulated" status, which can never be mistaken for genuine delivery
+    anywhere downstream."""
+    from app.modules.notifications.channels import OutboundMessage, SendStatus
 
     clinic_id = test_clinic.id
     await _configure(db_session, clinic_id)
@@ -62,7 +67,75 @@ async def test_adapter_log_provider_sends(db_session: AsyncSession, test_clinic:
             body_text="hola",
         ),
     )
-    assert result.status.value == "sent"
+    assert result.status == SendStatus.SIMULATED
+    assert result.status.value != "sent"
+
+
+@pytest.mark.asyncio
+async def test_log_provider_warns_loudly_in_production(
+    db_session: AsyncSession, test_clinic: Clinic, caplog
+):
+    """Bug A6: using the simulated placeholder in production must be
+    loud, mirroring the existing EMAIL_PROVIDER=console-in-production
+    pattern — never a silent false success."""
+    import logging
+
+    from app.config import settings as app_settings
+    from app.modules.notifications.channels import OutboundMessage
+
+    clinic_id = test_clinic.id
+    await _configure(db_session, clinic_id)
+    adapter = SmsGatewayAdapter()
+
+    original_env = app_settings.ENVIRONMENT
+    app_settings.ENVIRONMENT = "production"
+    try:
+        with caplog.at_level(logging.ERROR):
+            await adapter.send(
+                db_session,
+                OutboundMessage(
+                    channel=Channel.SMS,
+                    to_address="+34666123456",
+                    clinic_id=clinic_id,
+                    template_key="appointment_confirmation",
+                    message_kind="session",
+                    body_text="hola",
+                ),
+            )
+    finally:
+        app_settings.ENVIRONMENT = original_env
+
+    assert any("simulated" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_dispatch_records_simulated_not_sent(db_session: AsyncSession, test_patient):
+    """End-to-end through the gateway: a dispatched SMS via the log
+    placeholder must land as communication_messages.status == 'simulated',
+    never 'sent', and must not publish notification.sent."""
+    from app.modules.notifications.channels import channel_registry
+    from app.modules.notifications.gateway import NotificationGateway
+    from app.modules.sms_gateway.adapter import SmsGatewayAdapter
+
+    clinic_id = test_patient.clinic_id
+    await _configure(db_session, clinic_id)
+    channel_registry.register(SmsGatewayAdapter())
+    try:
+        msg = await NotificationGateway.enqueue(
+            db_session,
+            clinic_id,
+            "appointment_confirmation",
+            context={},
+            patient_id=test_patient.id,
+            channels=["sms"],
+        )
+        await NotificationGateway.dispatch_outbox(db_session)
+        await db_session.refresh(msg)
+    finally:
+        channel_registry.unregister("sms_gateway")
+
+    assert msg.status == "simulated"
+    assert msg.status != "sent"
 
 
 @pytest.mark.asyncio

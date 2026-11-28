@@ -19,7 +19,12 @@ from app.config import settings
 from app.core.email.encryption import decrypt_password, encrypt_password
 from app.modules.agenda.models import Appointment
 
-from .adapters import CalendarAuthError, CalendarProviderAdapterError, get_adapter
+from .adapters import (
+    CalendarAuthError,
+    CalendarEventAlreadyExistsError,
+    CalendarProviderAdapterError,
+    get_adapter,
+)
 from .adapters.base import CalendarEventData
 from .models import CalendarConnection, CalendarEventMapping
 from .state import sign_state, verify_state
@@ -27,6 +32,25 @@ from .state import sign_state, verify_state
 logger = logging.getLogger(__name__)
 
 _DISPATCH_BATCH = 50
+
+
+def _stable_client_event_id(mapping_id: UUID) -> str:
+    """A deterministic, provider-valid event id derived from the
+    mapping's own (already-stable, assigned-at-INSERT-time) UUID — the
+    durable operation identity bug A2's closure pass establishes before
+    any external side effect for providers that support it (verified:
+    Google Calendar's events.insert documents a caller-chosen `id`,
+    base32hex, 5-1024 chars, unique per calendar).
+
+    Re-deriving this from mapping.id on every attempt (never generating
+    a fresh one per attempt) is what makes a retry — including one after
+    a crash between the provider accepting it and this process
+    persisting that fact — ask the provider about the *same* identity
+    every time, rather than a new one.
+    """
+    import base64
+
+    return base64.b32hexencode(mapping_id.bytes).decode("ascii").lower().rstrip("=")
 
 
 def provider_configured(provider: str) -> bool:
@@ -192,6 +216,44 @@ class CalendarSyncService:
         provider calls. Safe to call from both a transactional handler
         (``db=`` the publisher's session) and an own-session handler.
         """
+        # Bug A4: on reassignment, the OLD professional's mapping row —
+        # already `synced`, with a real external_event_id — was never
+        # touched by this function. `_dispatch_one`'s query only ever
+        # selects `pending`/`failed` rows, so a `synced` row for a
+        # professional who no longer owns this appointment would stay
+        # `synced` forever: never re-evaluated, never deleted, the
+        # dispatcher never even looks at it again. Reconciling against
+        # *every* existing mapping for this appointment (not only the
+        # current professional's connections) re-opens any mapping whose
+        # owner no longer matches — `_dispatch_one`'s own ownership check
+        # (below) then deletes the external event on the next tick,
+        # exactly like the existing cancellation branch. This re-runs
+        # correctly on every call (idempotent under repeated
+        # reassignment): a mapping that's already correctly owned is left
+        # alone (only re-opened when its connection stops matching), and
+        # one that's already `pending` for the right reason stays as-is.
+        existing_mappings = (
+            (
+                await db.execute(
+                    select(CalendarEventMapping)
+                    .join(
+                        CalendarConnection,
+                        CalendarEventMapping.connection_id == CalendarConnection.id,
+                    )
+                    .where(
+                        CalendarEventMapping.appointment_id == appointment_id,
+                        CalendarEventMapping.sync_status.not_in(("pending", "skipped")),
+                        CalendarConnection.user_id != professional_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for stale in existing_mappings:
+            stale.sync_status = "pending"
+            stale.last_error = None
+
         connections = (
             (
                 await db.execute(
@@ -269,7 +331,18 @@ class CalendarSyncService:
                     exc,
                     exc_info=True,
                 )
-        await db.commit()
+            # Bug A2 (calendar_sync's own instance of the same defect
+            # class): the single commit used to sit outside this loop, at
+            # the very end of the whole batch. A crash anywhere mid-batch
+            # rolled back every row processed so far in this tick — not
+            # just the one in flight — even for rows whose
+            # adapter.create_event() had *already* succeeded against the
+            # real provider. Retrying those next tick would create a
+            # second, duplicate external event for each. Committing after
+            # every row bounds the blast radius of a crash to at most the
+            # one row in flight, matching the notifications outbox's own
+            # per-row commit discipline (gateway.py's _dispatch_one).
+            await db.commit()
         return attempted
 
     @staticmethod
@@ -300,8 +373,22 @@ class CalendarSyncService:
             connection.last_error = mapping.last_error
             return
 
+        # Bug A4: re-derived fresh on every tick, never trusted from a
+        # payload snapshot — same philosophy as the cancellation check
+        # right below, which also re-reads current truth rather than
+        # relying on what the triggering event said. A mapping whose
+        # connection belongs to a professional whose this appointment is
+        # no longer assigned to must be deleted, exactly like a
+        # cancelled appointment — never updated, which would actively
+        # keep a different, no-longer-authorized professional's calendar
+        # synchronized with this patient's current details. Robust to
+        # repeated reassignment and to out-of-order event delivery: this
+        # check depends only on the two current rows, never on which
+        # event triggered this tick or in what order.
+        reassigned_away = connection.user_id != appointment.professional_id
+
         try:
-            if appointment.status == "cancelled":
+            if appointment.status == "cancelled" or reassigned_away:
                 if mapping.external_event_id and connection.external_calendar_id:
                     await adapter.delete_event(
                         access_token=access_token,
@@ -313,13 +400,81 @@ class CalendarSyncService:
             elif connection.external_calendar_id is None:
                 mapping.sync_status = "failed"
                 mapping.last_error = "connection has no external_calendar_id"
+            elif (
+                mapping.external_event_id is not None
+                and mapping.synced_calendar_id is not None
+                and mapping.synced_calendar_id != connection.external_calendar_id
+            ):
+                # Phase 2 closure (calendar-selection-change gap): the
+                # connection now points at a different external calendar
+                # than the one this event was created against. Updating
+                # in place would target the NEW calendar with an event
+                # id that belongs to the OLD one — must not. Best-effort
+                # clean up the stale event on the old calendar (the same
+                # account, just a different calendar within it — unlike
+                # bug A4's reassignment case, this never crosses to a
+                # different, unauthorized person, so a cleanup failure
+                # here is a logged nuisance, not a security exposure)
+                # and fall through to a fresh create against the new
+                # calendar on the *next* tick, by clearing the stale id
+                # now.
+                try:
+                    await adapter.delete_event(
+                        access_token=access_token,
+                        calendar_id=mapping.synced_calendar_id,
+                        external_event_id=mapping.external_event_id,
+                    )
+                except CalendarProviderAdapterError as exc:
+                    logger.warning(
+                        "calendar_sync: could not clean up stale event %s on former "
+                        "calendar %s for mapping %s (calendar selection changed): %s",
+                        mapping.external_event_id,
+                        mapping.synced_calendar_id,
+                        mapping.id,
+                        exc,
+                    )
+                mapping.external_event_id = None
+                mapping.synced_calendar_id = None
+                mapping.sync_status = "pending"
+                mapping.last_error = None
             elif mapping.external_event_id is None:
                 event_data = CalendarSyncService._event_data(appointment)
-                mapping.external_event_id = await adapter.create_event(
-                    access_token=access_token,
-                    calendar_id=connection.external_calendar_id,
-                    event=event_data,
+                client_event_id = (
+                    _stable_client_event_id(mapping.id)
+                    if adapter.supports_client_event_id
+                    else None
                 )
+                transaction_id = (
+                    str(mapping.id) if adapter.supports_transaction_id else None
+                )
+                try:
+                    mapping.external_event_id = await adapter.create_event(
+                        access_token=access_token,
+                        calendar_id=connection.external_calendar_id,
+                        event=event_data,
+                        event_id=client_event_id,
+                        transaction_id=transaction_id,
+                    )
+                except CalendarEventAlreadyExistsError:
+                    # Bug A2 closure: this id was already created — by
+                    # this exact row's own prior attempt, crashed before
+                    # it could persist that fact. Reconcile (adopt the
+                    # existing event) instead of treating this as a
+                    # generic failure to retry, which would otherwise
+                    # keep re-asking for the same id forever.
+                    existing = await adapter.get_event(
+                        access_token=access_token,
+                        calendar_id=connection.external_calendar_id,
+                        external_event_id=client_event_id,
+                    )
+                    if existing is None:
+                        # The provider says the id is taken but won't
+                        # show it to us (permissions, a different
+                        # calendar entirely) — a genuinely unresolvable
+                        # state, not one to guess through.
+                        raise
+                    mapping.external_event_id = client_event_id
+                mapping.synced_calendar_id = connection.external_calendar_id
                 mapping.sync_status = "synced"
                 mapping.last_error = None
             else:

@@ -268,7 +268,11 @@ class InvoiceSeriesService:
             description=data.get("description"),
             reset_yearly=data.get("reset_yearly", True),
             is_default=data.get("is_default", False),
-            last_reset_year=date.today().year,
+            # Clinic-local year, not the server's UTC year — a series
+            # created near the clinic's own New Year's local midnight
+            # must seed the year it will actually reset against
+            # (timezone architecture review finding).
+            last_reset_year=(await clinic_today_for(db, clinic_id)).year,
         )
         db.add(series)
         await db.flush()

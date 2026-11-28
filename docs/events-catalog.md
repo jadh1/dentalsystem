@@ -12,15 +12,15 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 |-------|----------|------------|-------------|
 | `agenda.visit_note_updated` | `EventType.AGENDA_VISIT_NOTE_UPDATED` | `agenda` | `patient_timeline` |
 | `appointment.cabinet_changed` | `EventType.APPOINTMENT_CABINET_CHANGED` | `agenda` | — |
-| `appointment.cancelled` | `EventType.APPOINTMENT_CANCELLED` | `agenda` | `activity_journal`, `copilot`, `integrations`, `notifications`, `patient_timeline`, `recalls`, `schedules` |
+| `appointment.cancelled` | `EventType.APPOINTMENT_CANCELLED` | `agenda` | `activity_journal`, `calendar_sync`, `copilot`, `integrations`, `notifications`, `patient_timeline`, `recalls`, `schedules` |
 | `appointment.checked_in` | `EventType.APPOINTMENT_CHECKED_IN` | `agenda` | `activity_journal`, `patient_timeline` |
 | `appointment.completed` | `EventType.APPOINTMENT_COMPLETED` | `agenda` | `activity_journal`, `integrations`, `patient_timeline`, `recalls`, `treatment_plan` |
 | `appointment.confirmed` | `EventType.APPOINTMENT_CONFIRMED` | `agenda` | `activity_journal`, `patient_timeline` |
 | `appointment.in_treatment` | `EventType.APPOINTMENT_IN_TREATMENT` | `agenda` | `activity_journal`, `patient_timeline` |
 | `appointment.no_show` | `EventType.APPOINTMENT_NO_SHOW` | `agenda` | `activity_journal`, `integrations`, `patient_timeline` |
-| `appointment.scheduled` | `EventType.APPOINTMENT_SCHEDULED` | `agenda` | `activity_journal`, `integrations`, `notifications`, `patient_timeline`, `recalls`, `schedules` |
+| `appointment.scheduled` | `EventType.APPOINTMENT_SCHEDULED` | `agenda` | `activity_journal`, `calendar_sync`, `integrations`, `notifications`, `patient_timeline`, `recalls`, `schedules` |
 | `appointment.status_changed` | `EventType.APPOINTMENT_STATUS_CHANGED` | `agenda` | — |
-| `appointment.updated` | `EventType.APPOINTMENT_UPDATED` | `agenda` | `schedules` |
+| `appointment.updated` | `EventType.APPOINTMENT_UPDATED` | `agenda` | `calendar_sync`, `notifications`, `schedules` |
 | `budget.accepted` | `EventType.BUDGET_ACCEPTED` | `budget` | `activity_journal`, `integrations`, `notifications`, `patient_timeline`, `treatment_plan` |
 | `budget.cancelled` | `EventType.BUDGET_CANCELLED` | `budget` | `activity_journal`, `treatment_plan` |
 | `budget.created` | `EventType.BUDGET_CREATED` | — | — |
@@ -36,7 +36,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `call.missed` | `EventType.CALL_MISSED` | `telephony` | — |
 | `call.ringing` | `EventType.CALL_RINGING` | `telephony` | — |
 | `call.unknown_caller` | `EventType.CALL_UNKNOWN_CALLER` | `telephony` | — |
-| `clinic.created` | `EventType.CLINIC_CREATED` | `core:core` | `agenda`, `billing`, `catalog`, `medication_catalog`, `schedules` |
+| `clinic.created` | `EventType.CLINIC_CREATED` | `core:core` | `agenda`, `billing`, `catalog`, `medication_catalog`, `notifications`, `schedules` |
 | `clinical_notes.administrative_created` | `EventType.CLINICAL_NOTE_ADMINISTRATIVE_CREATED` | `clinical_notes` | `patient_timeline` |
 | `clinical_notes.appointment_administrative_created` | `EventType.CLINICAL_NOTE_APPOINTMENT_ADMINISTRATIVE_CREATED` | `clinical_notes` | — |
 | `clinical_notes.appointment_clinical_created` | `EventType.CLINICAL_NOTE_APPOINTMENT_CLINICAL_CREATED` | `clinical_notes` | — |
@@ -44,7 +44,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `clinical_notes.plan_created` | `EventType.CLINICAL_NOTE_PLAN_CREATED` | `clinical_notes` | `patient_timeline` |
 | `clinical_notes.treatment_created` | `EventType.CLINICAL_NOTE_TREATMENT_CREATED` | `clinical_notes` | `patient_timeline` |
 | `copilot.budget.threshold_reached` | `EventType.COPILOT_BUDGET_THRESHOLD_REACHED` | — | — |
-| `copilot.digest.sent` | `EventType.COPILOT_DIGEST_SENT` | `copilot` | — |
+| `copilot.digest.requested` | `EventType.COPILOT_DIGEST_REQUESTED` | `copilot` | `notifications` |
+| `copilot.digest.sent` | `EventType.COPILOT_DIGEST_SENT` | — | — |
 | `copilot.session.ended` | `EventType.COPILOT_SESSION_ENDED` | `copilot` | — |
 | `copilot.session.started` | `EventType.COPILOT_SESSION_STARTED` | `copilot` | — |
 | `copilot.tool.invoked` | `EventType.COPILOT_TOOL_INVOKED` | — | — |
@@ -165,6 +166,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `agenda` — `backend/app/modules/agenda/service.py`
 - **Subscribers:**
   - `activity_journal`
+  - `calendar_sync`
   - `copilot`
   - `integrations`
   - `notifications`
@@ -228,6 +230,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `agenda` — `backend/app/modules/agenda/service.py`
 - **Subscribers:**
   - `activity_journal`
+  - `calendar_sync`
   - `integrations`
   - `notifications`
   - `patient_timeline`
@@ -247,6 +250,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Publishers:**
   - `agenda` — `backend/app/modules/agenda/service.py`
 - **Subscribers:**
+  - `calendar_sync`
+  - `notifications`
   - `schedules`
 
 ### `budget.accepted`
@@ -387,6 +392,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `billing`
   - `catalog`
   - `medication_catalog`
+  - `notifications`
   - `schedules`
 
 ### `clinical_notes.administrative_created`
@@ -441,11 +447,18 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Publishers:** _none in tree — declared but unused_
 - **Subscribers:** —
 
+### `copilot.digest.requested`
+
+- **Constant:** `EventType.COPILOT_DIGEST_REQUESTED`
+- **Publishers:**
+  - `copilot` — `backend/app/modules/copilot/tasks.py`
+- **Subscribers:**
+  - `notifications`
+
 ### `copilot.digest.sent`
 
 - **Constant:** `EventType.COPILOT_DIGEST_SENT`
-- **Publishers:**
-  - `copilot` — `backend/app/modules/copilot/tasks.py`
+- **Publishers:** _none in tree — declared but unused_
 - **Subscribers:** —
 
 ### `copilot.session.ended`

@@ -22,8 +22,14 @@ export interface CalendarSyncSettings {
 
 const BASE = '/api/v1/calendar_sync'
 
+export function buildCalendarConnectUrl(apiBaseUrl: string, provider: string): string {
+  const base = apiBaseUrl.replace(/\/+$/, '')
+  return `${base}${BASE}/${encodeURIComponent(provider)}/connect`
+}
+
 export function useCalendarSync() {
   const api = useApi()
+  const config = useRuntimeConfig()
   const settings = useState<CalendarSyncSettings | null>('calendar_sync:settings', () => null)
   const loading = ref(false)
   const disconnecting = ref<string | null>(null)
@@ -43,7 +49,8 @@ export function useCalendarSync() {
     // 302/307-redirects straight to the provider's consent screen, which
     // only makes sense as a top-level navigation. The session cookie
     // (ADR 0023) rides along automatically on a same-origin navigation.
-    return `${window.location.origin}${BASE}/${provider}/connect`
+    const apiBaseUrl = String(config.public.apiBaseUrl || window.location.origin)
+    return buildCalendarConnectUrl(apiBaseUrl, provider)
   }
 
   async function disconnect(provider: string) {

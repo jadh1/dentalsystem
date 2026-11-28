@@ -68,6 +68,25 @@ async def dispatch_outbox() -> None:
         logger.error("Outbox dispatch tick failed: %s", exc, exc_info=True)
 
 
+async def recover_stuck_sending() -> None:
+    """Scheduled tick: reclaim rows stuck in 'sending' past the crash-
+    recovery threshold (bug A2). See ``NotificationGateway
+    .recover_stuck_sending`` for why this moves to ``needs_manual_review``
+    rather than guessing at an automatic retry."""
+    from app.modules.notifications.gateway import NotificationGateway
+
+    try:
+        async with async_session_maker() as db:
+            recovered = await NotificationGateway.recover_stuck_sending(db)
+            if recovered:
+                logger.warning(
+                    "Recovered %d message(s) stuck in 'sending' -> needs_manual_review",
+                    recovered,
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Stuck-sending recovery tick failed: %s", exc, exc_info=True)
+
+
 async def process_appointment_reminders() -> None:
     """Process and send appointment reminders.
 

@@ -22,6 +22,7 @@ from app.modules.notifications.channels import (
 from app.modules.notifications.gateway import NotificationGateway
 from app.modules.notifications.models import (
     NOTIFICATION_TYPES,
+    PATIENT_NOTIFICATION_TYPES,
     ClinicNotificationSettings,
     NotificationPreference,
     NotificationTemplate,
@@ -281,8 +282,16 @@ _POSITIONAL_TYPE = re.compile(r'NotificationGateway\.enqueue\(\s*[\w.]+,\s*[\w.]
 
 
 def test_every_enqueued_type_is_in_the_vocabulary():
-    """Every type the backend enqueues, by keyword or positionally, has a key
-    a patient can opt out of, and the clinic defaults cover the same set."""
+    """Every type the backend enqueues, by keyword or positionally, is in
+    the vocabulary; every patient-facing type has a key a patient can opt
+    out of, and the clinic defaults cover the same patient-facing set.
+
+    Staff-only types (``STAFF_NOTIFICATION_TYPES`` — e.g.
+    ``copilot_morning_digest``, which has no patient recipient at all;
+    see notifications/handlers.py's on_copilot_digest_requested) are in
+    the overall vocabulary but deliberately absent from every one of
+    these patient-facing surfaces.
+    """
     app_root = Path(__file__).resolve().parents[1] / "app"
     used = set()
     for path in app_root.rglob("*.py"):
@@ -295,14 +304,14 @@ def test_every_enqueued_type_is_in_the_vocabulary():
     assert used <= set(NOTIFICATION_TYPES), used - set(NOTIFICATION_TYPES)
 
     clinic_defaults = ClinicNotificationSettings.__table__.c.settings.default.arg(None)
-    assert set(clinic_defaults) == set(NOTIFICATION_TYPES)
+    assert set(clinic_defaults) == set(PATIENT_NOTIFICATION_TYPES)
 
     # The settings page and the patient card both render this list; a type
     # missing from it has no switch, so the patient cannot opt out of it.
     composable = (
         app_root / "modules/notifications/frontend/composables/useNotificationSettings.ts"
     ).read_text()
-    assert set(re.findall(r"key: '([a-z_]+)'", composable)) == set(NOTIFICATION_TYPES)
+    assert set(re.findall(r"key: '([a-z_]+)'", composable)) == set(PATIENT_NOTIFICATION_TYPES)
 
     # The Kapso template mapping offers its own copy of the list, and its
     # endpoint now answers 422 for a type outside it.
@@ -311,7 +320,7 @@ def test_every_enqueued_type_is_in_the_vocabulary():
     ).read_text()
     kapso_list = re.search(r"const NOTIFICATION_TYPES = \[(.*?)\]", kapso, re.S)
     assert kapso_list, "the Kapso type list moved; update this guard"
-    assert set(re.findall(r"'([a-z_]+)'", kapso_list.group(1))) == set(NOTIFICATION_TYPES)
+    assert set(re.findall(r"'([a-z_]+)'", kapso_list.group(1))) == set(PATIENT_NOTIFICATION_TYPES)
 
 
 @pytest.mark.asyncio
@@ -334,7 +343,10 @@ async def test_a_misspelt_type_is_rejected_on_the_send_side(
     with pytest.raises(ValidationError):
         SendNotificationArgs(patient_id=test_patient.id, notification_type="recal_reminder")
     schema = SendNotificationArgs.model_json_schema()["properties"]["notification_type"]
-    assert set(schema["enum"]) == set(NOTIFICATION_TYPES)
+    # Patient-facing types only: this tool always targets a specific
+    # patient, which staff-only types (e.g. copilot_morning_digest) never
+    # have.
+    assert set(schema["enum"]) == set(PATIENT_NOTIFICATION_TYPES)
 
 
 @pytest.mark.asyncio

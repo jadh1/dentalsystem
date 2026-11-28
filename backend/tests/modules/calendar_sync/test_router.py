@@ -42,8 +42,26 @@ def configured_google(monkeypatch):
     monkeypatch.setattr(service_module, "get_adapter", lambda provider: FakeAdapter())
 
 
+@pytest.fixture
+def not_configured(monkeypatch):
+    """Force both providers to the no-credentials state.
+
+    Isolated from the developer's own environment: this repo's real
+    ``.env`` carries live Google/Microsoft OAuth client credentials for
+    manual calendar-sync testing, which would otherwise make the
+    "not configured by default" tests fail against whichever local setup
+    happens to be active.
+    """
+    monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_ID", "")
+    monkeypatch.setattr(settings, "GOOGLE_CALENDAR_CLIENT_SECRET", "")
+    monkeypatch.setattr(settings, "MICROSOFT_CALENDAR_CLIENT_ID", "")
+    monkeypatch.setattr(settings, "MICROSOFT_CALENDAR_CLIENT_SECRET", "")
+
+
 @pytest.mark.asyncio
-async def test_settings_reports_not_configured_by_default(client, auth_headers, test_clinic):
+async def test_settings_reports_not_configured_by_default(
+    client, auth_headers, test_clinic, not_configured
+):
     resp = await client.get("/api/v1/calendar_sync/settings", headers=auth_headers)
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
@@ -60,7 +78,7 @@ async def test_settings_requires_auth(client):
 
 
 @pytest.mark.asyncio
-async def test_connect_400_when_not_configured(client, auth_headers, test_clinic):
+async def test_connect_400_when_not_configured(client, auth_headers, test_clinic, not_configured):
     resp = await client.get(
         "/api/v1/calendar_sync/google/connect", headers=auth_headers, follow_redirects=False
     )

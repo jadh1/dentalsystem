@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Rendez-vous reporté - {{ clinic_name }}{% endblock %}
+
+{% block content %}
+<h2>Bonjour {{ patient_name }},</h2>
+
+<p>Nous vous informons que votre rendez-vous a été reporté.</p>
+
+{% if old_appointment_date and old_appointment_time %}
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Ancienne date</div>
+            <div class="value">{{ old_appointment_date }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Ancienne heure</div>
+            <div class="value">{{ old_appointment_time }}</div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Nouvelle date</div>
+            <div class="value">{{ appointment_date }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Nouvelle heure</div>
+            <div class="value">{{ appointment_time }}</div>
+        </div>
+    </div>
+    {% if professional_name %}
+    <div class="info-row">
+        <div>
+            <div class="label">Professionnel</div>
+            <div class="value">{{ professional_name }}</div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+
+<p>Si ce nouveau créneau ne vous convient pas, merci de nous contacter dès que possible.</p>
+{% endblock %}

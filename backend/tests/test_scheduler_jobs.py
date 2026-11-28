@@ -22,7 +22,12 @@ from app.modules.verifactu import VerifactuModule
 
 def test_modules_declare_their_jobs() -> None:
     expected = {
-        NotificationsModule: {"appointment_reminders", "notifications_dispatch_outbox"},
+        NotificationsModule: {
+            "appointment_reminders",
+            "notifications_dispatch_outbox",
+            # Bug A2: crash-recovery sweep for rows stuck in 'sending'.
+            "notifications_recover_stuck_sending",
+        },
         BudgetModule: {"expire_budgets", "send_budget_reminders", "purge_budget_access_logs"},
         TreatmentPlanModule: {"auto_close_expired_plans"},
         CopilotModule: {"copilot_morning_digests"},

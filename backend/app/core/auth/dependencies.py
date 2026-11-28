@@ -71,6 +71,19 @@ class ClinicContext:
         self.role = role
         self.clinic_id = clinic.id
         self.user_id = user.id
+        # Phase 2: every clinic belongs to an organization (migration
+        # 0011 enforces NOT NULL) — resolved here, alongside clinic_id,
+        # so a permission check that needs the organization scope reads
+        # it from the same already-validated context, never a second,
+        # separately-trusted lookup. getattr, not direct access: several
+        # existing tests (test_rbac_database_switch.py,
+        # test_rbac_step4.py) construct ClinicContext with a minimal
+        # SimpleNamespace(id=...) stand-in for `clinic` — deliberately
+        # (their own `# type: ignore[arg-type]`) — to exercise permission
+        # logic without a full ORM Clinic. None is the correct value for
+        # a context that was never resolved against a real, organization-
+        # bearing Clinic in the first place.
+        self.organization_id = getattr(clinic, "organization_id", None)
 
 
 async def get_current_user(

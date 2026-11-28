@@ -13,6 +13,7 @@ import asyncio
 import inspect
 import os
 import subprocess
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -23,12 +24,17 @@ from app.core.db_safety import (
     AUTHORIZED_MIGRATION_SOURCE,
     CONFIRM_MIGRATION_DB_ENV,
     MIGRATION_SOURCE_ENV,
+    SESSION_DB_STALE_SECONDS,
     UnsafeMigrationError,
     UnsafeTestDatabaseError,
+    _maintenance_dsn,
+    _session_database_name,
     assert_safe_migration,
     assert_safe_test_database_live,
     assert_safe_test_database_static,
     classify_database_role,
+    create_isolated_session_database,
+    drop_isolated_session_database,
     ensure_live_verified,
     ensure_live_verified_async,
 )
@@ -548,3 +554,120 @@ def test_conftest_drop_all_only_ever_targets_the_test_engine() -> None:
     # `.dispose()` call, which closes a pool rather than touching schema.
     assert "app_engine.dispose()" in src
     assert "app_engine.begin()" not in src
+
+
+# --- Per-session test database isolation (2026-11-25 fix) -------------------
+#
+# Confirmed defect this closes: two concurrent pytest processes sharing one
+# fixed TEST_DATABASE_URL database raced each other's per-test
+# `create_all`/`drop_all` schema DDL (reproduced directly as
+# `UndefinedTableError: relation "users" does not exist` and
+# `DeadlockDetectedError`). These tests mock the Postgres connection, same
+# as the live-check tests above — never touch a real database.
+
+_BASE_TEST_URL = "postgresql+asyncpg://dental_test:pw@db_test:5432/dental_clinic_test"
+
+
+def test_maintenance_dsn_swaps_only_the_database_name() -> None:
+    dsn = _maintenance_dsn(_BASE_TEST_URL)
+    assert dsn.startswith("postgresql://dental_test:pw@db_test:5432/postgres")
+
+
+def test_session_database_name_matches_the_isolation_regex() -> None:
+    name = _session_database_name("dental_clinic_test")
+    match = db_safety._SESSION_DB_NAME_RE.match(name)
+    assert match is not None
+    assert match.group("base") == "dental_clinic_test"
+    assert name.startswith("dental_clinic_test_s")
+    assert "test" in name  # the floor assert_safe_test_database_static requires
+
+
+def test_create_isolated_session_database_returns_none_when_unreachable() -> None:
+    """The one case this must never raise for — a job with no live
+    Postgres anywhere (manifest/catalog CI jobs) must keep working."""
+    with patch.object(db_safety.asyncpg, "connect", AsyncMock(side_effect=OSError("no route"))):
+        assert create_isolated_session_database(_BASE_TEST_URL) is None
+
+
+def test_create_isolated_session_database_creates_a_uniquely_named_sibling() -> None:
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[])  # no stale databases to sweep
+    conn.execute = AsyncMock()
+    conn.close = AsyncMock()
+    with patch.object(db_safety.asyncpg, "connect", AsyncMock(return_value=conn)):
+        new_url = create_isolated_session_database(_BASE_TEST_URL)
+
+    assert new_url is not None
+    from sqlalchemy.engine import make_url
+
+    new_name = make_url(new_url).database
+    assert new_name.startswith("dental_clinic_test_s")
+    create_calls = [c for c in conn.execute.call_args_list if "CREATE DATABASE" in c.args[0]]
+    assert len(create_calls) == 1
+    assert new_name in create_calls[0].args[0]
+    conn.close.assert_awaited_once()
+
+
+def test_create_isolated_session_database_propagates_a_real_failure() -> None:
+    """Connected fine, but CREATE DATABASE itself failed — a real
+    misconfiguration in an otherwise-live environment. Must not be
+    swallowed into a silent fallback (that would quietly reintroduce the
+    shared-database collision this mechanism exists to close)."""
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(return_value=[])
+    conn.execute = AsyncMock(side_effect=RuntimeError("permission denied to create database"))
+    conn.close = AsyncMock()
+    with patch.object(db_safety.asyncpg, "connect", AsyncMock(return_value=conn)):
+        with pytest.raises(RuntimeError, match="permission denied"):
+            create_isolated_session_database(_BASE_TEST_URL)
+    conn.close.assert_awaited_once()  # still cleaned up the connection
+
+
+def test_stale_sweep_only_drops_old_matching_session_databases() -> None:
+    """Exercises the real sweep against a fake `pg_database` listing: a
+    young same-base session database is left alone (might be a live
+    concurrent session), an old same-base one is reclaimed, an old
+    DIFFERENT-base one is never touched, and the bare base name itself
+    is never a candidate at all."""
+    now = int(time.time())
+    old_same_base = f"dental_clinic_test_s{now - SESSION_DB_STALE_SECONDS - 10}_111_aaaaaaaa"
+    young_same_base = f"dental_clinic_test_s{now - 10}_222_bbbbbbbb"
+    old_other_base = f"dental_clinic_pytest_s{now - SESSION_DB_STALE_SECONDS - 10}_333_cccccccc"
+
+    conn = AsyncMock()
+    conn.fetch = AsyncMock(
+        return_value=[
+            {"datname": old_same_base},
+            {"datname": young_same_base},
+            {"datname": old_other_base},
+            {"datname": "dental_clinic_test"},
+        ]
+    )
+    conn.execute = AsyncMock()
+    conn.close = AsyncMock()
+    with patch.object(db_safety.asyncpg, "connect", AsyncMock(return_value=conn)):
+        create_isolated_session_database(_BASE_TEST_URL)
+
+    dropped = [c.args[0] for c in conn.execute.call_args_list if "DROP DATABASE" in c.args[0]]
+    assert len(dropped) == 1
+    assert old_same_base in dropped[0]
+
+
+def test_drop_isolated_session_database_is_best_effort() -> None:
+    """A failed cleanup must not raise — a failed teardown must not turn
+    a green test run red; the next session's startup sweep reclaims it."""
+    with patch.object(db_safety.asyncpg, "connect", AsyncMock(side_effect=OSError("gone"))):
+        drop_isolated_session_database(_BASE_TEST_URL + "_s123_1_deadbeef")  # must not raise
+
+
+def test_drop_isolated_session_database_drops_the_named_database() -> None:
+    conn = AsyncMock()
+    conn.execute = AsyncMock()
+    conn.close = AsyncMock()
+    with patch.object(db_safety.asyncpg, "connect", AsyncMock(return_value=conn)):
+        drop_isolated_session_database(
+            "postgresql+asyncpg://dental_test:pw@db_test:5432/dental_clinic_test_s1_1_aaaaaaaa"
+        )
+    drop_calls = [c.args[0] for c in conn.execute.call_args_list if "DROP DATABASE" in c.args[0]]
+    assert len(drop_calls) == 1
+    assert "dental_clinic_test_s1_1_aaaaaaaa" in drop_calls[0]

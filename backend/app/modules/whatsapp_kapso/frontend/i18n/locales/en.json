@@ -38,6 +38,7 @@
       "appointment_confirmation": "Appointment confirmation",
       "appointment_reminder": "Appointment reminder",
       "appointment_cancelled": "Appointment cancellation",
+      "appointment_reschedule": "Appointment rescheduled",
       "budget_sent": "Quote sent",
       "budget_accepted": "Quote accepted",
       "budget_reminder": "Quote reminder",

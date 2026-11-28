@@ -17,11 +17,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from app.core.auth.schemas import RESET_EMAIL_LOCALES
 from app.core.email.service import TEMPLATES_DIR
 
 EXPECTED_LOCALES = {"es", "en", "fr", "pt", "ta", "te", "hi", "de", "hu", "pl", "it", "ar"}
 # Overlay dirs: subset of templates, not subject to full-file parity.
 OVERLAY_LOCALES = {"pt-BR"}
+
+# password_reset is deliberately scoped to RESET_EMAIL_LOCALES only (not
+# every locale) — the reference locale "es" never ships it, so every
+# locale in RESET_EMAIL_LOCALES legitimately has it as an "extra".
+_PASSWORD_RESET_TEMPLATES = {"password_reset.html", "password_reset.txt"}
+LOCALE_ONLY_TEMPLATES: dict[str, set[str]] = {
+    locale: _PASSWORD_RESET_TEMPLATES for locale in RESET_EMAIL_LOCALES
+}
 
 # Country-specific templates a locale deliberately does not ship: Telugu
 # targets Indian clinics, which never run Spain's Verifactu (AEAT).
@@ -58,7 +67,7 @@ def test_every_locale_ships_the_same_template_set() -> None:
             continue
         files = {f.name for f in path.iterdir() if f.is_file()}
         missing = reference - files - COUNTRY_EXEMPT.get(locale, set())
-        extra = files - reference
+        extra = files - reference - LOCALE_ONLY_TEMPLATES.get(locale, set())
         assert not missing and not extra, (
             f"{locale}/ is out of parity with {reference_locale}/: "
             f"missing={sorted(missing)} extra={sorted(extra)}"

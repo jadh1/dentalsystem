@@ -12,6 +12,7 @@ DentalPin would send a real Google server.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
@@ -43,6 +44,11 @@ def test_build_authorization_url_contains_required_params(monkeypatch):
     assert "state=abc" in url
     assert "access_type=offline" in url
     assert "prompt=consent" in url
+    scopes = set(parse_qs(urlparse(url).query)["scope"][0].split())
+    assert scopes == {
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+    }
 
 
 @pytest.mark.asyncio
@@ -118,6 +124,63 @@ async def test_create_event_returns_external_id(monkeypatch):
     assert captured["url"] == f"{google_adapter.API_BASE}/calendars/primary/events"
     assert captured["json"]["summary"] == "Cleaning"
     assert captured["json"]["start"]["dateTime"] == EVENT.start_time.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_create_event_with_client_id_includes_id_in_body(monkeypatch):
+    """Bug A2 closure: a caller-chosen id (the durable operation identity
+    established before the external call) must reach Google's events.insert
+    verbatim, per its documented caller-chosen-id support."""
+    captured = {}
+
+    async def fake_request(method, url, *, conflict_as_exists=False, **kwargs):
+        captured["json"] = kwargs["json"]
+        captured["conflict_as_exists"] = conflict_as_exists
+        return httpx.Response(200, json={"id": "my-chosen-id"})
+
+    monkeypatch.setattr(google_adapter, "_request", fake_request)
+    external_id = await GoogleCalendarAdapter().create_event(
+        access_token="AT", calendar_id="primary", event=EVENT, event_id="my-chosen-id"
+    )
+    assert external_id == "my-chosen-id"
+    assert captured["json"]["id"] == "my-chosen-id"
+    assert captured["conflict_as_exists"] is True
+
+
+@pytest.mark.asyncio
+async def test_create_event_duplicate_client_id_raises_already_exists(monkeypatch):
+    """A 409 naming the id as a duplicate must surface as the specific
+    reconciliation-triggering exception, not a generic adapter error."""
+    from app.modules.calendar_sync.adapters.base import CalendarEventAlreadyExistsError
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, text='{"error": "duplicate resource id"}')
+
+    real_async_client = httpx.AsyncClient
+
+    def fake_async_client(*, timeout):
+        return real_async_client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(google_adapter.httpx, "AsyncClient", fake_async_client)
+
+    with pytest.raises(CalendarEventAlreadyExistsError):
+        await GoogleCalendarAdapter().create_event(
+            access_token="AT", calendar_id="primary", event=EVENT, event_id="already-there"
+        )
+
+
+@pytest.mark.asyncio
+async def test_get_event_returns_none_on_404(monkeypatch):
+    from app.modules.calendar_sync.adapters.base import CalendarProviderAdapterError
+
+    async def fake_request(method, url, **kwargs):
+        raise CalendarProviderAdapterError("Google Calendar returned HTTP 404: not found")
+
+    monkeypatch.setattr(google_adapter, "_request", fake_request)
+    result = await GoogleCalendarAdapter().get_event(
+        access_token="AT", calendar_id="primary", external_event_id="missing"
+    )
+    assert result is None
 
 
 @pytest.mark.asyncio

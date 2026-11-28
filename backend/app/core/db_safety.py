@@ -38,6 +38,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+import secrets
+import time
 
 import asyncpg
 from sqlalchemy.engine import make_url
@@ -334,3 +337,151 @@ def assert_safe_migration(
             "and re-run — this must name the exact target database, not a "
             "boolean flag."
         )
+
+
+# --------------------------------------------------------------------------- #
+# Per-session test database isolation.
+#
+# Confirmed defect (2026-11-25): `TEST_DATABASE_URL` names one fixed,
+# long-lived database (`dental_clinic_test` locally via docker-compose's
+# `db_test`, `dental_clinic_pytest` in CI). `db_session` (conftest.py) runs
+# a full `Base.metadata.create_all` / `drop_all` cycle against it for
+# *every single test*. That's safe for exactly one pytest process at a
+# time — two concurrent processes (two local `docker compose exec backend
+# pytest` invocations; a developer and an agent running tests at once)
+# race each other's schema DDL on the same tables. Reproduced directly:
+# `asyncpg.exceptions.UndefinedTableError: relation "users" does not
+# exist` and `DeadlockDetectedError` when one process's `drop_all`
+# interleaved with another's `create_all`/queries.
+#
+# Fix: each pytest *process* gets its own uniquely-named sibling database
+# on the same Postgres server, created once, eagerly, the same place and
+# for the same reason `conftest.py` already redirects `DATABASE_URL` —
+# before `app.database`/`app.main` import and bind their module-level
+# engine to whatever `DATABASE_URL` is at that moment (see conftest.py's
+# own comment). `db_session`'s per-test create_all/drop_all is otherwise
+# completely unchanged — it still does exactly what it did before, just
+# against a database nothing else is touching.
+#
+# A pytest process with no reachable Postgres at all (the manifest/catalog
+# CI jobs, which use a deliberately unreachable `DATABASE_URL=.../stub`)
+# must keep working with zero network access — `create_isolated_session_
+# database` only ever returns `None` for "can't even connect", never
+# raises for it, so conftest.py's caller falls back to the original,
+# unchanged `TEST_DATABASE_URL` exactly as before this fix existed. Once
+# connected, any other failure (e.g. `CREATE DATABASE` itself failing) is
+# a real misconfiguration in an otherwise-live environment and is allowed
+# to raise — silently falling back there would quietly reintroduce the
+# exact shared-database collision this fix exists to close.
+# --------------------------------------------------------------------------- #
+
+#: Matches names this mechanism itself generated, e.g.
+#: ``dental_clinic_test_s1795564800_42_a1b2c3d4`` — `base` must equal the
+#: literal `TEST_DATABASE_URL` database name so the sweep below can never
+#: match a database it didn't create (never the bare base name itself,
+#: never anything unrelated).
+_SESSION_DB_NAME_RE = re.compile(r"^(?P<base>.+)_s(?P<ts>\d+)_(?P<pid>\d+)_(?P<rand>[0-9a-f]{8})$")
+
+#: How old an unreclaimed session database has to be before a *new*
+#: session's startup sweep will drop it. Generous relative to any real
+#: test run (minutes), short enough to reclaim a killed/crashed session
+#: (no `pytest_sessionfinish`, e.g. SIGKILL) within the same working day
+#: rather than leaking disposable databases indefinitely.
+SESSION_DB_STALE_SECONDS = 6 * 3600
+
+
+def _session_database_name(base_name: str) -> str:
+    return f"{base_name}_s{int(time.time())}_{os.getpid()}_{secrets.token_hex(4)}"
+
+
+def _maintenance_dsn(url: str) -> str:
+    """Swap in Postgres's always-present bootstrap database (`postgres`)
+    — `CREATE DATABASE`/`DROP DATABASE` cannot run against the database
+    they're creating or dropping, so admin operations need a connection
+    to some other database on the same server."""
+    return (
+        make_url(url)
+        .set(drivername="postgresql", database="postgres")
+        .render_as_string(hide_password=False)
+    )
+
+
+async def _drop_stale_session_databases(conn: asyncpg.Connection, base_name: str) -> None:
+    """Best-effort reclaim of databases orphaned by a session that never
+    reached its own `pytest_sessionfinish` (killed, crashed). Only ever
+    matches names this exact mechanism generated for this exact base
+    database — never touches `base_name` itself, never anything else on
+    the server. A database still in use by a genuinely slow/long-running
+    concurrent session is protected by the age threshold, not by locking.
+    """
+    rows = await conn.fetch("SELECT datname FROM pg_database WHERE datistemplate = false")
+    now = time.time()
+    prefix = f"{base_name}_s"
+    for row in rows:
+        name = row["datname"]
+        if not name.startswith(prefix):
+            continue
+        match = _SESSION_DB_NAME_RE.match(name)
+        if not match or match.group("base") != base_name:
+            continue
+        if now - int(match.group("ts")) < SESSION_DB_STALE_SECONDS:
+            continue
+        try:
+            await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        except Exception:
+            pass  # another session may be reclaiming it too — not fatal
+
+
+async def _create_isolated_session_database_async(base_test_url: str) -> str | None:
+    base_name = _identity(base_test_url)[2]
+    try:
+        conn = await asyncpg.connect(_maintenance_dsn(base_test_url), timeout=5)
+    except Exception:
+        return None
+
+    try:
+        await _drop_stale_session_databases(conn, base_name)
+        new_name = _session_database_name(base_name)
+        # CREATE DATABASE cannot run inside a transaction block; a plain
+        # top-level statement on a fresh connection is Postgres's own
+        # required form for it.
+        await conn.execute(f'CREATE DATABASE "{new_name}"')
+    finally:
+        await conn.close()
+
+    return make_url(base_test_url).set(database=new_name).render_as_string(hide_password=False)
+
+
+async def _drop_isolated_session_database_async(session_url: str) -> None:
+    name = _identity(session_url)[2]
+    try:
+        conn = await asyncpg.connect(_maintenance_dsn(session_url), timeout=5)
+    except Exception:
+        return  # server already gone (container torn down) — nothing to do
+    try:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    except Exception:
+        pass
+    finally:
+        await conn.close()
+
+
+def create_isolated_session_database(base_test_url: str) -> str | None:
+    """Create this pytest process's own sibling database and return its
+    full URL — or `None` if the server can't be reached at all (the
+    caller's contract: fall back to `base_test_url` unchanged in that
+    case). Called once, eagerly, synchronously, at `conftest.py` import
+    time — no event loop is running yet, so a plain `asyncio.run()` is
+    safe here (contrast `ensure_live_verified_async`, needed specifically
+    because `db_session` is itself already inside one)."""
+    return asyncio.run(_create_isolated_session_database_async(base_test_url))
+
+
+def drop_isolated_session_database(session_url: str) -> None:
+    """Best-effort teardown for `pytest_sessionfinish` — never raises (a
+    failed cleanup must not turn a green run red; the startup sweep in
+    `create_isolated_session_database` reclaims it next time regardless)."""
+    try:
+        asyncio.run(_drop_isolated_session_database_async(session_url))
+    except Exception:
+        pass

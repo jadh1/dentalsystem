@@ -42,6 +42,7 @@
       "appointment_confirmation": "Terminbestätigung",
       "appointment_reminder": "Terminerinnerung",
       "appointment_cancelled": "Terminabsage",
+      "appointment_reschedule": "Terminverschiebung",
       "budget_sent": "Kostenvoranschlag gesendet",
       "budget_accepted": "Kostenvoranschlag akzeptiert",
       "budget_reminder": "Kostenvoranschlag-Erinnerung",

@@ -1,6 +1,6 @@
 """sistema_ts API: settings gate, opposition, item types, documents."""
 
-from datetime import UTC, date, datetime
+from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -112,10 +112,15 @@ async def test_opposition_roundtrip(client: AsyncClient, auth_headers, test_clin
         url, json={"opposed": True, "note": "richiesta verbale"}, headers=auth_headers
     )
     assert res.status_code == 200 and res.json()["data"]["opposed"] is True
-    # The route stamps datetime.now(UTC).date() (router.py:349), so compare
-    # against the same clock: local date.today() is a day ahead of it for
-    # part of every day in any timezone east of UTC.
-    assert res.json()["data"]["opposed_since"] == datetime.now(UTC).date().isoformat()
+    # The route stamps the clinic's own local day (`clinic_today_for`,
+    # router.py), not the server's UTC clock — compare against the same
+    # clock the route actually uses. A raw `datetime.now(UTC).date()`
+    # comparison here disagrees with the route for part of every day in
+    # any clinic timezone ahead of UTC (confirmed root cause, not a rare
+    # midnight-crossing flake — see TIMEZONE_ARCHITECTURE_INVESTIGATION.md §4).
+    from app.core.utils.dates import clinic_today
+
+    assert res.json()["data"]["opposed_since"] == clinic_today(test_clinic.timezone).isoformat()
     res = await client.put(url, json={"opposed": False}, headers=auth_headers)
     assert res.json()["data"]["opposed"] is False and res.json()["data"]["revoked_at"] is not None
 

@@ -18,12 +18,15 @@ from app.core.agents import AgentContext, Tool, ToolCategory
 
 from .channels import Channel
 from .gateway import NotificationGateway
-from .models import NotificationType
+from .models import PatientNotificationType
 
 
 class SendNotificationArgs(BaseModel):
     patient_id: UUID
-    notification_type: NotificationType = Field(description="Tipo de notificación.")
+    # Patient-facing types only — this tool always sends to a specific
+    # patient; staff-only types (e.g. copilot_morning_digest) have no
+    # patient recipient to resolve.
+    notification_type: PatientNotificationType = Field(description="Tipo de notificación.")
     channel: Channel | None = Field(
         default=None,
         description="Canal forzado (email / whatsapp). None = automático con fallback.",

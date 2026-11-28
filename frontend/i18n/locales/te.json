@@ -2435,6 +2435,8 @@
       "appointment_confirmation_desc": "అపాయింట్‌మెంట్ షెడ్యూల్ అయినప్పుడు నిర్ధారణ ఈమెయిల్",
       "appointment_cancelled": "అపాయింట్‌మెంట్ రద్దు",
       "appointment_cancelled_desc": "అపాయింట్‌మెంట్ రద్దు అయినప్పుడు సమాచార ఈమెయిల్",
+      "appointment_reschedule": "అపాయింట్‌మెంట్ రీషెడ్యూల్",
+      "appointment_reschedule_desc": "అపాయింట్‌మెంట్ రీషెడ్యూల్ అయినప్పుడు సమాచార ఈమెయిల్",
       "appointment_reminder": "అపాయింట్‌మెంట్ రిమైండర్",
       "appointment_reminder_desc": "అపాయింట్‌మెంట్‌కు ముందు రిమైండర్ ఈమెయిల్",
       "budget_sent": "అంచనా పంపడం",

@@ -53,6 +53,24 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  # Local SMTP inbox for exercising the real EmailProvider/SMTPProvider
+  # abstraction without sending anywhere real. See
+  # docs/technical/EMAIL_MAILPIT_TESTING_PREPARATION.md for the full
+  # design/safety review. No SMTP port published to the host — only
+  # `backend` (same compose network) reaches it, as `mailpit:1025`.
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    container_name: dentalpin-mailpit
+    ports:
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8025/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
   backend:
     build: ./backend
     environment:
@@ -115,12 +133,24 @@ services:
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentalpin.com}
       EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-DentalPin}
+      # Personal calendar OAuth (calendar_sync). Optional: an empty value
+      # keeps the provider disabled. Real credentials belong only in the
+      # gitignored local .env, never in this tracked compose file.
+      GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      GOOGLE_CALENDAR_REDIRECT_URI: ${GOOGLE_CALENDAR_REDIRECT_URI:-}
+      MICROSOFT_CALENDAR_CLIENT_ID: ${MICROSOFT_CALENDAR_CLIENT_ID:-}
+      MICROSOFT_CALENDAR_CLIENT_SECRET: ${MICROSOFT_CALENDAR_CLIENT_SECRET:-}
+      MICROSOFT_CALENDAR_TENANT: ${MICROSOFT_CALENDAR_TENANT:-common}
+      MICROSOFT_CALENDAR_REDIRECT_URI: ${MICROSOFT_CALENDAR_REDIRECT_URI:-}
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
       db_test:
+        condition: service_healthy
+      mailpit:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=2).status == 200 else 1)"]
@@ -141,6 +171,7 @@ services:
       - ./docs:/docs:ro
       - ./backend:/backend:ro
       - ./.env.example:/.env.example:ro
+      - ./.env.prod.example:/.env.prod.example:ro
       - ./docker-compose.yml:/docker-compose.yml:ro
       - ./docker-compose.prod.yml:/docker-compose.prod.yml:ro
       - ./docker-compose.coolify.yml:/docker-compose.coolify.yml:ro

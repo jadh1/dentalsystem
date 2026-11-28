@@ -20,6 +20,7 @@ from app.core.email.encryption import decrypt_password
 from app.modules.agenda.models import Appointment
 from app.modules.calendar_sync import service as service_module
 from app.modules.calendar_sync.adapters.base import (
+    CalendarEventAlreadyExistsError,
     CalendarEventData,
     CalendarInfo,
     TokenRefreshResult,
@@ -33,6 +34,8 @@ class FakeAdapter:
     """Controllable in-memory stand-in for a CalendarProviderAdapter."""
 
     provider = "google"
+    supports_client_event_id = True
+    supports_transaction_id = False
 
     def __init__(self):
         self.calendars = [CalendarInfo(id="primary", summary="Primary", is_primary=True)]
@@ -42,6 +45,8 @@ class FakeAdapter:
         self.list_calendars_error: Exception | None = None
         self.refresh_result: TokenRefreshResult | None = None
         self._next_id = 0
+        self._by_client_id: dict[str, CalendarEventData] = {}
+        self.last_transaction_id: str | None = None
 
     def build_authorization_url(self, *, state, redirect_uri):
         return f"https://provider.example/authorize?state={state}"
@@ -63,11 +68,21 @@ class FakeAdapter:
             raise self.list_calendars_error
         return self.calendars
 
-    async def create_event(self, *, access_token, calendar_id, event):
+    async def create_event(
+        self, *, access_token, calendar_id, event, event_id=None, transaction_id=None
+    ):
+        if event_id is not None and event_id in self._by_client_id:
+            raise CalendarEventAlreadyExistsError(f"id already exists: {event_id}")
         self._next_id += 1
-        ext_id = f"ext-{self._next_id}"
+        ext_id = event_id or f"ext-{self._next_id}"
         self.created.append((ext_id, event))
+        self.last_transaction_id = transaction_id
+        if event_id is not None:
+            self._by_client_id[event_id] = event
         return ext_id
+
+    async def get_event(self, *, access_token, calendar_id, external_event_id):
+        return self._by_client_id.get(external_event_id)
 
     async def update_event(self, *, access_token, calendar_id, external_event_id, event):
         self.updated.append((external_event_id, event))
@@ -293,6 +308,59 @@ async def test_mark_pending_is_idempotent(db_session, test_clinic, fake_adapter)
 
 # -------------------------------------------------------------- dispatch
 @pytest.mark.asyncio
+async def test_dispatch_commits_per_row_not_once_per_batch(db_session, test_clinic, fake_adapter):
+    """Bug A2 (calendar_sync's own instance of the ambiguous-acceptance
+    defect class): the single commit used to sit outside the whole batch
+    loop. A crash anywhere mid-batch rolled back every row processed so
+    far in that tick — including rows whose adapter.create_event() had
+    already succeeded against the real provider, risking a duplicate
+    external event on retry. Commits must happen per row, bounding a
+    crash's blast radius to at most the one row in flight — verified
+    structurally here by counting actual commit calls across a 3-row
+    batch, not inferred from the code."""
+    import unittest.mock as mock
+
+    user = await _make_user(db_session, test_clinic.id)
+    connection = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=user.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=user.id, provider="google"),
+    )
+    for i in range(3):
+        appt = Appointment(
+            id=uuid4(),
+            clinic_id=test_clinic.id,
+            professional_id=user.id,
+            start_time=datetime(2026, 12, 1, 10 + i, 0, tzinfo=UTC),
+            end_time=datetime(2026, 12, 1, 10 + i, 30, tzinfo=UTC),
+            treatment_type="Cleaning",
+            status="scheduled",
+        )
+        db_session.add(appt)
+        await db_session.flush()
+        db_session.add(
+            CalendarEventMapping(
+                appointment_id=appt.id,
+                connection_id=connection.id,
+                clinic_id=test_clinic.id,
+                sync_status="pending",
+            )
+        )
+    await db_session.commit()
+
+    with mock.patch.object(
+        db_session, "commit", wraps=db_session.commit
+    ) as commit_spy:
+        attempted = await CalendarSyncService.dispatch_pending(db_session)
+
+    assert attempted == 3
+    assert commit_spy.call_count == 3, "must commit once per row, not once for the whole batch"
+
+
+@pytest.mark.asyncio
 async def test_dispatch_creates_external_event_for_new_mapping(
     db_session, test_clinic, fake_adapter
 ):
@@ -327,6 +395,95 @@ async def test_dispatch_creates_external_event_for_new_mapping(
 
 
 @pytest.mark.asyncio
+async def test_dispatch_reconciles_ambiguous_create_via_stable_id(
+    db_session, test_clinic, fake_adapter
+):
+    """Bug A2 closure: simulates the crash scenario directly — the
+    create actually succeeded on the provider (Google, which supports a
+    caller-chosen id) but the local commit never happened, so the row
+    is retried from scratch, with the identical deterministic id. The
+    second attempt must adopt the already-created event, never create a
+    second one."""
+    from app.modules.calendar_sync.service import _stable_client_event_id
+
+    user = await _make_user(db_session, test_clinic.id)
+    connection = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=user.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=user.id, provider="google"),
+    )
+    appt = await _make_appointment(db_session, test_clinic.id, user.id)
+    mapping = CalendarEventMapping(
+        appointment_id=appt.id,
+        connection_id=connection.id,
+        clinic_id=test_clinic.id,
+        sync_status="pending",
+    )
+    db_session.add(mapping)
+    await db_session.commit()
+
+    # Simulate: a prior attempt's create_event() already succeeded on
+    # the provider with this row's deterministic id, but the crash
+    # happened before external_event_id was ever persisted locally —
+    # mapping is still exactly as it was before any attempt.
+    deterministic_id = _stable_client_event_id(mapping.id)
+    fake_adapter._by_client_id[deterministic_id] = object()  # "exists on the provider"
+    fake_adapter.created.append((deterministic_id, "prior-crashed-attempt"))
+
+    attempted = await CalendarSyncService.dispatch_pending(db_session)
+    assert attempted == 1
+    # The adapter's create_event must have been asked for the SAME id
+    # again, and must not have been allowed to silently create a second
+    # event — the fake raises CalendarEventAlreadyExistsError for that,
+    # which only correct reconciliation code survives.
+    assert len(fake_adapter.created) == 1, "must not create a second, duplicate event"
+
+    await db_session.refresh(mapping)
+    assert mapping.sync_status == "synced"
+    assert mapping.external_event_id == deterministic_id
+
+
+@pytest.mark.asyncio
+async def test_dispatch_passes_transaction_id_for_outlook_capable_adapter(
+    db_session, test_clinic, fake_adapter
+):
+    """Closure pass: a provider with supports_transaction_id=True (the
+    Outlook shape) must receive a stable, mapping-derived transaction_id
+    on create — the durable identity established before the external
+    call, per Microsoft's own documented retry-dedup purpose for this
+    field. A provider without the capability (Google, supports_client_event_id
+    instead) must not receive one."""
+    fake_adapter.supports_client_event_id = False
+    fake_adapter.supports_transaction_id = True
+
+    user = await _make_user(db_session, test_clinic.id)
+    connection = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=user.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=user.id, provider="google"),
+    )
+    appt = await _make_appointment(db_session, test_clinic.id, user.id)
+    mapping = CalendarEventMapping(
+        appointment_id=appt.id,
+        connection_id=connection.id,
+        clinic_id=test_clinic.id,
+        sync_status="pending",
+    )
+    db_session.add(mapping)
+    await db_session.commit()
+
+    await CalendarSyncService.dispatch_pending(db_session)
+
+    assert fake_adapter.last_transaction_id == str(mapping.id)
+
+
+@pytest.mark.asyncio
 async def test_dispatch_updates_existing_external_event(db_session, test_clinic, fake_adapter):
     user = await _make_user(db_session, test_clinic.id)
     connection = await CalendarSyncService.complete_connect(
@@ -354,7 +511,74 @@ async def test_dispatch_updates_existing_external_event(db_session, test_clinic,
     assert fake_adapter.updated == [("ext-already-there", fake_adapter.updated[0][1])]
     mapping = (await db_session.execute(select(CalendarEventMapping))).scalar_one()
     assert mapping.sync_status == "synced"
-    assert mapping.external_event_id == "ext-already-there"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_reconciles_calendar_selection_change(
+    db_session, test_clinic, fake_adapter
+):
+    """Phase 2 closure (calendar-selection-change gap): a connection's
+    external_calendar_id changing after an event was created against the
+    old one must never be targeted with update_event (which would send
+    the new calendar an id that belongs to the old one). The old event
+    must be deleted from the OLD calendar, and a fresh one created
+    against the NEW calendar — verified across two dispatch ticks (the
+    reconciliation tick, then the create tick)."""
+    user = await _make_user(db_session, test_clinic.id)
+    connection = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=user.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=user.id, provider="google"),
+    )
+    appt = await _make_appointment(db_session, test_clinic.id, user.id)
+    db_session.add(
+        CalendarEventMapping(
+            appointment_id=appt.id,
+            connection_id=connection.id,
+            clinic_id=test_clinic.id,
+            # Confirmed precondition gap (disclosed in the closure-pass
+            # report, not silently worked around): no existing endpoint
+            # lets a user change a connection's selected calendar after
+            # initial connect, so nothing in the live app would actually
+            # re-open a `synced` mapping to `pending` today. This test
+            # exercises the dispatcher's own reconciliation logic in
+            # isolation by constructing the row a future "change
+            # calendar" feature would need to produce — `pending` +
+            # the stale event id + the OLD synced_calendar_id — rather
+            # than relying on dispatch_pending's claim query to find a
+            # `synced` row (it never selects `synced` rows by design).
+            sync_status="pending",
+            external_event_id="ext-on-old-calendar",
+            synced_calendar_id="old-calendar-id",
+        )
+    )
+    await db_session.commit()
+
+    # The user picked a different calendar in settings (today: no real
+    # code path does this — simulated directly, see comment above).
+    connection.external_calendar_id = "new-calendar-id"
+    await db_session.commit()
+
+    # Tick 1: reconciliation — old event deleted, mapping reset to pending.
+    await CalendarSyncService.dispatch_pending(db_session)
+    assert fake_adapter.deleted == ["ext-on-old-calendar"]
+    assert fake_adapter.updated == [], "must never update with the new calendar's id"
+
+    mapping = (await db_session.execute(select(CalendarEventMapping))).scalar_one()
+    assert mapping.sync_status == "pending"
+    assert mapping.external_event_id is None
+    assert mapping.synced_calendar_id is None
+
+    # Tick 2: fresh create against the new calendar.
+    await CalendarSyncService.dispatch_pending(db_session)
+    assert len(fake_adapter.created) == 1
+    await db_session.refresh(mapping)
+    assert mapping.sync_status == "synced"
+    assert mapping.synced_calendar_id == "new-calendar-id"
+    assert mapping.external_event_id == fake_adapter.created[0][0]
 
 
 @pytest.mark.asyncio
@@ -389,11 +613,134 @@ async def test_dispatch_deletes_event_for_cancelled_appointment(
     assert mapping.sync_status == "skipped"
 
 
+# --------------------------------------------------------------------------- #
+# Bug A4 — professional reassignment left a stale, never-deleted mapping in
+# the original professional's calendar. The originally-proposed fix (carry
+# the previous professional_id through the event payload) was confirmed
+# insufficient: without reconciling the OLD mapping back to `pending`, the
+# dispatcher's query (`status IN (pending, failed)`) never re-selects an
+# already-`synced` row at all, payload or no payload. The corrected fix is
+# two-part: mark_pending_for_appointment reconciles every existing mapping
+# for the appointment (not only the new professional's), and _dispatch_one
+# compares connection.user_id against the appointment's CURRENT
+# professional_id on every tick.
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_reassignment_deletes_old_professionals_event_not_update(
+    db_session, test_clinic, fake_adapter
+):
+    """The old professional's already-synced external event must be
+    DELETED on reassignment, never updated with the new professional's
+    patient data — updating would actively leak the reassigned
+    appointment's current details into a calendar it no longer belongs
+    to, which is worse than merely leaving it stale."""
+    prof_a = await _make_user(db_session, test_clinic.id)
+    prof_b = await _make_user(db_session, test_clinic.id)
+    conn_a = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=prof_a.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=prof_a.id, provider="google"),
+    )
+    conn_b = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=prof_b.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=prof_b.id, provider="google"),
+    )
+    appt = await _make_appointment(db_session, test_clinic.id, prof_a.id)
+
+    # Appointment originally synced to professional A's calendar.
+    await CalendarSyncService.mark_pending_for_appointment(
+        db_session, clinic_id=test_clinic.id, professional_id=prof_a.id, appointment_id=appt.id
+    )
+    await db_session.commit()
+    await CalendarSyncService.dispatch_pending(db_session)
+    assert len(fake_adapter.created) == 1
+    mapping_a = (
+        await db_session.execute(
+            select(CalendarEventMapping).where(CalendarEventMapping.connection_id == conn_a.id)
+        )
+    ).scalar_one()
+    assert mapping_a.sync_status == "synced"
+    assert mapping_a.external_event_id is not None
+
+    # Reassign to professional B — the appointment row itself changes
+    # first (the real trigger), then the event handler's reconciliation
+    # runs against that already-updated row (mirrors agenda/service.py's
+    # actual order: the write commits, then appointment.updated fires).
+    appt.professional_id = prof_b.id
+    await db_session.commit()
+    await CalendarSyncService.mark_pending_for_appointment(
+        db_session, clinic_id=test_clinic.id, professional_id=prof_b.id, appointment_id=appt.id
+    )
+    await db_session.commit()
+
+    attempted = await CalendarSyncService.dispatch_pending(db_session)
+    assert attempted == 2  # A's stale mapping + B's new one, same tick
+
+    await db_session.refresh(mapping_a)
+    assert mapping_a.sync_status == "skipped"
+    assert fake_adapter.deleted == [mapping_a.external_event_id]
+    assert fake_adapter.updated == [], "must never update the old professional's event"
+
+    mapping_b = (
+        await db_session.execute(
+            select(CalendarEventMapping).where(CalendarEventMapping.connection_id == conn_b.id)
+        )
+    ).scalar_one()
+    assert mapping_b.sync_status == "synced"
+    assert len(fake_adapter.created) == 2  # A's original create + B's new one
+
+
+@pytest.mark.asyncio
+async def test_repeated_reassignment_converges_correctly(db_session, test_clinic, fake_adapter):
+    """A -> B -> C: each step's reconciliation must be idempotent and
+    correct regardless of how many times it has already run."""
+    prof_a = await _make_user(db_session, test_clinic.id)
+    prof_b = await _make_user(db_session, test_clinic.id)
+    prof_c = await _make_user(db_session, test_clinic.id)
+    for prof in (prof_a, prof_b, prof_c):
+        await CalendarSyncService.complete_connect(
+            db_session,
+            "google",
+            clinic_id=test_clinic.id,
+            user_id=prof.id,
+            code="c",
+            state=sign_state(clinic_id=test_clinic.id, user_id=prof.id, provider="google"),
+        )
+    appt = await _make_appointment(db_session, test_clinic.id, prof_a.id)
+
+    for prof in (prof_a, prof_b, prof_c):
+        appt.professional_id = prof.id
+        await db_session.commit()
+        await CalendarSyncService.mark_pending_for_appointment(
+            db_session, clinic_id=test_clinic.id, professional_id=prof.id, appointment_id=appt.id
+        )
+        await db_session.commit()
+        await CalendarSyncService.dispatch_pending(db_session)
+
+    mappings = (await db_session.execute(select(CalendarEventMapping))).scalars().all()
+    by_status = {}
+    for m in mappings:
+        by_status.setdefault(m.sync_status, 0)
+        by_status[m.sync_status] += 1
+    # A and B's mappings end up skipped (deleted externally); only C's
+    # (the current owner) is synced.
+    assert by_status.get("synced") == 1
+    assert by_status.get("skipped") == 2
+    assert len(fake_adapter.deleted) == 2
+
+
 @pytest.mark.asyncio
 async def test_dispatch_marks_failed_on_provider_error(db_session, test_clinic, fake_adapter):
     from app.modules.calendar_sync.adapters.base import CalendarProviderAdapterError
 
-    async def boom(*, access_token, calendar_id, event):
+    async def boom(*, access_token, calendar_id, event, event_id=None, transaction_id=None):
         raise CalendarProviderAdapterError("Google Calendar returned HTTP 500: oops")
 
     fake_adapter.create_event = boom

@@ -33,7 +33,6 @@ from app.core.agents.service import AgentService
 from app.core.agents.tools.registry import tool_registry
 from app.core.auth.models import ClinicMembership, User
 from app.core.auth.rbac import granted_permissions_for
-from app.core.email.service import EmailService
 from app.core.events import event_bus
 from app.core.events.types import EventType
 from app.database import async_session_maker
@@ -87,7 +86,7 @@ async def _clinic_tz(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
 
 
 async def _digest_context(
-    db: AsyncSession, clinic_id: UUID, user_id: UUID, today: date
+    db: AsyncSession, clinic_id: UUID, user_id: UUID, today: date, dedup_key: str
 ) -> dict | None:
     """Gather digest data for one recipient via the registry, scoped to
     that recipient's role permissions, or None when undeliverable."""
@@ -111,7 +110,7 @@ async def _digest_context(
         agent_id=agent.id,
         clinic_id=clinic_id,
         supervisor_id=user.id,
-        metadata={"surface": "copilot_digest"},
+        metadata={"surface": "copilot_digest", "dedup_key": dedup_key},
     )
     ctx = AgentContext(
         agent_id=agent.id,
@@ -161,7 +160,43 @@ async def _send_for_clinic(clinic_id: UUID, today: date, sem: asyncio.Semaphore)
                     user_id = UUID(str(raw_id))
                 except (ValueError, TypeError):
                     continue
-                context = await _digest_context(db, clinic_id, user_id, today)
+
+                dedup_key = f"copilot_digest:{clinic_id}:{user_id}:{today.isoformat()}"
+                # Closure pass: dedup at the source, not just at the email
+                # enqueue. The notifications-side dedup_key already
+                # prevented a double-fire from sending the digest twice,
+                # but _digest_context's own agent/session creation (and
+                # the tool calls it drives) still ran a second time,
+                # producing a misleading *second logical execution*
+                # record for a digest that only actually happened once.
+                # Checking first means a double-fire never starts the
+                # expensive, duplicative work at all — this distinguishes
+                # "ran twice" from "one logical run, reported once", it
+                # doesn't just relabel a second run after the fact.
+                # AgentSession is core infra (app.core.agents), not a
+                # peer module, so this needs no new cross-module
+                # dependency — same footing as EmailService already is.
+                from app.core.agents.models import AgentSession
+
+                already_ran = (
+                    await db.execute(
+                        select(AgentSession.id).where(
+                            AgentSession.clinic_id == clinic_id,
+                            AgentSession.session_metadata["dedup_key"].astext == dedup_key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if already_ran is not None:
+                    logger.info(
+                        "copilot digest: clinic %s recipient %s already ran for %s "
+                        "(scheduler double-fire) — skipped, not re-run",
+                        clinic_id,
+                        raw_id,
+                        today.isoformat(),
+                    )
+                    continue
+
+                context = await _digest_context(db, clinic_id, user_id, today, dedup_key)
                 if context is None:
                     logger.info(
                         "copilot digest: clinic %s recipient %s undeliverable, skipped",
@@ -170,26 +205,40 @@ async def _send_for_clinic(clinic_id: UUID, today: date, sem: asyncio.Semaphore)
                     )
                     continue
                 recipient: User = context.pop("recipient")
-                result = await EmailService().send_templated(
-                    to_email=recipient.email,
-                    to_name=f"{recipient.first_name} {recipient.last_name}",
-                    template_key="copilot_morning_digest",
-                    subject=subject,
-                    locale=locale,
-                    context={**context, "clinic_name": clinic_name},
-                    db=db,
-                    clinic_id=clinic_id,
-                )
-                await db.commit()
+                # Bug A3: this used to call EmailService directly,
+                # bypassing the notifications outbox entirely — no
+                # dedup_key (a scheduler double-fire sent the digest
+                # twice with nothing to catch it), no retry/backoff, no
+                # audit row. copilot keeps manifest.depends = [] (ADR
+                # 0003) and must not import notifications.gateway
+                # directly, so this publishes the fully-resolved send
+                # request instead — notifications subscribes
+                # (COPILOT_DIGEST_REQUESTED) and calls
+                # NotificationGateway.enqueue itself, using only the data
+                # carried in this payload. The dedup_key is keyed on
+                # clinic+recipient+date, so a scheduler double-fire (the
+                # multi-replica risk this module's own scheduled job has
+                # no row-claim to prevent on its own) collapses to one
+                # queued message, not two sent ones.
                 await event_bus.publish(
-                    EventType.COPILOT_DIGEST_SENT,
+                    EventType.COPILOT_DIGEST_REQUESTED,
                     {
                         "clinic_id": str(clinic_id),
                         "recipient_user_id": str(recipient.id),
+                        "to_email": recipient.email,
+                        "to_name": f"{recipient.first_name} {recipient.last_name}",
+                        "subject": subject,
+                        "locale": locale,
+                        "context": {**context, "clinic_name": clinic_name},
                         "date": today.isoformat(),
-                        "email_status": result.status.value,
+                        "dedup_key": f"copilot_digest:{clinic_id}:{recipient.id}:{today.isoformat()}",
                     },
                 )
+                # The agent + session rows _digest_context created for
+                # this recipient's tool calls still need committing —
+                # unrelated to the email send, which now happens
+                # asynchronously via the notifications outbox.
+                await db.commit()
         except Exception as exc:
             logger.error("copilot digest failed for clinic %s: %s", clinic_id, exc, exc_info=True)
             await db.rollback()

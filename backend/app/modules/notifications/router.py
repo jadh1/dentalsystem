@@ -1,12 +1,17 @@
 """Notifications module API router."""
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.auth.dependencies import (
+    ClinicContext,
+    get_clinic_context,
+    get_current_user,
+    require_permission,
+)
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
@@ -28,6 +33,7 @@ from .schemas import (
     PushSubscribeTokenCreate,
     PushSubscribeTokenResponse,
     PushSubscriptionCreate,
+    ResolveManualReviewRequest,
     PushSubscriptionResponse,
     SmtpSettingsResponse,
     SmtpSettingsUpdate,
@@ -379,6 +385,34 @@ async def list_email_logs(
     )
 
 
+@router.post("/logs/{message_id}/resolve", response_model=ApiResponse[EmailLogResponse])
+async def resolve_manual_review(
+    message_id: UUID,
+    data: ResolveManualReviewRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_permission("notifications.logs.resolve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailLogResponse]:
+    """Resolve a `needs_manual_review` message (bug A2 closure).
+
+    Clinic-scoped (404 for another clinic's message — never leaks
+    existence across tenants), row-locked against a concurrent resolver,
+    and never anything but the two explicit, named outcomes a human
+    confirmed from real evidence: never an automatic resend, never a
+    channel switch.
+    """
+    try:
+        msg = await NotificationService.resolve_manual_review(
+            db, ctx.clinic_id, message_id, data.action, current_user.id
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    return ApiResponse(data=EmailLogResponse.model_validate(msg))
+
+
 # ============================================================================
 # Manual Send Endpoints
 # ============================================================================
@@ -450,6 +484,7 @@ async def send_notification(
         "appointment_confirmation",
         "appointment_reminder",
         "appointment_cancelled",
+        "appointment_reschedule",
     ]:
         if not data.appointment_id:
             raise HTTPException(
@@ -790,12 +825,14 @@ async def test_email_connection(
     data: TestEmailRequest,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("notifications.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[TestEmailResponse]:
-    """Send a test email to verify email configuration.
+    """Send a test email to verify *this clinic's* email configuration.
 
-    Requires admin permissions.
+    Requires admin permissions. Bug A1c: previously tested the global
+    provider regardless of which clinic asked.
     """
-    result = await NotificationService.test_email_connection(data.to_email)
+    result = await NotificationService.test_email_connection(data.to_email, db, ctx.clinic_id)
 
     return ApiResponse(
         data=TestEmailResponse(

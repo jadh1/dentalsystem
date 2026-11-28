@@ -14,6 +14,7 @@ const NOTIFICATION_TYPES = [
   'appointment_confirmation',
   'appointment_reminder',
   'appointment_cancelled',
+  'appointment_reschedule',
   'budget_sent',
   'budget_accepted',
   'budget_reminder',

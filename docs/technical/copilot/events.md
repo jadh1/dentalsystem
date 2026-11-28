@@ -14,7 +14,13 @@ Per-module slice of [`docs/events-catalog.md`](../../events-catalog.md)
 |-------|------|--------------|
 | `copilot.session.started` | A chat session is created (`POST /sessions`). | `clinic_id`, `conversation_id`, `user_id` |
 | `copilot.session.ended` | A chat session is closed (`POST /sessions/{id}/end`). | `clinic_id`, `conversation_id` |
-| `copilot.digest.sent` | The morning digest is emailed to a recipient. | `clinic_id`, `recipient_user_id`, `date`, `email_status` |
+| `copilot.digest.requested` | A digest recipient's context is built and ready to send (bug A3 fix — the previously-direct `EmailService` call is now requested via this event so `notifications` can enqueue it durably; `copilot` keeps `manifest.depends = []`, ADR 0003, so it cannot import `NotificationGateway` directly). | `clinic_id`, `recipient_user_id`, `to_email`, `to_name`, `subject`, `locale`, `context`, `date`, `dedup_key` |
+
+`copilot.digest.sent` is no longer published (superseded by
+`copilot.digest.requested` above) — actual send success/failure is now the
+`communication_messages` audit trail owned by `notifications`, the same as
+every other channel, rather than a copilot-specific event nothing
+subscribed to.
 
 `copilot.tool.invoked` and `copilot.budget.threshold_reached` are declared
 in `EventType` but reserved for the dashboards milestone — not published

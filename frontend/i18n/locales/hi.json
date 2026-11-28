@@ -2435,6 +2435,8 @@
       "appointment_confirmation_desc": "अपॉइंटमेंट तय होने पर पुष्टि ईमेल",
       "appointment_cancelled": "अपॉइंटमेंट रद्दीकरण",
       "appointment_cancelled_desc": "अपॉइंटमेंट रद्द होने पर सूचना ईमेल",
+      "appointment_reschedule": "अपॉइंटमेंट पुनर्निर्धारण",
+      "appointment_reschedule_desc": "अपॉइंटमेंट पुनर्निर्धारित होने पर सूचना ईमेल",
       "appointment_reminder": "अपॉइंटमेंट अनुस्मारक",
       "appointment_reminder_desc": "अपॉइंटमेंट से पहले अनुस्मारक ईमेल",
       "budget_sent": "उपचार अनुमान भेजना",

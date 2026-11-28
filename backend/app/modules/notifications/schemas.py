@@ -1,11 +1,12 @@
 """Notifications module Pydantic schemas."""
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-from .models import NotificationType, default_type_preferences
+from .models import PatientNotificationType, default_type_preferences
 
 # ============================================================================
 # Email Template Schemas
@@ -86,10 +87,13 @@ class NotificationPreferenceUpdate(BaseModel):
     whatsapp_enabled: bool | None = None
     sms_enabled: bool | None = None
     push_enabled: bool | None = None
-    # Keyed by the closed vocabulary, so a misspelt type is a 422 rather
-    # than a stored opt-out nothing ever reads (#683). Merged into the
-    # stored dict: sending one type leaves the others as recorded.
-    preferences: dict[NotificationType, bool] | None = None
+    # Keyed by the closed, patient-facing vocabulary, so a misspelt type
+    # is a 422 rather than a stored opt-out nothing ever reads (#683).
+    # Merged into the stored dict: sending one type leaves the others as
+    # recorded. Staff-only types (STAFF_NOTIFICATION_TYPES) are excluded
+    # — a patient cannot opt in or out of a notification addressed to
+    # staff, never to them.
+    preferences: dict[PatientNotificationType, bool] | None = None
     preferred_locale: str | None = Field(default=None, max_length=5)
 
 
@@ -145,6 +149,7 @@ class ClinicNotificationSettingsBase(BaseModel):
             "appointment_confirmation": {"auto_send": True, "enabled": True},
             "appointment_cancelled": {"auto_send": True, "enabled": True},
             "appointment_reminder": {"auto_send": True, "enabled": True, "hours_before": 24},
+            "appointment_reschedule": {"auto_send": True, "enabled": True},
             "budget_sent": {"auto_send": False, "enabled": True},
             "budget_accepted": {"auto_send": True, "enabled": True},
             "welcome": {"auto_send": False, "enabled": True},
@@ -203,6 +208,9 @@ class EmailLogResponse(BaseModel):
     provider: str | None
     provider_message_id: str | None
     error_message: str | None
+    resolved_by_user_id: UUID | None
+    resolved_at: datetime | None
+    resolution_action: str | None
     created_at: datetime
     sent_at: datetime | None
     delivered_at: datetime | None
@@ -263,7 +271,12 @@ class ConversationReplyRequest(BaseModel):
 class ManualSendRequest(BaseModel):
     """Schema for a manual notification send request."""
 
-    notification_type: NotificationType = Field(..., description="Type of notification to send")
+    # Patient-facing types only — this endpoint always resolves a patient
+    # recipient (email/phone), which staff-only types (e.g.
+    # copilot_morning_digest) never have.
+    notification_type: PatientNotificationType = Field(
+        ..., description="Type of notification to send"
+    )
     patient_id: UUID | None = Field(
         default=None, description="Patient to send to (required for most types)"
     )
@@ -308,6 +321,21 @@ class TestEmailResponse(BaseModel):
     success: bool
     message: str
     provider: str
+
+
+class ResolveManualReviewRequest(BaseModel):
+    """Bug A2 closure: an administrator's resolution of an ambiguous
+    ('needs_manual_review') send, based on evidence outside this app
+    (the provider's own dashboard, a mail server log)."""
+
+    action: Literal["confirmed_sent", "confirmed_not_sent_requeued"] = Field(
+        ...,
+        description=(
+            "confirmed_sent: evidence shows it really went out — mark sent, "
+            "never resend. confirmed_not_sent_requeued: evidence shows it did "
+            "not go out — requeue it on its original channel."
+        ),
+    )
 
 
 # ============================================================================

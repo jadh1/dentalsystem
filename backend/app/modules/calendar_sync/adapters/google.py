@@ -30,6 +30,7 @@ from app.config import settings
 
 from .base import (
     CalendarAuthError,
+    CalendarEventAlreadyExistsError,
     CalendarEventData,
     CalendarInfo,
     CalendarProviderAdapter,
@@ -40,14 +41,26 @@ from .base import (
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - not a secret, a public endpoint
 API_BASE = "https://www.googleapis.com/calendar/v3"
-SCOPE = "https://www.googleapis.com/auth/calendar.events"
+SCOPES = (
+    "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+)
+SCOPE = " ".join(SCOPES)
 _TIMEOUT = 15.0
 
 
-def _raise_for_status(resp: httpx.Response) -> None:
+def _raise_for_status(resp: httpx.Response, *, conflict_as_exists: bool = False) -> None:
     if resp.status_code in (401, 403):
         raise CalendarAuthError(
             f"Google Calendar returned HTTP {resp.status_code}: {resp.text[:500]}"
+        )
+    # 409/400 duplicate-ID on a client-id'd create — only reinterpreted
+    # here, where the caller has verified it actually asked for this
+    # (conflict_as_exists=True); every other call site keeps the plain,
+    # generic error for a 409 it never expected.
+    if conflict_as_exists and resp.status_code in (400, 409) and "duplicate" in resp.text.lower():
+        raise CalendarEventAlreadyExistsError(
+            f"Google Calendar reports the event id already exists: {resp.text[:500]}"
         )
     if resp.status_code >= 400:
         raise CalendarProviderAdapterError(
@@ -55,13 +68,15 @@ def _raise_for_status(resp: httpx.Response) -> None:
         )
 
 
-async def _request(method: str, url: str, **kwargs) -> httpx.Response:
+async def _request(
+    method: str, url: str, *, conflict_as_exists: bool = False, **kwargs
+) -> httpx.Response:
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.request(method, url, **kwargs)
     except httpx.HTTPError as exc:
         raise CalendarProviderAdapterError(f"HTTP error talking to Google Calendar: {exc}") from exc
-    _raise_for_status(resp)
+    _raise_for_status(resp, conflict_as_exists=conflict_as_exists)
     return resp
 
 
@@ -76,6 +91,10 @@ def _event_body(event: CalendarEventData) -> dict:
 
 class GoogleCalendarAdapter(CalendarProviderAdapter):
     provider = "google"
+    # Verified, not assumed (see base.py's docstring + this module's own
+    # research record): events.insert documents a caller-chosen `id`
+    # (base32hex, 5-1024 chars, unique per calendar).
+    supports_client_event_id = True
 
     def build_authorization_url(self, *, state: str, redirect_uri: str) -> str:
         params = {
@@ -145,15 +164,56 @@ class GoogleCalendarAdapter(CalendarProviderAdapter):
         ]
 
     async def create_event(
-        self, *, access_token: str, calendar_id: str, event: CalendarEventData
+        self,
+        *,
+        access_token: str,
+        calendar_id: str,
+        event: CalendarEventData,
+        event_id: str | None = None,
+        transaction_id: str | None = None,
     ) -> str:
+        # transaction_id: no equivalent concept — Google's own
+        # caller-chosen `id` already serves this purpose more strongly
+        # (supports_client_event_id). Accepted for interface
+        # compatibility only, never used.
+        body = _event_body(event)
+        if event_id is not None:
+            body["id"] = event_id
         resp = await _request(
             "POST",
             f"{API_BASE}/calendars/{calendar_id}/events",
             headers={"Authorization": f"Bearer {access_token}"},
-            json=_event_body(event),
+            json=body,
+            conflict_as_exists=event_id is not None,
         )
         return resp.json()["id"]
+
+    async def get_event(
+        self, *, access_token: str, calendar_id: str, external_event_id: str
+    ) -> CalendarEventData | None:
+        """Reconciliation lookup (bug A2 closure) — only called after a
+        CalendarEventAlreadyExistsError, to confirm and adopt the event
+        that's already there rather than creating a second one."""
+        try:
+            resp = await _request(
+                "GET",
+                f"{API_BASE}/calendars/{calendar_id}/events/{external_event_id}",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        except CalendarProviderAdapterError as exc:
+            if "404" in str(exc):
+                return None
+            raise
+        data = resp.json()
+        start = data.get("start", {})
+        end = data.get("end", {})
+        return CalendarEventData(
+            summary=data.get("summary", ""),
+            description=data.get("description", ""),
+            start_time=datetime.fromisoformat(start["dateTime"]),
+            end_time=datetime.fromisoformat(end["dateTime"]),
+            timezone=start.get("timeZone", "UTC"),
+        )
 
     async def update_event(
         self,

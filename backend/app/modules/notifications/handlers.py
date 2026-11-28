@@ -242,19 +242,25 @@ class NotificationHandlers:
 
     @staticmethod
     async def on_appointment_updated(data: dict[str, Any]) -> None:
-        """Handle appointment.updated event (a pure time-only reschedule;
-        a status change goes through APPOINTMENT_STATUS_CHANGED instead, not
-        this handler).
+        """Handle appointment.updated event (a plain field edit; a status
+        change goes through APPOINTMENT_STATUS_CHANGED instead, not this
+        handler).
 
-        The payload carries no ``start_time`` (``agenda/service.py`` publishes
-        only ``appointment_id`` / ``clinic_id`` / ``patient_id`` for this
-        event), so this re-reads the appointment to confirm it exists and is
+        The payload carries no ``start_time`` for a non-reschedule field
+        edit, so this re-reads the appointment to confirm it exists and is
         owned by the event's clinic, then retracts any reminder already
         queued for the OLD slot via ``NotificationGateway
         .retract_appointment_reminders``. It does not enqueue a new reminder
         itself — the slot-aware ``dedup_key`` (``tasks.py``) lets the normal
         5-minute reminder sweep pick up the new ``start_time`` on its own,
         now unblocked by the stale queued row.
+
+        When ``agenda/service.py`` detects the edit actually changed
+        ``start_time`` (a real reschedule, not e.g. a ``treatment_type``
+        edit), the payload additionally carries ``rescheduled: True`` plus
+        ``old_start_time``/``new_start_time`` — this enqueues an
+        ``appointment_reschedule`` notification in that case, same as any
+        other business-event handler below.
 
         Own-session (ADR 0019): ``agenda/service.py`` publishes
         ``APPOINTMENT_UPDATED`` without ``db=`` (it's a plain field edit, not
@@ -268,6 +274,7 @@ class NotificationHandlers:
         from app.database import async_session_maker
         from app.modules.agenda.models import Appointment
         from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.patients.models import Patient
 
         try:
             clinic_id = UUID(data["clinic_id"])
@@ -290,9 +297,111 @@ class NotificationHandlers:
                 await NotificationGateway.retract_appointment_reminders(
                     db, clinic_id, appointment_id, reason="appointment_rescheduled"
                 )
+
+                if data.get("rescheduled") and appointment.patient_id:
+                    result = await db.execute(
+                        select(Patient).where(
+                            Patient.clinic_id == clinic_id, Patient.id == appointment.patient_id
+                        )
+                    )
+                    patient = result.scalar_one_or_none()
+                    if _has_contact(patient):
+                        professional_name = None
+                        if appointment.professional_id:
+                            from app.core.auth.models import User
+
+                            result = await db.execute(
+                                select(User).where(User.id == appointment.professional_id)
+                            )
+                            professional = result.scalar_one_or_none()
+                            if professional:
+                                professional_name = (
+                                    f"{professional.first_name} {professional.last_name}"
+                                )
+
+                        from app.core.auth.models import Clinic
+
+                        result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                        clinic = result.scalar_one_or_none()
+
+                        context = {
+                            "patient_name": f"{patient.first_name} {patient.last_name}",
+                            "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
+                            "appointment_time": appointment.start_time.strftime("%H:%M"),
+                            "professional_name": professional_name,
+                            "clinic_name": clinic.name if clinic else "DentalPin",
+                            "clinic_phone": clinic.phone if clinic else None,
+                            "clinic_address": clinic.address if clinic else None,
+                        }
+                        old_start_time = data.get("old_start_time")
+                        if old_start_time:
+                            from datetime import datetime as _dt
+
+                            old_dt = _dt.fromisoformat(old_start_time)
+                            context["old_appointment_date"] = old_dt.strftime("%d/%m/%Y")
+                            context["old_appointment_time"] = old_dt.strftime("%H:%M")
+
+                        await NotificationGateway.enqueue(
+                            db=db,
+                            clinic_id=clinic_id,
+                            notification_type="appointment_reschedule",
+                            context=context,
+                            patient_id=patient.id,
+                            triggered_by_event="appointment.updated",
+                        )
+
                 await db.commit()
         except Exception as e:
             logger.error(f"Error handling appointment.updated: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_clinic_created(data: dict[str, Any]) -> None:
+        """Bug A5: eagerly create the clinic's notification-settings row
+        at creation time, so the common case never hits the "missing row"
+        state at all.
+
+        Own-session, same reasoning as every other module's
+        ``clinic.created`` handler (``agenda``, ``catalog``,
+        ``medication_catalog``, ``billing``, ``schedules``):
+        ``core/auth/router.py`` publishes this event without ``db=``,
+        after its own transaction has already committed, specifically so
+        that one module's seeding failure can never fail clinic creation
+        itself (its own comment: "handler failures are logged, never
+        raised"). This handler does not change that contract.
+
+        This is deliberately *not* the only safety net: this handler's own
+        failure (own-session, logged-not-raised, per the contract above)
+        must not permanently strand a clinic without settings, so
+        ``NotificationGateway._clinic_channels`` also reads via
+        ``get_or_create_clinic_settings`` rather than the non-creating
+        ``get_clinic_settings`` — self-healing on first real use, covering
+        both this handler failing and every clinic created before this
+        fix shipped, with no backfill migration needed.
+        """
+        from app.database import async_session_maker
+
+        from .service import NotificationService
+
+        clinic_id_raw = data.get("clinic_id")
+        if not clinic_id_raw:
+            return
+        try:
+            clinic_id = UUID(str(clinic_id_raw))
+        except (ValueError, TypeError):
+            return
+
+        try:
+            async with async_session_maker() as db:
+                await NotificationService.get_or_create_clinic_settings(db, clinic_id)
+                # This own, standalone session has no other commit point —
+                # get_or_create_clinic_settings itself only flushes now
+                # (never commits, so it can be called safely from inside
+                # someone else's ambient transaction too — see its own
+                # docstring). This caller owns this session outright, so
+                # it, not the helper, is responsible for ending it.
+                await db.commit()
+        except Exception as e:  # noqa: BLE001 — own-session, never raise
+            logger.error(f"Error handling clinic.created (notification settings init): {e}", exc_info=True)
 
     @staticmethod
     async def on_patient_created(data: dict[str, Any], *, db: AsyncSession) -> None:
@@ -703,3 +812,62 @@ class NotificationHandlers:
 
         except Exception as e:
             logger.error(f"Error handling budget.reminder_sent: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_copilot_digest_requested(data: dict[str, Any]) -> None:
+        """Bug A3: copilot's own digest send used to bypass this module
+        entirely. ``copilot`` deliberately keeps ``manifest.depends = []``
+        (ADR 0003) so it cannot import ``NotificationGateway`` directly —
+        it publishes the fully-resolved send request instead, and this
+        handler does the actual, durable enqueue using only the payload's
+        own data (no query against any copilot model or table, so this
+        module does not need ``copilot`` in its own ``depends`` either).
+
+        Own-session: ``copilot/tasks.py`` publishes this without ``db=``
+        (its own session has already committed by the time this runs; see
+        that module's comment on why the agent/session rows it writes are
+        committed independently of this).
+
+        Staff recipient, not a patient: ``patient_id`` is deliberately
+        never set. ``NotificationGateway.enqueue``'s consent/preference
+        path (``NotificationPreference``, ``do_not_contact``) is entirely
+        patient-shaped and must not run for a staff send — confirmed by
+        inspection: every branch that matters (``patient is not None and
+        ...``) is already false when ``patient_id`` is ``None``, so this
+        is the same, already-safe path other patient_id=None sends use,
+        not a new carve-out. ``force_send=True`` because copilot's own
+        ``digest_enabled`` + recipient-list settings are the real gate,
+        already checked upstream — the generic clinic-level per-type
+        toggle this module owns is not copilot's to answer. ``channels``
+        is pinned to email only: WhatsApp/SMS/Push resolution all hard-
+        require a ``Patient`` today (see the staff-notification-channel
+        finding, B35a) — not attempted here.
+        """
+        from app.database import async_session_maker
+
+        from .gateway import NotificationGateway
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            to_email = data["to_email"]
+        except (KeyError, ValueError, TypeError) as e:
+            logger.error(f"Error handling copilot.digest.requested: {e}", exc_info=True)
+            return
+
+        try:
+            async with async_session_maker() as db:
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="copilot_morning_digest",
+                    context=data.get("context") or {},
+                    to_address=to_email,
+                    channels=["email"],
+                    force_send=True,
+                    subject=data.get("subject"),
+                    dedup_key=data.get("dedup_key"),
+                    triggered_by_event="copilot.digest.requested",
+                )
+                await db.commit()
+        except Exception as e:  # noqa: BLE001 — own-session, never raise
+            logger.error(f"Error handling copilot.digest.requested: {e}", exc_info=True)

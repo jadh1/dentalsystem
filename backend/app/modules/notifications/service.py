@@ -362,15 +362,75 @@ class NotificationService:
         db: AsyncSession,
         clinic_id: UUID,
     ) -> ClinicNotificationSettings:
-        """Get or create notification settings for a clinic."""
+        """Get or create notification settings for a clinic — idempotent,
+        concurrency-safe, and the single authoritative initialization path
+        (bug A5).
+
+        Two complementary callers rely on this being safe to call
+        repeatedly and concurrently:
+        - the ``clinic.created`` handler (the common case: a row exists
+          before anything else needs one), and
+        - every hot-path reader that used to call the non-creating
+          ``get_clinic_settings`` (``_clinic_channels``, notably) — so a
+          clinic created *before* this fix shipped, or one whose creation
+          handler failed (own-session, logged-not-raised by design — see
+          ``core/auth/router.py``'s ``clinic.created`` publish), still
+          self-heals the moment anything actually resolves its channels,
+          rather than being permanently stuck on "no row ⇒ email-only".
+
+        ``clinic_id`` carries a unique constraint, so a genuine race
+        between two concurrent callers resolves via the loser's insert
+        failing, not a silent duplicate — caught here and re-read, rather
+        than surfacing as an unhandled 500.
+
+        Never commits or rolls back the caller's own transaction: a
+        prior version called ``db.commit()`` directly, which — called
+        from inside ``NotificationGateway._clinic_channels``, itself
+        invoked mid-transaction by whatever business action triggered the
+        notification (recall creation, patient creation, a budget/invoice
+        event, leads routing, ...) — ended a transaction the caller
+        further up the stack still expected open, breaking the very next
+        statement on that session (``sqlalchemy.exc.InvalidRequestError:
+        Can't operate on closed transaction inside context manager``).
+        ``begin_nested()`` (a ``SAVEPOINT``) + ``flush()`` makes the new
+        row visible to the immediately-following ``refresh()`` without
+        ending anything — whoever owns the actual transaction boundary
+        (the request handler, the own-session caller, ...) commits it,
+        same as every other write this function's callers make. This is
+        strictly more correct than before, not just differently
+        structured: the settings row now commits atomically with the
+        rest of whatever business transaction triggered it, instead of
+        durably persisting alone, early, even if that transaction later
+        fails and rolls back.
+        """
         settings = await NotificationService.get_clinic_settings(db, clinic_id)
         if settings:
             return settings
 
-        # Create default settings
+        # Same, safe, email-only-equivalent defaults the model's columns
+        # already carry — this is a data-completeness fix, never a
+        # feature-activation step. No channel this clinic hasn't
+        # configured becomes newly "on" by this row existing.
         settings = ClinicNotificationSettings(clinic_id=clinic_id)
         db.add(settings)
-        await db.commit()
+        try:
+            async with db.begin_nested():
+                await db.flush()
+        except IntegrityError:
+            # `begin_nested()`'s own `__aexit__` already issued ROLLBACK
+            # TO SAVEPOINT — this second `rollback()` is the Session's
+            # own required bookkeeping reset after a failed flush (its
+            # own error message names this exact call), not a second,
+            # wider rollback: with an active SAVEPOINT already resolved,
+            # `Session.rollback()` here resolves to it, not to the start
+            # of the caller's own outer transaction — verified by
+            # `test_concurrent_settings_creation_never_rolls_back_the_
+            # callers_earlier_work` below.
+            await db.rollback()
+            settings = await NotificationService.get_clinic_settings(db, clinic_id)
+            if settings is None:
+                raise  # genuinely unexpected — not the race this guards
+            return settings
         await db.refresh(settings)
         return settings
 
@@ -614,6 +674,68 @@ class NotificationService:
         return items, total
 
     @staticmethod
+    async def resolve_manual_review(
+        db: AsyncSession,
+        clinic_id: UUID,
+        message_id: UUID,
+        action: str,
+        resolved_by_user_id: UUID,
+    ) -> CommunicationMessage:
+        """Resolve a `needs_manual_review` row (bug A2 closure).
+
+        ``action``:
+        - ``confirmed_sent``: an administrator checked the real provider/
+          mail log and confirmed the message genuinely went out. Status
+          becomes ``sent`` (no retry, no second send attempt — this is a
+          record correction, not a new dispatch).
+        - ``confirmed_not_sent_requeued``: confirmed it did NOT go out.
+          Status becomes ``queued`` with ``next_attempt_at`` reset to now,
+          so the existing outbox tick picks it up and sends it through
+          the normal path — never requeued on a different channel than it
+          was originally resolved for.
+
+        Never automatic, never a channel switch — both are explicit,
+        named, human decisions. Row-locked (``FOR UPDATE``) and
+        clinic-scoped so two admins (or an admin racing a scheduler tick
+        that somehow still holds the row) cannot both resolve the same
+        ambiguous send differently.
+        """
+        if action not in ("confirmed_sent", "confirmed_not_sent_requeued"):
+            raise ValueError(f"unknown resolution action: {action}")
+
+        msg = (
+            await db.execute(
+                select(CommunicationMessage)
+                .where(
+                    CommunicationMessage.id == message_id,
+                    CommunicationMessage.clinic_id == clinic_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if msg is None:
+            raise LookupError("message not found for this clinic")
+        if msg.status != "needs_manual_review":
+            raise ValueError(
+                f"message is not awaiting manual review (status={msg.status})"
+            )
+
+        msg.resolved_by_user_id = resolved_by_user_id
+        msg.resolved_at = datetime.now(UTC)
+        msg.resolution_action = action
+        if action == "confirmed_sent":
+            msg.status = "sent"
+            msg.error_message = None
+        else:
+            msg.status = "queued"
+            msg.next_attempt_at = datetime.now(UTC)
+            msg.error_message = None
+        await db.commit()
+        await db.refresh(msg)
+        return msg
+
+    @staticmethod
     async def list_conversation(
         db: AsyncSession,
         clinic_id: UUID,
@@ -684,8 +806,16 @@ class NotificationService:
         return not (prefs.preferences or {}).get(notification_type, True)
 
     @staticmethod
-    async def test_email_connection(to_email: str) -> EmailResult:
-        """Send a test email to verify configuration."""
+    async def test_email_connection(
+        to_email: str, db: AsyncSession, clinic_id: UUID
+    ) -> EmailResult:
+        """Send a test email, through this clinic's own resolved email
+        availability. Bug A1c: this used to call ``email_service.send()``
+        with no ``db``/``clinic_id`` at all, so it always exercised the
+        global provider — a clinic admin verifying "is email working for
+        my clinic" got a misleading success from the global/console
+        provider while their own broken per-clinic SMTP went untested.
+        """
         from app.core.email.providers.base import EmailMessage
 
         message = EmailMessage(
@@ -707,7 +837,7 @@ class NotificationService:
             body_text="¡Conexión exitosa! Este es un email de prueba de DentalPin.",
         )
 
-        return await email_service.send(message)
+        return await email_service.send(message, db=db, clinic_id=clinic_id)
 
 
 async def budget_treatments_context(db: AsyncSession, budget_id: UUID) -> list[dict]:

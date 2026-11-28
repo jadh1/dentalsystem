@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- feat: new `appointment_reschedule` notification type. `agenda`'s
+  `appointment.updated` now carries `rescheduled`/`old_start_time`/
+  `new_start_time` when a genuine time change happened (not just any
+  field edit); `on_appointment_updated` enqueues the new type in that
+  case, in addition to its existing reminder-retraction behaviour.
+  Added to the clinic settings default, the patient-preference
+  vocabulary, `useNotificationSettings.ts`'s type list (+ i18n across
+  all 12 locales), the manual-send appointment-types list, and the
+  Kapso template-mapping type list. English, French and Arabic email
+  templates shipped (`templates/email/{en,fr,ar}/appointment_reschedule.html`,
+  by product decision — no Spanish for this type); other locales fall
+  back to English pending translation. WhatsApp
+  delivery for this type still needs an approved Meta template mapped
+  per clinic — same requirement as every other proactive type.
+
 - fix: `record_delivery_status`'s `SELECT ... FOR UPDATE` now carries
   `.execution_options(populate_existing=True)` (`gateway.py`). Without
   it, the lock was real at the DB level but a session already holding

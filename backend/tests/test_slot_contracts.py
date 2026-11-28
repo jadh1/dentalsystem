@@ -24,6 +24,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+from app.config import settings
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Slot names that are registered on purpose while no host renders them.
@@ -61,9 +65,26 @@ def _consumer_pattern(name: str) -> re.Pattern[str]:
     )
 
 
+def _frontend_root() -> Path:
+    """The host frontend tree.
+
+    CI checks out the whole repo, so ``REPO_ROOT / "frontend"`` resolves
+    there; the dev container mounts the host frontend at
+    ``settings.DENTALPIN_FRONTEND_ROOT`` instead (``/host_frontend`` —
+    see ``docker-compose.yml``'s ``backend`` service volumes), because
+    only ``./backend:/app`` is bind-mounted, not the repo root. Same
+    fallback order ``test_pdf_locales.py`` already established.
+    """
+    candidates = (Path(settings.DENTALPIN_FRONTEND_ROOT), REPO_ROOT / "frontend")
+    root = next((c for c in candidates if (c / "app").is_dir()), None)
+    if root is None:
+        pytest.skip("host frontend not reachable from here")
+    return root
+
+
 def _frontend_sources() -> list[tuple[str, str]]:
     """``(repo-relative path, text)`` for the host layer and every module layer."""
-    roots = [REPO_ROOT / "frontend" / "app"]
+    roots = [_frontend_root() / "app"]
     roots += sorted((REPO_ROOT / "backend" / "app" / "modules").glob("*/frontend"))
 
     out: list[tuple[str, str]] = []

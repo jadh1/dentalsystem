@@ -118,6 +118,16 @@ class CalendarEventMapping(Base, TimestampMixin):
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
 
     external_event_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    # Phase 2 closure (calendar-selection-change gap): the
+    # external_calendar_id the connection pointed at when
+    # external_event_id was created. Compared against the connection's
+    # *current* external_calendar_id on every dispatch tick — if they
+    # differ, the event above belongs to a calendar this connection no
+    # longer syncs to, so it must be deleted there and a fresh one
+    # created against the new calendar, never updated in place (which
+    # would target the new calendar with an event id that belongs to
+    # the old one). NULL until the first successful create.
+    synced_calendar_id: Mapped[str | None] = mapped_column(String(255), default=None)
     sync_status: Mapped[str] = mapped_column(String(20), default="pending")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=5)

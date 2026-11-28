@@ -122,6 +122,39 @@ async def test_create_event_posts_to_calendar_events(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_create_event_with_transaction_id_includes_it_in_body(monkeypatch):
+    """Closure pass: transactionId is a real, documented Event property
+    (https://learn.microsoft.com/en-us/graph/api/resources/event) whose
+    stated purpose is exactly client-retry dedup — must reach the
+    request body verbatim when supplied."""
+    captured = {}
+
+    async def fake_request(method, url, **kwargs):
+        captured["json"] = kwargs["json"]
+        return httpx.Response(201, json={"id": "AAMk...", "transactionId": "txn-123"})
+
+    monkeypatch.setattr(outlook_adapter, "_request", fake_request)
+    await OutlookCalendarAdapter().create_event(
+        access_token="AT", calendar_id="cal1", event=EVENT, transaction_id="txn-123"
+    )
+    assert captured["json"]["transactionId"] == "txn-123"
+
+
+@pytest.mark.asyncio
+async def test_create_event_without_transaction_id_omits_it(monkeypatch):
+    """Every existing caller passes nothing and must be unaffected."""
+    captured = {}
+
+    async def fake_request(method, url, **kwargs):
+        captured["json"] = kwargs["json"]
+        return httpx.Response(201, json={"id": "AAMk..."})
+
+    monkeypatch.setattr(outlook_adapter, "_request", fake_request)
+    await OutlookCalendarAdapter().create_event(access_token="AT", calendar_id="cal1", event=EVENT)
+    assert "transactionId" not in captured["json"]
+
+
+@pytest.mark.asyncio
 async def test_update_and_delete_address_event_by_id_not_calendar(monkeypatch):
     """Graph's update/delete for an event address `/me/events/{id}`
     directly — `calendar_id` is accepted on the adapter signature for

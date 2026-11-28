@@ -17,12 +17,81 @@ if TYPE_CHECKING:
     from app.modules.patients.models import Patient
 
 
+class Organization(Base, TimestampMixin):
+    """Phase 2: the authoritative commercial and administrative tenant.
+
+    Sits above ``Clinic`` (a physical operational location). Deliberately
+    minimal here — commercial/billing/entitlement fields are Section 9's
+    (licensing foundation) scope, not this one; this table is the
+    hierarchy itself, nothing else. A single-location signup gets one
+    ``Organization`` auto-created alongside its one ``Clinic`` (see
+    ``core/auth/router.py: setup()``) — never a separate, visible setup
+    step, per the requirement that a single-location organization must
+    work without unnecessary configuration.
+    """
+
+    __tablename__ = "organizations"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(200))
+
+    locations: Mapped[list["Clinic"]] = relationship(back_populates="organization")
+
+
+class Department(Base, TimestampMixin):
+    """Phase 2: optional, location-scoped grouping of staff.
+
+    Belongs to exactly one ``Clinic`` (location), never to an
+    ``Organization`` directly — departments are a within-location
+    concept (per the approved direction: "optional, configurable
+    departments" under "staff assignments across multiple authorized
+    locations and departments"). A ``ClinicMembership`` may optionally
+    reference one. Never an authorization boundary on its own: a
+    department is a scheduling/reporting grouping convenience a
+    permission check *may* additionally narrow by, never one that widens
+    access beyond what the membership's own ``clinic_id`` already
+    grants — the authorization boundary stays the location.
+    """
+
+    __tablename__ = "departments"
+    __table_args__ = (UniqueConstraint("clinic_id", "name", name="uq_departments_clinic_name"),)
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(
+        ForeignKey("clinics.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(100))
+
+    clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
+
+
 class Clinic(Base, TimestampMixin):
-    """Clinic entity - the main organizational unit."""
+    """Clinic entity - the main organizational unit (Phase 2: a physical
+    *location* within an ``Organization`` — kept as ``Clinic`` rather than
+    renamed, per the approved direction not to unnecessarily re-plumb
+    existing relationships; every one of the 58 existing ``clinic_id``-
+    scoped tables keeps meaning exactly what it means today)."""
 
     __tablename__ = "clinics"
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    # Phase 2: NOT NULL at the real database (migration 0011 enforces it
+    # after backfilling one Organization per existing Clinic) — every
+    # Clinic belongs to exactly one Organization, including a solo
+    # dentist's single-location signup, which gets one auto-created
+    # transparently (see core/auth/router.py: setup()). Kept nullable
+    # here in the ORM model, deliberately: the test suite's db_session
+    # fixture builds its schema via Base.metadata.create_all() (not the
+    # real migration chain), and a large number of pre-existing test
+    # fixtures construct Clinic(...) without organization_id — making
+    # this column's Python type non-nullable would make create_all()
+    # enforce NOT NULL too and break every one of them for a column
+    # those tests have no reason to care about. The real migration is
+    # the actual, enforced contract; this is an explicit, disclosed gap
+    # between it and the test schema, not an oversight.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"), index=True, default=None
+    )
     name: Mapped[str] = mapped_column(String(200))
     tax_id: Mapped[str] = mapped_column(String(20))  # CIF/NIF
     legal_name: Mapped[str | None] = mapped_column(String(200), default=None)
@@ -45,6 +114,7 @@ class Clinic(Base, TimestampMixin):
     settings: Mapped[dict] = mapped_column(JSONB, default=dict)
 
     # Relationships
+    organization: Mapped["Organization | None"] = relationship(back_populates="locations")
     memberships: Mapped[list["ClinicMembership"]] = relationship(
         back_populates="clinic", cascade="all, delete-orphan"
     )
@@ -198,6 +268,13 @@ class ClinicMembership(Base, TimestampMixin):
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    # Phase 2: optional — a membership may belong to a department within
+    # its own clinic, never required. Never an authorization boundary by
+    # itself (see Department's own docstring): NULL means "no department
+    # assigned", not "no access".
+    department_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, index=True, default=None
+    )
     # DB-backed role (issue #46). The string ``role`` column is retained this
     # release as the read path and insert default; ``role_id`` is the FK to
     # ``roles`` and is the future authority. A follow-up drops ``role``.

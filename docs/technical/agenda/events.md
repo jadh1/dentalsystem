@@ -19,7 +19,7 @@ referenced in that file.
 | Event | When | Consumers |
 |-------|------|-----------|
 | `appointment.scheduled` | Appointment created | notifications, patient_timeline, recalls, schedules |
-| `appointment.updated` | Appointment fields edited | schedules |
+| `appointment.updated` | Appointment fields edited. When `start_time` actually changed, the payload also carries `rescheduled: true` + `old_start_time`/`new_start_time` (ISO) | schedules, notifications |
 | `appointment.status_changed` | Any status transition (generic) | — |
 | `appointment.confirmed` | → confirmed | patient_timeline |
 | `appointment.checked_in` | → checked-in | patient_timeline |

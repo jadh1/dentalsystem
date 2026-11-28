@@ -1278,16 +1278,20 @@ async def test_hold_boundary_today_holds_yesterday_releases(
     db_session: AsyncSession, test_clinic: Clinic, test_patient: Patient
 ):
     """RET-03: a hold through today still holds; yesterday's hold released."""
-    from datetime import UTC, datetime, timedelta
+    from datetime import timedelta
 
+    from app.core.utils.dates import clinic_today
     from app.modules.gdpr.schemas import RetentionPolicyCreate
     from app.modules.gdpr.service import ErasureService, RetentionService
 
-    # The service measures "today" as the UTC date, so the test must build
-    # its boundary from the same clock. `date.today()` is host-local and
-    # drifts a day in the east-of-utc CI job, which then reads a hold set
-    # for "yesterday" as still in force.
-    today = datetime.now(UTC).date()
+    # `erasure_eligible` measures "today" via `clinic_today_for` (the
+    # clinic's own local day), not the server's UTC clock — the test must
+    # build its boundary from the same clock production actually uses. A
+    # raw `datetime.now(UTC).date()` here disagrees with production for
+    # part of every day in any clinic timezone ahead of UTC (confirmed
+    # root cause, not a rare midnight-crossing flake — see
+    # TIMEZONE_ARCHITECTURE_INVESTIGATION.md §4).
+    today = clinic_today(test_clinic.timezone)
     await RetentionService.create(
         db_session,
         test_clinic.id,

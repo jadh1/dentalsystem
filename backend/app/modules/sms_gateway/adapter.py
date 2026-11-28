@@ -73,8 +73,12 @@ class SmsGatewayAdapter:
                 provider=self.adapter_name,
                 error_message=error_message or "sms provider failed",
             )
+        # Bug A6: a simulated backend (the "log" placeholder) accepted the
+        # message locally but never transmitted it to a real carrier —
+        # this must never read as SENT anywhere downstream.
+        status = SendStatus.SIMULATED if getattr(backend, "simulated", False) else SendStatus.SENT
         return AdapterResult(
-            status=SendStatus.SENT,
+            status=status,
             provider=self.adapter_name,
             provider_message_id=provider_message_id,
         )

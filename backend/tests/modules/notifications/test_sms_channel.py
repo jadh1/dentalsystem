@@ -234,6 +234,34 @@ async def test_sms_rate_limit_skips_when_exhausted(db_session, test_patient, sms
 
 
 @pytest.mark.asyncio
+async def test_sms_rate_limit_ignores_simulated_sends(db_session, test_patient):
+    """Bug A6 closure: the daily cap protects against real-world SMS
+    cost — a 'simulated' send (the log placeholder, never reached a
+    carrier) must not consume it, any more than a 'skipped' one does.
+    A clinic with a cap of 1 must still be able to send after a prior
+    simulated send today."""
+    from app.modules.notifications.models import CommunicationMessage
+
+    clinic_id = test_patient.clinic_id
+    settings = await NotificationService.get_or_create_clinic_settings(db_session, clinic_id)
+    settings.sms_daily_limit = 1
+    db_session.add(
+        CommunicationMessage(
+            clinic_id=clinic_id,
+            channel="sms",
+            direction="outbound",
+            to_address="+34666123456",
+            template_key="appointment_confirmation",
+            message_kind="session",
+            status="simulated",
+        )
+    )
+    await db_session.commit()
+
+    assert await NotificationGateway._sms_within_limit(db_session, clinic_id) is True
+
+
+@pytest.mark.asyncio
 async def test_sms_rate_limit_falls_back_to_next_channel(db_session, test_patient, sms_adapter):
     """An exhausted SMS cap is not a dead end: fallback still reaches email."""
     clinic_id = test_patient.clinic_id
