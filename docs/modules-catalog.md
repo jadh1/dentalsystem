@@ -13,7 +13,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `accounting_export` | 0.1.0 | official | billing, payments | manual | yes | 2 | 0 | 0 | yes |
 | `activity_journal` | 0.1.0 | community | — | manual | yes | 1 | 0 | 31 | yes |
 | `agenda` | 0.4.0 | official | patients, catalog, odontogram | auto | no | 4 | 11 | 1 | yes |
-| `billing` | 0.1.0 | official | patients, catalog, budget, payments | auto | no | 3 | 3 | 3 | yes |
+| `billing` | 0.1.0 | official | patients, catalog, budget, payments | auto | no | 3 | 4 | 3 | yes |
 | `budget` | 0.1.0 | official | patients, catalog, odontogram | auto | no | 5 | 9 | 3 | yes |
 | `calendar_sync` | 0.1.0 | community | agenda | manual | yes | 2 | 0 | 3 | yes |
 | `catalog` | 0.1.0 | official | — | auto | no | 3 | 0 | 1 | yes |
@@ -36,7 +36,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `medication_catalog` | 0.1.0 | community | — | manual | yes | 2 | 0 | 1 | yes |
 | `migration_import` | 0.1.0 | official | patients, patients_clinical, clinical_notes, agenda, schedules, recalls, catalog, budget, odontogram, treatment_plan, billing, payments, media | manual | yes | 4 | 5 | 0 | yes |
 | `nav_online` | 0.1.0 | official | billing | manual | yes | 4 | 0 | 0 | yes |
-| `notifications` | 0.1.0 | official | patients, agenda, budget, billing, catalog | auto | no | 10 | 7 | 10 | yes |
+| `notifications` | 0.1.0 | official | patients, agenda, budget, billing, catalog, prescriptions, staff_tasks, lab_orders | auto | no | 11 | 7 | 16 | yes |
 | `odontogram` | 0.3.0 | official | patients, catalog | auto | no | 4 | 7 | 0 | yes |
 | `orthodontics` | 0.1.0 | official | patients, agenda, media, recalls, treatment_plan | manual | yes | 4 | 3 | 0 | yes |
 | `patient_relationships` | 0.2.0 | community | patients | manual | yes | 2 | 0 | 0 | yes |
@@ -49,7 +49,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `payroll` | 0.1.0 | official | — | manual | yes | 3 | 2 | 0 | yes |
 | `periodontogram` | 0.1.0 | official | patients, odontogram | manual | yes | 2 | 1 | 2 | yes |
 | `prescriptions` | 0.1.0 | official | patients, patients_clinical, medical_reference | manual | yes | 3 | 2 | 0 | yes |
-| `purchase_orders` | 0.1.0 | official | contacts, inventory, suppliers | manual | yes | 2 | 3 | 0 | yes |
+| `purchase_orders` | 0.1.0 | official | contacts, inventory, suppliers, supplier_items | manual | yes | 2 | 3 | 0 | yes |
 | `razorpay` | 0.1.0 | official | payment_gateways | manual | yes | 2 | 0 | 0 | yes |
 | `recall_reminders` | 0.1.0 | community | recalls, notifications, patients | manual | yes | 0 | 0 | 1 | yes |
 | `recalls` | 0.1.0 | official | patients, agenda | auto | yes | 3 | 4 | 5 | yes |
@@ -183,6 +183,7 @@ Invoices, payments, credit notes, PDF billing.
   - `billing.read`
   - `billing.write`
 - **Events emitted:**
+  - `credit_note.issued`
   - `invoice.issued`
   - `invoice.paid`
   - `invoice.sent`
@@ -665,10 +666,11 @@ Email templates, preferences, SMTP, event-driven sending.
 - **License:** BSL-1.1
 - **Category:** official
 - **Install policy:** installable=True · auto_install=True · removable=False
-- **Depends:** `patients`, `agenda`, `budget`, `billing`, `catalog`
+- **Depends:** `patients`, `agenda`, `budget`, `billing`, `catalog`, `prescriptions`, `staff_tasks`, `lab_orders`
 - **Frontend layer:** `frontend`
 - **Permissions:**
   - `notifications.logs.read`
+  - `notifications.logs.resolve`
   - `notifications.preferences.read`
   - `notifications.preferences.write`
   - `notifications.push.read`
@@ -695,8 +697,14 @@ Email templates, preferences, SMTP, event-driven sending.
   - `budget.sent`
   - `clinic.created`
   - `copilot.digest.requested`
+  - `credit_note.issued`
   - `invoice.sent`
+  - `lab_order.status_changed`
   - `patient.created`
+  - `payment.recorded`
+  - `prescription.issued`
+  - `staff_task.created`
+  - `treatment_plan.treatment_completed`
 - **Module CLAUDE.md:** [`backend/app/modules/notifications/CLAUDE.md`](../backend/app/modules/notifications/CLAUDE.md)
 
 ### `odontogram` — v0.3.0
@@ -986,7 +994,7 @@ Purchase orders with receiving, quality checks and PDF export.
 - **License:** BSL-1.1
 - **Category:** official
 - **Install policy:** installable=True · auto_install=False · removable=True
-- **Depends:** `contacts`, `inventory`, `suppliers`
+- **Depends:** `contacts`, `inventory`, `suppliers`, `supplier_items`
 - **Frontend layer:** `frontend`
 - **Permissions:**
   - `purchase_orders.read`

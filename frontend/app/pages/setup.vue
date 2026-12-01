@@ -251,7 +251,7 @@ async function onSubmit() {
     <div class="flex items-start justify-between gap-3 mb-6">
       <div class="flex items-center gap-3">
         <img
-          src="/branding/logo-icon.svg"
+          :src="'/branding/logo-icon.svg'"
           :alt="productName"
           width="44"
           height="44"

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Új feladat kiosztva{% endblock %}
+
+{% block content %}
+<h2>Új feladat kiosztva</h2>
+
+<p>Üdvözöljük, {{ assignee_name }},</p>
+
+<p>Egy feladatot rendeltek Önhöz:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Prioritás</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">Határidő</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Ez egy belső személyzeti értesítés.</p>
+{% endblock %}

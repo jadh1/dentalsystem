@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block title %}إشعار دائن - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>إشعار دائن</h2>
+
+<p>مرحباً {{ patient_name }}،</p>
+
+<p>تم إصدار إشعار دائن من <strong>{{ clinic_name | default(product_name) }}</strong>{% if original_invoice_number %} بخصوص الفاتورة <strong>#{{ original_invoice_number }}</strong>{% endif %}:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">رقم الإشعار الدائن</div>
+            <div class="value">#{{ credit_note_number }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">المبلغ</div>
+            <div class="value">{{ total }}</div>
+        </div>
+    </div>
+</div>
+
+<p>تواصلوا معنا إذا كانت لديكم أي أسئلة بخصوص هذا الإشعار الدائن.</p>
+{% endblock %}

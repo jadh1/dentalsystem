@@ -94,6 +94,30 @@ export function useNotificationSettings() {
       label: t('notifications.types.recall_reminder'),
       description: t('notifications.types.recall_reminder_desc'),
       supportsHoursBefore: false
+    },
+    {
+      key: 'prescription_issued',
+      label: t('notifications.types.prescription_issued'),
+      description: t('notifications.types.prescription_issued_desc'),
+      supportsHoursBefore: false
+    },
+    {
+      key: 'payment_recorded',
+      label: t('notifications.types.payment_recorded'),
+      description: t('notifications.types.payment_recorded_desc'),
+      supportsHoursBefore: false
+    },
+    {
+      key: 'credit_note_issued',
+      label: t('notifications.types.credit_note_issued'),
+      description: t('notifications.types.credit_note_issued_desc'),
+      supportsHoursBefore: false
+    },
+    {
+      key: 'treatment_completed',
+      label: t('notifications.types.treatment_completed'),
+      description: t('notifications.types.treatment_completed_desc'),
+      supportsHoursBefore: false
     }
   ])
 

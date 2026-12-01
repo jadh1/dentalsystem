@@ -59,8 +59,21 @@ updates. See `docs/events-catalog.md` for the full list.
 - **Append-only.** Timeline entries are never edited or deleted, only
   archived. Reactions to delete events log a "removed" entry rather
   than deleting the original.
-- **Event handlers must be cheap and idempotent.** The same event can
-  arrive twice; deduplicate by `(event_type, source_id)`.
+- **Event handlers are cheap but NOT currently idempotent — this entry
+  used to claim otherwise.** Nothing redelivers an event today (the bus
+  is synchronous, in-memory, no retry/replay), so this has caused no
+  symptom yet, but `TimelineService.add_entry` is a plain, unconditional
+  INSERT with no unique constraint or dedup check of any kind — a future
+  redelivery (e.g. a durable-dispatch mode, B15) would create a real
+  duplicate row. A per-handler audit (Phase 1 reconciliation,
+  `RECONCILIATION_PROGRESS_LEDGER.md` §6.26) found `(event_type,
+  source_id)` would be actively **wrong** as a blanket dedup key for
+  several handlers that legitimately repeat for the same `source_id`
+  (`on_medical_updated` most severely — every medical update for a
+  patient shares one `source_id`; a naive constraint would allow at most
+  one update, ever). Read that audit before adding any dedup mechanism
+  here — do not reintroduce a blanket "dedup by (event_type,
+  source_id)" assumption.
 - **No upstream coupling.** Don't import any of the producing modules'
   services. The whole point of this module is that it's loosely
   coupled to everyone.

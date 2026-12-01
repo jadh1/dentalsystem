@@ -246,7 +246,7 @@ async def test_free_text_tool_excluded_under_redaction() -> None:
 @pytest.mark.asyncio
 async def test_budget_exceeded_short_circuits() -> None:
     class _Broke:
-        def check(self) -> bool:
+        async def check(self) -> bool:
             return False
 
         def record(self, i: int, o: int) -> None:

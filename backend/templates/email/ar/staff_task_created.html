@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}مهمة جديدة مُكلَّفة{% endblock %}
+
+{% block content %}
+<h2>مهمة جديدة مُكلَّفة</h2>
+
+<p>مرحباً {{ assignee_name }}،</p>
+
+<p>تم تكليفك بمهمة:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">الأولوية</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">تاريخ الاستحقاق</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>هذا إشعار داخلي للموظفين.</p>
+{% endblock %}

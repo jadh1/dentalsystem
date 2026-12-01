@@ -44,7 +44,11 @@
       "budget_reminder": "تذكير عرض السعر",
       "invoice_sent": "أُرسلت الفاتورة",
       "recall_reminder": "تذكير الاستدعاء",
-      "welcome": "ترحيب"
+      "welcome": "ترحيب",
+      "prescription_issued": "إصدار الوصفة الطبية",
+      "payment_recorded": "تسجيل الدفعة",
+      "credit_note_issued": "إصدار إشعار دائن",
+      "treatment_completed": "إنجاز العلاج"
     },
     "onboarding": {
       "label": "إرسال واتساب",

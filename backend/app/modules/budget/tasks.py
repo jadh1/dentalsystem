@@ -83,10 +83,16 @@ async def _send_reminders_for_clinic(clinic_id: UUID, today: date, sem: asyncio.
                 datetime.min.time(),
                 tzinfo=UTC,
             )
+            # B16-dep (multi-replica scheduler coordination): FOR UPDATE
+            # SKIP LOCKED, same shape as check_expired_budgets above — a
+            # second replica's concurrent tick skips any budget this one
+            # already holds mid-transaction instead of racing to send
+            # (and double-queue) the same milestone reminder.
             rows = (
                 (
                     await db.execute(
-                        select(Budget).where(
+                        select(Budget)
+                        .where(
                             Budget.clinic_id == clinic_id,
                             Budget.status == "sent",
                             Budget.deleted_at.is_(None),
@@ -96,6 +102,8 @@ async def _send_reminders_for_clinic(clinic_id: UUID, today: date, sem: asyncio.
                                 | (Budget.last_reminder_sent_at <= cutoff_no_reminder)
                             ),
                         )
+                        .with_for_update(skip_locked=True)
+                        .execution_options(populate_existing=True)
                     )
                 )
                 .scalars()

@@ -156,6 +156,10 @@ class ClinicNotificationSettingsBase(BaseModel):
             "invoice_sent": {"auto_send": False, "enabled": True},
             "budget_reminder": {"auto_send": True, "enabled": True},
             "recall_reminder": {"auto_send": True, "enabled": True},
+            "prescription_issued": {"auto_send": True, "enabled": True},
+            "payment_recorded": {"auto_send": True, "enabled": True},
+            "credit_note_issued": {"auto_send": True, "enabled": True},
+            "treatment_completed": {"auto_send": True, "enabled": True},
         }
     )
 

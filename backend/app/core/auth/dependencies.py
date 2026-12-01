@@ -136,8 +136,13 @@ async def get_clinic_context(
 ) -> ClinicContext:
     """Get clinic context for the current user.
 
-    If clinic_id is not provided, uses the user's first clinic.
-    Raises 403 if user doesn't have access to the clinic.
+    If clinic_id is not provided and the user has exactly one
+    membership, that membership is used. If the user has more than
+    one, clinic_id is required — silently defaulting to "the first
+    membership" would resolve to whichever row the DB happens to
+    return first (no deterministic order), letting a write land
+    against the wrong clinic. Raises 403 if user doesn't have access
+    to the requested clinic.
     """
     # Get user's clinic memberships; eager-load cabinets so downstream
     # ClinicResponse.model_validate doesn't trigger async lazy loads.
@@ -167,6 +172,11 @@ async def get_clinic_context(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="User does not have access to this clinic",
             )
+    elif len(memberships) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="clinic_id is required: this account has access to multiple clinics",
+        )
     else:
         membership = memberships[0]
 

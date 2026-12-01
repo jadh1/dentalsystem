@@ -46,15 +46,26 @@ async def _seed_clinic_hours_row(clinic_id) -> None:
     conn = await asyncpg.connect(_dsn())
     try:
         # Required parent: a clinic must exist before clinic_weekly_schedules
-        # references it. Insert a minimal clinic row.
+        # references it. Insert a minimal organization + clinic row pair
+        # (clinics.organization_id is NOT NULL on a really-migrated schema).
+        import uuid as _uuid
+
+        org_id = _uuid.uuid4()
         await conn.execute(
-            "INSERT INTO clinics (id, name, tax_id, settings, created_at, updated_at) "
-            "VALUES ($1, $2, $3, $4::jsonb, NOW(), NOW()) "
+            "INSERT INTO organizations (id, name, created_at, updated_at) "
+            "VALUES ($1, $2, NOW(), NOW()) ON CONFLICT (id) DO NOTHING",
+            org_id,
+            "BackupTest Org",
+        )
+        await conn.execute(
+            "INSERT INTO clinics (id, name, tax_id, settings, organization_id, created_at, updated_at) "
+            "VALUES ($1, $2, $3, $4::jsonb, $5, NOW(), NOW()) "
             "ON CONFLICT (id) DO NOTHING",
             clinic_id,
             "BackupTest Clinic",
             f"BKT-{str(clinic_id)[:8]}",
             "{}",
+            org_id,
         )
         # The actual columns of clinic_weekly_schedules are intentionally
         # narrow (id, clinic_id, is_active, timestamps) — no per-day data

@@ -180,7 +180,7 @@ async def drive_turn(
     )
     salt = await _ensure_redaction_salt(db, conv)
     redactor = _redactor_for(conv, settings_row, salt)
-    budget = ClinicBudgetGuard(settings_row, conv)
+    budget = ClinicBudgetGuard(db, settings_row, conv)
     ctx = _build_context(
         db=db,
         clinic_id=conv.clinic_id,
@@ -232,7 +232,7 @@ async def resume_turn(
     )
     salt = await _ensure_redaction_salt(db, conv)
     redactor = _redactor_for(conv, settings_row, salt)
-    budget = ClinicBudgetGuard(settings_row, conv)
+    budget = ClinicBudgetGuard(db, settings_row, conv)
     ctx = _build_context(
         db=db,
         clinic_id=conv.clinic_id,

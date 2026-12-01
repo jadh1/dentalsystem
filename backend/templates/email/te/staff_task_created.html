@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}కొత్త పని కేటాయించబడింది{% endblock %}
+
+{% block content %}
+<h2>కొత్త పని కేటాయించబడింది</h2>
+
+<p>నమస్కారం {{ assignee_name }},</p>
+
+<p>మీకు ఒక పని కేటాయించబడింది:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">ప్రాధాన్యత</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">గడువు తేదీ</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>ఇది అంతర్గత సిబ్బంది నోటిఫికేషన్.</p>
+{% endblock %}

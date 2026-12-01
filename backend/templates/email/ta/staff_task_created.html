@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}புதிய பணி ஒதுக்கப்பட்டது{% endblock %}
+
+{% block content %}
+<h2>புதிய பணி ஒதுக்கப்பட்டது</h2>
+
+<p>வணக்கம் {{ assignee_name }},</p>
+
+<p>உங்களுக்கு ஒரு பணி ஒதுக்கப்பட்டுள்ளது:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">முன்னுரிமை</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">கெடு தேதி</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>இது ஒரு உள் ஊழியர் அறிவிப்பு.</p>
+{% endblock %}

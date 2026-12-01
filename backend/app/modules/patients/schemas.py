@@ -143,3 +143,24 @@ class PatientImportReport(BaseModel):
     skipped: int = 0
     errors: list[CsvRowError]
     duplicates: list[CsvRowDuplicate] = []
+
+
+# --- Cross-location access (Phase 4 Batch 3) ------------------------------
+
+
+class PatientLocationAccessCreate(BaseModel):
+    clinic_id: UUID
+    scope: Literal["treatment", "read_only"]
+
+
+class PatientLocationAccessResponse(BaseModel):
+    id: UUID
+    patient_id: UUID
+    clinic_id: UUID
+    scope: str
+    granted_by_user_id: UUID
+    granted_at: datetime
+    revoked_by_user_id: UUID | None
+    revoked_at: datetime | None
+
+    model_config = ConfigDict(from_attributes=True)

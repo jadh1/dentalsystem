@@ -40,6 +40,9 @@ CORE_PERMISSIONS: Final[list[str]] = [
     # Role / permission management (issue #46)
     "admin.roles.read",
     "admin.roles.write",
+    # Department management (Phase 4 Batch 4)
+    "admin.departments.read",
+    "admin.departments.write",
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",

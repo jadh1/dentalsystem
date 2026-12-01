@@ -127,16 +127,31 @@ def test_gdpr_0002_reconciles_duplicate_actives() -> None:
     old_stamp = datetime(2020, 1, 1, tzinfo=UTC)
     new_stamp = datetime.now(UTC)
 
+    org_id = uuid.uuid4()
+    other_org_id = uuid.uuid4()
+
     async def _setup() -> None:
         await _execute_async(
-            "INSERT INTO clinics (id, name, tax_id, settings, created_at, updated_at) "
-            "VALUES ($1, 'Mig Clinic', 'B00000002', '{}'::jsonb, now(), now())",
-            clinic_id,
+            "INSERT INTO organizations (id, name, created_at, updated_at) "
+            "VALUES ($1, 'Mig Org', now(), now())",
+            org_id,
         )
         await _execute_async(
-            "INSERT INTO clinics (id, name, tax_id, settings, created_at, updated_at) "
-            "VALUES ($1, 'Other Mig Clinic', 'B00000003', '{}'::jsonb, now(), now())",
+            "INSERT INTO organizations (id, name, created_at, updated_at) "
+            "VALUES ($1, 'Other Mig Org', now(), now())",
+            other_org_id,
+        )
+        await _execute_async(
+            "INSERT INTO clinics (id, name, tax_id, settings, organization_id, created_at, updated_at) "
+            "VALUES ($1, 'Mig Clinic', 'B00000002', '{}'::jsonb, $2, now(), now())",
+            clinic_id,
+            org_id,
+        )
+        await _execute_async(
+            "INSERT INTO clinics (id, name, tax_id, settings, organization_id, created_at, updated_at) "
+            "VALUES ($1, 'Other Mig Clinic', 'B00000003', '{}'::jsonb, $2, now(), now())",
             other_clinic_id,
+            other_org_id,
         )
         await _execute_async(
             "INSERT INTO retention_policies "
@@ -241,11 +256,19 @@ def test_gdpr_0004_canonicalizes_stored_purposes() -> None:
     spaced_id = uuid.uuid4()
     canonical_id = uuid.uuid4()
 
+    consent_org_id = uuid.uuid4()
+
     async def _setup() -> None:
         await _execute_async(
-            "INSERT INTO clinics (id, name, tax_id, settings, created_at, updated_at) "
-            "VALUES ($1, 'Consent Clinic', 'B00000004', '{}'::jsonb, now(), now())",
+            "INSERT INTO organizations (id, name, created_at, updated_at) "
+            "VALUES ($1, 'Consent Org', now(), now())",
+            consent_org_id,
+        )
+        await _execute_async(
+            "INSERT INTO clinics (id, name, tax_id, settings, organization_id, created_at, updated_at) "
+            "VALUES ($1, 'Consent Clinic', 'B00000004', '{}'::jsonb, $2, now(), now())",
             clinic_id,
+            consent_org_id,
         )
         await _execute_async(
             "INSERT INTO patients "

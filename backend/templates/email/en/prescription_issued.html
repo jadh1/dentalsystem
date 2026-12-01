@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}Prescription - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>Prescription</h2>
+
+<p>Hello {{ patient_name }},</p>
+
+<p>Your prescription from <strong>{{ clinic_name | default(product_name) }}</strong>{% if prescriber_name %} (issued by {{ prescriber_name }}){% endif %} is ready:</p>
+
+{% if medications %}
+<div class="info-box">
+    {% for med in medications %}
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ med.medication_name }}</div>
+        <div class="value">
+            {{ med.dosage or '' }}{% if med.frequency %} &middot; {{ med.frequency }}{% endif %}{% if med.duration %} &middot; {{ med.duration }}{% endif %}
+        </div>
+        {% if med.instructions %}
+        <div style="font-size: 14px; color: #71717a; margin-top: 4px;">{{ med.instructions }}</div>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if issued_date %}
+<p>Issued on {{ issued_date }}.</p>
+{% endif %}
+
+<p>Please follow the instructions above carefully. Contact us if you have any questions about this prescription.</p>
+{% endblock %}

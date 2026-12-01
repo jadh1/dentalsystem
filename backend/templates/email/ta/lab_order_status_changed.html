@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}ஆய்வக ஆர்டர் புதுப்பிக்கப்பட்டது{% endblock %}
+
+{% block content %}
+<h2>ஆய்வக ஆர்டர் புதுப்பிக்கப்பட்டது</h2>
+
+<p>வணக்கம் {{ recipient_name }},</p>
+
+<p>நீங்கள் அனுப்பிய ஆய்வக ஆர்டரின் நிலை மாறியுள்ளது:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">நிலை</div>
+            <div class="value">{{ status }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">பணி வகை</div>
+            <div class="value">{{ work_type or '—' }}</div>
+        </div>
+    </div>
+    {% if tooth_reference %}
+    <div class="info-row">
+        <div class="label">பல் குறிப்பு</div>
+        <div class="value">{{ tooth_reference }}</div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>இது ஒரு உள் ஊழியர் அறிவிப்பு.</p>
+{% endblock %}

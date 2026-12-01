@@ -24,11 +24,15 @@ from .csv_import import (
     read_upload_limited,
     validate_patient_csv,
 )
+from .location_access import PatientLocationAccessError, PatientLocationAccessService
+from .models import Patient
 from .schemas import (
     PatientCreate,
     PatientExtendedResponse,
     PatientExtendedUpdate,
     PatientImportReport,
+    PatientLocationAccessCreate,
+    PatientLocationAccessResponse,
     PatientResponse,
     PatientUpdate,
 )
@@ -180,7 +184,9 @@ async def update_patient(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[PatientResponse]:
     """Update a patient."""
-    patient = await PatientService.get_patient(db, ctx.clinic_id, patient_id)
+    patient = await PatientService.get_patient(
+        db, ctx.clinic_id, patient_id, required_scope="treatment"
+    )
     if not patient:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -198,7 +204,9 @@ async def delete_patient(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Soft delete (archive) a patient."""
-    patient = await PatientService.get_patient(db, ctx.clinic_id, patient_id)
+    patient = await PatientService.get_patient(
+        db, ctx.clinic_id, patient_id, required_scope="treatment"
+    )
     if not patient:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -218,7 +226,9 @@ async def restore_patient(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[PatientResponse]:
     """Restore a soft-archived patient. No-op when already active."""
-    patient = await PatientService.get_patient(db, ctx.clinic_id, patient_id)
+    patient = await PatientService.get_patient(
+        db, ctx.clinic_id, patient_id, required_scope="treatment"
+    )
     if not patient:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -226,6 +236,108 @@ async def restore_patient(
         )
     patient = await PatientService.restore_patient(db, patient)
     return ApiResponse(data=PatientResponse.model_validate(patient))
+
+
+# --- Cross-location access (Phase 4 Batch 3) ----------------------------
+#
+# Only the patient's *home* clinic may grant/revoke/audit sharing — the
+# clinic a grant is issued *to* manages nothing here; it just gains the
+# access `PatientService.get_patient` now honours. Enforced by requiring
+# `patient.clinic_id == ctx.clinic_id` directly (not merely a successful
+# `get_patient` lookup, which a granted clinic would also pass).
+
+
+async def _patient_in_home_clinic_or_404(
+    db: AsyncSession, ctx: ClinicContext, patient_id: UUID
+) -> Patient:
+    patient = await db.get(Patient, patient_id)
+    if patient is None or patient.clinic_id != ctx.clinic_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found")
+    return patient
+
+
+@router.post(
+    "/{patient_id}/location-access",
+    response_model=ApiResponse[PatientLocationAccessResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def grant_patient_location_access(
+    patient_id: UUID,
+    data: PatientLocationAccessCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("patients.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PatientLocationAccessResponse]:
+    """Grant another clinic explicit, audited cross-location access to
+    this patient. Only the patient's home clinic may grant — never
+    inferred, never automatic."""
+    await _patient_in_home_clinic_or_404(db, ctx, patient_id)
+    try:
+        grant = await PatientLocationAccessService.grant(
+            db,
+            patient_id=patient_id,
+            clinic_id=data.clinic_id,
+            granted_by_user_id=ctx.user_id,
+            scope=data.scope,
+        )
+    except PatientLocationAccessError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    await db.commit()
+    return ApiResponse(data=PatientLocationAccessResponse.model_validate(grant))
+
+
+@router.delete(
+    "/{patient_id}/location-access/{target_clinic_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_patient_location_access(
+    patient_id: UUID,
+    target_clinic_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("patients.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Revoke a clinic's active grant. A no-op (still 204) when there is
+    nothing active to revoke — a repeat click or a benign race, not a
+    caller bug.
+
+    The path parameter is deliberately named ``target_clinic_id``, not
+    ``clinic_id`` — the latter would collide by name with
+    ``get_clinic_context``'s own query-parameter dependency (the
+    caller's *own* active clinic), and FastAPI resolves same-named
+    path/dependency parameters from the same value. Caught by a real
+    end-to-end test, not by inspection: the collision silently resolved
+    ``ctx`` against the *target* clinic instead of the caller's own,
+    turning a legitimate revoke into a 403 "you don't administer that
+    clinic."
+    """
+    await _patient_in_home_clinic_or_404(db, ctx, patient_id)
+    await PatientLocationAccessService.revoke(
+        db, patient_id=patient_id, clinic_id=target_clinic_id, revoked_by_user_id=ctx.user_id
+    )
+    await db.commit()
+
+
+@router.get(
+    "/{patient_id}/location-access",
+    response_model=ApiResponse[list[PatientLocationAccessResponse]],
+)
+async def list_patient_location_access(
+    patient_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("patients.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    include_revoked: bool = Query(default=False),
+) -> ApiResponse[list[PatientLocationAccessResponse]]:
+    """Full grant history for this patient (the audit trail — rows are
+    never deleted, only revoked) or just the active grants. Only the
+    home clinic sees this; a granted clinic gets the patient, not the
+    audit log of who else has access."""
+    await _patient_in_home_clinic_or_404(db, ctx, patient_id)
+    grants = await PatientLocationAccessService.list_grants(
+        db, patient_id=patient_id, active_only=not include_revoked
+    )
+    return ApiResponse(data=[PatientLocationAccessResponse.model_validate(g) for g in grants])
 
 
 # --- Extended info ------------------------------------------------------

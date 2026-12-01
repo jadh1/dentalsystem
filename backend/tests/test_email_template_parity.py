@@ -34,10 +34,24 @@ _PASSWORD_RESET_TEMPLATES = {"password_reset.html", "password_reset.txt"}
 # the same three locales as RESET_EMAIL_LOCALES, so union rather than
 # overwrite that mapping.
 _APPOINTMENT_RESCHEDULE_TEMPLATES = {"appointment_reschedule.html"}
+# B34 (Phase 1 reconciliation, Phase 2 implementation): the four new
+# patient-facing notification types, same en/ar/fr-only shape as
+# appointment_reschedule above.
+_B34_PATIENT_FACING_TEMPLATES = {
+    "prescription_issued.html",
+    "payment_recorded.html",
+    "credit_note_issued.html",
+    "treatment_completed.html",
+}
 LOCALE_ONLY_TEMPLATES: dict[str, set[str]] = {
-    locale: _PASSWORD_RESET_TEMPLATES | _APPOINTMENT_RESCHEDULE_TEMPLATES
+    locale: (
+        _PASSWORD_RESET_TEMPLATES | _APPOINTMENT_RESCHEDULE_TEMPLATES | _B34_PATIENT_FACING_TEMPLATES
+    )
     for locale in RESET_EMAIL_LOCALES
 }
+# B34's two staff-facing types (internal notifications, never sent to a
+# patient) ship in every locale, same as the only other internal
+# notification template, copilot_morning_digest — no narrower exception.
 
 # Country-specific templates a locale deliberately does not ship: Telugu
 # targets Indian clinics, which never run Spain's Verifactu (AEAT).

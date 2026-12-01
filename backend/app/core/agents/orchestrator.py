@@ -107,8 +107,13 @@ TurnEvent = (
 class BudgetGuard(Protocol):
     """Per-clinic token/cost ceiling. Surfaces supply a concrete impl."""
 
-    def check(self) -> bool:
-        """Return ``True`` while still within budget."""
+    async def check(self) -> bool:
+        """Return ``True`` while still within budget.
+
+        Async so an implementation can take a row lock before reading
+        the shared counter (A2-dep.copilot-budget) — a concurrency-safe
+        check cannot be synchronous.
+        """
         ...
 
     def record(self, input_tokens: int, output_tokens: int) -> None:
@@ -159,7 +164,7 @@ async def run_turn(
 ) -> AsyncIterator[TurnEvent]:
     """Run one user turn to completion, a tool result, or a confirmation."""
     for _ in range(max_iterations):
-        if budget is not None and not budget.check():
+        if budget is not None and not await budget.check():
             yield BudgetExceeded()
             return
 

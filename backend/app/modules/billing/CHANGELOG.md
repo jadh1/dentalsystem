@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- feat: B34 (Phase 1 reconciliation D.2/D.4) — `issue_invoice` now
+  publishes `credit_note.issued` (transactional, `db=db`) when the
+  issued invoice is a credit note (`credit_note_for_id` set). The event
+  had zero publishers before this; `invoice.issued` fires identically
+  for a regular invoice and a credit note, so subscribers that only
+  care about the credit-note case (`notifications`) need a dedicated
+  signal.
+
 - fix(#854): an invoice's `series_id` and a line's `vat_type_id` / `catalog_item_id` must belong to the clinic, else 400. Unknown ids were a 500 (FK); another clinic's VAT type was stored with a silent 0 % rate, its catalog item was embedded in the response, and its series left a draft that failed at issue.
 
 - fix(#828): "Download PDF" on an invoice saved the file as `factura_….pdf_` on Windows. The filename regex kept the closing quote of `filename="….pdf"`, and the browser replaced the `"` with `_`.

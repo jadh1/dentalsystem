@@ -138,7 +138,7 @@ function isActive(to: string): boolean {
           :aria-label="productName"
         >
           <img
-            src="/branding/logo-icon.svg"
+            :src="'/branding/logo-icon.svg'"
             alt=""
             width="32"
             height="32"
@@ -268,7 +268,7 @@ function isActive(to: string): boolean {
               @click="mobileNavOpen = false"
             >
               <img
-                src="/branding/logo-icon.svg"
+                :src="'/branding/logo-icon.svg'"
                 alt=""
                 width="32"
                 height="32"
@@ -412,15 +412,30 @@ function isActive(to: string): boolean {
           @click="toggleSidebar"
         />
 
-        <!-- Clinic name — client-only to avoid SSR/CSR hydration text mismatch
-             ("Clínica" placeholder vs loaded clinic name). -->
+        <!-- Clinic name / switcher — client-only to avoid SSR/CSR hydration
+             text mismatch ("Clínica" placeholder vs loaded clinic name).
+             Phase 4 Batch 5: a plain label when the user belongs to one
+             clinic (unchanged from before), a real switcher when they
+             belong to more than one — there was previously no way to
+             operate on any clinic but the first membership at all. -->
         <ClientOnly>
           <div class="ms-3 sm:ms-4 flex items-center gap-2 min-w-0">
             <UIcon
               name="i-lucide-building-2"
               class="w-4 h-4 text-subtle shrink-0"
             />
-            <span class="text-ui text-muted truncate">
+            <USelectMenu
+              v-if="clinic.hasMultipleClinics.value"
+              :model-value="clinic.currentClinic.value?.id"
+              :items="clinic.clinics.value"
+              value-key="id"
+              label-key="name"
+              variant="none"
+              class="text-ui text-muted truncate max-w-48"
+              :aria-label="t('nav.switchClinic', 'Cambiar de clínica')"
+              @update:model-value="(id: string) => id !== clinic.currentClinic.value?.id && clinic.switchClinic(id)"
+            />
+            <span v-else class="text-ui text-muted truncate">
               {{ clinic.clinicName.value || t('nav.defaultClinicName') }}
             </span>
           </div>

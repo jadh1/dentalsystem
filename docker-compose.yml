@@ -226,6 +226,11 @@ services:
       # in-container — ESLint's `eslint . module_layers`, editors —
       # fails (#261). Read-only like the mount above.
       - ./backend/app/modules:/backend/app/modules:ro
+      # tests/docs/diagnosisAnchors.test.ts reads the user-manual docs
+      # directly (anchor/slot drift guard, #573) via a relative path that
+      # resolves to /docs in-container — without this mount the test
+      # ENOENTs here even though the file exists on the host tree.
+      - ./docs:/docs:ro
       - /app/node_modules
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]

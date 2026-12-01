@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Commande de laboratoire mise à jour{% endblock %}
+
+{% block content %}
+<h2>Commande de laboratoire mise à jour</h2>
+
+<p>Bonjour {{ recipient_name }},</p>
+
+<p>Une commande de laboratoire que vous avez envoyée a changé de statut :</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Statut</div>
+            <div class="value">{{ status }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Type de travail</div>
+            <div class="value">{{ work_type or '—' }}</div>
+        </div>
+    </div>
+    {% if tooth_reference %}
+    <div class="info-row">
+        <div class="label">Référence dentaire</div>
+        <div class="value">{{ tooth_reference }}</div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Ceci est une notification interne au personnel.</p>
+{% endblock %}

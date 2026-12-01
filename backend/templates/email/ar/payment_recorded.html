@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}تم استلام الدفعة - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>تم استلام الدفعة</h2>
+
+<p>مرحباً {{ patient_name }}،</p>
+
+<p>لقد سجّلنا دفعتكم في <strong>{{ clinic_name | default(product_name) }}</strong>:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">المبلغ</div>
+            <div class="value">{{ amount }} {{ currency or '' }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">التاريخ</div>
+            <div class="value">{{ payment_date or '—' }}</div>
+        </div>
+    </div>
+    {% if method %}
+    <div class="info-row">
+        <div class="label">طريقة الدفع</div>
+        <div class="value">{{ method }}</div>
+    </div>
+    {% endif %}
+</div>
+
+<p>شكراً لكم. تواصلوا معنا إذا كانت لديكم أي أسئلة بخصوص هذه الدفعة.</p>
+{% endblock %}

@@ -44,7 +44,11 @@
       "budget_reminder": "Rappel de devis",
       "invoice_sent": "Facture envoyée",
       "recall_reminder": "Rappel de suivi",
-      "welcome": "Bienvenue"
+      "welcome": "Bienvenue",
+      "prescription_issued": "Ordonnance délivrée",
+      "payment_recorded": "Paiement enregistré",
+      "credit_note_issued": "Avoir émis",
+      "treatment_completed": "Traitement terminé"
     },
     "onboarding": {
       "label": "Envoi WhatsApp",

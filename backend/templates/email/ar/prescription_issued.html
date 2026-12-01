@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}الوصفة الطبية - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>الوصفة الطبية</h2>
+
+<p>مرحباً {{ patient_name }}،</p>
+
+<p>وصفتك الطبية من <strong>{{ clinic_name | default(product_name) }}</strong>{% if prescriber_name %} (بواسطة {{ prescriber_name }}){% endif %} جاهزة:</p>
+
+{% if medications %}
+<div class="info-box">
+    {% for med in medications %}
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ med.medication_name }}</div>
+        <div class="value">
+            {{ med.dosage or '' }}{% if med.frequency %} &middot; {{ med.frequency }}{% endif %}{% if med.duration %} &middot; {{ med.duration }}{% endif %}
+        </div>
+        {% if med.instructions %}
+        <div style="font-size: 14px; color: #71717a; margin-top: 4px;">{{ med.instructions }}</div>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if issued_date %}
+<p>تاريخ الإصدار: {{ issued_date }}.</p>
+{% endif %}
+
+<p>يرجى اتباع التعليمات أعلاه بعناية. تواصلوا معنا إذا كانت لديكم أي أسئلة بخصوص هذه الوصفة.</p>
+{% endblock %}

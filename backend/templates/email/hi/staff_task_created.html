@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}नया कार्य असाइन किया गया{% endblock %}
+
+{% block content %}
+<h2>नया कार्य असाइन किया गया</h2>
+
+<p>नमस्ते {{ assignee_name }},</p>
+
+<p>आपको एक कार्य सौंपा गया है:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">प्राथमिकता</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">नियत तारीख</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>यह एक आंतरिक स्टाफ सूचना है।</p>
+{% endblock %}

@@ -96,7 +96,9 @@ export const PERMISSIONS = {
     clinicRead: 'admin.clinic.read',
     clinicWrite: 'admin.clinic.write',
     rolesRead: 'admin.roles.read',
-    rolesWrite: 'admin.roles.write'
+    rolesWrite: 'admin.roles.write',
+    departmentsRead: 'admin.departments.read',
+    departmentsWrite: 'admin.departments.write'
   },
   migrationImport: {
     jobRead: 'migration_import.job.read',

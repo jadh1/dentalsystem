@@ -131,21 +131,95 @@ const NOV20_HOST_UI_POLISH_KEYS = new Set([
   'budget.settings.expiry.days'
 ])
 
+// Clinic logo upload (setup + settings pages, LogoUpload shared component)
+// and the PhoneInput shared component with country picker — both shipped
+// en/ar/fr only, repo-wide. Discovered missing from every other locale's
+// exception list while closing out a Phase 1 regression pass (the
+// locale-parity suite had never actually been run against these two
+// features) — translator review pending for the rest, same mechanism as
+// every other partial-translation batch above.
+const LOGO_AND_PHONE_INPUT_PARTIAL_KEYS = new Set([
+  'setup.logo',
+  'setup.logoHelp',
+  'settings.logo',
+  'settings.logoHelp',
+  'shared.logoUpload.choose',
+  'shared.phoneInput.placeholder',
+  'shared.phoneInput.selectCountry',
+  'shared.phoneInput.searchCountry',
+  'odontogram.tooltip.showMore',
+  'odontogram.tooltip.showLess',
+  'odontogram.multiTooth.generic.label'
+])
+
+// 2026-11-29: B34 (Phase 1 reconciliation) added four new patient-facing
+// notification types — en/ar/fr only, translator review pending for the
+// rest, same mechanism as every other partial-translation batch above.
+const B34_NOTIFICATION_TYPES_KEYS = new Set([
+  'notifications.types.prescription_issued',
+  'notifications.types.prescription_issued_desc',
+  'notifications.types.payment_recorded',
+  'notifications.types.payment_recorded_desc',
+  'notifications.types.credit_note_issued',
+  'notifications.types.credit_note_issued_desc',
+  'notifications.types.treatment_completed',
+  'notifications.types.treatment_completed_desc'
+])
+
+// 2026-11-29: Phase 4 Batch 5 (clinic switcher) shipped en/ar/fr only —
+// translator review pending for the rest, same mechanism as every other
+// partial-translation batch above.
+const BATCH5_CLINIC_SWITCHER_KEYS = new Set([
+  'nav.switchClinic',
+  'settings.clinicSwitchError'
+])
+
+// 2026-11-30: B19 (custom-role management UI) extended the existing
+// settings.roles object with the new management-UI strings, shipped
+// en/ar/fr only — same partial-translation mechanism as every batch above.
+const B19_ROLE_MANAGEMENT_KEYS = new Set([
+  'settings.roles.title',
+  'settings.roles.description',
+  'settings.roles.newRole',
+  'settings.roles.editRole',
+  'settings.roles.deleteRole',
+  'settings.roles.deleteConfirm',
+  'settings.roles.permissions',
+  'settings.roles.permissionCount',
+  'settings.roles.system',
+  'settings.roles.custom',
+  'settings.roles.overrides',
+  'settings.roles.overridesTitle',
+  'settings.roles.overridesHelp',
+  'settings.roles.created',
+  'settings.roles.saved',
+  'settings.roles.deleted',
+  'settings.roles.errors.fetchFailed',
+  'settings.roles.errors.saveFailed',
+  'settings.roles.errors.deleteFailed',
+  'common.description'
+])
+
 const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
   // ar already had full parity before the business-category/progress-verb
   // batch (shipped en/es only, see MODULES_PARTIAL_KEYS above) — it needs
   // no date-picker or password-recovery exception, both already shipped
   // in ar directly. Same for the 2026-11-20 UI-polish batch above.
   'host/ar.json': MODULES_PARTIAL_KEYS,
-  'host/de.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/es.json': union(MODULES_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/hi.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/hu.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/it.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/pl.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/pt.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/ta.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS),
-  'host/te.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS)
+  // fr is in the same position as ar here: full parity everywhere else,
+  // just missing the en/es-only business-category/progress-verb batch
+  // above. Never registered — found while closing out a Phase 1
+  // regression pass.
+  'host/fr.json': MODULES_PARTIAL_KEYS,
+  'host/de.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/es.json': union(MODULES_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/hi.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/hu.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/it.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/pl.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/pt.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/ta.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
+  'host/te.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS)
 }
 
 // 2026-11-20: the same UI-polish pass touched a batch of module layers
@@ -163,6 +237,27 @@ const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
   leads: new Set(['leads.editModalDescription', 'leads.convert.description']),
   staff_tasks: new Set(['staffTasks.addDescription']),
   activity_journal: new Set(['journal.detailDescription', 'journal.noPayload']),
+  expenses: new Set(['expenses.allCategories']),
+  whatsapp_kapso: new Set([
+    'whatsapp_kapso.types.prescription_issued',
+    'whatsapp_kapso.types.payment_recorded',
+    'whatsapp_kapso.types.credit_note_issued',
+    'whatsapp_kapso.types.treatment_completed'
+  ]),
+  telephony: new Set([
+    'telephony.calls.agentExtension',
+    'telephony.calls.allDirections',
+    'telephony.calls.clearFilters',
+    'telephony.calls.configureGateway',
+    'telephony.calls.direction.inbound',
+    'telephony.calls.direction.outbound',
+    'telephony.calls.directionCol',
+    'telephony.calls.disconnectedDescription',
+    'telephony.calls.disconnectedTitle',
+    'telephony.calls.emptyHint',
+    'telephony.calls.note',
+    'telephony.calls.notePlaceholder'
+  ]),
   recalls: new Set([
     'recalls.settings.months',
     'recalls.settings.categoryKeyLabel',
@@ -189,7 +284,30 @@ const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
   copilot: new Set([
     'copilot.settings.engine.description',
     'copilot.settings.engine.providerUnconfigured',
-    'copilot.settings.engine.modelHelp'
+    'copilot.settings.engine.modelHelp',
+    // Per-clinic OpenRouter API key override + live provider-usage display
+    // (commits 18a3ff63, 26515742) — shipped en/ar/fr only, same as the
+    // three keys above; never added here. Found while closing out a
+    // Phase 1 regression pass.
+    'copilot.settings.engine.apiKey',
+    'copilot.settings.engine.apiKeyHelp',
+    'copilot.settings.engine.apiKeyStored',
+    'copilot.settings.engine.testConnection',
+    'copilot.settings.engine.testSuccess',
+    'copilot.settings.engine.testFailed',
+    'copilot.settings.providerUsage.title',
+    'copilot.settings.providerUsage.description',
+    'copilot.settings.providerUsage.usage',
+    'copilot.settings.providerUsage.limit',
+    'copilot.settings.providerUsage.limitHelp',
+    'copilot.settings.providerUsage.remaining',
+    'copilot.settings.providerUsage.unlimited',
+    'copilot.settings.providerUsage.refresh',
+    'copilot.settings.providerUsage.refreshed',
+    'copilot.settings.providerUsage.refreshFailed',
+    'copilot.settings.providerUsage.lastSynced',
+    'copilot.settings.providerUsage.neverSynced',
+    'copilot.settings.providerUsage.noKey'
   ])
 }
 const NOV20_MODULE_PARTIAL_LOCALES = [

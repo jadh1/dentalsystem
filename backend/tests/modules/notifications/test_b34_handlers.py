@@ -1,0 +1,340 @@
+"""B34 (Phase 1 reconciliation D.2) — the six new event subscriptions.
+
+Same pattern as ``test_handler_tenant_scope.py``: monkeypatch
+``NotificationGateway.enqueue`` to a recorder instead of exercising the
+full consent/preference path (already covered by other tests), and pin
+the specific contract each new handler adds — which type it enqueues,
+and the staff-recipient shape for the two internal types.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth.models import Clinic, ClinicMembership, User
+from app.modules.contacts.models import Contact
+from app.modules.lab_orders.models import LabOrder
+from app.modules.notifications.gateway import NotificationGateway
+from app.modules.notifications.handlers import NotificationHandlers
+from app.modules.patients.models import Patient
+from app.modules.prescriptions.models import Prescription, PrescriptionItem
+from app.modules.staff_tasks.models import StaffTask
+
+
+async def _patient(db: AsyncSession, clinic: Clinic) -> Patient:
+    patient = Patient(
+        id=uuid4(),
+        clinic_id=clinic.id,
+        first_name="Ana",
+        last_name="Test",
+        email="ana@example.com",
+        status="active",
+    )
+    db.add(patient)
+    await db.flush()
+    return patient
+
+
+async def _member_user_id(db: AsyncSession, clinic: Clinic) -> UUID:
+    from sqlalchemy import select
+
+    return (
+        await db.execute(
+            select(ClinicMembership.user_id).where(ClinicMembership.clinic_id == clinic.id)
+        )
+    ).scalar_one()
+
+
+def _record_enqueues(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    calls: list[dict] = []
+
+    async def fake_enqueue(**kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(NotificationGateway, "enqueue", staticmethod(fake_enqueue))
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_prescription_issued_enqueues_with_medications(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    prescriber_id = await _member_user_id(db_session, test_clinic)
+    prescription = Prescription(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        prescriber_id=prescriber_id,
+        status="issued",
+        prescriber_name="Dr. Test",
+    )
+    db_session.add(prescription)
+    await db_session.flush()
+    db_session.add(
+        PrescriptionItem(
+            id=uuid4(),
+            clinic_id=test_clinic.id,
+            prescription_id=prescription.id,
+            medication_name="Amoxicillin",
+            dosage="500mg",
+        )
+    )
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_prescription_issued(
+        {"clinic_id": str(test_clinic.id), "prescription_id": str(prescription.id)},
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "prescription_issued"
+    assert calls[0]["context"]["medications"][0]["medication_name"] == "Amoxicillin"
+
+
+@pytest.mark.asyncio
+async def test_prescription_issued_ignores_a_foreign_clinic(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    prescriber_id = await _member_user_id(db_session, test_clinic)
+    prescription = Prescription(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        prescriber_id=prescriber_id,
+        status="issued",
+    )
+    db_session.add(prescription)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_prescription_issued(
+        {"clinic_id": str(uuid4()), "prescription_id": str(prescription.id)}, db=db_session
+    )
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_payment_recorded_enqueues(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_payment_recorded(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "amount": "100.00",
+            "currency": "EUR",
+            "method": "card",
+            "payment_date": "2026-11-29",
+        }
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "payment_recorded"
+    assert calls[0]["context"]["amount"] == "100.00"
+
+
+@pytest.mark.asyncio
+async def test_credit_note_issued_enqueues(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_credit_note_issued(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "credit_note_number": "RECT-0001",
+            "original_invoice_number": "FAC-0001",
+            "total": "-50.00",
+        },
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "credit_note_issued"
+    assert calls[0]["context"]["credit_note_number"] == "RECT-0001"
+
+
+@pytest.mark.asyncio
+async def test_treatment_plan_treatment_completed_enqueues(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_treatment_plan_treatment_completed(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "item_name": "Root canal",
+        }
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "treatment_completed"
+    assert calls[0]["context"]["treatment_name"] == "Root canal"
+
+
+@pytest.mark.asyncio
+async def test_treatment_plan_treatment_completed_skips_without_patient(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_treatment_plan_treatment_completed(
+        {"clinic_id": str(test_clinic.id), "patient_id": None, "item_name": "Root canal"}
+    )
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_staff_task_created_notifies_the_assignee(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assignee_id = await _member_user_id(db_session, test_clinic)
+    task = StaffTask(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        title="Call patient back",
+        details="Re: lab results",
+        priority="high",
+        assignee_id=assignee_id,
+        status="open",
+    )
+    db_session.add(task)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_staff_task_created(
+        {
+            "clinic_id": str(test_clinic.id),
+            "task_id": str(task.id),
+            "assignee_id": str(assignee_id),
+            "status": "open",
+            "priority": "high",
+        },
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "staff_task_created"
+    assert calls[0]["force_send"] is True
+    assert calls[0]["channels"] == ["email"]
+    assert calls[0].get("patient_id") is None
+    assert calls[0]["context"]["task_title"] == "Call patient back"
+
+
+@pytest.mark.asyncio
+async def test_staff_task_created_skips_when_unassigned(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_staff_task_created(
+        {
+            "clinic_id": str(test_clinic.id),
+            "task_id": str(uuid4()),
+            "assignee_id": None,
+            "status": "open",
+            "priority": "normal",
+        },
+        db=db_session,
+    )
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_lab_order_status_changed_notifies_the_creator(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    creator_id = await _member_user_id(db_session, test_clinic)
+    contact = Contact(
+        id=uuid4(), clinic_id=test_clinic.id, name="Acme Lab", contact_type="lab"
+    )
+    db_session.add(contact)
+    await db_session.flush()
+    order = LabOrder(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        lab_contact_id=contact.id,
+        work_type="crown",
+        status="received",
+        sent_date=date(2026, 11, 1),
+        created_by=creator_id,
+    )
+    db_session.add(order)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_lab_order_status_changed(
+        {
+            "clinic_id": str(test_clinic.id),
+            "order_id": str(order.id),
+            "patient_id": str(patient.id),
+            "status": "received",
+            "work_type": "crown",
+        },
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "lab_order_status_changed"
+    assert calls[0]["force_send"] is True
+    assert calls[0].get("patient_id") is None
+
+
+@pytest.mark.asyncio
+async def test_lab_order_status_changed_skips_without_creator(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    contact = Contact(
+        id=uuid4(), clinic_id=test_clinic.id, name="Acme Lab", contact_type="lab"
+    )
+    db_session.add(contact)
+    await db_session.flush()
+    order = LabOrder(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        lab_contact_id=contact.id,
+        work_type="crown",
+        status="received",
+        sent_date=date(2026, 11, 1),
+        created_by=None,
+    )
+    db_session.add(order)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_lab_order_status_changed(
+        {
+            "clinic_id": str(test_clinic.id),
+            "order_id": str(order.id),
+            "patient_id": str(patient.id),
+            "status": "received",
+            "work_type": "crown",
+        },
+        db=db_session,
+    )
+
+    assert calls == []

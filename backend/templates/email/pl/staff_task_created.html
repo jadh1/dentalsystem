@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Nowe zadanie przypisane{% endblock %}
+
+{% block content %}
+<h2>Nowe zadanie przypisane</h2>
+
+<p>Witaj {{ assignee_name }},</p>
+
+<p>Przypisano Ci zadanie:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Priorytet</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">Termin</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>To jest wewnętrzne powiadomienie dla personelu.</p>
+{% endblock %}

@@ -38,7 +38,7 @@ settings, logs).
 
 ## Dependencies
 
-`manifest.depends = ["patients", "agenda", "budget", "billing"]`.
+`manifest.depends = ["patients", "agenda", "budget", "billing", "catalog", "prescriptions", "staff_tasks", "lab_orders"]`.
 
 ## Permissions
 
@@ -75,6 +75,26 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 - `appointment.scheduled` / `appointment.updated` / `appointment.cancelled`
 - `budget.sent` / `budget.accepted` / `budget.reminder_sent`
 - `invoice.sent`
+- `prescription.issued` / `payment.recorded` / `credit_note.issued` /
+  `treatment_plan.treatment_completed` / `staff_task.created` /
+  `lab_order.status_changed` — **B34** (Phase 1 reconciliation D.2).
+  The first four enqueue a patient-facing type
+  (`prescription_issued` / `payment_recorded` / `credit_note_issued` /
+  `treatment_completed`); the last two are staff recipients (the task's
+  `assignee_id` / the lab order's `created_by`, resolved to a `User`),
+  sent via `to_address` + `force_send=True` + `channels=["email"]`, same
+  shape as `copilot_morning_digest` below — `patient_id` stays `None` so
+  the patient consent path never runs. `payment.recorded` and
+  `treatment_plan.treatment_completed` are **own-session** (their
+  publishers do not pass `db=`); the other four are transactional
+  (ADR 0019). Subscribing to the bare `EventType.TREATMENT_COMPLETED`
+  the original B34 roadmap doc named would be dead code — it has zero
+  publishers anywhere in the codebase; `TREATMENT_PLAN_TREATMENT_COMPLETED`
+  is the event that actually fires for a completed plan item. This module's
+  `manifest.depends` now includes `prescriptions`, `staff_tasks`, and
+  `lab_orders` for the direct model reads these three handlers need
+  (medication lines, task title, lab order detail) beyond what the thin
+  event payload carries.
 - `appointment.updated` fires on any plain field edit (no status change
   — a status change goes through `appointment.status_changed` instead,
   which this module does not subscribe to). `handlers.on_appointment_updated`
@@ -108,6 +128,17 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 
 ## Gotchas
 
+- **A staff recipient (`patient_id=None`) can reach email, WhatsApp, or
+  SMS — not PUSH.** `_resolve_channel` (`gateway.py`) falls back to the
+  caller-supplied `to_address` for all three when `patient` is `None`
+  (B35a-dep.multichannel), same shape email already had. WhatsApp still
+  requires an approved Meta template for a staff send — never a
+  free-form fallback, same restriction a patient proactive send has.
+  PUSH has no staff equivalent at all:
+  `notification_push_subscriptions.patient_id` is `NOT NULL` with no
+  registration path for a staff browser — closing that is new
+  subscription infrastructure, not a channel-resolution change, and
+  remains unbuilt.
 - **No outbound network calls during a request.** Sending is queued via
   `tasks.py` (APScheduler) so the request transaction can commit
   before the SMTP attempt.

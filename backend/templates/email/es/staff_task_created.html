@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Nueva tarea asignada{% endblock %}
+
+{% block content %}
+<h2>Nueva tarea asignada</h2>
+
+<p>Hola {{ assignee_name }},</p>
+
+<p>Se le ha asignado una tarea:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Prioridad</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">Fecha límite</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Esta es una notificación interna del personal.</p>
+{% endblock %}

@@ -20,7 +20,11 @@ const NOTIFICATION_TYPES = [
   'budget_reminder',
   'invoice_sent',
   'recall_reminder',
-  'welcome'
+  'welcome',
+  'prescription_issued',
+  'payment_recorded',
+  'credit_note_issued',
+  'treatment_completed'
 ]
 
 const notificationTypeItems = computed(() =>

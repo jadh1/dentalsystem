@@ -60,7 +60,7 @@ watch(email, () => {
   <div class="w-full max-w-[400px] p-6">
     <div class="text-center mb-6">
       <img
-        src="/branding/logo-icon.svg"
+        :src="'/branding/logo-icon.svg'"
         :alt="productName"
         width="56"
         height="56"

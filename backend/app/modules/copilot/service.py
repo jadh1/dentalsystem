@@ -571,17 +571,47 @@ class ClinicBudgetGuard:
     Mutates the settings + conversation rows in place; the caller commits.
     Cost accounting is token-based in v1 (cost_cents stays 0 without a
     pricing table).
+
+    Concurrency (A2-dep.copilot-budget, Phase 1 reconciliation D.3/D.4):
+    ``check()`` takes a ``SELECT ... FOR UPDATE`` on the clinic's
+    ``copilot_settings`` row before reading the period counters. A plain
+    read-then-increment here was concurrency-unsafe — two simultaneous
+    turns for the same clinic could both read "under limit" before either
+    committed its own increment, both proceed, and the loser's absolute
+    UPDATE would silently clobber the winner's count (real-money
+    duplicate-spend exposure: a clinic that set a monthly cap could
+    exceed it with no error, under nothing more exotic than a double
+    click or two browser tabs). The lock serializes concurrent turns for
+    the *same* clinic for the lifetime of the surrounding transaction —
+    same remediation shape as the already-safe scheduled jobs elsewhere
+    in this codebase (`verifactu`'s "correctness-safe-not-optimal, plain
+    with_for_update()"), chosen deliberately over `skip_locked` because a
+    second turn must wait and see the first's real usage, not skip.
+    ``record()`` needs no lock of its own — `check()` already holds one
+    for the rest of this transaction, so the increment can never
+    interleave with another transaction's.
     """
 
-    def __init__(self, settings_row: CopilotSettings, conv: CopilotConversation) -> None:
+    def __init__(
+        self, db: AsyncSession, settings_row: CopilotSettings, conv: CopilotConversation
+    ) -> None:
+        self._db = db
         self._s = settings_row
         self._conv = conv
         self.threshold_crossed = False
 
-    def check(self) -> bool:
+    async def check(self) -> bool:
         limit = self._s.monthly_token_limit
         if limit is None:
             return True
+        await self._db.execute(
+            select(CopilotSettings.clinic_id)
+            .where(CopilotSettings.clinic_id == self._s.clinic_id)
+            .with_for_update()
+        )
+        await self._db.refresh(
+            self._s, attribute_names=["period_input_tokens", "period_output_tokens"]
+        )
         used = self._s.period_input_tokens + self._s.period_output_tokens
         return used < limit
 

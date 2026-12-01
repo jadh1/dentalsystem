@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- fix: `A2-dep.copilot` (Phase 1 reconciliation, scope-corrected) — the
+  morning digest's double-fire guard was a `SELECT` against
+  `session_metadata ->> 'dedup_key'` (JSONB, no index/constraint)
+  checked before creating the `AgentSession`, which still left a
+  TOCTOU race: two concurrent scheduler ticks could both pass the
+  check before either committed, both run the real tool/LLM calls, and
+  both create an `AgentSession` row — duplicating provider charges and
+  tool execution, not just the row. `agent_sessions` gained a
+  dedicated, globally-unique `dedup_key` column (core migration
+  `0012`, backfilled from the old JSONB value) and the digest now
+  attempts the claim as a single INSERT inside a savepoint, catching
+  the real `IntegrityError` a genuine double-fire produces — the
+  tool/LLM calls never start at all for the loser of the race, not
+  just "run and get discarded after." Verified with a real two-
+  connection concurrency test
+  (`test_digest_claim_is_atomic_under_real_concurrency`), not just the
+  existing sequential double-fire test (updated to query the new
+  column). `AgentService.start_session` gained an optional `dedup_key`
+  parameter; its other two callers (`copilot/service.py`,
+  `copilot/router.py`) are unaffected (default `None`).
+
+- fix: `A2-dep.copilot-budget` (Phase 1 reconciliation D.3/D.4) —
+  `ClinicBudgetGuard.check()` (the monthly-token-limit enforcement every
+  turn consults) was a plain read-then-compare against in-memory
+  counters, concurrency-unsafe under simultaneous turns for the same
+  clinic: two turns could both read "under limit" before either
+  committed its own increment, so a clinic's configured cap could be
+  silently exceeded (real-money duplicate-spend exposure). `check()` now
+  takes a `SELECT ... FOR UPDATE` on the clinic's `copilot_settings` row
+  and refreshes the counters from the DB before comparing — the lock
+  serializes concurrent turns for the same clinic for the rest of the
+  transaction, same remediation shape as `verifactu`'s already-safe
+  `with_for_update()` job. `BudgetGuard.check()` (the orchestrator's
+  `Protocol`) is now `async` to allow this; `record()` is unchanged (no
+  lock of its own needed — `check()` already holds one). `ClinicBudgetGuard.__init__`
+  gained a `db` parameter; both `bridge.py` call sites updated.
+
 - feat: `GET /provider-usage` / `POST /provider-usage/refresh` — live
   usage and remaining-limit check against OpenRouter's own `/key`
   endpoint for whichever key this clinic's calls actually resolve to

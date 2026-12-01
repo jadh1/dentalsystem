@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- fix: B16 (Phase 1 reconciliation, Phase 3) — `expire_budgets`'s and
+  `send_budget_reminders`'s due-row queries now take `FOR UPDATE SKIP
+  LOCKED`, closing the multi-replica race where two scheduler
+  instances ticking at once could both expire (or both queue a
+  reminder for) the same budget. `B16-dep.clinic_local_confirm`
+  reconfirmed both jobs already used clinic-local day boundaries
+  (`clinic_today_for`/`clinic_today`), not a raw server date — pinned
+  with a dedicated test, not just re-stated. `B16-dep.crash_recovery`/
+  `external_ambiguity` closed by a different, simpler answer than a
+  stale-claim sweep: both jobs do their status flip + history + event
+  publish inside one transaction per clinic, committed once — a crash
+  mid-tick rolls back everything, so there is no persisted
+  intermediate state to recover from, and (for the reminder job
+  specifically) the real SMTP send happens on a later, separate,
+  already-protected `dispatch_outbox` tick, never inside this job
+  itself. All pinned with real tests in
+  `tests/test_budget_scheduler_coordination.py`, including a
+  concurrency test that fails without the fix (verified by reverting
+  it) and a forced-crash-mid-tick test.
+
 - fix(#828): "Download PDF" and the signed PDF download saved the file as `….pdf_` on Windows. The filename regex kept the closing quote of `filename="….pdf"`, and the browser replaced the `"` with `_`.
 
 - fix(#779): the public link's expiry (`meta`, detail, `verify_public_access`), the resend draft's `valid_from` and the number's year now use the clinic's day (`clinic_today_for`). They read the server's UTC day, so from 18:00 in a UTC-6 clinic a quote on its last valid day already answered "expired".

@@ -20,6 +20,13 @@ export function useAuth() {
   // State
   const user = useState<User | null>('auth:user', () => null)
   const permissions = useState<string[]>('auth:permissions', () => [])
+  // Phase 4 Batch 5: every membership the user holds, not just the
+  // active one — the switcher's data source. /me already returns this;
+  // fetchUser used to discard it.
+  const clinics = useState<Array<{ id: string, name: string, role: string }>>(
+    'auth:clinics',
+    () => []
+  )
   // ADR 0023: the tokens are HttpOnly cookies set by the backend — JS
   // never sees them. ``dp_csrf`` (readable) doubles as the "a session
   // probably exists" hint, so anonymous visitors don't cost a /me call.
@@ -78,6 +85,7 @@ export function useAuth() {
     }
     user.value = null
     permissions.value = []
+    clinics.value = []
     // SSR: skip router.push — calling it from middleware can crash the
     // response. The global auth middleware redirects to /login once it
     // sees isAuthenticated === false.
@@ -162,6 +170,7 @@ export function useAuth() {
       })
       user.value = response.data.user
       permissions.value = response.data.permissions
+      clinics.value = response.data.clinics
     } catch (error: unknown) {
       const fetchError = error as { statusCode?: number }
       // Only try refresh on 401 (expired token), not on other errors
@@ -198,6 +207,7 @@ export function useAuth() {
   return {
     user: readonly(user),
     permissions: readonly(permissions),
+    clinics: readonly(clinics),
     hasSession,
     isAuthenticated,
     login,

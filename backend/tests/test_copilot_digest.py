@@ -464,12 +464,51 @@ async def test_digest_double_fire_does_not_duplicate_the_agent_session(
             .select_from(AgentSession)
             .where(
                 AgentSession.clinic_id == test_clinic.id,
-                AgentSession.session_metadata["dedup_key"].astext
+                AgentSession.dedup_key
                 == f"copilot_digest:{test_clinic.id}:{user_id}:2032-01-05",
             )
         )
     ).scalar_one()
     assert count == 1, "a double-fire must not create a second logical-execution record"
+
+
+@pytest.mark.asyncio
+async def test_digest_claim_is_atomic_under_real_concurrency(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic
+) -> None:
+    """A2-dep.copilot: the old guard was SELECT-then-create — two
+    concurrent callers could both pass the SELECT before either
+    committed. This proves the actual fix: two *genuinely concurrent*
+    claim attempts (separate sessions, run together via
+    ``asyncio.gather``, the same shape ``_send_for_clinic`` itself
+    uses) for the identical dedup_key — exactly one succeeds and
+    returns a session; the other hits the DB-level unique constraint
+    and gets ``_AlreadyClaimed``, never a second winner."""
+    import asyncio
+    from uuid import UUID
+
+    from app.database import async_session_maker
+    from app.modules.copilot.tasks import _AlreadyClaimed, _claim_digest_session
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    user_id = UUID(me.json()["data"]["user"]["id"])
+    await db_session.commit()
+
+    dedup_key = f"copilot_digest:{test_clinic.id}:{user_id}:concurrency-test"
+
+    async def attempt():
+        async with async_session_maker() as db:
+            result = await _claim_digest_session(db, test_clinic.id, user_id, dedup_key)
+            if result is not None and result is not _AlreadyClaimed:
+                await db.commit()
+            return result
+
+    results = await asyncio.gather(attempt(), attempt())
+
+    winners = [r for r in results if r is not None and r is not _AlreadyClaimed]
+    losers = [r for r in results if r is _AlreadyClaimed]
+    assert len(winners) == 1, f"exactly one concurrent claim must win, got {len(winners)}"
+    assert len(losers) == 1, f"exactly one concurrent claim must lose, got {len(losers)}"
 
 
 @pytest.mark.asyncio

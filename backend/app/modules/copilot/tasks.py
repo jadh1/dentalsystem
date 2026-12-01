@@ -26,10 +26,12 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
 from app.core.agents.context import AgentContext, AgentMode
+from app.core.agents.models import AgentSession
 from app.core.agents.service import AgentService
 from app.core.agents.tools.registry import tool_registry
 from app.core.auth.models import ClinicMembership, User
@@ -86,11 +88,22 @@ async def _clinic_tz(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
-async def _digest_context(
-    db: AsyncSession, clinic_id: UUID, user_id: UUID, today: date, dedup_key: str
-) -> dict | None:
-    """Gather digest data for one recipient via the registry, scoped to
-    that recipient's role permissions, or None when undeliverable."""
+class _AlreadyClaimed:
+    """Sentinel: another concurrent run already owns this dedup_key."""
+
+
+async def _claim_digest_session(
+    db: AsyncSession, clinic_id: UUID, user_id: UUID, dedup_key: str
+) -> AgentSession | type[_AlreadyClaimed] | None:
+    """Atomically claim this (clinic, recipient, day) before any tool/LLM
+    call runs (A2-dep.copilot). The claim is the INSERT itself, inside a
+    savepoint: ``dedup_key``'s DB-level unique constraint makes a second
+    concurrent caller's flush raise ``IntegrityError`` instead of both
+    callers passing a read-then-write check before either commits — the
+    race the old ``SELECT ... session_metadata`` check still had despite
+    running before the tool calls. Returns ``None`` when the recipient
+    itself is undeliverable (checked first so an undeliverable recipient
+    never consumes a claim at all)."""
     user = await db.get(User, user_id)
     if user is None or not user.is_active or not user.email:
         return None
@@ -103,18 +116,42 @@ async def _digest_context(
     if role is None:
         return None
 
-    agent = await AgentService.create_agent(
-        db, clinic_id, name="Copilot digest", type="copilot", mode="autonomous"
-    )
-    session = await AgentService.start_session(
-        db,
-        agent_id=agent.id,
-        clinic_id=clinic_id,
-        supervisor_id=user.id,
-        metadata={"surface": "copilot_digest", "dedup_key": dedup_key},
+    try:
+        async with db.begin_nested():
+            agent = await AgentService.create_agent(
+                db, clinic_id, name="Copilot digest", type="copilot", mode="autonomous"
+            )
+            session = await AgentService.start_session(
+                db,
+                agent_id=agent.id,
+                clinic_id=clinic_id,
+                supervisor_id=user.id,
+                metadata={"surface": "copilot_digest"},
+                dedup_key=dedup_key,
+            )
+    except IntegrityError:
+        return _AlreadyClaimed
+    return session
+
+
+async def _digest_context(
+    db: AsyncSession, clinic_id: UUID, user_id: UUID, today: date, session: AgentSession
+) -> dict | None:
+    """Gather digest data for one recipient via the registry, scoped to
+    that recipient's role permissions, or None when undeliverable.
+
+    The claim (``_claim_digest_session``) already confirmed the
+    recipient is deliverable and created ``session`` — this only runs
+    the actual tool calls."""
+    user = await db.get(User, user_id)
+    role = await db.scalar(
+        select(ClinicMembership.role).where(
+            ClinicMembership.user_id == user.id,
+            ClinicMembership.clinic_id == clinic_id,
+        )
     )
     ctx = AgentContext(
-        agent_id=agent.id,
+        agent_id=session.agent_id,
         session_id=session.id,
         clinic_id=clinic_id,
         mode=AgentMode.AUTONOMOUS,
@@ -163,31 +200,23 @@ async def _send_for_clinic(clinic_id: UUID, today: date, sem: asyncio.Semaphore)
                     continue
 
                 dedup_key = f"copilot_digest:{clinic_id}:{user_id}:{today.isoformat()}"
-                # Closure pass: dedup at the source, not just at the email
-                # enqueue. The notifications-side dedup_key already
-                # prevented a double-fire from sending the digest twice,
-                # but _digest_context's own agent/session creation (and
-                # the tool calls it drives) still ran a second time,
-                # producing a misleading *second logical execution*
-                # record for a digest that only actually happened once.
-                # Checking first means a double-fire never starts the
-                # expensive, duplicative work at all — this distinguishes
-                # "ran twice" from "one logical run, reported once", it
-                # doesn't just relabel a second run after the fact.
-                # AgentSession is core infra (app.core.agents), not a
-                # peer module, so this needs no new cross-module
-                # dependency — same footing as EmailService already is.
-                from app.core.agents.models import AgentSession
-
-                already_ran = (
-                    await db.execute(
-                        select(AgentSession.id).where(
-                            AgentSession.clinic_id == clinic_id,
-                            AgentSession.session_metadata["dedup_key"].astext == dedup_key,
-                        )
+                # A2-dep.copilot: the claim is the atomic step — an
+                # INSERT guarded by dedup_key's DB-level unique
+                # constraint, not a read-then-write check. It runs
+                # BEFORE any tool/LLM call, so a genuine double-fire
+                # (two concurrent scheduler ticks/replicas) never starts
+                # the expensive, duplicative work at all; only the loser
+                # of the race hits IntegrityError, and it costs nothing
+                # beyond the failed INSERT itself.
+                session = await _claim_digest_session(db, clinic_id, user_id, dedup_key)
+                if session is None:
+                    logger.info(
+                        "copilot digest: clinic %s recipient %s undeliverable, skipped",
+                        clinic_id,
+                        raw_id,
                     )
-                ).scalar_one_or_none()
-                if already_ran is not None:
+                    continue
+                if session is _AlreadyClaimed:
                     logger.info(
                         "copilot digest: clinic %s recipient %s already ran for %s "
                         "(scheduler double-fire) — skipped, not re-run",
@@ -197,7 +226,7 @@ async def _send_for_clinic(clinic_id: UUID, today: date, sem: asyncio.Semaphore)
                     )
                     continue
 
-                context = await _digest_context(db, clinic_id, user_id, today, dedup_key)
+                context = await _digest_context(db, clinic_id, user_id, today, session)
                 if context is None:
                     logger.info(
                         "copilot digest: clinic %s recipient %s undeliverable, skipped",

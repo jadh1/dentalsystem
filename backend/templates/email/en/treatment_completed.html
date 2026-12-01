@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}Treatment completed - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>Treatment completed</h2>
+
+<p>Hello {{ patient_name }},</p>
+
+<p>{% if treatment_name %}Your treatment <strong>{{ treatment_name }}</strong> has{% else %}Your treatment has{% endif %} been completed at <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
+
+<p>Thank you for trusting us with your dental care. Please contact us if you have any questions.</p>
+{% endblock %}

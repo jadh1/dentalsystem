@@ -51,7 +51,13 @@ class NavOnlineSettings(Base, TimestampMixin):
     exchange_key_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
 
     # softwareId: 18 chars [0-9A-Z-], registered once per software at NAV.
-    software_id: Mapped[str] = mapped_column(String(18), default="DENTISFLOW-00000001")
+    # Corrected (regression finding, Phase 1): the DentalPin->Dentisflow
+    # rebrand's text substitution widened this placeholder from 18 to 19
+    # chars ("DENTISFLOW-00000001"), violating NAV's fixed-width spec and
+    # failing every insert with StringDataRightTruncationError. This is a
+    # shipped placeholder only -- the real softwareId is each clinic's own
+    # NAV registration via their accountant (see this module's CLAUDE.md).
+    software_id: Mapped[str] = mapped_column(String(18), default="DENTISFLOW-0000001")
     software_dev_contact: Mapped[str | None] = mapped_column(String(200), default=None)
 
     last_nav_response_at: Mapped[datetime | None] = mapped_column(

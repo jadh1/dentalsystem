@@ -48,6 +48,20 @@ export default defineNuxtPlugin(() => {
     searchKeywords: ['usuarios', 'users', 'roles', 'permisos', 'staff', 'equipo', 'team'],
     order: 10
   })
+  // B19: role/permission management — the frontend half of
+  // /api/v1/roles, which shipped backend-complete with 24/24 tests and
+  // no UI until now.
+  registerSettingsPage({
+    path: 'roles',
+    category: 'people',
+    labelKey: 'settings.roles.title',
+    descriptionKey: 'settings.roles.description',
+    icon: 'i-lucide-shield-check',
+    permission: PERMISSIONS.admin.rolesRead,
+    component: () => import('~/components/settings/pages/RolesPage.vue'),
+    searchKeywords: ['roles', 'permisos', 'permissions', 'custom role', 'rol personalizado'],
+    order: 20
+  })
 
   // ---- Clinical (stub) ----------------------------------------------
   registerSettingsPage({

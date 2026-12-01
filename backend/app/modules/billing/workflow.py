@@ -336,6 +336,30 @@ class InvoiceWorkflowService:
             },
         )
 
+        # B34: credit_note.issued had zero publishers before this — the
+        # INVOICE_ISSUED event above fires identically for a regular
+        # invoice and a credit note, so a dedicated event is needed for
+        # any subscriber that only cares about the credit-note case (the
+        # patient-facing notification in particular).
+        if invoice.credit_note_for_id:
+            await event_bus.publish(
+                EventType.CREDIT_NOTE_ISSUED,
+                {
+                    "clinic_id": str(invoice.clinic_id),
+                    "credit_note_id": str(invoice.id),
+                    "credit_note_number": invoice.invoice_number,
+                    "original_invoice_id": str(invoice.credit_note_for_id),
+                    "original_invoice_number": original_invoice.invoice_number
+                    if original_invoice
+                    else None,
+                    "patient_id": str(invoice.patient_id),
+                    "total": str(invoice.total) if invoice.total is not None else None,
+                    "issued_by": str(issued_by),
+                    "occurred_at": datetime.now(UTC).isoformat(),
+                },
+                db=db,
+            )
+
         # Anticipos already collected on the quote land on this invoice
         # now (issue #178). May flip it straight to ``paid``.
         if invoice.credit_note_for_id is None:

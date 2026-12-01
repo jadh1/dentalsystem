@@ -227,6 +227,7 @@ class UserWithRoleResponse(BaseModel):
     role: str
     is_professional: bool = False
     created_at: str
+    department_id: UUID | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -245,6 +246,13 @@ class UserUpdate(BaseModel):
         default=None,
         description="Appears in the agenda / can be assigned treatments. "
         "When only `role` changes, the flag is re-derived from the new role.",
+    )
+    department_id: UUID | None = Field(
+        default=None,
+        description="Phase 4 Batch 4: optional department assignment within "
+        "the clinic. Omit the field to leave unchanged; send explicit "
+        "`null` to unassign — distinguished via model_fields_set, not by "
+        "the value alone (both 'omitted' and 'clear' decode to None).",
     )
 
 

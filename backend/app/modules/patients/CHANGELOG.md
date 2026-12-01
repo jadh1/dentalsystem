@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- feat: Phase 4 Batch 3 (`BASE_SYSTEM_PHASE2_FOUNDATION.md`) — the
+  `PatientLocationAccess` grant table, the only new authorization
+  primitive for controlled cross-location patient sharing. `pat_0004`
+  (additive: new table + new nullable `patients.organization_id`
+  column, denormalized from the patient's clinic, backfilled for
+  existing rows) adds zero changes to any other `clinic_id`-scoped
+  table's schema. `PatientLocationAccessService` (`location_access.py`)
+  — `grant`/`revoke`/`has_access`/`list_grants`; a grant is scoped to
+  exactly one clinic and never auto-inferred from matching
+  name/phone/email. `PatientService.create_patient` now stamps
+  `organization_id` from the clinic at creation.
+
+- feat: `PatientService.get_patient` is now grant-aware — a clinic
+  other than the patient's home clinic can resolve the patient only via
+  an active grant (`required_scope=None`, the default, for reads;
+  `required_scope="treatment"` for `update`/`delete`/`restore`, which a
+  `read_only` grant does not satisfy). Three new HTTP endpoints close
+  the "no endpoint yet" gap from the entry above: `POST`/`DELETE
+  .../location-access` (grant/revoke) and `GET .../location-access`
+  (audit — active or full revoked history). Restricted beyond the bare
+  `patients.write`/`patients.read` permission check: only the patient's
+  *home* clinic (`patient.clinic_id == ctx.clinic_id`, checked
+  directly against the row, not just a successful grant-aware lookup)
+  may grant, revoke, or list — a clinic holding a grant manages
+  nothing here, it just gains the access the grant describes. Every
+  other `clinic_id`-scoped table (appointments, documents, invoices,
+  clinical notes, …) is unaffected and deliberately unchanged — per the
+  approved design, a grant shares patient *identity*, not the owning
+  clinic's existing clinical/financial records. Frontend UI remains
+  deferred, per the original batch scope.
+
 - fix(ui): the date-of-birth field in the patient list's create modal and the demographics edit modal now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#836): the CSV import's duplicate check ignores upper/lower case in `national_id` and `email`. `Ana.Garcia@…` against `ana.garcia@…`, or a DNI letter in lower case, was not flagged, so the import created the same patient a second time. Patient search already ignored case. The check now reads the matching patients in two queries for the whole file instead of up to two per row (neither column is indexed): about 0.6 s → 0.07 s for 1000 rows against 1000 patients.

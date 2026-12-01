@@ -23,8 +23,8 @@ from app.database import get_db
 
 from .dependencies import ClinicContext, get_clinic_context, require_permission
 from .models import ClinicMembership, ClinicRoleOverride, Permission, Role, RolePermission
-from .permissions import CORE_PERMISSIONS, ROLES
-from .rbac import invalidate_rbac_cache, resolve_granted_permissions
+from .permissions import CORE_PERMISSIONS, ROLES, permission_matches
+from .rbac import granted_permissions_for, invalidate_rbac_cache, resolve_granted_permissions
 
 router = APIRouter(prefix="/roles", tags=["roles"])
 
@@ -164,6 +164,30 @@ async def _available_permission_codes(db: AsyncSession) -> list[str]:
     return sorted(set(perms) | set(module_registry.get_all_permissions()) | set(CORE_PERMISSIONS))
 
 
+async def _refuse_grant_beyond_caller(
+    db: AsyncSession, ctx: ClinicContext, codes: list[str]
+) -> None:
+    """422 when any of ``codes`` exceeds what the acting caller's own
+    role already grants — the confinement principle: a caller cannot
+    delegate a permission it doesn't itself hold (E5-dep.role_grant_confinement).
+
+    Resolved via the same flag-aware resolver and wildcard matcher the
+    runtime firewall itself uses (``granted_permissions_for`` /
+    ``permission_matches``), not duplicated logic. A real admin's own
+    grants include ``"*"``, which matches any code immediately, so
+    legitimate full-admin delegation is unaffected.
+    """
+    if not codes:
+        return
+    caller_grants = await granted_permissions_for(db, ctx.clinic_id, ctx.role)
+    uncovered = [c for c in codes if not any(permission_matches(c, g) for g in caller_grants)]
+    if uncovered:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Cannot grant permission(s) you do not hold: {', '.join(sorted(uncovered))}",
+        )
+
+
 async def _role_response(
     db: AsyncSession, role: Role, clinic_id: UUID, permissions: list[str] | None = None
 ) -> RoleResponse:
@@ -247,6 +271,8 @@ async def create_role(
             detail=f"Role '{data.name}' already exists in this clinic",
         )
 
+    await _refuse_grant_beyond_caller(db, ctx, data.permissions)
+
     role = Role(
         id=uuid4(),
         clinic_id=ctx.clinic_id,
@@ -314,6 +340,7 @@ async def update_role(
     if data.description is not None:
         role.description = data.description
     if data.permissions is not None:
+        await _refuse_grant_beyond_caller(db, ctx, data.permissions)
         await _set_role_permissions(db, role.id, data.permissions)
     await db.commit()
     invalidate_rbac_cache()
@@ -387,6 +414,12 @@ async def set_role_overrides(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Unknown permission code(s): {', '.join(unknown)}",
         )
+    # Overrides broaden a *system* role's grants clinic-wide with no
+    # separate per-user assignment step — the more dangerous of the two
+    # delegation shapes this guards (E5-dep.role_grant_confinement).
+    # Only `granted` needs the check; revoking a permission is never an
+    # escalation.
+    await _refuse_grant_beyond_caller(db, ctx, data.granted)
 
     # Full-state replace: clear any prior overrides for this role+clinic.
     await db.execute(

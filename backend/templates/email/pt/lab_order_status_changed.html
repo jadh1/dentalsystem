@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Pedido de laboratório atualizado{% endblock %}
+
+{% block content %}
+<h2>Pedido de laboratório atualizado</h2>
+
+<p>Olá {{ recipient_name }},</p>
+
+<p>Um pedido de laboratório que enviou mudou de estado:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Estado</div>
+            <div class="value">{{ status }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Tipo de trabalho</div>
+            <div class="value">{{ work_type or '—' }}</div>
+        </div>
+    </div>
+    {% if tooth_reference %}
+    <div class="info-row">
+        <div class="label">Referência dentária</div>
+        <div class="value">{{ tooth_reference }}</div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Esta é uma notificação interna para a equipa.</p>
+{% endblock %}

@@ -59,12 +59,21 @@ class AgentService:
         clinic_id: UUID,
         supervisor_id: UUID | None = None,
         metadata: dict[str, Any] | None = None,
+        dedup_key: str | None = None,
     ) -> AgentSession:
+        """``dedup_key`` is the atomic claim (A2-dep.copilot): when set, a
+        second concurrent caller with the same key hits the column's
+        unique constraint on ``flush()`` and raises ``IntegrityError``
+        instead of silently creating a second session — the caller is
+        responsible for catching it (inside a savepoint) and treating it
+        as "already claimed", not a real failure.
+        """
         session = AgentSession(
             agent_id=agent_id,
             clinic_id=clinic_id,
             supervisor_id=supervisor_id,
             session_metadata=metadata or {},
+            dedup_key=dedup_key,
         )
         db.add(session)
         await db.flush()

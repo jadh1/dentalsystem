@@ -849,23 +849,37 @@ class NotificationGateway:
                 return channel, addr, "template", None
 
             if channel == Channel.WHATSAPP:
-                addr = patient.phone if patient else None
+                # B35a-dep.multichannel: a staff recipient (patient is
+                # None) has no phone preferences or conversation state
+                # to consult — the caller-supplied to_address is the
+                # only identity, mirroring email's own
+                # patient-else-to_address fallback. The 24h session
+                # window is a patient-initiated-conversation concept
+                # with no staff equivalent, so a staff send always
+                # takes the proactive (approved-template) path, same
+                # as any other proactive WhatsApp send — never a
+                # free-form text fallback, same restriction patient
+                # sends already have.
+                addr = (patient.phone if patient else None) or (to_address if not patient else None)
                 if not addr:
                     continue
-                # Free-form reply: allowed only inside the 24h session window
-                # the patient's last inbound message opened. No opt-in needed
-                # (the patient initiated), no template required.
-                if requested_kind == "session":
-                    if _session_window_open(prefs):
-                        return channel, addr, "session", None
-                    continue
-                # Proactive: opt-out like email — an explicit
-                # whatsapp_enabled=False blocks (even force_send, exactly
-                # like email_enabled above: the reminder cron and staff
-                # Send buttons pass force_send, and neither may override
-                # a recorded opt-out); a missing prefs row does not block.
-                if prefs is not None and not prefs.whatsapp_enabled:
-                    continue
+                if patient is not None:
+                    # Free-form reply: allowed only inside the 24h session
+                    # window the patient's last inbound message opened. No
+                    # opt-in needed (the patient initiated), no template
+                    # required.
+                    if requested_kind == "session":
+                        if _session_window_open(prefs):
+                            return channel, addr, "session", None
+                        continue
+                    # Proactive: opt-out like email — an explicit
+                    # whatsapp_enabled=False blocks (even force_send,
+                    # exactly like email_enabled above: the reminder cron
+                    # and staff Send buttons pass force_send, and neither
+                    # may override a recorded opt-out); a missing prefs
+                    # row does not block.
+                    if prefs is not None and not prefs.whatsapp_enabled:
+                        continue
                 # An approved Meta template (HSM) is always required for
                 # proactive sends — never fall back to direct text.
                 tmpl = await NotificationService.get_template(
@@ -883,13 +897,18 @@ class NotificationGateway:
                 # SMS rides patients.phone (E.164 single source of truth —
                 # no separate sms_phone column in v1). Text-only: no
                 # template approval, no session window, so both
-                # message kinds resolve directly.
-                addr = patient.phone if patient else None
+                # message kinds resolve directly. B35a-dep.multichannel:
+                # a staff recipient has no phone preference row — the
+                # caller-supplied to_address is the only identity, same
+                # fallback shape as email/WhatsApp above.
+                addr = (patient.phone if patient else None) or (to_address if not patient else None)
                 if not addr:
                     continue
                 # Opt-out like email/whatsapp: an explicit
                 # sms_enabled=False blocks (even force_send); a missing
-                # prefs row does not block.
+                # prefs row does not block. Staff sends have no prefs
+                # row at all (prefs is patient-keyed), so this never
+                # blocks a staff send.
                 if prefs is not None and not prefs.sms_enabled:
                     continue
                 return channel, addr, requested_kind or "template", None

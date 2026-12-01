@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Nova tarefa atribuída{% endblock %}
+
+{% block content %}
+<h2>Nova tarefa atribuída</h2>
+
+<p>Olá {{ assignee_name }},</p>
+
+<p>Foi-lhe atribuída uma tarefa:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Prioridade</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">Data limite</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Esta é uma notificação interna para a equipa.</p>
+{% endblock %}

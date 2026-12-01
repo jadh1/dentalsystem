@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.events import EventType, event_bus
 from app.core.list_query import parse_sort
 
-from .models import Patient
+from .models import Patient, PatientLocationAccess
 
 # Public field name → SQL column. Decouples the URL from internal naming
 # and prevents callers from sorting by arbitrary columns.
@@ -261,18 +261,59 @@ class PatientService:
         return list(result.scalars().all()), total
 
     @staticmethod
-    async def get_patient(db: AsyncSession, clinic_id: UUID, patient_id: UUID) -> Patient | None:
+    async def get_patient(
+        db: AsyncSession,
+        clinic_id: UUID,
+        patient_id: UUID,
+        *,
+        required_scope: str | None = None,
+    ) -> Patient | None:
+        """Look up a patient by id — the patient's own home clinic, or an
+        explicit, active `PatientLocationAccess` grant to `clinic_id`
+        (Phase 4 Batch 3's only new authorization primitive — see
+        `models.py`'s own docstring). A home-clinic match always
+        satisfies either caller.
+
+        `required_scope="treatment"` additionally requires the grant's
+        own `scope` to be `"treatment"`, not `"read_only"` — used by
+        write endpoints (update/delete/restore); the default `None` is
+        the read-only lookup, satisfied by a grant of either scope.
+        """
         result = await db.execute(
             select(Patient).where(
                 Patient.id == patient_id,
                 Patient.clinic_id == clinic_id,
             )
         )
-        return result.scalar_one_or_none()
+        patient = result.scalar_one_or_none()
+        if patient is not None:
+            return patient
+
+        stmt = (
+            select(Patient)
+            .join(PatientLocationAccess, PatientLocationAccess.patient_id == Patient.id)
+            .where(
+                Patient.id == patient_id,
+                PatientLocationAccess.clinic_id == clinic_id,
+                PatientLocationAccess.revoked_at.is_(None),
+            )
+        )
+        if required_scope is not None:
+            stmt = stmt.where(PatientLocationAccess.scope == required_scope)
+        return (await db.execute(stmt)).scalar_one_or_none()
 
     @staticmethod
     async def create_patient(db: AsyncSession, clinic_id: UUID, data: dict) -> Patient:
-        patient = Patient(clinic_id=clinic_id, **data)
+        # organization_id is denormalized from the clinic, stamped once
+        # at creation (Phase 4 Batch 3) — looked up here rather than
+        # threaded through every caller (router, CSV import, agent tool,
+        # leads conversion) so none of them need to change.
+        from app.core.auth.models import Clinic
+
+        organization_id = await db.scalar(
+            select(Clinic.organization_id).where(Clinic.id == clinic_id)
+        )
+        patient = Patient(clinic_id=clinic_id, organization_id=organization_id, **data)
         db.add(patient)
         await db.flush()
 

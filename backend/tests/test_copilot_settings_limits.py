@@ -8,9 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
+from app.modules.copilot.models import CopilotSettings
 from app.modules.copilot.schemas import SettingsUpdate
 from app.modules.copilot.service import ClinicBudgetGuard, CopilotSettingsService
+from tests.conftest import TEST_DATABASE_URL
 
 
 async def _update(db, clinic, **body):
@@ -32,7 +37,54 @@ async def test_null_removes_a_limit_and_unsent_keeps_it(db_session, test_clinic)
         db_session, test_clinic, monthly_token_limit=None, monthly_cost_limit_cents=None
     )
     assert (row.monthly_token_limit, row.monthly_cost_limit_cents) == (None, None)
-    assert ClinicBudgetGuard(row, SimpleNamespace()).check() is True
+    # No limit set: check() returns early (True) without touching the DB,
+    # so a bare SimpleNamespace stand-in for db is fine here.
+    assert await ClinicBudgetGuard(SimpleNamespace(), row, SimpleNamespace()).check() is True
+
+
+@pytest.mark.asyncio
+async def test_check_sees_usage_committed_by_a_concurrent_request(
+    db_session, test_clinic
+) -> None:
+    """A2-dep.copilot-budget (Phase 1 reconciliation D.3/D.4): a plain
+    read-then-increment on ``period_input_tokens``/``period_output_tokens``
+    let two simultaneous turns both read "under limit" before either
+    committed, so a clinic's cap could be silently exceeded. ``check()``
+    now takes a row lock and refreshes from the DB first — this pins that
+    fix by committing usage from a genuinely separate connection (not just
+    a stale in-memory object) and confirming this guard's ``check()``
+    sees it, not the value the row had when this test's own session first
+    read it.
+    """
+    row = await _update(db_session, test_clinic, monthly_token_limit=1000)
+    assert row.period_input_tokens == row.period_output_tokens == 0
+    # Commit so the row is visible to the genuinely separate connection
+    # below — service methods only flush, leaving the commit to the
+    # caller, so without this the other connection would see no row at
+    # all under READ COMMITTED and its UPDATE would silently match zero.
+    await db_session.commit()
+
+    # A second, independent connection — the thing a second concurrent
+    # request would actually be — commits usage that pushes the clinic
+    # to the limit, entirely outside this test's own session.
+    other_engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    try:
+        other_sessionmaker = async_sessionmaker(other_engine, class_=AsyncSession)
+        async with other_sessionmaker() as other_db:
+            await other_db.execute(
+                update(CopilotSettings)
+                .where(CopilotSettings.clinic_id == row.clinic_id)
+                .values(period_input_tokens=900, period_output_tokens=100)
+            )
+            await other_db.commit()
+    finally:
+        await other_engine.dispose()
+
+    # This session's own `row` object still has the stale in-memory
+    # counters (0, 0) from before the other connection's commit — exactly
+    # the shape of the race. check() must not trust them.
+    guard = ClinicBudgetGuard(db_session, row, SimpleNamespace())
+    assert await guard.check() is False
 
 
 @pytest.mark.parametrize("field", ["monthly_token_limit", "monthly_cost_limit_cents"])

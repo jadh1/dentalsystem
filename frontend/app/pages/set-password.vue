@@ -57,7 +57,7 @@ async function onSubmit() {
   <div class="w-full max-w-[440px] p-4 sm:p-6">
     <div class="text-center mb-6">
       <img
-        src="/branding/logo-icon.svg"
+        :src="'/branding/logo-icon.svg'"
         :alt="productName"
         width="56"
         height="56"

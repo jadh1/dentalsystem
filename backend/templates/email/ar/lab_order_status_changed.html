@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}تحديث طلب المختبر{% endblock %}
+
+{% block content %}
+<h2>تحديث طلب المختبر</h2>
+
+<p>مرحباً {{ recipient_name }}،</p>
+
+<p>تغيرت حالة طلب مختبر قمتم بإرساله:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">الحالة</div>
+            <div class="value">{{ status }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">نوع العمل</div>
+            <div class="value">{{ work_type or '—' }}</div>
+        </div>
+    </div>
+    {% if tooth_reference %}
+    <div class="info-row">
+        <div class="label">مرجع السن</div>
+        <div class="value">{{ tooth_reference }}</div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>هذا إشعار داخلي للموظفين.</p>
+{% endblock %}

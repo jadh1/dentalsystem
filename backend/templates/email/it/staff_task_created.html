@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Nuova attività assegnata{% endblock %}
+
+{% block content %}
+<h2>Nuova attività assegnata</h2>
+
+<p>Ciao {{ assignee_name }},</p>
+
+<p>Ti è stata assegnata un'attività:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Priorità</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">Data di scadenza</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Questa è una notifica interna per il personale.</p>
+{% endblock %}

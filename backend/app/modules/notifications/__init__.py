@@ -42,7 +42,21 @@ class NotificationsModule(BaseModule):
         "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
-        "depends": ["patients", "agenda", "budget", "billing", "catalog"],
+        "depends": [
+            "patients",
+            "agenda",
+            "budget",
+            "billing",
+            "catalog",
+            # B34: on_prescription_issued / on_staff_task_created /
+            # on_lab_order_status_changed import these modules' models
+            # directly to build the full notification context from the
+            # thin event payload (prescription items, task title, lab
+            # order detail) — not reachable through the event bus alone.
+            "prescriptions",
+            "staff_tasks",
+            "lab_orders",
+        ],
         "installable": True,
         "auto_install": True,
         "removable": False,
@@ -196,6 +210,20 @@ class NotificationsModule(BaseModule):
             EventType.BUDGET_ACCEPTED: NotificationHandlers.on_budget_accepted,
             EventType.BUDGET_REMINDER_SENT: NotificationHandlers.on_budget_reminder_sent,
             EventType.INVOICE_SENT: NotificationHandlers.on_invoice_sent,
+            # B34 (Phase 1 reconciliation D.2): the six candidate events,
+            # all confirmed by direct source read of
+            # backend/app/core/events/types.py.
+            EventType.PRESCRIPTION_ISSUED: NotificationHandlers.on_prescription_issued,
+            EventType.PAYMENT_RECORDED: NotificationHandlers.on_payment_recorded,
+            EventType.CREDIT_NOTE_ISSUED: NotificationHandlers.on_credit_note_issued,
+            # Not the bare TREATMENT_COMPLETED (zero publishers anywhere in
+            # the codebase) — TREATMENT_PLAN_TREATMENT_COMPLETED is the
+            # event that actually fires.
+            EventType.TREATMENT_PLAN_TREATMENT_COMPLETED: (
+                NotificationHandlers.on_treatment_plan_treatment_completed
+            ),
+            EventType.STAFF_TASK_CREATED: NotificationHandlers.on_staff_task_created,
+            EventType.LAB_ORDER_STATUS_CHANGED: NotificationHandlers.on_lab_order_status_changed,
         }
 
     def get_erasure_contributors(self) -> list[ErasureContributor]:

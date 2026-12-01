@@ -877,3 +877,376 @@ class NotificationHandlers:
                 await db.commit()
         except Exception as e:  # noqa: BLE001 — own-session, never raise
             logger.error(f"Error handling copilot.digest.requested: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_prescription_issued(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Handle prescription.issued event (B34).
+
+        Transactional (ADR 0019): ``prescriptions/service.py`` publishes
+        with ``db=db`` right after issuing, so this queues the message on
+        the publisher's own session — a rolled-back issue queues nothing.
+        """
+        from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.patients.models import Patient
+        from app.modules.prescriptions.models import Prescription, PrescriptionItem
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            prescription_id = UUID(data["prescription_id"])
+
+            async with db.begin_nested():
+                result = await db.execute(
+                    select(Prescription).where(
+                        Prescription.clinic_id == clinic_id, Prescription.id == prescription_id
+                    )
+                )
+                prescription = result.scalar_one_or_none()
+                if not prescription:
+                    return
+
+                result = await db.execute(
+                    select(Patient).where(
+                        Patient.clinic_id == clinic_id, Patient.id == prescription.patient_id
+                    )
+                )
+                patient = result.scalar_one_or_none()
+                if not _has_contact(patient):
+                    return
+
+                from app.core.auth.models import Clinic
+
+                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                clinic = result.scalar_one_or_none()
+
+                result = await db.execute(
+                    select(PrescriptionItem)
+                    .where(PrescriptionItem.prescription_id == prescription_id)
+                    .order_by(PrescriptionItem.sort_order)
+                )
+                items = result.scalars().all()
+                medications = [
+                    {
+                        "medication_name": item.medication_name,
+                        "dosage": item.dosage,
+                        "frequency": item.frequency,
+                        "duration": item.duration,
+                        "instructions": item.instructions,
+                    }
+                    for item in items
+                ]
+
+                context = {
+                    "patient_name": f"{patient.first_name} {patient.last_name}",
+                    "prescriber_name": prescription.prescriber_name,
+                    "issued_date": prescription.issued_at.strftime("%d/%m/%Y")
+                    if prescription.issued_at
+                    else None,
+                    "medications": medications,
+                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                    "clinic_phone": clinic.phone if clinic else None,
+                    "clinic_address": clinic.address if clinic else None,
+                }
+
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="prescription_issued",
+                    context=context,
+                    patient_id=patient.id,
+                    triggered_by_event="prescription.issued",
+                )
+
+        except Exception as e:
+            logger.error(f"Error handling prescription.issued: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_payment_recorded(data: dict[str, Any]) -> None:
+        """Handle payment.recorded event (B34).
+
+        Own-session (ADR 0019): ``payments/workflow.py`` publishes this
+        without ``db=`` — a handler declaring a ``db`` keyword parameter
+        would make the event bus raise ``RuntimeError`` at publish time
+        for every payment recorded in the system, same reasoning as
+        `on_appointment_updated` above.
+        """
+        from app.database import async_session_maker
+        from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.patients.models import Patient
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            patient_id = UUID(data["patient_id"])
+        except (KeyError, ValueError, TypeError) as e:
+            logger.error(f"Error handling payment.recorded: {e}", exc_info=True)
+            return
+
+        try:
+            async with async_session_maker() as db:
+                result = await db.execute(
+                    select(Patient).where(Patient.clinic_id == clinic_id, Patient.id == patient_id)
+                )
+                patient = result.scalar_one_or_none()
+                if not _has_contact(patient):
+                    return
+
+                from app.core.auth.models import Clinic
+
+                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                clinic = result.scalar_one_or_none()
+
+                context = {
+                    "patient_name": f"{patient.first_name} {patient.last_name}",
+                    "amount": data.get("amount"),
+                    "currency": data.get("currency"),
+                    "method": data.get("method"),
+                    "payment_date": data.get("payment_date", "")[:10]
+                    if data.get("payment_date")
+                    else None,
+                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                    "clinic_phone": clinic.phone if clinic else None,
+                }
+
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="payment_recorded",
+                    context=context,
+                    patient_id=patient.id,
+                    triggered_by_event="payment.recorded",
+                )
+                await db.commit()
+
+        except Exception as e:  # noqa: BLE001 — own-session, never raise
+            logger.error(f"Error handling payment.recorded: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_credit_note_issued(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Handle credit_note.issued event (B34).
+
+        Transactional (ADR 0019): ``billing/workflow.py`` now publishes
+        this with ``db=db`` (it had zero publishers before this pass —
+        Phase 1 reconciliation D.2/D.4) right after issuing the credit
+        note, so this queues on the publisher's own session.
+        """
+        from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.patients.models import Patient
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            patient_id = UUID(data["patient_id"])
+
+            async with db.begin_nested():
+                result = await db.execute(
+                    select(Patient).where(Patient.clinic_id == clinic_id, Patient.id == patient_id)
+                )
+                patient = result.scalar_one_or_none()
+                if not _has_contact(patient):
+                    return
+
+                from app.core.auth.models import Clinic
+
+                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                clinic = result.scalar_one_or_none()
+
+                context = {
+                    "patient_name": f"{patient.first_name} {patient.last_name}",
+                    "credit_note_number": data.get("credit_note_number"),
+                    "original_invoice_number": data.get("original_invoice_number"),
+                    "total": data.get("total"),
+                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                    "clinic_phone": clinic.phone if clinic else None,
+                }
+
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="credit_note_issued",
+                    context=context,
+                    patient_id=patient.id,
+                    triggered_by_event="credit_note.issued",
+                )
+
+        except Exception as e:
+            logger.error(f"Error handling credit_note.issued: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_treatment_plan_treatment_completed(data: dict[str, Any]) -> None:
+        """Handle treatment_plan.treatment_completed event (B34).
+
+        This is the event that actually fires for a completed treatment —
+        the bare ``EventType.TREATMENT_COMPLETED`` the original roadmap
+        doc named has zero publishers anywhere in the codebase (Phase 1
+        reconciliation D.2); subscribing to it would be dead code.
+
+        Own-session (ADR 0019): ``treatment_plan/service.py`` publishes
+        without ``db=``, same reasoning as `on_payment_recorded` above.
+        """
+        from app.database import async_session_maker
+        from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.patients.models import Patient
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            patient_id_raw = data.get("patient_id")
+            if not patient_id_raw:
+                return
+            patient_id = UUID(patient_id_raw)
+        except (KeyError, ValueError, TypeError) as e:
+            logger.error(f"Error handling treatment_plan.treatment_completed: {e}", exc_info=True)
+            return
+
+        try:
+            async with async_session_maker() as db:
+                result = await db.execute(
+                    select(Patient).where(Patient.clinic_id == clinic_id, Patient.id == patient_id)
+                )
+                patient = result.scalar_one_or_none()
+                if not _has_contact(patient):
+                    return
+
+                from app.core.auth.models import Clinic
+
+                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                clinic = result.scalar_one_or_none()
+
+                context = {
+                    "patient_name": f"{patient.first_name} {patient.last_name}",
+                    "treatment_name": data.get("item_name"),
+                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                    "clinic_phone": clinic.phone if clinic else None,
+                }
+
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="treatment_completed",
+                    context=context,
+                    patient_id=patient.id,
+                    triggered_by_event="treatment_plan.treatment_completed",
+                )
+                await db.commit()
+
+        except Exception as e:  # noqa: BLE001 — own-session, never raise
+            logger.error(f"Error handling treatment_plan.treatment_completed: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_staff_task_created(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Handle staff_task.created event (B34).
+
+        Staff recipient, not a patient: a task's ``assignee_id`` is a
+        ``User``, so this resolves their email and sends with
+        ``to_address`` + ``force_send=True`` + ``channels=["email"]``,
+        same shape as `on_copilot_digest_requested` above — the patient
+        consent/preference path in ``NotificationGateway.enqueue`` never
+        runs because ``patient_id`` stays ``None``. Unassigned tasks
+        (``assignee_id is None``) have no one to notify; skipped.
+
+        Transactional (ADR 0019): ``staff_tasks/service.py`` publishes
+        with ``db=db``.
+        """
+        from app.core.auth.models import User
+        from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.staff_tasks.models import StaffTask
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            assignee_id_raw = data.get("assignee_id")
+            if not assignee_id_raw:
+                return
+            assignee_id = UUID(assignee_id_raw)
+            task_id = UUID(data["task_id"])
+
+            async with db.begin_nested():
+                result = await db.execute(select(User).where(User.id == assignee_id))
+                assignee = result.scalar_one_or_none()
+                if not assignee or not assignee.email:
+                    return
+
+                result = await db.execute(
+                    select(StaffTask).where(
+                        StaffTask.clinic_id == clinic_id, StaffTask.id == task_id
+                    )
+                )
+                task = result.scalar_one_or_none()
+                if not task:
+                    return
+
+                context = {
+                    "assignee_name": assignee.first_name,
+                    "task_title": task.title,
+                    "task_details": task.details,
+                    "priority": task.priority,
+                    "due_date": task.due_date.isoformat() if task.due_date else None,
+                }
+
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="staff_task_created",
+                    context=context,
+                    to_address=assignee.email,
+                    channels=["email"],
+                    force_send=True,
+                    triggered_by_event="staff_task.created",
+                )
+
+        except Exception as e:
+            logger.error(f"Error handling staff_task.created: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_lab_order_status_changed(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Handle lab_order.status_changed event (B34).
+
+        Staff recipient, not a patient (Phase 1 reconciliation D.2): a
+        lab order's status is a clinic/lab logistics concern — whoever
+        sent the order (``created_by``) is notified by email, same
+        ``to_address`` + ``force_send=True`` shape as
+        `on_staff_task_created` above. Orders with no recorded creator
+        (pre-existing rows from before ``created_by`` was tracked) have
+        no one to notify; skipped.
+
+        Transactional (ADR 0019): ``lab_orders/service.py`` publishes
+        with ``db=db``.
+        """
+        from app.core.auth.models import User
+        from app.modules.lab_orders.models import LabOrder
+        from app.modules.notifications.gateway import NotificationGateway
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            order_id = UUID(data["order_id"])
+
+            async with db.begin_nested():
+                result = await db.execute(
+                    select(LabOrder).where(LabOrder.clinic_id == clinic_id, LabOrder.id == order_id)
+                )
+                order = result.scalar_one_or_none()
+                if not order or not order.created_by:
+                    return
+
+                result = await db.execute(select(User).where(User.id == order.created_by))
+                creator = result.scalar_one_or_none()
+                if not creator or not creator.email:
+                    return
+
+                context = {
+                    "recipient_name": creator.first_name,
+                    "order_id": str(order.id),
+                    "status": data.get("status"),
+                    "work_type": data.get("work_type"),
+                    "tooth_reference": data.get("tooth_reference"),
+                }
+
+                await NotificationGateway.enqueue(
+                    db=db,
+                    clinic_id=clinic_id,
+                    notification_type="lab_order_status_changed",
+                    context=context,
+                    to_address=creator.email,
+                    channels=["email"],
+                    force_send=True,
+                    triggered_by_event="lab_order.status_changed",
+                )
+
+        except Exception as e:
+            logger.error(f"Error handling lab_order.status_changed: {e}", exc_info=True)

@@ -49,7 +49,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `copilot.session.ended` | `EventType.COPILOT_SESSION_ENDED` | `copilot` | — |
 | `copilot.session.started` | `EventType.COPILOT_SESSION_STARTED` | `copilot` | — |
 | `copilot.tool.invoked` | `EventType.COPILOT_TOOL_INVOKED` | — | — |
-| `credit_note.issued` | `EventType.CREDIT_NOTE_ISSUED` | — | — |
+| `credit_note.issued` | `EventType.CREDIT_NOTE_ISSUED` | `billing` | `notifications` |
 | `document.archived` | `EventType.DOCUMENT_ARCHIVED` | — | — |
 | `document.deleted` | `EventType.DOCUMENT_DELETED` | `media` | — |
 | `document.generated` | `EventType.DOCUMENT_GENERATED` | `documents` | `activity_journal` |
@@ -73,7 +73,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `invoice.partial_paid` | `EventType.INVOICE_PARTIAL_PAID` | — | — |
 | `invoice.sent` | `EventType.INVOICE_SENT` | `billing` | `activity_journal`, `notifications` |
 | `invoice.voided` | `EventType.INVOICE_VOIDED` | — | — |
-| `lab_order.status_changed` | `EventType.LAB_ORDER_STATUS_CHANGED` | `lab_orders` | `activity_journal` |
+| `lab_order.status_changed` | `EventType.LAB_ORDER_STATUS_CHANGED` | `lab_orders` | `activity_journal`, `notifications` |
 | `media.attachment_linked` | `EventType.ATTACHMENT_LINKED` | `media` | — |
 | `media.attachment_unlinked` | `EventType.ATTACHMENT_UNLINKED` | `media` | — |
 | `media.pair_created` | `EventType.PAIR_CREATED` | `media` | `patient_timeline` |
@@ -105,14 +105,14 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `patient.restored` | `EventType.PATIENT_RESTORED` | `patients` | `media` |
 | `patient.updated` | `EventType.PATIENT_UPDATED` | `patients` | — |
 | `payment.allocated` | `EventType.PAYMENT_ALLOCATED` | `payments` | `activity_journal`, `billing` |
-| `payment.recorded` | `EventType.PAYMENT_RECORDED` | `payments` | — |
+| `payment.recorded` | `EventType.PAYMENT_RECORDED` | `payments` | `notifications` |
 | `payment.refunded` | `EventType.PAYMENT_REFUNDED` | `payments` | `activity_journal`, `billing` |
 | `payment.voided` | `EventType.PAYMENT_VOIDED` | — | — |
 | `payroll.period.status_changed` | `EventType.PAYROLL_PERIOD_STATUS_CHANGED` | `payroll` | — |
 | `payroll.profile.updated` | `EventType.PAYROLL_PROFILE_UPDATED` | `payroll` | — |
 | `periodontogram.snapshot.closed` | `EventType.PERIODONTOGRAM_SNAPSHOT_CLOSED` | `periodontogram` | — |
 | `prescription.cancelled` | `EventType.PRESCRIPTION_CANCELLED` | `prescriptions` | `activity_journal`, `patient_timeline` |
-| `prescription.issued` | `EventType.PRESCRIPTION_ISSUED` | `prescriptions` | `activity_journal`, `patient_timeline` |
+| `prescription.issued` | `EventType.PRESCRIPTION_ISSUED` | `prescriptions` | `activity_journal`, `notifications`, `patient_timeline` |
 | `purchase_order.created` | `EventType.PURCHASE_ORDER_CREATED` | `purchase_orders` | — |
 | `purchase_order.received` | `EventType.PURCHASE_ORDER_RECEIVED` | `purchase_orders` | — |
 | `purchase_order.status_changed` | `EventType.PURCHASE_ORDER_STATUS_CHANGED` | `purchase_orders` | — |
@@ -122,7 +122,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `recall.due` | `EventType.RECALL_DUE` | — | — |
 | `recall.snoozed` | `EventType.RECALL_SNOOZED` | `recalls` | — |
 | `staff_attendance.clocked` | `EventType.STAFF_ATTENDANCE_CLOCKED` | `staff_attendance` | `activity_journal` |
-| `staff_task.created` | `EventType.STAFF_TASK_CREATED` | `staff_tasks` | — |
+| `staff_task.created` | `EventType.STAFF_TASK_CREATED` | `staff_tasks` | `notifications` |
 | `staff_task.status_changed` | `EventType.STAFF_TASK_STATUS_CHANGED` | `staff_tasks` | — |
 | `tenant.resolved` | `EventType.TENANT_RESOLVED` | — | — |
 | `treasury.corrected` | `EventType.TREASURY_CORRECTED` | `treasury` | `activity_journal` |
@@ -138,7 +138,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `treatment_plan.reactivated` | `EventType.TREATMENT_PLAN_REACTIVATED` | `treatment_plan` | `patient_timeline` |
 | `treatment_plan.status_changed` | `EventType.TREATMENT_PLAN_STATUS_CHANGED` | `treatment_plan` | — |
 | `treatment_plan.treatment_added` | `EventType.TREATMENT_PLAN_TREATMENT_ADDED` | `treatment_plan` | `activity_journal`, `budget` |
-| `treatment_plan.treatment_completed` | `EventType.TREATMENT_PLAN_TREATMENT_COMPLETED` | `treatment_plan` | `patient_timeline`, `recalls` |
+| `treatment_plan.treatment_completed` | `EventType.TREATMENT_PLAN_TREATMENT_COMPLETED` | `treatment_plan` | `notifications`, `patient_timeline`, `recalls` |
 | `treatment_plan.treatment_removed` | `EventType.TREATMENT_PLAN_TREATMENT_REMOVED` | `treatment_plan` | `activity_journal`, `budget` |
 | `verifactu.record.rejected` | `EventType.VERIFACTU_RECORD_REJECTED` | `verifactu` | `verifactu` |
 
@@ -484,8 +484,10 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 ### `credit_note.issued`
 
 - **Constant:** `EventType.CREDIT_NOTE_ISSUED`
-- **Publishers:** _none in tree — declared but unused_
-- **Subscribers:** —
+- **Publishers:**
+  - `billing` — `backend/app/modules/billing/workflow.py`
+- **Subscribers:**
+  - `notifications`
 
 ### `document.archived`
 
@@ -659,6 +661,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `lab_orders` — `backend/app/modules/lab_orders/service.py`
 - **Subscribers:**
   - `activity_journal`
+  - `notifications`
 
 ### `media.attachment_linked`
 
@@ -909,7 +912,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Constant:** `EventType.PAYMENT_RECORDED`
 - **Publishers:**
   - `payments` — `backend/app/modules/payments/workflow.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `notifications`
 
 ### `payment.refunded`
 
@@ -963,6 +967,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `prescriptions` — `backend/app/modules/prescriptions/service.py`
 - **Subscribers:**
   - `activity_journal`
+  - `notifications`
   - `patient_timeline`
 
 ### `purchase_order.created`
@@ -1035,7 +1040,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Constant:** `EventType.STAFF_TASK_CREATED`
 - **Publishers:**
   - `staff_tasks` — `backend/app/modules/staff_tasks/service.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `notifications`
 
 ### `staff_task.status_changed`
 
@@ -1160,6 +1166,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `treatment_plan` — `backend/app/modules/treatment_plan/events.py`
   - `treatment_plan` — `backend/app/modules/treatment_plan/service.py`
 - **Subscribers:**
+  - `notifications`
   - `patient_timeline`
   - `recalls`
 

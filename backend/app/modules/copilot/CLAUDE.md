@@ -72,6 +72,17 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
 
 ## Gotchas / non-obvious invariants
 
+- **`ClinicBudgetGuard.check()` is async and takes a row lock — don't
+  make it synchronous again.** It's called once per provider round-trip
+  inside `orchestrator.run_turn`'s loop (`await budget.check()`), so a
+  cheap in-memory comparison looks tempting, but the monthly-token
+  counters on `copilot_settings` are shared mutable state across
+  concurrent turns for the same clinic — a plain read-then-increment let
+  two simultaneous turns both pass the check before either committed
+  (A2-dep.copilot-budget). `check()` takes `SELECT ... FOR UPDATE` on
+  the clinic's row and refreshes the counters from the DB before
+  comparing; `record()` needs no lock of its own because `check()`
+  already holds one for the rest of the transaction.
 - **Inline confirmation, not the approval queue.** A WRITE/DESTRUCTIVE
   tool suspends the turn (an assistant `tool_use` block with no matching
   `tool_result` in `copilot_messages`); the user resolves it via the

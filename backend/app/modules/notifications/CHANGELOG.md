@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- feat: B35a-dep.multichannel (Phase 1 reconciliation, Phase 3) — a
+  staff recipient (`patient_id=None`) can now resolve to WhatsApp or
+  SMS, not only email. `_resolve_channel` falls back to the caller's
+  `to_address` for both, mirroring email's existing
+  `patient.email if patient else None) or to_address` shape. WhatsApp
+  still requires an approved Meta template for a staff send (never a
+  free-form fallback — same restriction a patient proactive send
+  already has); the session-reply branch (patient-initiated-
+  conversation concept) is skipped entirely for a staff send, which
+  has no conversation state to open a window against. PUSH is
+  explicitly NOT covered — `notification_push_subscriptions.patient_id`
+  is `NOT NULL` with no staff/user equivalent at all (no registration
+  endpoint, no frontend opt-in flow for a staff browser); closing that
+  needs new subscription infrastructure, not a resolver change, and is
+  recorded as a real follow-up. 3 new tests
+  (`tests/modules/notifications/test_staff_multichannel.py`).
+
+- feat: B34 (Phase 1 reconciliation D.2) — subscribed to the six
+  candidate events confirmed by direct source read of
+  `backend/app/core/events/types.py`. Four new patient-facing
+  notification types: `prescription_issued`, `payment_recorded`,
+  `credit_note_issued`, `treatment_completed` (added to
+  `NotificationType`, the clinic settings default, the patient
+  per-type preference vocabulary, `useNotificationSettings.ts`'s type
+  list + i18n in en/ar/fr — other locales fall back to English pending
+  translation). Two new staff-facing types: `staff_task_created`,
+  `lab_order_status_changed` (added to `STAFF_NOTIFICATION_TYPES`;
+  English-only email template, same as `copilot_morning_digest`'s
+  internal-notification shape). `billing/workflow.py`'s `issue_invoice`
+  now also publishes `credit_note.issued` (had zero publishers before
+  this). Subscribed to `TREATMENT_PLAN_TREATMENT_COMPLETED`, not the
+  bare `TREATMENT_COMPLETED` the original B34 roadmap doc named — the
+  latter has zero publishers anywhere in the codebase; subscribing to
+  it would be dead code. `manifest.depends` gained `prescriptions`,
+  `staff_tasks`, `lab_orders` for the direct model reads these
+  handlers need beyond the thin event payload (medication lines, task
+  title, lab order detail).
+
 - feat: new `appointment_reschedule` notification type. `agenda`'s
   `appointment.updated` now carries `rescheduled`/`old_start_time`/
   `new_start_time` when a genuine time change happened (not just any

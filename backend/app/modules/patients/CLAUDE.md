@@ -64,6 +64,31 @@ None.
 - `installable=True`, `auto_install=True`, `removable=False` —
   removing patients would orphan most of the system.
 
+## Cross-location access (Phase 4 Batch 3)
+
+`PatientLocationAccess` (`models.py`) is the **only** new authorization
+primitive for controlled cross-location patient sharing — a clinic other
+than the patient's own `clinic_id` sees the patient only if an explicit,
+revocable, audited grant row exists here (`PatientLocationAccessService`
+in `location_access.py`: `grant`/`revoke`/`has_access`/`list_grants`).
+Every other `clinic_id`-scoped table (appointments, invoices, payments,
+treatment plans) keeps filtering on its own `clinic_id` unchanged — this
+is additive, not a retrofit, and a patient treated at a second,
+authorized location gets a *new* location-owned operational record, not
+a duplicate `Patient`. Never auto-inferred from matching
+name/phone/email — a grant always names a `granted_by_user_id`. A row is
+never deleted, only revoked (`revoked_at` stamped) — the row itself is
+the audit trail. `ix_patient_location_access_active` (partial unique
+index, `revoked_at IS NULL`) allows unlimited historical rows per
+`(patient_id, clinic_id)` but at most one active grant at a time.
+`Patient.organization_id` (nullable, denormalized from the patient's
+clinic, stamped by `PatientService.create_patient`) makes "all patients
+in this organization" an indexed query without joining through clinics
+— no code reads it for access control yet; that is the later
+13-subsystem tenant-isolation audit's job, which this batch unblocks.
+No HTTP endpoint or frontend UI exists yet (separate, later frontend
+task per the approved batch scope).
+
 ## Gotchas
 
 - **Soft delete only.** `DELETE /patients/{id}` flips `status` to

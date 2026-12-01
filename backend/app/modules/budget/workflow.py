@@ -502,15 +502,24 @@ class BudgetWorkflowService:
         """
         today = await clinic_today_for(db, clinic_id)
 
-        # Find draft or sent budgets past their valid_until date
+        # Find draft or sent budgets past their valid_until date.
+        # B16-dep (multi-replica scheduler coordination): FOR UPDATE SKIP
+        # LOCKED, same shape as notifications.dispatch_outbox/
+        # recover_stuck_sending — a second replica's concurrent tick
+        # skips any row this one already holds mid-transaction instead
+        # of racing to expire (and double-publish budget.expired for)
+        # the same budget.
         result = await db.execute(
-            select(Budget).where(
+            select(Budget)
+            .where(
                 Budget.clinic_id == clinic_id,
                 Budget.status.in_(["draft", "sent"]),
                 Budget.valid_until.isnot(None),
                 Budget.valid_until < today,
                 Budget.deleted_at.is_(None),
             )
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
         )
 
         expired_budgets = list(result.scalars().all())

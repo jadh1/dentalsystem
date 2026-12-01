@@ -84,7 +84,20 @@ export function useApi() {
       Object.assign(headers, csrfHeaders(method), cookieHeaders())
     }
 
-    const url = _withQuery(path, query)
+    // Phase 4 Batch 5: every authenticated call carries the switcher's
+    // active clinic, so get_clinic_context (backend) resolves against
+    // the clinic the user actually picked instead of always falling
+    // back to their first membership — the K-3 finding this closes.
+    // A caller-supplied query.clinic_id (rare, none exist today) wins
+    // via object spread order; skipAuth calls (login, public links)
+    // never carry one since there is no authenticated clinic yet.
+    const { currentClinic } = useClinicState()
+    const effectiveQuery =
+      !skipAuth && currentClinic.value
+        ? { clinic_id: currentClinic.value.id, ...query }
+        : query
+
+    const url = _withQuery(path, effectiveQuery)
 
     try {
       return await $fetch<T>(url, {

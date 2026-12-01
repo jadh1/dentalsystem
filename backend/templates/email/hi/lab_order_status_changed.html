@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}लैब ऑर्डर अपडेट किया गया{% endblock %}
+
+{% block content %}
+<h2>लैब ऑर्डर अपडेट किया गया</h2>
+
+<p>नमस्ते {{ recipient_name }},</p>
+
+<p>आपके द्वारा भेजे गए लैब ऑर्डर की स्थिति बदल गई है:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">स्थिति</div>
+            <div class="value">{{ status }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">कार्य प्रकार</div>
+            <div class="value">{{ work_type or '—' }}</div>
+        </div>
+    </div>
+    {% if tooth_reference %}
+    <div class="info-row">
+        <div class="label">दांत संदर्भ</div>
+        <div class="value">{{ tooth_reference }}</div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>यह एक आंतरिक स्टाफ सूचना है।</p>
+{% endblock %}

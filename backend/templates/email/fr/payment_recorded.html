@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Paiement reçu - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>Paiement reçu</h2>
+
+<p>Bonjour {{ patient_name }},</p>
+
+<p>Nous avons enregistré votre paiement chez <strong>{{ clinic_name | default(product_name) }}</strong> :</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Montant</div>
+            <div class="value">{{ amount }} {{ currency or '' }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Date</div>
+            <div class="value">{{ payment_date or '—' }}</div>
+        </div>
+    </div>
+    {% if method %}
+    <div class="info-row">
+        <div class="label">Moyen de paiement</div>
+        <div class="value">{{ method }}</div>
+    </div>
+    {% endif %}
+</div>
+
+<p>Merci. Contactez-nous si vous avez des questions concernant ce paiement.</p>
+{% endblock %}

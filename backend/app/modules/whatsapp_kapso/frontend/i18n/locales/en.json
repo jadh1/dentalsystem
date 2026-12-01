@@ -44,7 +44,11 @@
       "budget_reminder": "Quote reminder",
       "invoice_sent": "Invoice sent",
       "recall_reminder": "Recall reminder",
-      "welcome": "Welcome"
+      "welcome": "Welcome",
+      "prescription_issued": "Prescription issued",
+      "payment_recorded": "Payment recorded",
+      "credit_note_issued": "Credit note issued",
+      "treatment_completed": "Treatment completed"
     },
     "onboarding": {
       "label": "WhatsApp sending",

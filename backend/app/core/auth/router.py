@@ -37,12 +37,13 @@ from .dependencies import (
     get_current_user,
     require_permission,
 )
-from .models import Clinic, ClinicMembership, Organization, Role, User
+from .models import Clinic, ClinicMembership, Department, Organization, Role, User
 from .permissions import (
     CORE_PERMISSIONS,
     PROFESSIONAL_ROLES,
     ROLES,
     expand_permissions,
+    permission_matches,
 )
 from .rbac import granted_permissions_for, resolve_role_id
 from .schemas import (
@@ -545,6 +546,7 @@ async def list_users(
             role=m.role,
             is_professional=m.is_professional,
             created_at=m.user.created_at.isoformat(),
+            department_id=m.department_id,
         )
         for m in memberships
     ]
@@ -593,6 +595,15 @@ async def create_user(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid role. Must be a system role ({', '.join(ROLES)}) or a custom role in this clinic.",
         )
+    # The initial role assignment on a brand-new account is an
+    # independent escalation route from update_user's — the target
+    # doesn't exist yet, so there's no "cannot change your own role"
+    # guard to route around (E5-dep.role_grant_confinement). The
+    # caller's effective role is "admin" when targeting a clinic other
+    # than ctx.clinic_id (proven by the membership check just above),
+    # else ctx.role.
+    caller_role_at_target = "admin" if clinic_id != ctx.clinic_id else ctx.role
+    await _refuse_role_assignment_beyond_caller(db, clinic_id, caller_role_at_target, data.role)
 
     # Validate password strength (when given). Without a password the
     # account gets an unusable random hash until an invite link is consumed.
@@ -838,22 +849,108 @@ async def _refuse_if_last_admin(db: AsyncSession, clinic_id: UUID, user_id: UUID
     target themselves, so this matters for a custom role holding
     ``admin.users.write`` (#556). An inactive admin can't log in, so they don't
     count as remaining.
+
+    E5-dep.admin_lockout_race: this was a check-then-act TOCTOU race — a
+    plain unlocked count, with the actual role/active-flag mutation
+    committed later in the same request. Two different admins demoted
+    concurrently could each see "the other is still active", both pass,
+    and leave the clinic with zero admins. ``FOR UPDATE`` (not
+    ``SKIP LOCKED`` — this is a mutual-exclusion gate, not a claim queue;
+    the loser must block then recheck, not skip) locks the clinic's
+    admin membership rows so the second caller blocks until the first
+    commits, then re-reads the post-commit state: under Postgres READ
+    COMMITTED, a blocked ``FOR UPDATE`` re-evaluates the row's WHERE
+    match once the lock clears, so a just-demoted admin's row correctly
+    drops out of the result instead of still counting as remaining.
+    Verified with two real concurrent connections in
+    ``test_admin_lockout_concurrency.py``, not asserted by inspection.
+
+    Locks **both** joined tables, deliberately not scoped to
+    ``of=ClinicMembership`` alone: caught by that same test suite under
+    real full-regression load (narrow race window, passed by luck in
+    isolation) — deactivation mutates ``User.is_active``, a different
+    table than the role-change/deletion paths, which mutate
+    ``ClinicMembership`` itself. A lock on ``ClinicMembership`` only
+    does nothing to serialize a concurrent ``User.is_active`` write; the
+    two deactivating transactions never actually blocked each other.
+    Locking every table the ``WHERE`` clause reads is what makes the
+    guard correct for every mutation it protects, not just some of
+    them.
     """
-    remaining = await db.scalar(
-        select(func.count())
-        .select_from(ClinicMembership)
-        .join(User, User.id == ClinicMembership.user_id)
-        .where(
-            ClinicMembership.clinic_id == clinic_id,
-            ClinicMembership.role == "admin",
-            ClinicMembership.user_id != user_id,
-            User.is_active.is_(True),
+    rows = (
+        (
+            await db.execute(
+                select(ClinicMembership.user_id)
+                .join(User, User.id == ClinicMembership.user_id)
+                .where(
+                    ClinicMembership.clinic_id == clinic_id,
+                    ClinicMembership.role == "admin",
+                    User.is_active.is_(True),
+                )
+                .with_for_update()
+            )
         )
+        .scalars()
+        .all()
     )
-    if not remaining:
+    if not any(uid != user_id for uid in rows):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This is the clinic's last admin: they can't be demoted, deactivated or removed",
+        )
+
+
+async def _refuse_if_deactivation_would_orphan_any_clinic(db: AsyncSession, user_id: UUID) -> None:
+    """400 when globally deactivating ``user_id`` would leave ANY clinic
+    they administer without an active admin — not just the acting
+    clinic (E5-dep.admin_lockout_cross_clinic). ``User.is_active`` is a
+    single global column; a multi-clinic admin's deactivation from one
+    clinic's panel must not silently orphan a different clinic the
+    acting admin has no visibility into. Ordered by ``clinic_id`` for a
+    consistent lock-acquisition order across concurrent calls that
+    might share clinics — avoids a deadlock between two such checks
+    walking the same clinic pair in opposite order.
+    """
+    admin_clinics = (
+        (
+            await db.execute(
+                select(ClinicMembership.clinic_id)
+                .where(ClinicMembership.user_id == user_id, ClinicMembership.role == "admin")
+                .order_by(ClinicMembership.clinic_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for clinic_id in admin_clinics:
+        await _refuse_if_last_admin(db, clinic_id, user_id)
+
+
+async def _refuse_role_assignment_beyond_caller(
+    db: AsyncSession, clinic_id: UUID, caller_role: str, role_name: str
+) -> None:
+    """400 when assigning ``role_name`` would hand the target more than
+    the acting caller's own effective grants, *in* ``clinic_id`` —
+    the confinement principle applied at the actual delegation point
+    (E5-dep.role_grant_confinement). Same resolver/matcher as
+    ``router_roles.py``'s own confinement check; a real admin's own
+    grants include ``"*"``, so legitimate full-admin delegation is
+    unaffected.
+
+    Takes ``clinic_id``/``caller_role`` explicitly rather than a
+    ``ClinicContext`` — ``create_user`` can target a *different*
+    clinic than ``ctx.clinic_id`` (one the caller also administers),
+    where the caller's effective role is not ``ctx.role``.
+    """
+    target_grants = await granted_permissions_for(db, clinic_id, role_name)
+    caller_grants = await granted_permissions_for(db, clinic_id, caller_role)
+    uncovered = [
+        g for g in target_grants if not any(permission_matches(g, c) for c in caller_grants)
+    ]
+    if uncovered:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot assign a role granting permission(s) you do not hold: {', '.join(sorted(uncovered))}",
         )
 
 
@@ -917,7 +1014,9 @@ async def update_user(
         user.last_name = data.last_name
     if data.is_active is not None:
         if data.is_active is False and user.is_active and membership.role == "admin":
-            await _refuse_if_last_admin(db, ctx.clinic_id, user.id)
+            # Global flag, not clinic-scoped — check every clinic this
+            # user administers, not just ctx.clinic_id (E5-dep.admin_lockout_cross_clinic).
+            await _refuse_if_deactivation_would_orphan_any_clinic(db, user.id)
         user.is_active = data.is_active
         # Increment token version to invalidate existing tokens when deactivating
         if not data.is_active:
@@ -933,6 +1032,7 @@ async def update_user(
             )
         if membership.role == "admin":
             await _refuse_if_last_admin(db, ctx.clinic_id, user.id)
+        await _refuse_role_assignment_beyond_caller(db, ctx.clinic_id, ctx.role, data.role)
         membership.role = data.role
         membership.role_id = await resolve_role_id(db, membership.clinic_id, data.role)
 
@@ -942,6 +1042,21 @@ async def update_user(
         membership.is_professional = data.is_professional
     elif data.role is not None:
         membership.is_professional = data.role in PROFESSIONAL_ROLES
+
+    # Phase 4 Batch 4: staff assignment to a department. "omitted" vs
+    # "explicit null" both decode to None on the field itself, so the
+    # field-presence check is what distinguishes "leave unchanged" from
+    # "unassign" — same shape patients.update_patient's own docstring
+    # describes for its own nullable fields.
+    if "department_id" in data.model_fields_set:
+        if data.department_id is not None:
+            dept = await db.get(Department, data.department_id)
+            if dept is None or dept.clinic_id != ctx.clinic_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Department not found in this clinic",
+                )
+        membership.department_id = data.department_id
 
     await db.commit()
     await db.refresh(user)
@@ -957,6 +1072,7 @@ async def update_user(
             role=membership.role,
             is_professional=membership.is_professional,
             created_at=user.created_at.isoformat(),
+            department_id=membership.department_id,
         )
     )
 

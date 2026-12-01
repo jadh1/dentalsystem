@@ -68,6 +68,17 @@ class AgentSession(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     session_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A2-dep.copilot (Phase 1 reconciliation, scope-corrected): an
+    # application-level dedup_key buried in session_metadata (JSONB) with
+    # no DB constraint let two concurrent scheduler ticks/replicas both
+    # pass a SELECT-then-create check before either committed — a classic
+    # TOCTOU race, so the digest's tool/LLM calls (not just the row) could
+    # run twice. A dedicated, indexed, globally-unique column (NULL for
+    # every non-deduped session — Postgres never collides two NULLs) lets
+    # the caller attempt the claim as a single INSERT and catch the
+    # IntegrityError on a genuine double-fire, instead of trusting a
+    # window between a read and a write.
+    dedup_key: Mapped[str | None] = mapped_column(String(200), nullable=True, unique=True)
 
 
 # Lifecycle of an approval request (#686). The column stays a plain

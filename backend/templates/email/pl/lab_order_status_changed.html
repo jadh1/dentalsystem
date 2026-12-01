@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Zamówienie laboratoryjne zaktualizowane{% endblock %}
+
+{% block content %}
+<h2>Zamówienie laboratoryjne zaktualizowane</h2>
+
+<p>Witaj {{ recipient_name }},</p>
+
+<p>Zamówienie laboratoryjne, które wysłałeś, zmieniło status:</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Status</div>
+            <div class="value">{{ status }}</div>
+        </div>
+        <div style="flex: 1;">
+            <div class="label">Typ pracy</div>
+            <div class="value">{{ work_type or '—' }}</div>
+        </div>
+    </div>
+    {% if tooth_reference %}
+    <div class="info-row">
+        <div class="label">Odniesienie do zęba</div>
+        <div class="value">{{ tooth_reference }}</div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>To jest wewnętrzne powiadomienie dla personelu.</p>
+{% endblock %}

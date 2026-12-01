@@ -52,6 +52,12 @@ NotificationType = Literal[
     "invoice_sent",
     "recall_reminder",
     "welcome",
+    "prescription_issued",
+    "payment_recorded",
+    "credit_note_issued",
+    "treatment_completed",
+    "staff_task_created",
+    "lab_order_status_changed",
     "copilot_morning_digest",
 ]
 NOTIFICATION_TYPES: tuple[str, ...] = get_args(NotificationType)
@@ -62,8 +68,16 @@ NOTIFICATION_TYPES: tuple[str, ...] = get_args(NotificationType)
 # recipient-list settings are the real gate). These must never surface as
 # a patient opt-out preference, a patient-targeted manual/agent send
 # choice, or a clinic-level per-type toggle this module owns — all of
-# which assume a patient recipient.
-STAFF_NOTIFICATION_TYPES: tuple[str, ...] = ("copilot_morning_digest",)
+# which assume a patient recipient. ``lab_order_status_changed`` joins
+# this set for the same reason: the lab_orders module's own event
+# payload/consumers treat a status change as a lab/clinic-staff concern
+# (who sent it, whose chairside queue it affects), never a patient-facing
+# update (B34, Phase 1 reconciliation D.2).
+STAFF_NOTIFICATION_TYPES: tuple[str, ...] = (
+    "copilot_morning_digest",
+    "staff_task_created",
+    "lab_order_status_changed",
+)
 
 PATIENT_NOTIFICATION_TYPES: tuple[str, ...] = tuple(
     t for t in NOTIFICATION_TYPES if t not in STAFF_NOTIFICATION_TYPES
@@ -241,6 +255,10 @@ class ClinicNotificationSettings(Base, TimestampMixin):
             "invoice_sent": {"auto_send": False, "enabled": True},
             "budget_reminder": {"auto_send": True, "enabled": True},
             "recall_reminder": {"auto_send": True, "enabled": True},
+            "prescription_issued": {"auto_send": True, "enabled": True},
+            "payment_recorded": {"auto_send": True, "enabled": True},
+            "credit_note_issued": {"auto_send": True, "enabled": True},
+            "treatment_completed": {"auto_send": True, "enabled": True},
         },
     )
 

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+
+{% block title %}Neue Aufgabe zugewiesen{% endblock %}
+
+{% block content %}
+<h2>Neue Aufgabe zugewiesen</h2>
+
+<p>Hallo {{ assignee_name }},</p>
+
+<p>Ihnen wurde eine Aufgabe zugewiesen:</p>
+
+<div class="info-box">
+    <div class="info-row" style="display: block;">
+        <div class="label">{{ task_title }}</div>
+        {% if task_details %}
+        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
+        {% endif %}
+    </div>
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Priorität</div>
+            <div class="value">{{ priority or '—' }}</div>
+        </div>
+        {% if due_date %}
+        <div style="flex: 1;">
+            <div class="label">Fälligkeitsdatum</div>
+            <div class="value">{{ due_date }}</div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block footer %}
+<p>Dies ist eine interne Mitarbeiterbenachrichtigung.</p>
+{% endblock %}
