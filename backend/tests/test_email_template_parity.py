@@ -43,11 +43,20 @@ _B34_PATIENT_FACING_TEMPLATES = {
     "credit_note_issued.html",
     "treatment_completed.html",
 }
+# Email Integration Program, SUB-C (Dec 2 2026): the delivery-failure
+# admin alert is deliberately scoped to en/ar/fr only, unlike B34's two
+# staff-facing types below it — this is a small, self-contained defect
+# repair, and the full-locale template rollout for new alert types is
+# explicitly SUB-F's work, not this task's. A real, documented scope
+# choice (same mechanism as password_reset/appointment_reschedule), not
+# an oversight.
+_FAILURE_ALERT_TEMPLATES = {"email_delivery_failure_alert.html"}
 LOCALE_ONLY_TEMPLATES: dict[str, set[str]] = {
     locale: (
         _PASSWORD_RESET_TEMPLATES
         | _APPOINTMENT_RESCHEDULE_TEMPLATES
         | _B34_PATIENT_FACING_TEMPLATES
+        | _FAILURE_ALERT_TEMPLATES
     )
     for locale in RESET_EMAIL_LOCALES
 }

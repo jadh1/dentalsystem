@@ -466,6 +466,7 @@ class NotificationService:
             "fallback_enabled",
             "manual_channels",
             "sms_daily_limit",
+            "email_daily_limit",
         ):
             if data.get(field) is not None:
                 setattr(settings, field, data[field])

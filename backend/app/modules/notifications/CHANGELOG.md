@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- fix: Email Integration Program, SUB-C — six confirmed email-system
+  defects repaired. CRLF/header-injection protection centralized in
+  `EmailMessage.__post_init__` (every caller, transparently).
+  `TestEmailRequest`/`SmtpTestRequest` address fields now `EmailStr`,
+  not bare `str`. New `on_notification_failed` handler (own-session,
+  direct-send) alerts a clinic's admins when the email channel fails
+  repeatedly, throttled to one alert per 30 min via new
+  `last_failure_alert_at` column (`notif_0011` — renumbered from
+  `notif_0010` at merge time; B35a-dep.multichannel's staff-push
+  migration below claimed that slot independently and merged first).
+  New per-clinic `email_daily_limit` column (`notif_0012`, renumbered
+  from `notif_0011`, default 0 = unlimited) generalizes the existing
+  SMS daily cap as a defense-in-depth measure, enforced in
+  `NotificationGateway.enqueue` the same way as the SMS cap —
+  confirmed provably unaffecting password reset (which bypasses the
+  gateway entirely). 18 new tests across
+  `test_email_header_injection.py`, `test_notifications.py`,
+  `test_delivery_failure_alert.py`, `test_email_rate_limit.py`.
+
 - feat: B35a-dep.multichannel, Push half (Revised Phase 3) — the
   genuinely-new-infrastructure half this module's own CLAUDE.md
   previously flagged as unbuilt is now built. Migration `notif_0010`:

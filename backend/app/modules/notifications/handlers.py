@@ -17,6 +17,7 @@ that was never booked (issue #183).
 """
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +29,11 @@ from app.config import settings
 from .service import budget_treatments_context
 
 logger = logging.getLogger(__name__)
+
+# Mirrors verifactu_settings' own 30-minute alert throttle exactly — a
+# systemic outage (SMTP down, provider misconfigured) must not page an
+# admin once per failed message.
+FAILURE_ALERT_THROTTLE = timedelta(minutes=30)
 
 
 def _has_contact(patient) -> bool:
@@ -1250,3 +1256,112 @@ class NotificationHandlers:
 
         except Exception as e:
             logger.error(f"Error handling lab_order.status_changed: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_notification_failed(data: dict[str, Any]) -> None:
+        """Debounced admin alert on a repeated email delivery failure.
+
+        Own-session: ``NotificationGateway._publish`` (gateway.py) calls
+        ``event_bus.publish(event_type, payload)`` with no ``db=`` for
+        every channel's failures — declaring a ``db`` keyword here would
+        make the event bus raise ``RuntimeError`` on every failed
+        notification in the system, same reasoning as
+        ``on_payment_recorded`` above.
+
+        Direct-send, not gateway-routed, deliberately: this is a
+        systemic/administrative alert (the gateway itself failing),
+        exactly like ``verifactu._notify_rejected``'s own role for its
+        event — routing it back through the gateway it is reporting on
+        would also need a new, vocabulary-registered notification_type
+        for no real benefit (this alert is mandatory and not meant to
+        be a clinic-configurable preference).
+
+        Filters to ``channel == "email"`` — SMS/WhatsApp failures are
+        not this alert's concern (they have their own rate-limit skip
+        reasons, not a delivery failure in the same sense).
+        """
+        from app.database import async_session_maker
+
+        if data.get("channel") != "email":
+            return
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+        except (KeyError, ValueError, TypeError) as e:
+            logger.error(f"Error handling notification.failed: {e}", exc_info=True)
+            return
+
+        try:
+            async with async_session_maker() as db:
+                from app.core.auth.models import Clinic, ClinicMembership, User
+                from app.core.email.service import email_service
+
+                from .models import ClinicNotificationSettings
+
+                result = await db.execute(
+                    select(ClinicNotificationSettings)
+                    .where(ClinicNotificationSettings.clinic_id == clinic_id)
+                    .with_for_update()
+                )
+                settings_row = result.scalar_one_or_none()
+                if settings_row is None:
+                    # No settings row means no throttle counter to update —
+                    # sending anyway would be unbounded, exactly what this
+                    # handler exists to prevent. Bug A5 (auto-created
+                    # settings row on clinic.created) means this should not
+                    # happen in practice; treat it as a hard stop, not a
+                    # silent unthrottled send.
+                    logger.warning(
+                        f"No ClinicNotificationSettings row for clinic {clinic_id} — "
+                        "skipping delivery-failure alert rather than sending unthrottled"
+                    )
+                    return
+                now = datetime.now(UTC)
+                if (
+                    settings_row.last_failure_alert_at is not None
+                    and settings_row.last_failure_alert_at >= now - FAILURE_ALERT_THROTTLE
+                ):
+                    return
+
+                result = await db.execute(
+                    select(User)
+                    .join(ClinicMembership, ClinicMembership.user_id == User.id)
+                    .where(
+                        ClinicMembership.clinic_id == clinic_id,
+                        ClinicMembership.role == "admin",
+                        User.is_active.is_(True),
+                    )
+                )
+                admins = list(result.scalars())
+                if not admins:
+                    return
+
+                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                clinic = result.scalar_one_or_none()
+
+                context_base = {
+                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                    "template_key": data.get("template_key"),
+                    "error_message": data.get("error_message"),
+                }
+
+                for admin in admins:
+                    if not admin.email:
+                        continue
+                    ctx = dict(context_base, admin_name=admin.full_name)
+                    await email_service.send_templated(
+                        to_email=admin.email,
+                        to_name=admin.full_name,
+                        template_key="email_delivery_failure_alert",
+                        context=ctx,
+                        subject="Email delivery is failing — action required",
+                        locale="en",
+                        db=db,
+                        clinic_id=clinic_id,
+                    )
+
+                settings_row.last_failure_alert_at = now
+                await db.commit()
+
+        except Exception as e:  # noqa: BLE001 — own-session, never raise
+            logger.error(f"Error handling notification.failed: {e}", exc_info=True)

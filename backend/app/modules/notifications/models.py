@@ -239,6 +239,20 @@ class ClinicNotificationSettings(Base, TimestampMixin):
     # settings. No equivalent cap exists for email/whatsapp (flat-rate
     # transports).
     sms_daily_limit: Mapped[int] = mapped_column(Integer, default=100, server_default="100")
+    # Per-clinic email cap — defense-in-depth, not a cost guard (email is
+    # flat-rate). Defaults to 0 = UNLIMITED, the opposite sentinel from
+    # sms_daily_limit's 0 = blocked, because email has never been capped
+    # and a silent new default cap would be a behavior change nobody
+    # asked for. Enforced in enqueue via
+    # NotificationGateway._email_within_limit.
+    email_daily_limit: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Set by handlers.on_notification_failed when an admin email is sent.
+    # Throttles to one alert per clinic per FAILURE_ALERT_THROTTLE (30 min)
+    # — mirrors verifactu_settings.last_rejected_alert_at exactly, same
+    # reason: a systemic outage shouldn't page an admin once per message.
+    last_failure_alert_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
     manual_channels: Mapped[list] = mapped_column(
         JSONB, default=lambda: ["email"], server_default=text("'[\"email\"]'::jsonb")
     )  # subset of installed channels

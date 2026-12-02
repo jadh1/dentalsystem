@@ -397,6 +397,38 @@ async def test_test_email_endpoint(client: AsyncClient, auth_headers: dict, test
 
 
 @pytest.mark.asyncio
+async def test_test_email_endpoint_rejects_malformed_address(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """A malformed to_email must be rejected at the schema boundary, not reach SMTPProvider."""
+    response = await client.post(
+        "/api/v1/notifications/test",
+        json={"to_email": "not-an-email"},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_smtp_test_endpoint_rejects_malformed_addresses(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """Malformed from_email/to_email must be rejected at the schema boundary."""
+    response = await client.post(
+        "/api/v1/notifications/smtp-settings/test",
+        json={
+            "host": "smtp.example.com",
+            "from_email": "not-an-email",
+            "to_email": "also-not-an-email",
+        },
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_should_send_notification(db_session: AsyncSession, test_clinic):
     """Test the should_send_notification check."""
     # Without any settings, should return True for auto_send types

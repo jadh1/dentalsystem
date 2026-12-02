@@ -199,6 +199,16 @@ class SetPasswordRequest(BaseModel):
 # service's own template fallback chain.
 RESET_EMAIL_LOCALES = ("en", "fr", "ar")
 
+# The body already localizes per RESET_EMAIL_LOCALES — the subject must
+# match it instead of always being English (#audit-defect-6, Dec 2 2026).
+# `{product}` is filled in with settings.DENTISFLOW_PRODUCT_NAME at send
+# time, never baked in here, matching the body's own branding source.
+RESET_SUBJECT_BY_LOCALE: dict[str, str] = {
+    "en": "Reset your {product} password",
+    "fr": "Réinitialisez votre mot de passe {product}",
+    "ar": "إعادة تعيين كلمة مرور {product}",
+}
+
 
 class ForgotPasswordRequest(BaseModel):
     """Request a password-reset email. Public, unauthenticated."""

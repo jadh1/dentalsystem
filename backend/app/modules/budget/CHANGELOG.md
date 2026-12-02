@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix: Email Integration Program, SUB-C — `accept_public_budget` and
+  `reject_public_budget` were missing the `valid_until` expiry check
+  the sibling detail endpoint (`get_public_budget`) already has, so a
+  patient who loaded the page just before expiry could still legally
+  bind (or reject) a lapsed quote. Both now mirror the detail
+  endpoint's check exactly. 2 new tests in `test_public_route_scoping.py`.
 - fix: B16 (Phase 1 reconciliation, Phase 3) — `expire_budgets`'s and
   `send_budget_reminders`'s due-row queries now take `FOR UPDATE SKIP
   LOCKED`, closing the multi-replica race where two scheduler

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}فشل في تسليم البريد الإلكتروني{% endblock %}
+
+{% block content %}
+<h2>فشل في تسليم البريد الإلكتروني</h2>
+
+<p>مرحباً {{ admin_name }}،</p>
+
+<p>تعرضت <strong>{{ clinic_name }}</strong> لفشل متكرر في تسليم البريد الإلكتروني. قد لا يتلقى المرضى والموظفون الإشعارات (تذكيرات المواعيد، الفواتير، إعادة تعيين كلمة المرور، وغيرها من الرسائل المماثلة).</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">نوع الإشعار</div>
+            <div class="value">{{ template_key or '—' }}</div>
+        </div>
+    </div>
+    {% if error_message %}
+    <div class="info-row">
+        <div class="label">تفاصيل الخطأ</div>
+        <div class="value">{{ error_message }}</div>
+    </div>
+    {% endif %}
+</div>
+
+<p>تحقق من إعدادات البريد الإلكتروني لعيادتك (المرسل، تهيئة SMTP، أو حالة المزود) وأعد إرسال الرسائل المهمة بعد حل المشكلة. لن تؤدي حالات الفشل الإضافية إلى تنبيه جديد قبل مرور 30 دقيقة.</p>
+{% endblock %}
+
+{% block footer %}
+<p>هذا إشعار داخلي للمسؤولين.</p>
+{% endblock %}

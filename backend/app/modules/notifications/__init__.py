@@ -224,6 +224,7 @@ class NotificationsModule(BaseModule):
             ),
             EventType.STAFF_TASK_CREATED: NotificationHandlers.on_staff_task_created,
             EventType.LAB_ORDER_STATUS_CHANGED: NotificationHandlers.on_lab_order_status_changed,
+            EventType.NOTIFICATION_FAILED: NotificationHandlers.on_notification_failed,
         }
 
     def get_erasure_contributors(self) -> list[ErasureContributor]:
