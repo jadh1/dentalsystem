@@ -185,14 +185,24 @@ async def test_send_budget_reminders_uses_clinic_local_day_not_server(
 
 @pytest.mark.asyncio
 async def test_expire_budgets_concurrent_replicas_do_not_double_expire(
-    db_session: AsyncSession,
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """B16 direction: FOR UPDATE SKIP LOCKED means two replicas ticking
     at the same moment never both expire (and double-publish
     budget.expired for) the same budget — reproduced with two genuinely
     concurrent top-level job invocations (asyncio.gather), each opening
     its own real DB connection via async_session_maker, same as two
-    actual replicas would."""
+    actual replicas would.
+
+    Frozen "now" (same mechanism as the clinic-local-day tests above):
+    production resolves "today" via `clinic_today_for` (clinic-local),
+    while `date.today()` here would read the test *runner's* system
+    clock — those two disagree for part of every day in any timezone
+    east of UTC (all of Europe, including this clinic's own default
+    "Europe/Madrid"), which made this test fail deterministically on
+    backend-test-east-of-utc without ever actually exercising the
+    concurrency behavior under test."""
+    _freeze_dates_module(monkeypatch, datetime(2026, 6, 15, 12, 0, tzinfo=UTC))
     user = await _user(db_session)
     clinic = Clinic(id=uuid4(), name="Race Clinic", tax_id="B55500003", address={}, settings={})
     db_session.add(clinic)
@@ -205,8 +215,8 @@ async def test_expire_budgets_concurrent_replicas_do_not_double_expire(
         patient_id=patient.id,
         budget_number="PRES-RACE-0001",
         status="sent",
-        valid_from=date.today() - timedelta(days=30),
-        valid_until=date.today() - timedelta(days=1),
+        valid_from=date(2026, 5, 16),
+        valid_until=date(2026, 6, 14),
         created_by=user.id,
         total=Decimal("100.00"),
     )
@@ -243,11 +253,15 @@ async def test_expire_budgets_concurrent_replicas_do_not_double_expire(
 
 @pytest.mark.asyncio
 async def test_send_budget_reminders_concurrent_replicas_do_not_double_send(
-    db_session: AsyncSession,
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Same real-concurrency shape as the expiry test, for the reminder
     job: two simultaneous replica ticks must not both queue a reminder
-    for the same budget milestone."""
+    for the same budget milestone.
+
+    Frozen "now" for the same clinic-local-day-vs-system-clock reason
+    as the expiry test above."""
+    _freeze_dates_module(monkeypatch, datetime(2026, 6, 15, 12, 0, tzinfo=UTC))
     user = await _user(db_session)
     clinic = Clinic(
         id=uuid4(),
@@ -267,7 +281,7 @@ async def test_send_budget_reminders_concurrent_replicas_do_not_double_send(
         patient_id=patient.id,
         budget_number="PRES-RACE-0002",
         status="sent",
-        valid_from=date.today() - timedelta(days=8),
+        valid_from=date(2026, 6, 7),
         created_by=user.id,
         total=Decimal("100.00"),
     )
@@ -325,6 +339,7 @@ async def test_expire_budgets_crash_mid_tick_leaves_no_partial_state(
     done"; a rollback here means the patient was never notified, full
     stop, not an ambiguous partial state.
     """
+    _freeze_dates_module(monkeypatch, datetime(2026, 6, 15, 12, 0, tzinfo=UTC))
     import app.modules.budget.workflow as workflow_module
 
     user = await _user(db_session)
@@ -340,8 +355,8 @@ async def test_expire_budgets_crash_mid_tick_leaves_no_partial_state(
         patient_id=patient_a.id,
         budget_number="PRES-CRASH-0001",
         status="sent",
-        valid_from=date.today() - timedelta(days=30),
-        valid_until=date.today() - timedelta(days=1),
+        valid_from=date(2026, 5, 16),
+        valid_until=date(2026, 6, 14),
         created_by=user.id,
         total=Decimal("100.00"),
     )
@@ -351,8 +366,8 @@ async def test_expire_budgets_crash_mid_tick_leaves_no_partial_state(
         patient_id=patient_b.id,
         budget_number="PRES-CRASH-0002",
         status="sent",
-        valid_from=date.today() - timedelta(days=30),
-        valid_until=date.today() - timedelta(days=1),
+        valid_from=date(2026, 5, 16),
+        valid_until=date(2026, 6, 14),
         created_by=user.id,
         total=Decimal("100.00"),
     )
