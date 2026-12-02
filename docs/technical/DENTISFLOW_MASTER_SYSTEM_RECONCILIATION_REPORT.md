@@ -88,10 +88,13 @@ For each phase: scope, implementation status, verification status, evidence tier
 - **Verdict:** Ready to start on authorization; no design work outstanding.
 
 ### Revised Phase 3 — Repair architectural weaknesses
-- **Scope:** B15 (event-bus durability, 87 handlers/23 modules), B16 (scheduler coordination, 14 jobs/9 modules), B35a (staff notification channels), A2-dep.copilot (digest dedup atomicity).
-- **Implementation:** Not built. B35a's email-only half **is** built (ships inside A3, source-confirmed: `on_copilot_digest_requested`, `patient_id` never set). Multichannel (WhatsApp/SMS/Push for staff) confirmed absent (`_resolve_channel` hard-requires a `Patient`).
-- **Design status:** Direction approved for B15/B16, explicitly **not** implementation-ready — concrete gaps enumerated in `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md` §8 (B15-dep.idempotency/partial_failure/dup_delivery/rollback; B16-dep.crash_recovery/external_ambiguity/clinic_local_confirm). A2-dep.copilot's severity was corrected by `EXISTING_SYSTEM_READINESS_REPORT.md`: a double-fire risks duplicate **billed OpenRouter requests**, not merely duplicate audit rows — not yet excluded as a risk.
-- **Verdict:** Not started; do not authorize implementation until the named design gaps are closed, per the existing documents' own instruction.
+**SUPERSEDED by §Q.3 and this addendum — this section described the pre-`08779780` starting
+state and was never updated after that commit landed, nor after this report's own later
+§Q.3 entry. Kept below verbatim for the historical record; do not read it as current.**
+- **Scope:** B15 (event-bus durability, 87→131 handlers per the AST recount, 23→21 modules), B16 (scheduler coordination, 14→16 jobs per the AST recount, 9 modules), B35a (staff notification channels), A2-dep.copilot (digest dedup atomicity).
+- **Implementation (as of this addendum, 2026-12-02): CLOSED, all of it.** B16 and A2-dep.copilot closed in `08779780` (§Q.3 below). B35a closed across two passes: WhatsApp/SMS in `08779780`, Push (the genuinely-new-infrastructure half) on 2026-12-02 — migration `notif_0010`, `PushSubscriptionService.subscribe_staff`, self-service endpoints gated only by clinic membership. B15 itself (the one item genuinely unbuilt as of §Q.3) closed on 2026-12-02 — durable-dispatch outbox scoped to `patient_timeline` (migration `pt_0002`), all 4 named sub-dependencies closed. E10 (`imaging_viewer` file-claim atomicity, tracked in this phase but not among the 10 named sub-findings) also closed the same pass via a per-clinic advisory lock.
+- **Design status:** No longer relevant — implementation is complete and test-verified for every named item. The B15/B16 design gaps this row used to cite (`BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md` §8) are now each marked CLOSED there with their own evidence.
+- **Verdict:** **Phase 3 complete — 10 of 10 named findings + E10.** Only E3 (scheduler replica-count confirmation) remains open, and it is explicitly not a code-closable item. See `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`'s own Phase 3 table and addendum for full evidence, and §Q.24 below for this report's own closing entry.
 
 ### Revised Phase 4 — Organizational/multi-location foundation
 - **Scope:** B1–B7, 10-batch sequence.
@@ -920,3 +923,46 @@ Resumed from Q.22/§6.44 (E5-frontend's "no browser automation" verdict had just
 This reconciliation is complete to the depth stated throughout (explicit about what is source-confirmed vs. doc-confirmed vs. unverified at every section). It is not a claim that every one of the 97 tracked items was individually re-derived from first principles — that would require the multi-week effort the existing documents themselves say it requires. It is the authoritative index described in the governing mandate: it tells you, for each phase and each major finding, exactly how confident to be and exactly what evidence that confidence rests on. This continuation pass materially advanced beyond the first pass's sampling on every point the review identified — full Group B verification, full module structural coverage, full event/scheduler recount, full organizational batch detail, deeper licensing archaeology, and a precise naming-lineage resolution — while being equally explicit about what remains at a lighter evidence tier and why.
 
 Stopping here, per instruction, for your review and explicit direction on what to authorize next.
+
+### Q.24 — Revised Phase 3: full closure (2026-12-02), per explicit "JUST PHASE3" user instruction — supersedes §C's Phase 3 section above
+
+Q.3 (above) left Phase 3 at 5 of 10 named findings closed: `A2-dep.copilot-budget`,
+`A2-dep.copilot`, `B16` + its 3 sub-deps, `B35a-dep.multichannel`'s WhatsApp/SMS half.
+Not closed there: `B15` itself, 3 of its 4 sub-dependencies, and Push.
+
+This pass closed every remaining item:
+
+- **B15** (durable-dispatch outbox, scoped to `patient_timeline` — the roadmap's own
+  named target) — migration `pt_0002`, `_record()` (`events.py`) now enqueues instead
+  of inserting directly, `TimelineService.process_outbox` sweeps every 20s.
+- **B15-dep.partial_failure / dup_delivery / rollback** — per-row commit, an
+  outbox-row-id-keyed `ON CONFLICT DO NOTHING` idempotent apply (universal, no
+  per-event dedup key — deliberately avoiding the exact mistake §6.26's audit
+  warned a blanket constraint would be), and a downgrade guard that refuses with
+  pending rows present. The rollback guard's own CLI-level test hit a genuine,
+  pre-existing, unrelated constraint (`patient_timeline` has no Alembic
+  `branch_labels`, so a full `alembic downgrade` walks every head and hits the
+  `tp_0004` one-way wall before reaching pt_0002) — tested at the function level
+  instead, with a real Postgres connection, not a CLI workaround.
+- **B35a-dep.multichannel, Push half** — migration `notif_0010`
+  (`notification_push_subscriptions.user_id`, `communication_messages
+  .recipient_user_id`), `PushSubscriptionService.subscribe_staff`, self-service
+  endpoints deliberately ungated by `notifications.push.*` (several staff roles
+  don't hold it and would otherwise be locked out of their own opt-in).
+- **E10** (`imaging_viewer` file-claim atomicity, tracked in this phase but not
+  among the 10 named sub-findings) — a per-clinic `pg_try_advisory_lock`, plus a
+  real, independently-found isolation bug fixed along the way (`scan_watch_dir`'s
+  per-file exception handler was missing a rollback, poisoning its whole batch
+  after one failure).
+
+**Phase 3 status: 10 of 10 named findings + E10, all closed and test-verified.**
+Only E3 (replica-count confirmation) remains open, explicitly a deployment-planning
+answer, not a code gap. Full evidence, file:line citations, and test names:
+`BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`'s own Revised Phase 3 table (corrected
+in place) and `RECONCILIATION_PROGRESS_LEDGER.md` §6.49.
+
+**Scope discipline**: per explicit instruction, this pass touched Phase 3 only.
+Phase 4 (Batches 6-10), Phase 5, 6's remaining items, Phase 7, and Phase 8 are
+unchanged from §Q.23's own accounting — none reported as done, none started.
+
+**Not implemented beyond the working tree** — no commit, push, or deploy.

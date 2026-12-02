@@ -71,6 +71,11 @@ class OutboundMessage:
     context: dict = field(default_factory=dict)
     to_name: str | None = None
     patient_id: UUID | None = None
+    # B35a-dep.multichannel: the staff recipient, when this send targets
+    # one (always None for a patient send). Push needs this to resolve
+    # which subscriptions to fan out to — WhatsApp/SMS/email can do it
+    # from `to_address` alone (see `PushAdapter.send`).
+    user_id: UUID | None = None
     # "template" = pre-approved template (the only kind allowed for proactive
     # WhatsApp, outside the 24h session window); "session" = free-form.
     message_kind: str = "template"

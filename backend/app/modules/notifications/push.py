@@ -112,6 +112,109 @@ class PushSubscriptionService:
         explicit opt-out lives on the preference row)."""
         return await PushSubscriptionService.list_for_patient(db, clinic_id, patient_id)
 
+    # -----------------------------------------------------------------
+    # B35a-dep.multichannel — staff (user-keyed) subscriptions
+    # -----------------------------------------------------------------
+
+    @staticmethod
+    async def subscribe_staff(
+        db: AsyncSession,
+        clinic_id: UUID,
+        user_id: UUID,
+        endpoint: str,
+        keys: dict,
+        user_agent: str | None = None,
+    ) -> PushSubscription:
+        """Upsert by (clinic, endpoint), same shape as ``subscribe`` — the
+        only difference is the parent being validated (a clinic member,
+        not a patient)."""
+        from app.core.auth.models import ClinicMembership
+
+        membership = (
+            await db.execute(
+                select(ClinicMembership).where(
+                    ClinicMembership.user_id == user_id,
+                    ClinicMembership.clinic_id == clinic_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if membership is None:
+            raise LookupError("User is not a member of this clinic")
+        _require_https_endpoint(endpoint)
+        if not isinstance(keys, dict) or "p256dh" not in keys or "auth" not in keys:
+            raise ValueError("subscription needs endpoint + keys.p256dh + keys.auth")
+        existing = (
+            await db.execute(
+                select(PushSubscription).where(
+                    PushSubscription.clinic_id == clinic_id,
+                    PushSubscription.endpoint == endpoint,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.patient_id = None
+            existing.user_id = user_id
+            existing.keys = keys
+            existing.user_agent = user_agent
+            await db.flush()
+            return existing
+        row = PushSubscription(
+            clinic_id=clinic_id,
+            user_id=user_id,
+            endpoint=endpoint,
+            keys=keys,
+            user_agent=user_agent,
+        )
+        db.add(row)
+        await db.flush()
+        return row
+
+    @staticmethod
+    async def list_for_user(
+        db: AsyncSession, clinic_id: UUID, user_id: UUID
+    ) -> list[PushSubscription]:
+        return list(
+            (
+                await db.execute(
+                    select(PushSubscription)
+                    .where(
+                        PushSubscription.clinic_id == clinic_id,
+                        PushSubscription.user_id == user_id,
+                    )
+                    .order_by(PushSubscription.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    @staticmethod
+    async def active_for_user(
+        db: AsyncSession, clinic_id: UUID, user_id: UUID
+    ) -> list[PushSubscription]:
+        return await PushSubscriptionService.list_for_user(db, clinic_id, user_id)
+
+    @staticmethod
+    async def unsubscribe_own(
+        db: AsyncSession, clinic_id: UUID, user_id: UUID, subscription_id: UUID
+    ) -> bool:
+        """Like ``unsubscribe``, scoped to the caller's own row — a staff
+        member can never delete someone else's subscription by id."""
+        row = (
+            await db.execute(
+                select(PushSubscription).where(
+                    PushSubscription.id == subscription_id,
+                    PushSubscription.clinic_id == clinic_id,
+                    PushSubscription.user_id == user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return False
+        await db.delete(row)
+        await db.flush()
+        return True
+
 
 class PushSubscribeTokenService:
     """Single-use patient subscribe tokens (T6 patient flow).

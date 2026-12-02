@@ -68,10 +68,15 @@ async def _record(
     occurred_at_key: str = "occurred_at",
     created_by_key: str | None = None,
 ) -> None:
-    """Generic helper: insert one timeline row and commit.
+    """Generic helper: durably enqueue one timeline row and commit (B15).
 
-    Centralizes session management + error handling so each specific handler
-    stays declarative.
+    Centralizes session management + error handling so each specific
+    handler stays declarative. Writes a ``patient_timeline_outbox`` row
+    rather than inserting into ``patient_timeline`` directly — the
+    scheduled sweep (``TimelineService.process_outbox``) applies it.
+    This is the handler's own enqueue commit, not the final row: fast,
+    own-session, same reliability contract as before (issue #183) —
+    the timeline must not be able to fail the thing it is logging.
 
     own-session (issue #183): every handler in this module is payload-only —
     the timeline records what the payload says happened and never re-reads
@@ -95,24 +100,27 @@ async def _record(
 
     async with async_session_maker() as db:
         try:
-            await TimelineService.add_entry(
+            await TimelineService.enqueue_outbox(
                 db=db,
                 clinic_id=clinic_id,
-                patient_id=patient_id,
                 event_type=event_type,
-                event_category=event_category,
-                source_table=source_table,
-                source_id=source_id,
-                title=title,
-                description=description,
-                event_data=event_data,
-                occurred_at=_parse_dt(data.get(occurred_at_key)),
-                created_by=created_by,
+                payload={
+                    "clinic_id": str(clinic_id),
+                    "patient_id": str(patient_id),
+                    "source_id": str(source_id),
+                    "event_category": event_category,
+                    "source_table": source_table,
+                    "title": title,
+                    "description": description,
+                    "event_data": event_data,
+                    "occurred_at": _parse_dt(data.get(occurred_at_key)).isoformat(),
+                    "created_by": str(created_by) if created_by else None,
+                },
             )
             await db.commit()
         except Exception:
             await db.rollback()
-            logger.exception("patient_timeline: failed to record %s", event_type)
+            logger.exception("patient_timeline: failed to enqueue %s", event_type)
 
 
 # ---------------------------------------------------------------------------

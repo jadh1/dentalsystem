@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(E10, Revised Phase 3): multi-replica file-claim atomicity for
+  `rvg_watch_tick`. Two scheduler replicas ticking the same clinic
+  concurrently could both `os.listdir` the same files and both start
+  processing before the DB's `(clinic_id, content_hash)` unique index
+  could catch the conflict — wasted duplicate storage writes at best, a
+  duplicate `_materialize` (real `Document`/`ImagingStudy` rows) at
+  worst if the race landed inside the identity-linked branch. A
+  per-clinic `pg_try_advisory_lock` now makes "only one replica scans
+  this clinic's folder at a time" structural; a replica that loses the
+  race skips the clinic this tick, never blocks or errors. Also fixed a
+  real isolation bug found while closing this: `scan_watch_dir`'s
+  per-file exception handler was missing `await db.rollback()` — one
+  failed file (e.g. the same unique-index conflict) left the session's
+  transaction aborted, silently failing every subsequent file in the
+  same batch, not just itself. 3 new tests
+  (`tests/modules/imaging_viewer/test_rvg_watch_tick_atomicity.py`).
+
 - fix(#850): approve and reject lock the queue row (`FOR UPDATE`, `populate_existing`). Two decisions at once both passed the `pending` check: two approvals could file one X-ray under two patients (or the loser hit a 500 on the link's unique key), and an approval that started during a reject approved the rejected file. The second decision now waits and gets 409.
 
 - feat: batch approve for the RVG queue. New `POST /rvg/imports/approve-batch`

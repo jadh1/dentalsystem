@@ -498,3 +498,78 @@ Optional, non-urgent cleanup: migrate the 28 explicit
 `HTTP_422_UNPROCESSABLE_ENTITY` call sites to
 `HTTP_422_UNPROCESSABLE_CONTENT` for cosmetic consistency — tracked as
 a future small polish item, not a Revised Phase 1 blocker.
+
+---
+
+## Addendum (Dec 2 2026) — Email Integration Program: audit-sourced findings, not yet repaired
+
+**Evidentiary basis differs from the rest of this register, stated
+explicitly per this document's own stated standard:** every item above
+is "built from the final, uncontaminated full-suite run... independently
+reproduced in isolation, traced to an exact source line, or both." The
+nine items below are **source-inspection findings from a separate
+investigation**, each traced to an exact file:line, but none reproduced
+via a failing pytest run — they are defects in behavior, not failing
+assertions. Flagged as a distinct evidentiary class rather than folded
+into Groups A–C's pytest-driven framing. None are repaired yet; none
+block Revised Phase 1 closure (they are email-subsystem findings, a
+different scope). Full narrative, severity rationale, and failure
+scenarios live in the "Email Infrastructure Audit" artifact produced
+during that engagement; summarized here for register completeness.
+
+1. **CRLF/header injection** — `core/email/providers/smtp.py:91–107`. No
+   sanitization between template context and MIME header assignment.
+   Medium severity. Repair tracked under subsystem SUB-C.
+2. **Email channel cannot reach `delivered`/`bounced` state** —
+   `notifications/gateway.py:570`, zero email callers of
+   `record_delivery_status()`. Medium severity, architectural (SMTP has
+   no inline delivery signal). Repair tracked under SUB-A (Resend
+   webhook becomes the first producer).
+3. **White-label footer hardcoded** — `templates/email/base.html:264–266`.
+   Medium severity (business/branding, not security). Repair tracked
+   under SUB-F.
+4. **`to_email` typed `str`, not `EmailStr`** —
+   `notifications/schemas.py:319,396`. Low–medium severity, gated behind
+   an admin-only permission. Repair tracked under SUB-C.
+5. **No automated test exercises a real Mailpit SMTP round-trip** —
+   confirmed via `grep -rn "mailpit" backend/**/*.py` returning zero
+   hits; every existing email test uses a mock or `ConsoleProvider`.
+   Low–medium severity (coverage gap, not a runtime defect). Repair
+   tracked under SUB-D.
+6. **Password-reset email subject never localized** —
+   `core/auth/router.py:782–787`, hardcoded English f-string despite the
+   body rendering in the user's locale. Low severity. Repair tracked
+   under SUB-C.
+7. **Budget-accept endpoint doesn't re-check expiry before accepting** —
+   `budget/public_router.py:338–380`; the sibling detail endpoint does.
+   Low severity, business-rule gap only (tenant isolation and single-use
+   both correctly enforced in this flow). Repair tracked under SUB-C.
+8. **No rate limit/quota guard for the email channel** —
+   `notifications/models.py:233–239`'s own comment confirms this is a
+   deliberate "flat-rate transport" design choice, not an oversight, but
+   it is being revisited as part of the Resend integration (SUB-A/SUB-C)
+   since Resend itself enforces provider-side limits that now make a
+   local guard worth adding.
+9. **No admin alert on repeated email delivery failure** —
+   `NOTIFICATION_FAILED`/`EMAIL_FAILED` events (`gateway.py:567,988`)
+   already published, zero subscribers. Low severity (visibility gap).
+   Repair tracked under SUB-C.
+
+**Status: all nine confirmed, zero repaired, as of this addendum.**
+Cross-reference IDs into this register's own A/B/C/D/E scheme deferred
+to subsystem SUB-I, once each repair actually lands and can be verified
+the way every other entry in this register is — not assigned speculatively
+here.
+
+---
+
+## Addendum (Dec 2 2026) — scope note, Revised Phase 3
+
+This register is, and remains, scoped to Revised Phase 1 (its own title
+and status line above are explicit about this) — it never tracked Phase 3
+findings (B15/B16/B35a/A2-dep.copilot/E10), so there is nothing in this
+specific file to correct for Phase 3. The full Phase 3 closure pass (all
+10 named findings + E10, closed and test-verified 2026-12-02) is recorded
+in `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`'s own Revised Phase 3
+table and its matching addendum — that document is the authoritative
+source for Phase 3 status, not this one.

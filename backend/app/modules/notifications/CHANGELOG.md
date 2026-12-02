@@ -2,21 +2,37 @@
 
 ## Unreleased
 
-- feat: B35a-dep.multichannel (Phase 1 reconciliation, Phase 3) — a
-  staff recipient (`patient_id=None`) can now resolve to WhatsApp or
-  SMS, not only email. `_resolve_channel` falls back to the caller's
-  `to_address` for both, mirroring email's existing
-  `patient.email if patient else None) or to_address` shape. WhatsApp
-  still requires an approved Meta template for a staff send (never a
-  free-form fallback — same restriction a patient proactive send
-  already has); the session-reply branch (patient-initiated-
+- feat: B35a-dep.multichannel, Push half (Revised Phase 3) — the
+  genuinely-new-infrastructure half this module's own CLAUDE.md
+  previously flagged as unbuilt is now built. Migration `notif_0010`:
+  `notification_push_subscriptions.patient_id` is now nullable, a new
+  nullable `user_id` (FK `users.id`) is added with a
+  `(patient_id IS NOT NULL) != (user_id IS NOT NULL)` CHECK, plus
+  `communication_messages.recipient_user_id` (push needs the actual
+  subscriber to fan out to — unlike WhatsApp/SMS, `to_address` alone
+  isn't enough). `PushSubscriptionService.subscribe_staff`/
+  `list_for_user`/`active_for_user`/`unsubscribe_own`; `_resolve_channel`'s
+  PUSH branch and `PushAdapter.send` both now resolve a staff recipient
+  by `user_id` when `patient` is `None`. New self-service endpoints
+  (`POST`/`GET /push/staff-subscriptions`, `DELETE
+  /push/staff-subscriptions/{id}`, `GET /push/staff-vapid-public-key`)
+  carry no permission gate beyond clinic membership — a staff member
+  manages only their own subscription, every role can opt in for their
+  own task/lab-order notifications, unlike the admin-only patient
+  endpoints which reuse `notifications.push.*`. 2 new resolver tests
+  (`test_staff_multichannel.py`) + 3 new endpoint tests
+  (`test_push_channel.py`).
+
+- feat: B35a-dep.multichannel, WhatsApp/SMS half (Phase 1
+  reconciliation, Phase 3) — a staff recipient (`patient_id=None`) can
+  resolve to WhatsApp or SMS, not only email. `_resolve_channel` falls
+  back to the caller's `to_address` for both, mirroring email's
+  existing `patient.email if patient else None) or to_address` shape.
+  WhatsApp still requires an approved Meta template for a staff send
+  (never a free-form fallback — same restriction a patient proactive
+  send already has); the session-reply branch (patient-initiated-
   conversation concept) is skipped entirely for a staff send, which
-  has no conversation state to open a window against. PUSH is
-  explicitly NOT covered — `notification_push_subscriptions.patient_id`
-  is `NOT NULL` with no staff/user equivalent at all (no registration
-  endpoint, no frontend opt-in flow for a staff browser); closing that
-  needs new subscription infrastructure, not a resolver change, and is
-  recorded as a real follow-up. 3 new tests
+  has no conversation state to open a window against. 3 new tests
   (`tests/modules/notifications/test_staff_multichannel.py`).
 
 - feat: B34 (Phase 1 reconciliation D.2) — subscribed to the six

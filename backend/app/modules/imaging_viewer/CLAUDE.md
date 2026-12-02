@@ -50,7 +50,15 @@ threshold 40, ties stay suggestion-less. A 90s scheduler tick
 Handled files are filed by outcome: rows still awaiting a decision go to
 `pending/<content_hash>` (approve reads and hash-checks the bytes from
 there; approve/reject retire the file to `processed/`), rows the tick
-decided itself go to `processed/`.
+decided itself go to `processed/`. **Multi-replica file-claim atomicity
+(E10):** `rvg_watch_tick` takes a per-clinic Postgres advisory lock
+(`pg_try_advisory_lock`) before scanning that clinic's folder — a
+second replica racing the same clinic skips this tick rather than
+double-processing the same files. `scan_watch_dir`'s per-file error
+handler also rolls back on failure now — a failed `scan_bytes` (e.g.
+the real `(clinic_id, content_hash)` unique index catching a
+concurrent double-insert) used to leave the session's transaction
+aborted for every file after it in the same batch.
 Design: `docs/technical/rvg-import-design.md`.
 
 Annotation overlays (T2): `ImagingAnnotation` rows hold normalized

@@ -1,7 +1,8 @@
 # Patient timeline module
 
 Unified per-patient activity log. The **firehose subscriber** — listens
-to ~22 events across the system to build a single chronological feed.
+to ~29 handler functions (42 `EventType` mappings) across the system to
+build a single chronological feed via a durable-dispatch outbox (B15).
 
 ## Public API
 
@@ -59,21 +60,36 @@ updates. See `docs/events-catalog.md` for the full list.
 - **Append-only.** Timeline entries are never edited or deleted, only
   archived. Reactions to delete events log a "removed" entry rather
   than deleting the original.
-- **Event handlers are cheap but NOT currently idempotent — this entry
-  used to claim otherwise.** Nothing redelivers an event today (the bus
-  is synchronous, in-memory, no retry/replay), so this has caused no
-  symptom yet, but `TimelineService.add_entry` is a plain, unconditional
-  INSERT with no unique constraint or dedup check of any kind — a future
-  redelivery (e.g. a durable-dispatch mode, B15) would create a real
-  duplicate row. A per-handler audit (Phase 1 reconciliation,
-  `RECONCILIATION_PROGRESS_LEDGER.md` §6.26) found `(event_type,
-  source_id)` would be actively **wrong** as a blanket dedup key for
-  several handlers that legitimately repeat for the same `source_id`
-  (`on_medical_updated` most severely — every medical update for a
-  patient shares one `source_id`; a naive constraint would allow at most
-  one update, ever). Read that audit before adding any dedup mechanism
-  here — do not reintroduce a blanket "dedup by (event_type,
-  source_id)" assumption.
+- **Durable dispatch (B15).** Handlers no longer insert into
+  `patient_timeline` directly — `_record()` (`events.py`) enqueues a
+  `patient_timeline_outbox` row (fast, own-session, same reliability
+  contract as before: the timeline must not be able to fail the thing
+  it's logging) and returns. A scheduled sweep (`TimelineService
+  .process_outbox`, every 20s) applies pending rows: `FOR UPDATE SKIP
+  LOCKED` + **per-row commit** (B15-dep.partial_failure — one poisoned
+  row never blocks the rest of the batch), and `patient_timeline
+  .source_outbox_id` + its partial unique index make re-applying the
+  same outbox row (a crash-and-reclaim, or a manual re-run) a no-op
+  (`ON CONFLICT DO NOTHING`) rather than a duplicate row
+  (B15-dep.dup_delivery) — no per-event `(event_type, source_id)` dedup
+  key needed. The outbox migration's `downgrade()` refuses to drop
+  pending rows silently (B15-dep.rollback) — see `pt_0002`'s own
+  docstring for the drain procedure.
+  A crash between claiming a row (`FOR UPDATE SKIP LOCKED`) and
+  committing it just releases the lock on rollback — the row stays
+  `pending` for the next tick, no separate stale-claim recovery sweep
+  needed (same reasoning this phase's B16 budget-job fix used).
+- **The per-handler idempotency audit still matters for a different
+  reason than dedup.** A per-handler audit (Phase 1 reconciliation,
+  `RECONCILIATION_PROGRESS_LEDGER.md` §6.26) classified every handler
+  as once-ever/repeatable/ambiguous — `on_medical_updated` most
+  severely (every medical update for a patient shares one `source_id`,
+  so a naive `(event_type, source_id)` constraint would allow at most
+  one update, ever). That classification is why B15's durable dispatch
+  deliberately does **not** add any such blanket constraint — the
+  outbox-row-id-keyed idempotency above is universal and doesn't need
+  one. Read that audit before changing how a specific handler's
+  `source_id` is chosen.
 - **No upstream coupling.** Don't import any of the producing modules'
   services. The whole point of this module is that it's loosely
   coupled to everyone.

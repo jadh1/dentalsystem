@@ -428,16 +428,37 @@ class PushSubscriptionCreate(BaseModel):
 
 
 class PushSubscriptionResponse(BaseModel):
-    """A registered subscription (keys never leave the server)."""
+    """A registered subscription (keys never leave the server).
+
+    Exactly one of ``patient_id``/``user_id`` is set (B35a-dep.multichannel).
+    """
 
     id: UUID
     clinic_id: UUID
-    patient_id: UUID
+    patient_id: UUID | None = None
+    user_id: UUID | None = None
     endpoint: str
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class StaffPushSubscriptionCreate(BaseModel):
+    """Register (or refresh) the caller's own browser subscription
+    (B35a-dep.multichannel). No ``user_id`` field — always the
+    authenticated caller, never a param, so one staff member can never
+    register a subscription on another's behalf."""
+
+    endpoint: str = Field(max_length=500)
+
+    @field_validator("endpoint")
+    @classmethod
+    def _endpoint_https(cls, value: str) -> str:
+        return _https_endpoint(value)
+
+    keys: PushSubscriptionKeys
+    user_agent: str | None = Field(default=None, max_length=500)
 
 
 class PushSubscribeTokenCreate(BaseModel):

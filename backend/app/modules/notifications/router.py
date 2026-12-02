@@ -38,6 +38,7 @@ from .schemas import (
     SmtpSettingsResponse,
     SmtpSettingsUpdate,
     SmtpTestRequest,
+    StaffPushSubscriptionCreate,
     TestEmailRequest,
     TestEmailResponse,
 )
@@ -909,6 +910,97 @@ async def delete_push_subscription(
 
     if not await PushSubscriptionService.unsubscribe(db, ctx.clinic_id, subscription_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
+
+
+@router.post(
+    "/push/staff-subscriptions",
+    response_model=ApiResponse[PushSubscriptionResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def register_staff_push_subscription(
+    data: StaffPushSubscriptionCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PushSubscriptionResponse]:
+    """Register (or refresh) the caller's OWN browser for push
+    (B35a-dep.multichannel). No permission gate beyond being an
+    authenticated member of this clinic — this manages only the
+    caller's own subscription, which any role can opt into for their
+    own task/lab-order notifications; it is not an admin action over
+    someone else's data the way the patient endpoints above are."""
+    from .push import PushSubscriptionService
+
+    try:
+        row = await PushSubscriptionService.subscribe_staff(
+            db,
+            ctx.clinic_id,
+            current_user.id,
+            data.endpoint,
+            data.keys.model_dump(),
+            user_agent=data.user_agent,
+        )
+    except LookupError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not a clinic member")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    return ApiResponse(data=PushSubscriptionResponse.model_validate(row))
+
+
+@router.get(
+    "/push/staff-subscriptions",
+    response_model=ApiResponse[list[PushSubscriptionResponse]],
+)
+async def list_my_push_subscriptions(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[PushSubscriptionResponse]]:
+    """List the caller's own push subscriptions."""
+    from .push import PushSubscriptionService
+
+    rows = await PushSubscriptionService.list_for_user(db, ctx.clinic_id, current_user.id)
+    return ApiResponse(data=[PushSubscriptionResponse.model_validate(i) for i in rows])
+
+
+@router.delete(
+    "/push/staff-subscriptions/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def delete_my_push_subscription(
+    subscription_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Unsubscribe the caller's own browser — never another staff
+    member's, enforced by scoping the delete to ``current_user.id``."""
+    from .push import PushSubscriptionService
+
+    if not await PushSubscriptionService.unsubscribe_own(
+        db, ctx.clinic_id, current_user.id, subscription_id
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
+
+
+@router.get("/push/staff-vapid-public-key", response_model=ApiResponse[dict])
+async def get_vapid_public_key_for_staff(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+) -> ApiResponse[dict]:
+    """Same key as the admin endpoint below, reachable by any
+    authenticated clinic member — a VAPID *public* key carries no
+    secrecy requirement by design (it's handed to every subscribing
+    browser), so gating it behind ``notifications.push.read`` would
+    block exactly the roles (hygienist/receptionist) this self-service
+    flow exists for."""
+    from .channels.vapid import vapid_public_key
+
+    public_key = vapid_public_key()
+    if not public_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="WebPush is not configured (DENTISFLOW_VAPID_PRIVATE_KEY)",
+        )
+    return ApiResponse(data={"public_key": public_key})
 
 
 @router.get("/push/vapid-public-key", response_model=ApiResponse[dict])

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat(B15, Revised Phase 3): durable-dispatch outbox. Handlers now
+  enqueue a `patient_timeline_outbox` row (migration `pt_0002`) instead
+  of inserting directly; a scheduled sweep (`process_outbox`, every
+  20s) applies pending rows with `FOR UPDATE SKIP LOCKED` + per-row
+  commit (B15-dep.partial_failure) and an `ON CONFLICT DO NOTHING`
+  idempotent apply keyed on the new `source_outbox_id` column
+  (B15-dep.dup_delivery) — a crash-and-reclaim or manual re-apply of
+  the same row can never create a duplicate entry. The migration's
+  `downgrade()` refuses to run while pending rows exist
+  (B15-dep.rollback). No handler body changed — only the shared
+  `_record()` helper.
+
 - fix(#723): the paginated list query now ends its `order_by` on the primary key. Rows that tied on the sort column (same date, name or timestamp) were cut from different orderings on each page, so some appeared twice and others on no page.
 
 - docs(#707): CLAUDE.md claimed the routes mount at

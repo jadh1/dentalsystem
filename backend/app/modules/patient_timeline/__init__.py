@@ -16,9 +16,10 @@ from fastapi import APIRouter
 from app.core.erasure.types import ErasureContributor
 from app.core.events import EventType
 from app.core.plugins import BaseModule
+from app.core.scheduling import ScheduledJob
 
 from . import events
-from .models import PatientTimeline
+from .models import PatientTimeline, PatientTimelineOutbox
 from .router import router
 
 
@@ -49,7 +50,7 @@ class PatientTimelineModule(BaseModule):
     }
 
     def get_models(self) -> list:
-        return [PatientTimeline]
+        return [PatientTimeline, PatientTimelineOutbox]
 
     def get_router(self) -> APIRouter:
         return router
@@ -61,6 +62,19 @@ class PatientTimelineModule(BaseModule):
         from . import tools
 
         return tools.get_tools()
+
+    def get_scheduled_jobs(self) -> list[ScheduledJob]:
+        from .tasks import process_outbox_tick
+
+        return [
+            ScheduledJob(
+                id="patient_timeline_process_outbox",
+                func=process_outbox_tick,
+                trigger="interval",
+                trigger_args={"seconds": 20},
+                name="Apply the patient_timeline durable-dispatch outbox (every 20s, B15)",
+            ),
+        ]
 
     def get_event_handlers(self) -> dict[str, Any]:
         """Populate the timeline from other modules' events."""

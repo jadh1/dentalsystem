@@ -27,6 +27,7 @@ from app.core.events import EventType, event_bus
 from app.database import async_session_maker, engine
 from app.modules.patient_timeline import events as timeline_events
 from app.modules.patient_timeline.models import PatientTimeline
+from app.modules.patient_timeline.service import TimelineService
 from app.modules.patients.models import Patient
 
 
@@ -52,13 +53,25 @@ async def _dispose_global_pool():
 # ---------------------------------------------------------------------------
 
 
+async def _drain_outbox() -> None:
+    """Apply every pending B15 outbox row (handlers now enqueue, not insert).
+
+    Mirrors how the real scheduled job drains it in production — just
+    called synchronously here instead of waiting for the next tick.
+    """
+    async with async_session_maker() as db:
+        while await TimelineService.process_outbox(db):
+            pass
+
+
 async def _entries_for(db: AsyncSession, patient_id) -> list[PatientTimeline]:
-    """Read timeline entries via a fresh session.
+    """Drain the outbox, then read timeline entries via a fresh session.
 
     Handlers commit through ``async_session_maker`` — a different session
     than the test's ``db_session``. Opening a new session here sidesteps the
     read-snapshot the test session has held since before the handler ran.
     """
+    await _drain_outbox()
     async with async_session_maker() as read_session:
         result = await read_session.execute(
             select(PatientTimeline).where(PatientTimeline.patient_id == patient_id)
@@ -401,8 +414,9 @@ async def test_event_bus_dispatch_reaches_handler(
     }
     await event_bus.publish(EventType.APPOINTMENT_COMPLETED, payload, db=db_session)
 
-    # ``publish`` awaits every subscriber inline, so the timeline row
-    # is already written by the time we get here.
+    # ``publish`` awaits every subscriber inline, so the outbox row is
+    # already enqueued by the time we get here (B15: the actual
+    # ``patient_timeline`` row lands once ``_entries_for``'s drain runs).
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) >= 1
     assert entries[0].event_type == EventType.APPOINTMENT_COMPLETED
@@ -428,6 +442,7 @@ async def test_endpoint_returns_entries(
         "end_time": datetime.now(UTC).isoformat(),
     }
     await timeline_events.on_appointment_completed(payload)
+    await _drain_outbox()
 
     response = await client.get(
         f"/api/v1/patient_timeline/patients/{test_patient.id}",
@@ -462,6 +477,7 @@ async def test_endpoint_filters_by_category(
         "total": "100.00",
     }
     await timeline_events.on_budget_sent(financial_payload)
+    await _drain_outbox()
 
     response = await client.get(
         f"/api/v1/patient_timeline/patients/{test_patient.id}?category=financial",
@@ -490,6 +506,7 @@ async def test_endpoint_paginates(
                 "end_time": datetime.now(UTC).isoformat(),
             }
         )
+    await _drain_outbox()
 
     response = await client.get(
         f"/api/v1/patient_timeline/patients/{test_patient.id}?page=1&page_size=2",

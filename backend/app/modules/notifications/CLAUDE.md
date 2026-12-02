@@ -128,17 +128,23 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 
 ## Gotchas
 
-- **A staff recipient (`patient_id=None`) can reach email, WhatsApp, or
-  SMS — not PUSH.** `_resolve_channel` (`gateway.py`) falls back to the
-  caller-supplied `to_address` for all three when `patient` is `None`
-  (B35a-dep.multichannel), same shape email already had. WhatsApp still
-  requires an approved Meta template for a staff send — never a
-  free-form fallback, same restriction a patient proactive send has.
-  PUSH has no staff equivalent at all:
-  `notification_push_subscriptions.patient_id` is `NOT NULL` with no
-  registration path for a staff browser — closing that is new
-  subscription infrastructure, not a channel-resolution change, and
-  remains unbuilt.
+- **A staff recipient (`patient_id=None`) can reach every channel,
+  including PUSH (B35a-dep.multichannel, notif_0010).** `_resolve_channel`
+  (`gateway.py`) falls back to the caller-supplied `to_address` for
+  email/WhatsApp/SMS when `patient` is `None`, same shape email already
+  had. WhatsApp still requires an approved Meta template for a staff
+  send — never a free-form fallback, same restriction a patient
+  proactive send has. PUSH is different: `to_address` alone can't
+  resolve which subscriptions to fan out to, so it resolves by
+  `recipient_user_id` instead (`CommunicationMessage.recipient_user_id`
+  → `OutboundMessage.user_id`) against `notification_push_subscriptions
+  .user_id` — a nullable column added alongside the original
+  `patient_id`, with a `(patient_id IS NOT NULL) != (user_id IS NOT
+  NULL)` CHECK. Register via `PushSubscriptionService.subscribe_staff`
+  (self-service endpoints: `POST`/`GET /push/staff-subscriptions`,
+  needing only clinic membership — not `notifications.push.*`, which
+  several roles don't hold and which would otherwise block exactly who
+  this exists for).
 - **No outbound network calls during a request.** Sending is queued via
   `tasks.py` (APScheduler) so the request transaction can commit
   before the SMTP attempt.

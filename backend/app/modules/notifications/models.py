@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -343,6 +344,14 @@ class CommunicationMessage(Base, TimestampMixin):
     patient_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("patients.id"), index=True, default=None
     )
+    # B35a-dep.multichannel (notif_0010): the staff recipient, when this
+    # send targets one. ``to_address`` alone (e.g. a staff email) is not
+    # enough to resolve WHICH push subscriptions to fan out to — unlike
+    # email/WhatsApp/SMS, push needs the actual subscriber. Always NULL
+    # for patient-targeted sends.
+    recipient_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id"), index=True, default=None
+    )
 
     # Content reference
     template_key: Mapped[str] = mapped_column(String(100))
@@ -421,34 +430,46 @@ class CommunicationMessage(Base, TimestampMixin):
 
 
 class PushSubscription(Base, TimestampMixin):
-    """A patient's browser push subscription (WebPush).
+    """A browser push subscription (WebPush) — patient or staff.
 
-    Registered from the patient's device (endpoint + p256dh/auth keys);
-    the adapter fans a push message out to every active subscription.
-    Endpoints that answer 410/404 are pruned on the next send — no manual
-    cleanup. One row per (clinic, endpoint).
+    Registered from the subscriber's device (endpoint + p256dh/auth
+    keys); the adapter fans a push message out to every active
+    subscription. Endpoints that answer 410/404 are pruned on the next
+    send — no manual cleanup. One row per (clinic, endpoint).
+
+    Exactly one of ``patient_id``/``user_id`` is set (B35a-dep.multichannel,
+    notif_0010) — a patient subscription (original, T6) or a staff
+    member's own browser (new). Same table, same fan-out/pruning shape;
+    only which parent a row validates against differs.
     """
 
     __tablename__ = "notification_push_subscriptions"
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"))
-    patient_id: Mapped[UUID] = mapped_column(ForeignKey("patients.id"))
+    patient_id: Mapped[UUID | None] = mapped_column(ForeignKey("patients.id"))
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
 
     endpoint: Mapped[str] = mapped_column(String(500))
     keys: Mapped[dict] = mapped_column(JSONB, default=dict)  # {"p256dh": ..., "auth": ...}
     user_agent: Mapped[str | None] = mapped_column(String(500), default=None)
 
-    # Index names must match notif_0006 exactly (auto index=True names
-    # do not) — patient lookups use the composite index.
+    # Index names must match notif_0006/notif_0010 exactly (auto
+    # index=True names do not) — patient/user lookups use the composite
+    # indexes.
     __table_args__ = (
         Index("ix_push_subscriptions_clinic_id", "clinic_id"),
         Index("ix_push_subscriptions_clinic_patient", "clinic_id", "patient_id"),
+        Index("ix_push_subscriptions_clinic_user", "clinic_id", "user_id"),
         Index(
             "uq_push_subscriptions_clinic_endpoint",
             "clinic_id",
             "endpoint",
             unique=True,
+        ),
+        CheckConstraint(
+            "(patient_id IS NOT NULL) != (user_id IS NOT NULL)",
+            name="ck_push_subscriptions_patient_xor_user",
         ),
     )
 

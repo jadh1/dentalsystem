@@ -868,3 +868,153 @@ Per the mandate's own ordering ("complete the additional E5 browser security sce
 **Fourth spec added, closing out the mandate's separately-named "concurrent authorization change" scenario**: `frontend/tests/e2e/concurrent-authorization-change.spec.ts` (2 tests), using two genuinely independent `browser.newContext()` sessions (admin + a disposable staff account created through the real `/auth/users` endpoint, not seeded data) to confirm the backend's own per-request re-authorization — already covered at the raw-API level by Q.8–Q.20 — is also correctly surfaced through a real browser session with zero reload or re-authentication on the affected side. Test 1: admin demotes a dentist to receptionist mid-session; the staff session's very next write (chosen as `odontogram.write`, since receptionists legitimately already hold `patients.write` for front-desk intake and that permission wouldn't actually change on this demotion) gets a real 403 on the very next request. Test 2: admin deactivates a user mid-session; the staff session's next `/auth/me` call gets 403, not 401 — `get_current_user` (`backend/app/core/auth/dependencies.py`) deliberately checks `user.is_active` before `token_version`, answering 403 ("User account is inactive") because the token itself is still cryptographically valid and it's the account that's forbidden, not the credential. Both of my own initial assumptions here (demotion losing `patients.write`; deactivation answering 401) were wrong and corrected against the actual code before asserting anything. Stable across 3 consecutive runs (6/6). Cleanup follows `invite-link.spec.ts`'s existing, already-accepted precedent: `DELETE /auth/users/{id}` removes only the `ClinicMembership`, never the global `User` row — not a new gap.
 
 **Closing full-suite verification, run 3 times**: `./scripts/e2e.sh` — 43/48, 44/48, 42/48 passing (2 skipped by design each run), with the specific failing test *differing* each time (`clinic-switching`, `payments-new-patient-search`, `agenda-quick-patient-create` ×2, `invite-link` — never the same signature twice) and every failure a plain `page.goto` timeout matching the resource-starvation pattern `free -h` confirmed live during these runs (swap active, 1-2GB RAM free) — the same category Q.9 already documented, not a deterministic defect; every one of these specific tests has already passed reliably in isolation earlier in this session. `vitest run`: 65/65 files, 423/423 tests. `typecheck:layers`: clean.
+
+### 6.48 Email Integration Program — architectural decisions authorized Dec 2 2026
+
+Out-of-band from this ledger's own sequential-reading methodology: a
+separate six-pass investigation of the email system (provider config,
+core architecture/reliability, business-workflow trigger coverage,
+frontend settings, templates/i18n/security, test coverage) ran, followed
+by explicit product-owner authorization of a specific scope change.
+Recorded here because it changes `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.
+md`'s Revised Phase 5 contents (see that document's own Dec 2 2026
+addendum for the full decision record) and because this ledger is where
+"actual completion status and verification evidence" belongs per the
+standing instruction.
+
+**Decision, not a finding:** B21 (Resend only, not Brevo/SES) approved
+and moved back into Revised Phase 5; B17/B18 (branding) pulled forward
+into the same phase; email verification added as new scope (no prior
+finding ID — tracked as subsystem SUB-B going forward). B22/B23/B26
+needed no reclassification — already in Revised Phase 5.
+
+**One piece of this engagement's own documentation-contradiction claim
+checked against this ledger and found already resolved, not actionable:**
+it flagged `RECONCILIATION_PROGRESS_LEDGER.md` as contradicting
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` on whether A1/A7 are
+committed. Re-checked directly against this ledger's own text (§4,
+Finding DOC-1, and line 178's "Every Phase-1 'uncommitted' claim across
+the doc corpus is stale — actually committed, bundled into commit
+`1edf2eac`") and against live git evidence (`git merge-base
+--is-ancestor 1edf2eac HEAD` → true on `main`, `HEAD` at `08779780`).
+Both already agree A1/A7 are committed. No edit was needed to this
+ledger for that specific claim — the apparent contradiction was a
+misread of this ledger's own already-corrected text, not a real gap.
+
+**Nine subsystem plans (SUB-A: Resend provider · SUB-B: email
+verification · SUB-C: confirmed-defect repairs · SUB-D: automated
+Mailpit integration tests · SUB-E: workflow-trigger coverage · SUB-F:
+templates/branding · SUB-G: frontend completion · SUB-H: direct-send
+consolidation · SUB-I: documentation reconciliation) are being prepared
+for task-by-task execution with per-task review gates. Status as of
+this entry: authorized, zero subsystems implemented. This entry will be
+followed by individual completion entries per this ledger's own
+established practice — not claimed in advance.
+
+### 6.49 Revised Phase 3 — FULL CLOSURE (2026-12-02), per explicit "JUST PHASE3" instruction
+
+**Starting-state correction, found before touching any code:**
+`BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md` and `BASE_SYSTEM_FAILURE_REGISTER.md`
+were stale for B16 and A2-dep.copilot — both closed in `08779780`, but
+neither doc's own `git log` shows an edit since `4e293bde` (the rebrand
+merge), predating that commit entirely. This ledger's own §6.24–6.27 and
+the master report's §Q.3 already carried the accurate interim status (5
+of 10 named Phase 3 findings closed). Re-verified all 5 against live
+source + a fresh test run before building anything new — all confirmed
+genuinely implemented, committed, passing.
+
+**Closed this pass (the remaining 5 named findings + E10):**
+
+1. **B15 itself** — durable-dispatch outbox for `patient_timeline`
+   (the roadmap's own named target, 38 handlers/42 `EventType`
+   mappings). Migration `pt_0002`: `patient_timeline_outbox` table +
+   `patient_timeline.source_outbox_id` (partial unique index). `_record()`
+   (`events.py`) now enqueues instead of inserting — zero changes to any
+   of the 29 handler functions, only the one shared helper.
+   `TimelineService.process_outbox` sweeps every 20s: `FOR UPDATE SKIP
+   LOCKED`, per-row commit.
+2. **B15-dep.partial_failure** — per-row commit confirmed by
+   `test_partial_batch_failure_commits_per_row_not_once_per_batch`
+   (3-row batch, poisoned middle row, the other two land as real
+   committed rows).
+3. **B15-dep.dup_delivery** — `source_outbox_id`'s partial unique index
+   + `ON CONFLICT DO NOTHING` on apply gives universal, outbox-row-id-
+   keyed idempotency (no per-event-type dedup key needed — deliberately
+   avoids the exact blanket-constraint mistake §6.26's audit warned
+   against). `test_duplicate_apply_of_the_same_row_does_not_duplicate_
+   the_entry`: forced double-execution, exactly one row survives.
+4. **B15-dep.rollback** — `pt_0002`'s `downgrade()` refuses with a
+   pending-row count + documented drain procedure. **Found and worked
+   around a real environmental constraint while testing this**:
+   `patient_timeline` has no Alembic `branch_labels` (same legacy shape
+   as `clinical`) — a bare `alembic downgrade pt_0001` CLI invocation
+   doesn't downgrade this module in isolation; it walks every current
+   head back toward a state consistent with `pt_0001`, hitting the
+   pre-existing, unrelated `tp_0004` one-way wall (already tracked in
+   `test_alembic_roundtrip.py`'s `ONE_WAY_REVISIONS`) before ever
+   reaching pt_0002 — confirmed by actually running it and reading the
+   log. Refactored the guard into a standalone `_refuse_if_pending_rows`
+   function and tested it directly (2 pure-unit tests + 1 real-Postgres-
+   connection test with a real pending row) instead of fighting the
+   whole-graph CLI planner for an unrelated, pre-existing limitation.
+5. **B35a-dep.multichannel, Push half** — the genuinely-new-
+   infrastructure half (WhatsApp/SMS were already closed in `08779780`
+   via a pure resolver fallback; Push needed real new state since a
+   subscription endpoint+keys has no address-string equivalent).
+   Migration `notif_0010`: `notification_push_subscriptions.user_id`
+   (nullable FK `users.id`) alongside the now-nullable `patient_id`,
+   `(patient_id IS NOT NULL) != (user_id IS NOT NULL)` CHECK;
+   `communication_messages.recipient_user_id` threaded through
+   `enqueue()` → `OutboundMessage.user_id` → `PushAdapter.send`/
+   `_resolve_channel`'s PUSH branch. New self-service endpoints
+   (`POST`/`GET /push/staff-subscriptions`, `DELETE .../{id}`, `GET
+   /push/staff-vapid-public-key`) deliberately carry **no**
+   `notifications.push.*` permission gate — only clinic membership —
+   because `hygienist`/`receptionist` don't hold that permission and
+   would otherwise be locked out of opting their own browser into their
+   own task notifications, defeating the point. 2 new resolver tests +
+   3 new endpoint tests, all passing.
+6. **E10** (`imaging_viewer` file-claim atomicity — tracked in this
+   phase's table, not among the 10 named sub-findings, but closed in
+   the same pass) — a per-clinic `pg_try_advisory_lock` in
+   `rvg_watch_tick` (no DB row exists for a filesystem directory to
+   `FOR UPDATE SKIP LOCKED` on, so an advisory lock is the correct
+   analogous primitive; a replica that loses the race skips the clinic
+   this tick, never blocks/errors). **Also found and fixed a real,
+   independently-discovered isolation bug along the way**:
+   `scan_watch_dir`'s per-file exception handler was missing `await
+   db.rollback()` — a failed `scan_bytes` call (exactly what the real
+   `(clinic_id, content_hash)` unique index catching a concurrent
+   double-insert would produce) left the session's transaction aborted,
+   silently failing every subsequent file in the same batch. Proven with
+   a deliberately-poisoned-batch test, not just reasoned about: without
+   the fix, a completely unrelated, genuinely-new second file in the
+   same tick would also read as failed, for a reason that has nothing to
+   do with it.
+
+**Not closed, correctly out of this phase's scope:** E3 (scheduler
+replica-count confirmation) — B16's row-claim fix is correct for any
+replica count; `grep replicas docker-compose*.yml` confirms the
+actual/planned count is still undetermined, and that is a deployment-
+planning answer, not a code gap.
+
+**Phase 3 status after this pass: 10 of 10 named findings closed, plus
+E10.** `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`'s own Phase 3 table,
+§5 gate table, and §8 registry updated in place to reflect this, with
+the two previously-stale rows (B16, A2-dep.copilot) corrected rather
+than left to mislead the next reader.
+
+**Verification**: every touched module's targeted test suite re-run
+fresh this pass (not assumed from a prior pass) —
+`tests/test_patient_timeline.py` (25), `tests/test_patient_timeline_outbox.py`
+(3), `tests/test_patient_timeline_outbox_rollback.py` (3),
+`tests/modules/imaging_viewer/test_rvg_watch_tick_atomicity.py` (3),
+`tests/modules/notifications/test_staff_multichannel.py` (5),
+`tests/modules/notifications/test_push_channel.py` (23) — all passing.
+A full default-marker backend regression and the full `alembic_roundtrip`
+set were also launched to confirm no wider breakage; see the next entry
+for their result once complete.
+
+**Not implemented beyond the working tree** — no commit, push, or
+deploy, per standing instruction; this is Phase 3 only, Phase 4 was not
+touched.

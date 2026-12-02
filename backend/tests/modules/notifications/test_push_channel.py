@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, ClinicMembership, User
 from app.modules.notifications.channels import Channel, SendStatus, channel_registry
 from app.modules.notifications.channels.push_adapter import PushAdapter
 from app.modules.notifications.channels.vapid import vapid_public_key
@@ -743,3 +743,86 @@ async def test_pruning_never_touches_other_clinic(
         len(await PushSubscriptionService.list_for_patient(db_session, other.id, other_patient.id))
         == 1
     )
+
+
+# --- B35a-dep.multichannel: staff self-service subscriptions ---------------
+
+
+@pytest.mark.asyncio
+async def test_staff_subscription_endpoints_round_trip(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic
+) -> None:
+    """No permission beyond being an authenticated clinic member — this
+    manages only the caller's own subscription."""
+    create = await client.post(
+        "/api/v1/notifications/push/staff-subscriptions",
+        json={"endpoint": "https://push.example/staff-9", "keys": {"p256dh": "p", "auth": "a"}},
+        headers=auth_headers,
+    )
+    assert create.status_code == 201, create.text
+    sub_id = create.json()["data"]["id"]
+    assert create.json()["data"]["patient_id"] is None
+
+    listing = await client.get(
+        "/api/v1/notifications/push/staff-subscriptions", headers=auth_headers
+    )
+    assert listing.status_code == 200
+    assert len(listing.json()["data"]) == 1
+    assert listing.json()["data"][0]["id"] == sub_id
+
+    delete = await client.delete(
+        f"/api/v1/notifications/push/staff-subscriptions/{sub_id}", headers=auth_headers
+    )
+    assert delete.status_code == 204
+    assert (
+        await client.delete(
+            f"/api/v1/notifications/push/staff-subscriptions/{sub_id}", headers=auth_headers
+        )
+    ).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_staff_cannot_delete_another_staff_members_subscription(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic: Clinic
+) -> None:
+    """Ownership-scoped delete: a 404, never a 204 for someone else's row."""
+    other = User(
+        id=uuid4(),
+        email="other-staff@example.com",
+        password_hash="x",
+        first_name="O",
+        last_name="S",
+    )
+    db_session.add(other)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(id=uuid4(), user_id=other.id, clinic_id=test_clinic.id, role="assistant")
+    )
+    await db_session.commit()
+
+    other_sub = await PushSubscriptionService.subscribe_staff(
+        db_session,
+        test_clinic.id,
+        other.id,
+        "https://push.example/other-staff-1",
+        {"p256dh": "p", "auth": "a"},
+    )
+    await db_session.commit()
+
+    delete = await client.delete(
+        f"/api/v1/notifications/push/staff-subscriptions/{other_sub.id}", headers=auth_headers
+    )
+    assert delete.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_staff_vapid_public_key_endpoint_needs_no_push_permission(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, vapid_env: None
+) -> None:
+    """The whole point of this endpoint: reachable without
+    ``notifications.push.read`` (hygienist/receptionist lack it)."""
+    response = await client.get(
+        "/api/v1/notifications/push/staff-vapid-public-key", headers=auth_headers
+    )
+    assert response.status_code == 200
+    assert response.json()["data"]["public_key"]

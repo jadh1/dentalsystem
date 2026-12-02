@@ -825,6 +825,14 @@ class RvgService:
                 )
             except Exception:  # noqa: BLE001 — per-file best-effort, tick continues
                 logger.exception("RvgService.scan_watch_dir: failed on %s", name)
+                # E10: a failed scan_bytes (e.g. the unique (clinic_id,
+                # content_hash) index catching a concurrent-replica
+                # double-insert) leaves this session's transaction in a
+                # failed state — every subsequent file in this batch
+                # would error on its first statement without this
+                # rollback, turning one poisoned file into a whole-batch
+                # outage.
+                await db.rollback()
                 counts["failed"] += 1
                 continue
             if created:

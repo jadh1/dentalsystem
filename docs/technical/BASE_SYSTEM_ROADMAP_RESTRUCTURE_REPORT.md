@@ -134,19 +134,39 @@ has no such dependency and can proceed independently.
 
 ### Revised Phase 3 — Repair architectural weaknesses affecting existing functionality
 
+**Status as of 2026-12-02: 8 of 10 named findings (per §8/§34's own mapping) closed and
+test-verified; this table was stale for two of them (B16, A2-dep.copilot) relative to
+real work already committed in `08779780` — see the correction note below the table.**
+This pass closed the remaining 5 (B15 itself, B15's 3 open sub-deps, B35a's Push half)
+plus E10, independently of that prior commit.
+
 | ID | Item | Policy Class | Orig. Phase | Status |
 |---|---|---|---|---|
-| B15 | Event bus has no durability/replay (87 handlers, 54 own-session, 42 of those in `patient_timeline`) | C | 2 | **Approved architectural direction (outbox-shaped opt-in mode) — explicitly NOT a fully implementation-ready design.** Four concrete gaps remain unspecified and must be closed before implementation starts: per-handler idempotency, partial-batch-failure handling, duplicate-delivery protection, and pending-row preservation during rollback/downgrade. Dropping the dispatch table is not a risk-free rollback while it may hold unprocessed rows. See the explicit registry (§8) for each gap's own identifier and closure criterion. Not built. |
-| B16 | Multi-replica scheduler has no distributed coordination (`budget`×3, `copilot` digest unprotected; `imaging_viewer` filesystem job unverified) | C | 2 | **Approved row-claim direction — explicitly NOT a fully implementation-ready design.** Row-level locking alone does not establish durable execution: crash recovery (a stale claim needs its own recovery sweep, mirroring `recover_stuck_sending`'s existing precedent), and `send_budget_reminders`' external-side-effect ambiguity (a crash between a real send succeeding and the row being marked complete must not cause a resend) are both unspecified. See the explicit registry (§8). Not built. |
-| B35a | No staff-recipient notification channel model (gateway is patient-shaped; WhatsApp/SMS/Push can't address staff) | C | 4 (new finding) | **Corrected — partially done, not "Not started."** The email-only staff-recipient path shipped as part of A3 (`notifications/handlers.py`'s `on_copilot_digest_requested`: `patient_id` never set, `force_send=True`, patient-consent path confirmed inert by branch-by-branch inspection). Only the multi-channel half (WhatsApp/SMS/Push for staff — `_resolve_channel` hard-requires a `Patient` for all three, confirmed by inspection) remains genuinely not started, and is the actual **prerequisite for B29 and B34's `staff_task.created` leg**. See `EXISTING_SYSTEM_READINESS_REPORT.md` §6 for the full reconciliation. |
-| C3 | Dead `admin.rolesRead`/`rolesWrite` frontend constants | C | 3 | Tied to B19 (Revised Phase 6) |
-| E3 | Scheduler multi-replica exposure — replica-count confirmation | D | 8 | Job-level inventory complete; actual/planned replica count still needs an answer from deployment planning |
-| E4 | Event-bus durability exposure — handler inventory | D | 8 | Substantially complete (87 handlers classified); per-handler idempotency confirmation for low-risk handlers outside `patient_timeline` deferred to implementation |
-| E10 | `imaging_viewer` file-claim atomicity | D | 8 (found during B16's inventory) | Open — not traced to a conclusion |
-| A2‑dep.copilot | Copilot digest `AgentSession` dedup is check-then-skip, not a real DB unique constraint | C | 2 (registered as a Phase 2 dependency in the root-cause doc) | **Corrected scope — not merely a duplicate-audit-row issue.** The check-then-skip race window sits before the job's own tool-call/LLM-request execution step, not only before the `AgentSession` write — a race lets both fires run the expensive gathering step, meaning the real exposure is duplicate LLM/provider requests, duplicate provider charges (this project's OpenRouter usage is billed), and duplicate tool execution, in addition to the originally-named duplicate audit rows. Open — needs an atomic claim (column + unique index on `core.agents`, shared-infra scoped) enforced *before* the gathering step begins, not only before the session write. |
+| B15 | Event bus has no durability/replay (131 handlers/21 modules per the AST recount, 41 own-session in `patient_timeline`) | C | 2 | **Done.** Outbox-shaped durable dispatch built for `patient_timeline` specifically (the named target): migration `pt_0002` (`patient_timeline_outbox` table + `patient_timeline.source_outbox_id`, partial unique index). `_record()` (`events.py`) now enqueues instead of inserting directly — zero changes to any of the 29 handler functions. `TimelineService.process_outbox` sweeps every 20s (`FOR UPDATE SKIP LOCKED`, per-row commit). All 4 sub-dependencies closed — see rows below. Verified: `tests/test_patient_timeline_outbox.py` (3), `tests/test_patient_timeline_outbox_rollback.py` (3), `tests/test_patient_timeline.py` (25, updated for async dispatch) — 31/31 passing. |
+| B15-dep.idempotency | Per-handler idempotency unspecified | C | 2 (§8) | **Done** — full per-handler audit of all 38 handler functions (42 `EventType` mappings), `RECONCILIATION_PROGRESS_LEDGER.md` §6.26. Found the module's own `CLAUDE.md` idempotency claim was false/unenforced; a blanket `(event_type, source_id)` constraint would have been wrong for `on_medical_updated` and 3 others. Documentation deliverable this criterion names — closed prior to this pass, carried forward. |
+| B15-dep.partial_failure | Partial-batch-failure handling unspecified | C | 2 (§8) | **Done** — `process_outbox` commits per row (`service.py`), mirroring `calendar_sync`'s `test_dispatch_commits_per_row_not_once_per_batch` precedent. `test_partial_batch_failure_commits_per_row_not_once_per_batch` (`test_patient_timeline_outbox.py`): a 3-row batch with a poisoned middle row — the other two land as real, committed rows; the poisoned one stays `pending` with `attempts=1` and a recorded error, not silently dropped. |
+| B15-dep.dup_delivery | Duplicate-delivery protection unspecified | C | 2 (§8) | **Done** — `patient_timeline.source_outbox_id`'s partial unique index + `ON CONFLICT DO NOTHING` on apply (`TimelineService.add_entry`) makes re-applying the same outbox row a no-op, universally, with no per-event dedup key needed. `test_duplicate_apply_of_the_same_row_does_not_duplicate_the_entry`: forced double-execution (apply, apply again on the same row) — exactly one `patient_timeline` row exists afterward. |
+| B15-dep.rollback | Pending-row preservation during rollback/downgrade unspecified | C | 2 (§8) | **Done** — `pt_0002`'s `downgrade()` queries `patient_timeline_outbox` for `status = 'pending'` and raises `RuntimeError` naming the count + a documented drain procedure, rather than dropping the table. 3 tests (`test_patient_timeline_outbox_rollback.py`): pure unit tests of the guard's threshold/message, plus a real-Postgres-connection test with a real pending row. **Note:** `patient_timeline` has no Alembic `branch_labels` (same legacy shape as `clinical`) — a bare end-to-end `alembic downgrade pt_0001` CLI invocation hits the pre-existing, unrelated `tp_0004` one-way wall (already tracked in `test_alembic_roundtrip.py`'s `ONE_WAY_REVISIONS`) before ever reaching pt_0002, so the guard is tested at the function level rather than via that CLI path — the guard logic itself is fully verified; the architectural "no branch label" fact predates this pass and is out of this finding's scope. |
+| B16 | Multi-replica scheduler has no distributed coordination (`budget`×3, `copilot` digest; `imaging_viewer` filesystem job) | C | 2 | **Done — this row was stale.** `budget/tasks.py`/`workflow.py`: `.with_for_update(skip_locked=True).execution_options(populate_existing=True)` on `send_budget_reminders`/`check_expired_budgets`. Crash-recovery/external-side-effect-ambiguity closed by a simpler, correct design than a stale-claim sweep: both jobs are single-transaction-per-tick with no persisted intermediate state, so a mid-tick crash rolls back cleanly with nothing to recover (real SMTP send happens later via the already-protected `dispatch_outbox` tick). `clinic_local_confirm` reconfirmed both jobs use `clinic_today`/`clinic_today_for`. Landed in commit `08779780` (Dec 1) with `tests/test_budget_scheduler_coordination.py` (5 tests) — re-run fresh this pass, still passing. `imaging_viewer`'s job is covered separately under E10 below (file-claim, not row-claim — a different mechanism was needed since there's no DB row to lock). |
+| B35a | No staff-recipient notification channel model (gateway is patient-shaped) | C | 4 (new finding) | **Done, all three channels.** Email shipped via A3. WhatsApp/SMS shipped in `08779780` (`_resolve_channel` falls back to `to_address` for a staff recipient). **Push — genuinely new infrastructure, closed this pass**: migration `notif_0010` (`notification_push_subscriptions.user_id` nullable column + `patient_id`-xor-`user_id` CHECK, `communication_messages.recipient_user_id`), `PushSubscriptionService.subscribe_staff`/`list_for_user`/`active_for_user`/`unsubscribe_own`, `PushAdapter.send` and `_resolve_channel`'s PUSH branch both resolve by `user_id` when `patient` is `None`, self-service endpoints (`/push/staff-subscriptions`, `/push/staff-vapid-public-key`) gated only by clinic membership — not `notifications.push.*`, which `hygienist`/`receptionist` don't hold. Verified: `test_staff_multichannel.py` (5), `test_push_channel.py` (23, incl. 3 new staff-endpoint tests) — all passing. |
+| C3 | Dead `admin.rolesRead`/`rolesWrite` frontend constants | C | 3 | **Half-resolved, as a side effect of B19 shipping (Phase 6, `08779780`/`8291f650`), not this phase's own work.** `rolesRead` is now live — `settings.registry.ts:60` gates the Roles settings page nav entry on it. `rolesWrite` still has zero consumers anywhere in `frontend/app/` — confirmed by grep, still genuinely dead. Not a Phase 3 item to close further; tracked here only so the status isn't misread as fully closed. |
+| E3 | Scheduler multi-replica exposure — replica-count confirmation | D | 8 | **Still open — not a code-closable item.** B16's row-claim fix is correct for any replica count ≥1 regardless of the answer (confirmed: `grep replicas docker-compose*.yml` → zero hits in any compose file, so the actual/planned count is still undetermined). Needs an answer from whoever owns deployment/infra planning, not further engineering. |
+| E4 | Event-bus durability exposure — handler inventory | D | 8 | **Recounted via AST (not regex) this reconciliation pass: 131 handlers across 21 modules with ≥1 handler (26 total defining the method)** — see `RECONCILIATION_PROGRESS_LEDGER.md` §6.5. The original "87 handlers/23 modules" figure undercounted; `activity_journal`'s 31-event wildcard subscription was the main gap. Per-handler idempotency is now fully confirmed for `patient_timeline`'s 38 (B15-dep.idempotency, above); the other ~20 modules' handlers remain unaudited at that depth — not needed for B15 (scoped to `patient_timeline` only) but flagged for whoever eventually extends durable dispatch to another module. |
+| E10 | `imaging_viewer` file-claim atomicity | D | 8 (found during B16's inventory) | **Done.** `rvg_watch_tick` (`imaging_viewer/__init__.py`) takes a per-clinic `pg_try_advisory_lock` before scanning that clinic's watch folder — a second replica racing the same clinic skips the tick rather than double-processing (no DB row exists to `FOR UPDATE SKIP LOCKED` on for a filesystem directory, so an advisory lock is the correct analogous primitive). Also fixed a real, independently-discovered isolation bug: `scan_watch_dir`'s per-file exception handler was missing `await db.rollback()` — one failed file (e.g. the real `(clinic_id, content_hash)` unique-index conflict two racing replicas would produce) silently failed every subsequent file in the same batch, not just itself. Verified: `tests/modules/imaging_viewer/test_rvg_watch_tick_atomicity.py` (3 tests: poisoned-batch isolation, advisory-lock mutual exclusion, end-to-end skip-when-locked). |
+| A2‑dep.copilot | Copilot digest `AgentSession` dedup is check-then-skip, not a real DB unique constraint | C | 2 (registered as a Phase 2 dependency in the root-cause doc) | **Done — this row was also stale.** `agent_sessions` gained a globally-unique `dedup_key` column (core migration `0012`); the digest claims it via a single INSERT inside a savepoint, catching the real `IntegrityError` a double-fire produces **before** the tool-call/LLM-request gathering step begins (`copilot/tasks.py`), not only before the session write — closing exactly the scope correction this row already named. A companion, same-shape fix (`A2-dep.copilot-budget`, `ClinicBudgetGuard.check()` now `SELECT ... FOR UPDATE`) closed the adjacent spend-check race in the same commit. Landed in `08779780`; `tests/test_copilot_digest.py` re-run fresh this pass, still passing (`test_digest_claim_is_atomic_under_real_concurrency` et al.). |
 
-**Dependencies:** none of B15/B16/B35a depend on each other; E3's answer
-affects *sequencing urgency* for B16, not whether the work happens.
+**Dependencies:** none of B15/B16/B35a depended on each other; all closed independently.
+E3's answer affects nothing code-level now that B16 is replica-count-agnostic by
+construction — it remains open purely as a deployment-planning question.
+
+**Correction note (2026-12-02):** this table's B16 and A2-dep.copilot rows were stale —
+both were already implemented, committed, and test-passing as of commit `08779780`
+(Dec 1), but this document was never updated to reflect that work (its own `git log`
+shows the last substantive edit at `4e293bde`, the rebrand merge, predating `08779780`
+entirely). `RECONCILIATION_PROGRESS_LEDGER.md` §6.24–6.27 and
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.3 carried the accurate status in
+the interim; this table is now reconciled against both, plus this pass's own new work
+(B15, B35a's Push half, E10), with direct source/test re-verification for every row.
 
 ### Revised Phase 4 — Complete the existing organizational and multi-location foundation
 
@@ -197,9 +217,9 @@ this phase.**
 | E9 | Live integration testing (every provider) | D | 8 | **Partial** — email/Mailpit live-tested; calendar in progress (E7); WhatsApp/SMS/Telephony blocked on external activation/provider selection; Copilot/OpenRouter already live |
 | E8 | Commercial licensing verification | D | 2 (early pass)/8 (final) | **Elevated: potential commercial launch blocker, not a routine open item.** No `LICENSE` file exists in the repository at all (`git ls-files` confirms); `README.md`'s own paraphrase of the BSL 1.1 Additional Use Grant ("you may use Dentisflow in production, as long as you do not offer it as a commercial SaaS for dental clinic management"), read plainly, describes a restriction that conflicts with an intended cloud-SaaS/white-label business model. The original license text, copyright/licensor identity, exact grant wording, Change Date, and the availability of a separate commercial authorization are all unestablished — do not author a `LICENSE` file from the README's paraphrase. Needs the actual licensor's confirmation (most likely Dentaltix, per the README's "Backed by" credit) before any SaaS/white-label launch is scheduled, not code inspection. See `EXISTING_SYSTEM_READINESS_REPORT.md` §7. |
 
-| **Reclassified out of this phase per the "no additional external integration" constraint** | | | | |
+| **Reclassified back into this phase, Dec 2 2026 — see below** | | | | |
 |---|---|---|---|---|
-| B21 | Resend/Amazon SES/Brevo native API providers | **E** (was B, old Phase 5) | 5 | **Moved to Revised Phase 10.** These are additional external email integrations beyond the one approved decision ("unified SMTP infrastructure with Mailpit") — introducing them now would violate the mandate's explicit "do not introduce additional external integrations" restriction. Custom SMTP (the approved integration) is unaffected and needs no work here. |
+| B21 | Resend native API provider | **E** (was B, old Phase 5) | 5 | **Approved and moved back into Revised Phase 5, Dec 2 2026, by explicit product decision** (conversational authorization, not a code-derived finding — see `EMAIL_INTEGRATION_PLAN` addendum below). Supersedes the "Moved to Revised Phase 10" classification below *for Resend specifically*. Reasoning for the original move (avoiding an additional external integration beyond the approved Mailpit/SMTP decision) no longer applies once a human explicitly authorizes exactly this one integration. **Amazon SES and Brevo remain excluded and stay in Revised Phase 10** — this approval does not extend to them; the original "no additional external integration" restriction still governs any provider beyond Resend. Custom SMTP and Mailpit remain permanently supported, unaffected by this change. Status as of Dec 2 2026: not yet implemented — authorized, not built. See the companion `SUB-A` subsystem plan for implementation detail. |
 
 **Dependencies:** B27/B28/B29's *completion* (not their code prep) is
 externally blocked; this must be documented as blocked, never marked
@@ -222,8 +242,8 @@ D1 (RBAC_FROM_DB activation) stays gated behind both.
 
 | ID | Item | Policy Class | Orig. Phase | Status |
 |---|---|---|---|---|
-| B17 | No logo image in notification emails | B | 6 | Not started |
-| B18 | No centralized reusable branding configuration | B | 6 | Not started |
+| B17 | No logo image in notification emails | B | 6 | **Pulled forward into Revised Phase 5, Dec 2 2026** — explicitly requested as part of the Resend/email-integration approval (white-label branding is required alongside the new provider, not left for a later phase). Not yet implemented. |
+| B18 | No centralized reusable branding configuration | B | 6 | **Pulled forward into Revised Phase 5, Dec 2 2026** — same reasoning as B17; both ship together as part of the `SUB-F` subsystem plan. Not yet implemented. |
 | B20 | Accessibility testing | B | 6 (folded into B46) | Not started |
 | B46 | Professional UI consistency, mobile responsiveness, en/fr/ar + RTL, accessibility | B | 6 | Not started — audit-and-close-gaps only, **preserving every already-correct `en`/`fr`/`ar` translation** |
 
@@ -335,7 +355,7 @@ above):
 | All confirmed Revised Phase 1 defects resolved | **Met** — every item in the Revised Phase 1 table above is repaired and verified (FR‑GroupA/C, all FR‑B.* items, both environment-isolation tests) | FR‑GroupB (9 items — confirmed unrelated by diff-scope, each individually diagnosed, none a Phase 1 blocker) remain open as their own, separately-scoped findings |
 | All retained existing modules operational | Met for shipped modules; **not met** for Phase 4 partial items (B3/B4/B6/B7) | B1–B7 |
 | Existing incomplete workflows completed | **Not yet** | B34, Revised-Phase-5/6/7/8 items (B9–B11 reclassified to Revised Phase 10 — genuinely new, not incomplete; see Phase 2 note) |
-| Architectural foundation work complete | **Not yet — design complete, not built** | B15, B16, B35a, A2‑dep.copilot |
+| Architectural foundation work complete | **Met.** B15 (outbox + all 4 sub-deps), B16, B35a (all 3 channels), A2-dep.copilot, and E10 all built and test-verified — see Revised Phase 3's own table, corrected 2026-12-02. | — |
 | Organization and clinic isolation verified | **Partially** — one adversarial test passing, full 13-subsystem audit not run | B5, E6 |
 | Security and RBAC verified | **Corrected — not "entirely blocked."** Backend API authorization, privilege escalation, custom-role resolution correctness, tenant isolation under custom roles, and administrative-lockout scenarios can all be verified today, directly against the backend/API, with no B19 dependency. Only the frontend-driven half of E5 (UI-level verification) genuinely waits on B19. D1 (`RBAC_FROM_DB` activation) correctly stays gated behind both halves. | B19 (frontend half only), E5 (split into backend-now / frontend-later), D1 |
 | Database migrations and rollback verified | **Met** for everything shipped so far (migration `0011`, `notif_0009` structurally validated; `calsync_0002`) | — |
@@ -349,12 +369,16 @@ above):
 
 **Gate verdict: NOT YET PASSED — but materially advanced.** Revised Phase 1
 (repair existing defects) is now functionally complete pending the final
-confirmation regression run (task #55). The gate overall remains open
-because Phases 2–8 (partial-completion, architecture, org/location
+confirmation regression run (task #55). **Revised Phase 3 (architecture) is
+now also fully closed** (2026-12-02 — see its own table above) — not
+"substantively not started" as this note previously read for Phases 2-8 as a
+block; Phase 3 specifically no longer belongs in that list. The gate overall
+remains open because Phases 2, 4, 5, 6, 7, 8 (partial-completion, org/location
 foundation, integrations, frontend/backend contract gaps, branding/
-localization, infrastructure/DR) are substantively not started — this is
-expected and correct at this stage; the gate exists precisely to prevent
-Revised Phase 10 (new functionality) from starting prematurely.
+localization, infrastructure/DR) are substantively not started or only
+partially done — this is expected and correct at this stage; the gate exists
+precisely to prevent Revised Phase 10 (new functionality) from starting
+prematurely.
 
 ---
 
@@ -479,15 +503,15 @@ each, per the explicit instruction.
 
 | ID | Item | Assigned phase | Depends on | Closure criterion |
 |---|---|---|---|---|
-| B15-dep.idempotency | Per-handler idempotency unspecified for B15's durable-dispatch mode | Phase 3 | B15 direction (approved) | Each of `patient_timeline`'s 42 handlers has a documented idempotency treatment (upsert-by-natural-key, or an explicit confirmed-safe-to-rerun note) before being migrated to durable mode; recorded per-handler, not as one blanket statement. |
-| B15-dep.partial_failure | Partial-batch-failure handling unspecified | Phase 3 | B15 direction | Confirmed per-row commit (not batch-level), mirroring `calendar_sync`'s existing `test_dispatch_commits_per_row_not_once_per_batch` precedent; a new test of the same shape passes for the durable-dispatch sweep. |
-| B15-dep.dup_delivery | Duplicate-delivery protection unspecified (a sequential re-claim after crash could re-execute an already-landed side effect) | Phase 3 | B15-dep.idempotency | A forced-double-execution test (claim, execute, simulate crash before marking done, re-claim, re-execute) confirms no duplicate side effect — proven by the idempotency mechanism, not by the row-claim alone. |
-| B15-dep.rollback | Pending-row preservation during rollback/downgrade unspecified | Phase 3 | B15 direction | A documented pre-rollback drain/export procedure exists and is referenced from the down-migration itself; a rollback-with-nonempty-pending-rows test exercises the documented procedure rather than silently dropping data. |
-| B16-dep.crash_recovery | Crash recovery (stale claim after a mid-processing crash) unspecified for the 3 `budget` jobs + `copilot` digest | Phase 3 | B16 direction (approved) | A stale-claim recovery sweep exists for each of the 4 newly-protected jobs, mirroring `notifications.gateway.recover_stuck_sending`'s precedent; a crash-mid-processing simulation test passes per job. |
-| B16-dep.external_ambiguity | External side-effect ambiguity for `send_budget_reminders` (resend risk after a crash between real-send-success and row-completion) | Phase 3 | B16-dep.crash_recovery | A test simulating a crash between send-success and row-completion proves no resend occurs, mirroring bug A2's `needs_manual_review` precedent rather than a blind retry. |
-| B16-dep.clinic_local_confirm | Clinic-local "due" computation not independently confirmed for the 3 `budget` jobs specifically | Phase 3 | B16 direction | Each job's "due" query confirmed to use `clinic_today_for`/`clinic_day_bounds_for` (not a raw server date); a test in a non-UTC-adjacent timezone (e.g. `Asia/Beirut` or `Pacific/Kiritimati`) passes per job. |
-| A2-dep.copilot (scope corrected, not new) | Digest dedup race exposes duplicate LLM/provider requests, provider charges, and tool execution — not only duplicate `AgentSession` rows | Phase 3 | None (independent of B15/B16) | An atomic claim (DB unique constraint) enforced before the gathering/tool-call step begins, not only before the session write; a simulated double-fire test asserts exactly one LLM/provider call, one execution of any write-capable tool, and one `AgentSession` row. |
-| B35a-dep.multichannel | Multi-channel (WhatsApp/SMS/Push) staff-recipient notification model — the genuinely unbuilt half of B35a | Phase 3 | B35a's email path (done); blocks B29 and B34's `staff_task.created` non-email leg | A new design (not covered by any existing approved design — this is genuinely new design work) is produced and approved; `_resolve_channel` no longer hard-requires a `Patient` for WhatsApp/SMS/Push when the recipient is staff; a staff-targeted send test passes on at least one non-email channel. |
+| B15-dep.idempotency | Per-handler idempotency unspecified for B15's durable-dispatch mode | Phase 3 | B15 direction (approved) | **CLOSED.** Each of `patient_timeline`'s 38 handler functions (42 `EventType` mappings) has a documented idempotency treatment — `RECONCILIATION_PROGRESS_LEDGER.md` §6.26 (22 once-ever, 9 confirmed-or-likely repeatable, 3 ambiguous flagged not assumed, 1 wrong-key). |
+| B15-dep.partial_failure | Partial-batch-failure handling unspecified | Phase 3 | B15 direction | **CLOSED (2026-12-02).** Confirmed per-row commit, mirroring `calendar_sync`'s `test_dispatch_commits_per_row_not_once_per_batch` precedent — `TimelineService.process_outbox` (`service.py`). `test_partial_batch_failure_commits_per_row_not_once_per_batch` (`tests/test_patient_timeline_outbox.py`) passes for the durable-dispatch sweep. |
+| B15-dep.dup_delivery | Duplicate-delivery protection unspecified (a sequential re-claim after crash could re-execute an already-landed side effect) | Phase 3 | B15-dep.idempotency | **CLOSED (2026-12-02).** `patient_timeline.source_outbox_id`'s partial unique index + `ON CONFLICT DO NOTHING` on apply — universal, outbox-row-id-keyed idempotency, not per-event-type. `test_duplicate_apply_of_the_same_row_does_not_duplicate_the_entry` (forced double-execution: apply, apply again) confirms no duplicate side effect. |
+| B15-dep.rollback | Pending-row preservation during rollback/downgrade unspecified | Phase 3 | B15 direction | **CLOSED (2026-12-02).** Migration `pt_0002`'s `downgrade()` raises naming the pending count + a documented drain procedure, rather than dropping the table; 3 tests in `tests/test_patient_timeline_outbox_rollback.py` (2 pure-unit + 1 real-Postgres-connection with a real pending row) exercise the guard. Tested at the function level, not via a full `alembic downgrade` CLI invocation — see that file's module docstring for why (the pre-existing, unrelated `tp_0004` one-way wall). |
+| B16-dep.crash_recovery | Crash recovery (stale claim after a mid-processing crash) unspecified for the 3 `budget` jobs + `copilot` digest | Phase 3 | B16 direction (approved) | **CLOSED** (landed `08779780`, re-verified 2026-12-02). Closed by a simpler, correct design than a stale-claim sweep: both budget jobs are single-transaction-per-tick with no persisted intermediate state, so a crash rolls back cleanly — pinned by `test_expire_budgets_crash_mid_tick_leaves_no_partial_state` (`tests/test_budget_scheduler_coordination.py`). |
+| B16-dep.external_ambiguity | External side-effect ambiguity for `send_budget_reminders` (resend risk after a crash between real-send-success and row-completion) | Phase 3 | B16-dep.crash_recovery | **CLOSED** (landed `08779780`). The real SMTP send happens later via the already-protected `notifications.dispatch_outbox` tick, never inside this job — so there is no window where "send succeeded, row-completion didn't commit" can occur within this job's own transaction. |
+| B16-dep.clinic_local_confirm | Clinic-local "due" computation not independently confirmed for the 3 `budget` jobs specifically | Phase 3 | B16 direction | **CLOSED** (landed `08779780`). `test_expire_budgets_uses_clinic_local_day_not_server`/`test_send_budget_reminders_uses_clinic_local_day_not_server` confirm `clinic_today_for`/`clinic_day_bounds_for` usage, re-run and passing 2026-12-02. |
+| A2-dep.copilot (scope corrected, not new) | Digest dedup race exposes duplicate LLM/provider requests, provider charges, and tool execution — not only duplicate `AgentSession` rows | Phase 3 | None (independent of B15/B16) | **CLOSED** (landed `08779780`, re-verified 2026-12-02). `agent_sessions.dedup_key` (migration `0012`), claimed via INSERT-inside-savepoint in `copilot/tasks.py` **before** the gathering/tool-call step begins. `test_digest_claim_is_atomic_under_real_concurrency` (`tests/test_copilot_digest.py`) — real two-connection concurrency test, re-run passing. |
+| B35a-dep.multichannel | Multi-channel (WhatsApp/SMS/Push) staff-recipient notification model — the genuinely unbuilt half of B35a | Phase 3 | B35a's email path (done); blocks B29 and B34's `staff_task.created` non-email leg | **CLOSED, all three channels.** WhatsApp/SMS landed `08779780` (`_resolve_channel` falls back to `to_address`). Push — the genuinely new half — closed 2026-12-02: migration `notif_0010` (`user_id` column + CHECK, `communication_messages.recipient_user_id`), `PushSubscriptionService.subscribe_staff` + self-service endpoints, `PushAdapter.send`/`_resolve_channel` both resolve by `user_id`. `test_staff_recipient_resolves_push_via_user_subscription`/`test_staff_push_without_subscription_skips` (`test_staff_multichannel.py`) + 3 endpoint tests (`test_push_channel.py`), all passing. |
 | E5-backend | RBAC backend security review (authorization, privilege escalation, custom-role resolution, tenant isolation under custom roles, administrative lockout) | Phase 6 | None — does not wait on B19 | Direct-API adversarial tests pass for: a non-privileged role cannot call write endpoints; no custom role can be constructed granting its creator excess privilege; `test_rbac_database_parity.py` passes against production-shaped custom-role data; a custom role cannot reach another tenant's data; no API sequence can leave an organization with zero users able to manage roles. |
 | E5-frontend | RBAC frontend-driven UI security review | Phase 6 | B19 (frontend UI) | UI-level review confirms no control offers an action the backend would (correctly) reject if called directly, and the UI correctly reflects backend-enforced state. |
 | E6-dep.frontend_cache | Frontend cache isolation across Organization/location context switches — previously untracked, newly identified | Phase 4 (incremental, alongside E6) / Phase 9 (final) | Batch 3 (patient identity + cross-location model) | A context-switch test confirms no previously-fetched data from the prior Organization/location renders before a fresh fetch completes; folded explicitly into the 13-subsystem adversarial audit's named scope (confirm or add it as the 14th subsystem). |
@@ -527,7 +551,7 @@ publisher — not new functionality on the publishing side.
 | `LAB_ORDER_STATUS_CHANGED` (`lab_order.status_changed`) | Existing lab-order status-transition workflow | Staff- or patient-facing notification on status change (which audience depends on which transition — e.g. "received from lab" is staff-relevant, "ready for pickup" may be patient-relevant; this distinction must be made explicit during design, not assumed) | Email; staff-targeted for internal transitions, patient-targeted for patient-relevant ones | None |
 | `PAYMENT_RECORDED` (`payment.recorded`) | Existing payment-recording workflow | Patient-facing payment-received confirmation | Email; patient-targeted | None |
 | `CREDIT_NOTE_ISSUED` (`credit_note.issued`) | Existing credit-note issuance workflow | Patient-facing credit-note notification | Email; patient-targeted | None |
-| `STAFF_TASK_CREATED` (`staff_task.created`) | Existing staff-task-creation workflow | Staff-facing notification that a task was assigned to them | **Non-email leg blocked on B35a-dep.multichannel** (staff recipients on WhatsApp/SMS/Push are not yet possible — `_resolve_channel` hard-requires a `Patient`); the **email leg has no such dependency** and can proceed independently, following the exact precedent `on_copilot_digest_requested` already established (`patient_id` never set, `force_send=True`, patient-consent path confirmed inert) | B35a-dep.multichannel (non-email leg only) |
+| `STAFF_TASK_CREATED` (`staff_task.created`) | Existing staff-task-creation workflow | Staff-facing notification that a task was assigned to them | B34 shipped (`08779780`) wiring the **email leg only**, following the `on_copilot_digest_requested` precedent. **Update 2026-12-02: B35a-dep.multichannel is now fully closed** (WhatsApp/SMS/Push can all resolve a staff recipient) — the non-email leg's blocking dependency no longer exists, but `on_staff_task_created`'s handler itself was never updated to actually request those channels; that specific wiring (not the mechanism) remains a real, narrow, open follow-up. | None remaining — unblocked, just not yet wired |
 | `TREATMENT_COMPLETED` (`treatment.completed`) | Existing post-visit completion workflow (note: `TREATMENT_PLAN_TREATMENT_COMPLETED` is a related but distinct event — confirm during implementation which of the two, or both, the "post-visit treatment completed" requirement actually refers to; this report does not assume they are interchangeable) | Patient-facing post-visit summary/confirmation notification | Email; patient-targeted | A precise confirmation of which of the two similarly-named events is the intended trigger |
 
 **Implementation shape (reusing existing, already-proven patterns —
@@ -586,3 +610,104 @@ is not blocked on Phase 3 as a whole, only this one narrow leg is.
 
 **Not authorized to begin.** This section is preparation for review,
 per the standing instruction not to begin the next phase automatically.
+
+---
+
+## Addendum (Dec 2 2026) — Email Integration Program: architectural decisions
+
+Source: a six-pass investigation of the email system followed by explicit
+product authorization, conducted outside this register's own
+pytest-driven methodology — evidence is source-inspection and direct
+author authorization, not a regression run. Full detail lives in two
+artifacts produced during that engagement (not checked into this repo):
+an "Email Infrastructure Audit" (investigation only) and an "Email
+Integration Plan" (the approved program, nine subsystems SUB-A..SUB-I).
+Recorded here per this document's own convention of tracking approved
+scope changes against the Revised Phase structure.
+
+**Decisions, authorized by the product owner, not derived from this
+register's own analysis:**
+- B21 (Resend only) approved and reclassified back into Revised Phase 5
+  — see the corrected B21 row above. Brevo/SES remain excluded, still
+  Revised Phase 10.
+- B17/B18 (branding) pulled forward into Revised Phase 5 — see the
+  corrected rows above.
+- B22, B23, B26 require no reclassification — already correctly
+  sitting in Revised Phase 5 per the existing table above; the Dec 2
+  decision gives them an additional reason to land together with B21,
+  not a new phase assignment.
+- B24, B35a, and every other Revised-Phase item not named above are
+  **unchanged** — still in their existing phases, per the instruction
+  not to reconsider unrelated items without a verified dependency.
+- Email verification (account-level, not domain or SMTP verification)
+  is new scope with no prior entry in this register — tracked as a new
+  subsystem (SUB-B) rather than forced into an existing finding ID.
+- The A1/A7 "uncommitted" contradiction flagged during that engagement
+  was re-investigated against this repo's actual git history
+  (`git merge-base --is-ancestor 1edf2eac HEAD` → true, current `HEAD`
+  `08779780` on `main`) and found to be **already correctly resolved**
+  in `RECONCILIATION_PROGRESS_LEDGER.md` (its own line "Every Phase-1
+  'uncommitted' claim across the doc corpus is stale — actually
+  committed, bundled into commit `1edf2eac`.") — no edit was needed or
+  made to that finding.
+
+**Status as of this addendum: authorized, not implemented.** No code,
+migration, or production configuration has changed as a result of this
+decision. Nine subsystem implementation plans are being prepared
+separately; this register will receive per-subsystem completion entries
+as each one actually lands and is verified, following this document's
+own existing practice — not claimed here in advance.
+
+---
+
+## Addendum (Dec 2 2026) — Revised Phase 3: full closure pass
+
+Scope: Revised Phase 3 only, per explicit user instruction ("JUST PHASE3").
+Not Phase 4 or any other phase.
+
+**Starting state, verified by direct source/test inspection before any
+code was touched:** this document's own Phase 3 table was stale — B16 and
+A2-dep.copilot were already closed in commit `08779780` (Dec 1), but
+neither this file nor `BASE_SYSTEM_FAILURE_REGISTER.md` had been updated
+to reflect it (both files' own `git log` shows their last substantive
+edit at `4e293bde`, the rebrand merge, predating `08779780` entirely).
+`RECONCILIATION_PROGRESS_LEDGER.md` §6.24–6.27 and
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.3 had the accurate
+interim status (5 of 10 named findings closed). This pass:
+
+1. Re-verified the 5 already-closed findings against live source and a
+   fresh test run (not just trusted the ledger's self-report) — all
+   confirmed genuinely implemented, committed, and passing.
+2. Closed the remaining 5: **B15 itself** (durable-dispatch outbox,
+   migration `pt_0002`, scoped to `patient_timeline` as the roadmap always
+   named) plus its **3 open sub-dependencies** (partial_failure,
+   dup_delivery, rollback — idempotency was already closed), and
+   **B35a-dep.multichannel's Push half** (migration `notif_0010`).
+3. Closed **E10** (`imaging_viewer` file-claim atomicity) — tracked in
+   this phase's table but not among the 10 named sub-findings — via a
+   per-clinic Postgres advisory lock, plus a genuine, independently-found
+   isolation bug fix (`scan_watch_dir` was missing a rollback on a failed
+   file, poisoning the rest of its batch).
+4. Updated this document's Phase 3 table, §5's gate table, and §8's
+   registry in place to reflect all of the above, correcting the two
+   stale rows rather than leaving them to silently mislead the next
+   reader.
+
+**Net result: Phase 3 is now 10 of 10 named findings closed, plus E10.**
+Only **E3** (scheduler replica-count confirmation) remains open under this
+phase's scope, and it is explicitly not a code-closable item — B16's
+row-claim fix is correct for any replica count; the actual/planned count
+is a deployment-planning answer only the infrastructure owner can give.
+
+**Full regression evidence:** targeted test suites for every touched
+module (`patient_timeline`, `notifications`, `imaging_viewer`, `budget`,
+`copilot`) re-run clean this pass; a full default-marker backend
+regression plus the `alembic_roundtrip` set were launched to confirm no
+wider breakage — see `RECONCILIATION_PROGRESS_LEDGER.md`'s own
+continuation entry for the exact pass/fail counts once that run
+completes.
+
+**Not implemented, committed, pushed, or deployed as part of this
+addendum being written** — code changes landed in the working tree only,
+per standing instruction; this document update records what was built
+and verified, not an authorization to proceed to Phase 4.

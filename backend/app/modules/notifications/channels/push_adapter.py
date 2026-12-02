@@ -46,11 +46,15 @@ class PushAdapter:
         return vapid_config.vapid_public_key() is not None
 
     async def send(self, db: AsyncSession, msg: OutboundMessage) -> AdapterResult:
-        if msg.patient_id is None:
+        # B35a-dep.multichannel: a staff recipient (patient_id is None)
+        # resolves by `user_id` instead — `to_address` alone (e.g. a
+        # staff email, the WhatsApp/SMS fallback shape) is not enough
+        # for push, which needs the actual subscriber to fan out to.
+        if msg.patient_id is None and msg.user_id is None:
             return AdapterResult(
                 status=SendStatus.FAILED,
                 provider="webpush",
-                error_message="push needs a patient with subscriptions",
+                error_message="push needs a patient or staff recipient with subscriptions",
             )
         body = msg.body_text or ""
         if not body.strip():
@@ -59,12 +63,17 @@ class PushAdapter:
                 provider="webpush",
                 error_message="empty body — nothing to push",
             )
+        recipient_filter = (
+            PushSubscription.patient_id == msg.patient_id
+            if msg.patient_id is not None
+            else PushSubscription.user_id == msg.user_id
+        )
         subs = list(
             (
                 await db.execute(
                     select(PushSubscription).where(
                         PushSubscription.clinic_id == msg.clinic_id,
-                        PushSubscription.patient_id == msg.patient_id,
+                        recipient_filter,
                     )
                 )
             )
@@ -75,7 +84,11 @@ class PushAdapter:
             return AdapterResult(
                 status=SendStatus.FAILED,
                 provider="webpush",
-                error_message="patient has no push subscriptions",
+                error_message=(
+                    "patient has no push subscriptions"
+                    if msg.patient_id is not None
+                    else "staff recipient has no push subscriptions"
+                ),
             )
         vapid = vapid_config.vapid_instance()
         if vapid is None:

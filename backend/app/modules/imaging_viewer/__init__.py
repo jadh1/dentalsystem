@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
@@ -29,11 +29,39 @@ from .service import (
 logger = logging.getLogger(__name__)
 
 
+def _advisory_lock_key(clinic_id: UUID) -> int:
+    """Deterministic ``bigint`` key for ``pg_try_advisory_lock`` (E10).
+
+    Masked to 63 bits (signed bigint range). A hash collision between two
+    different clinics is a theoretical, not functional, concern — at worst
+    it serializes two unrelated clinics' ticks against each other for the
+    scan's short duration, never a correctness problem (the lock only ever
+    gates "may I scan this directory right now", not any data decision).
+    """
+    return clinic_id.int & 0x7FFFFFFFFFFFFFFF
+
+
 async def rvg_watch_tick() -> None:
     """Scheduler tick: scan every clinic's RVG watch subdir (best-effort).
 
     Layout ``<DENTISFLOW_RVG_WATCH_DIR>/<clinic_id>/`` keeps files isolated by
     construction. Unset root or missing per-clinic dir → silent no-op.
+
+    E10 — multi-replica file-claim atomicity: two scheduler replicas
+    ticking the same clinic concurrently would both ``os.listdir`` the
+    same files and both start processing them before either's DB-level
+    uniqueness (``ix_imaging_rvg_imports_clinic_hash``) could catch the
+    conflict — wasted duplicate storage writes at best, a duplicate
+    ``_materialize`` (real `Document`/`ImagingStudy` rows) at worst if the
+    race lands inside that branch. A per-clinic Postgres advisory lock
+    (``pg_try_advisory_lock``, same try-claim-or-skip semantics as every
+    other job's ``FOR UPDATE SKIP LOCKED`` in this codebase, just applied
+    to a resource — a filesystem directory — with no DB row of its own to
+    lock) makes "only one replica scans this clinic's folder at a time"
+    structural rather than relying on the DB constraint as the only
+    backstop. A replica that loses the race skips the clinic this tick —
+    never blocks, never errors — and picks it up on a later tick once the
+    other replica is done.
     """
     from app.core.auth.models import Clinic
     from app.database import async_session_maker
@@ -47,10 +75,21 @@ async def rvg_watch_tick() -> None:
             path = os.path.join(root, str(clinic_id))
             if not os.path.isdir(path):
                 continue
+            lock_key = _advisory_lock_key(clinic_id)
+            got_lock = (await db.execute(select(func.pg_try_advisory_lock(lock_key)))).scalar()
+            if not got_lock:
+                logger.debug(
+                    "imaging_viewer.rvg_watch_tick: clinic %s already being scanned "
+                    "by another replica — skipping this tick",
+                    clinic_id,
+                )
+                continue
             try:
                 await RvgService.scan_watch_dir(db, clinic_id, path)
             except Exception:  # noqa: BLE001 — one clinic never breaks the tick
                 logger.exception("imaging_viewer.rvg_watch_tick: scan failed for %s", clinic_id)
+            finally:
+                await db.execute(select(func.pg_advisory_unlock(lock_key)))
 
 
 class ImagingViewerModule(BaseModule):

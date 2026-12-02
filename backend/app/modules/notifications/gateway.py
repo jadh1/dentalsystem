@@ -77,6 +77,7 @@ class NotificationGateway:
         triggered_by_event: str | None = None,
         triggered_by_user_id: UUID | None = None,
         dedup_key: str | None = None,
+        recipient_user_id: UUID | None = None,
     ) -> CommunicationMessage | None:
         """Queue a notification for delivery.
 
@@ -172,6 +173,7 @@ class NotificationGateway:
             requested,
             to_address,
             message_kind,
+            recipient_user_id,
         )
         if resolved is None:
             return await NotificationGateway._skip(
@@ -205,6 +207,7 @@ class NotificationGateway:
                     rest,
                     to_address,
                     message_kind,
+                    recipient_user_id,
                 )
                 if rest
                 else None
@@ -237,6 +240,7 @@ class NotificationGateway:
             channel=channel.value,
             to_address=addr,
             patient_id=patient_id,
+            recipient_user_id=recipient_user_id,
             template_key=notification_type,
             message_kind=resolved_kind,
             subject=resolved_subject,
@@ -497,6 +501,7 @@ class NotificationGateway:
             context=msg.context_data or {},
             to_name=(msg.context_data or {}).get("patient_name"),
             patient_id=msg.patient_id,
+            user_id=msg.recipient_user_id,
             message_kind=msg.message_kind,
             provider_template_name=template.provider_template_name if template else None,
             subject=template.subject if template else msg.subject,
@@ -830,6 +835,7 @@ class NotificationGateway:
         requested,
         to_address,
         requested_kind=None,
+        recipient_user_id=None,
     ):
         for name in requested:
             try:
@@ -913,19 +919,32 @@ class NotificationGateway:
                     continue
                 return channel, addr, requested_kind or "template", None
             if channel == Channel.PUSH:
-                # Viable when the patient holds at least one browser
+                # Viable when the recipient holds at least one browser
                 # subscription; explicit push_enabled=False opts out (missing
                 # prefs row does not block, like email/WhatsApp). The row's
                 # to_address is a count label — delivery itself fans out
-                # to subscriptions in the adapter.
+                # to subscriptions in the adapter. B35a-dep.multichannel:
+                # a staff recipient (patient is None) resolves by
+                # `recipient_user_id` instead — opt-out (`prefs`) is
+                # patient-keyed and has no staff equivalent, so it never
+                # blocks a staff send, same reasoning as SMS/WhatsApp above.
                 from .push import PushSubscriptionService
 
-                if patient is None:
-                    continue
-                subs = await PushSubscriptionService.active_for_patient(db, clinic_id, patient.id)
-                if not subs:
-                    continue
-                if prefs is not None and not prefs.push_enabled:
+                if patient is not None:
+                    subs = await PushSubscriptionService.active_for_patient(
+                        db, clinic_id, patient.id
+                    )
+                    if not subs:
+                        continue
+                    if prefs is not None and not prefs.push_enabled:
+                        continue
+                elif recipient_user_id is not None:
+                    subs = await PushSubscriptionService.active_for_user(
+                        db, clinic_id, recipient_user_id
+                    )
+                    if not subs:
+                        continue
+                else:
                     continue
                 addr = f"push:{len(subs)}"
                 return channel, addr, "template", None
