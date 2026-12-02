@@ -167,6 +167,41 @@ async def test_budget_expired_detail_410(
 
 
 @pytest.mark.asyncio
+async def test_budget_expired_accept_410(
+    client: AsyncClient, db_session: AsyncSession, t1_setup: dict
+) -> None:
+    """accept must re-check expiry itself, not just the read-only detail
+    view — a patient who loaded the page just before expiry must not
+    still be able to legally bind a lapsed quote."""
+    budget = t1_setup["budget"]
+    budget.public_auth_method = "none"
+    budget.valid_until = datetime.now(UTC).date() - timedelta(days=1)
+    await db_session.commit()
+    response = await client.post(
+        f"{BUDGET}/{budget.public_token}/accept",
+        json={"signer_name": "Jane Doe"},
+    )
+    assert response.status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_budget_expired_reject_410(
+    client: AsyncClient, db_session: AsyncSession, t1_setup: dict
+) -> None:
+    """reject is the same shape of action as accept and deserves the
+    same expiry guard."""
+    budget = t1_setup["budget"]
+    budget.public_auth_method = "none"
+    budget.valid_until = datetime.now(UTC).date() - timedelta(days=1)
+    await db_session.commit()
+    response = await client.post(
+        f"{BUDGET}/{budget.public_token}/reject",
+        json={"reason": "price"},
+    )
+    assert response.status_code == 410
+
+
+@pytest.mark.asyncio
 async def test_budget_locked_verify_423(
     client: AsyncClient, db_session: AsyncSession, t1_setup: dict
 ) -> None:

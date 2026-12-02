@@ -352,6 +352,11 @@ async def accept_public_budget(
 ) -> ApiResponse[PublicBudgetMeta]:
     cookie_value = request.cookies.get(_cookie_name(token))
     budget = await _require_session(token, db, cookie_value)
+
+    today = await clinic_today_for(db, budget.clinic_id)
+    if budget.valid_until is not None and budget.valid_until < today:
+        raise HTTPException(status_code=410, detail="expired")
+
     if budget.status in {"accepted", "rejected"}:
         raise HTTPException(status_code=409, detail="Budget already decided")
 
@@ -496,6 +501,11 @@ async def reject_public_budget(
 ) -> ApiResponse[PublicBudgetMeta]:
     cookie_value = request.cookies.get(_cookie_name(token))
     budget = await _require_session(token, db, cookie_value)
+
+    today = await clinic_today_for(db, budget.clinic_id)
+    if budget.valid_until is not None and budget.valid_until < today:
+        raise HTTPException(status_code=410, detail="expired")
+
     if budget.status in {"accepted", "rejected"}:
         raise HTTPException(status_code=409, detail="Budget already decided")
     if body.reason not in PUBLIC_REJECTION_REASONS:
