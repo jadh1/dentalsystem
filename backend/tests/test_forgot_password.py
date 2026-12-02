@@ -145,14 +145,10 @@ async def test_reset_email_subject_matches_requested_locale(
         "app.core.email.service.email_service.send_templated",
         new=AsyncMock(side_effect=fake_send_templated),
     ):
-        r = await client.post(
-            FORGOT_URL, json={"email": "locale-fr@example.com", "locale": "fr"}
-        )
+        r = await client.post(FORGOT_URL, json={"email": "locale-fr@example.com", "locale": "fr"})
 
     assert r.status_code == 202
-    assert captured["subject"] == RESET_SUBJECT_BY_LOCALE["fr"].format(
-        product="Dentisflow"
-    )
+    assert captured["subject"] == RESET_SUBJECT_BY_LOCALE["fr"].format(product="Dentisflow")
 
 
 @pytest.mark.asyncio
@@ -171,14 +167,10 @@ async def test_reset_email_subject_falls_back_to_english_for_unsupported_locale(
         "app.core.email.service.email_service.send_templated",
         new=AsyncMock(side_effect=fake_send_templated),
     ):
-        r = await client.post(
-            FORGOT_URL, json={"email": "locale-xx@example.com", "locale": "de"}
-        )
+        r = await client.post(FORGOT_URL, json={"email": "locale-xx@example.com", "locale": "de"})
 
     assert r.status_code == 202
-    assert captured["subject"] == RESET_SUBJECT_BY_LOCALE["en"].format(
-        product="Dentisflow"
-    )
+    assert captured["subject"] == RESET_SUBJECT_BY_LOCALE["en"].format(product="Dentisflow")
 
 
 @pytest.mark.asyncio

@@ -397,7 +397,9 @@ async def test_test_email_endpoint(client: AsyncClient, auth_headers: dict, test
 
 
 @pytest.mark.asyncio
-async def test_test_email_endpoint_rejects_malformed_address(client: AsyncClient, auth_headers: dict, test_clinic):
+async def test_test_email_endpoint_rejects_malformed_address(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
     """A malformed to_email must be rejected at the schema boundary, not reach SMTPProvider."""
     response = await client.post(
         "/api/v1/notifications/test",
@@ -409,7 +411,9 @@ async def test_test_email_endpoint_rejects_malformed_address(client: AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_smtp_test_endpoint_rejects_malformed_addresses(client: AsyncClient, auth_headers: dict, test_clinic):
+async def test_smtp_test_endpoint_rejects_malformed_addresses(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
     """Malformed from_email/to_email must be rejected at the schema boundary."""
     response = await client.post(
         "/api/v1/notifications/smtp-settings/test",
