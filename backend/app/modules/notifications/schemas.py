@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from .models import PatientNotificationType, default_type_preferences
 
@@ -143,6 +143,7 @@ class ClinicNotificationSettingsBase(BaseModel):
     preferred_channel: str = "email"
     fallback_enabled: bool = True
     sms_daily_limit: int = 100
+    email_daily_limit: int = 0
     manual_channels: list[str] = Field(default_factory=lambda: ["email"])
     settings: dict = Field(
         default_factory=lambda: {
@@ -171,6 +172,7 @@ class ClinicNotificationSettingsUpdate(BaseModel):
     preferred_channel: str | None = Field(default=None, pattern="^(email|whatsapp|sms)$")
     fallback_enabled: bool | None = None
     sms_daily_limit: int | None = Field(default=None, ge=0)
+    email_daily_limit: int | None = Field(default=None, ge=0)
     manual_channels: list[str] | None = None
 
     _check_manual_channels = field_validator("manual_channels")(_validate_manual_channels)
@@ -316,7 +318,7 @@ class ManualSendResponse(BaseModel):
 class TestEmailRequest(BaseModel):
     """Schema for testing email configuration."""
 
-    to_email: str = Field(..., description="Email address to send test to")
+    to_email: EmailStr = Field(..., description="Email address to send test to")
 
 
 class TestEmailResponse(BaseModel):
@@ -392,8 +394,8 @@ class SmtpTestRequest(BaseModel):
     password: str | None = Field(default=None)
     use_tls: bool = True
     use_ssl: bool = False
-    from_email: str = Field(..., max_length=255)
-    to_email: str = Field(..., max_length=255)
+    from_email: EmailStr = Field(...)
+    to_email: EmailStr = Field(...)
 
 
 class PushSubscriptionKeys(BaseModel):
