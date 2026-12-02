@@ -1,7 +1,8 @@
 """Tests for email header injection protection in EmailMessage."""
 
 import pytest
-from app.core.email.providers.base import EmailMessage, EmailHeaderInjectionError
+
+from app.core.email.providers.base import EmailHeaderInjectionError, EmailMessage
 
 
 def test_subject_with_crlf_is_rejected():

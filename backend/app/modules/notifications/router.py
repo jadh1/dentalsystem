@@ -269,6 +269,7 @@ def _settings_response(
         preferred_channel=settings.preferred_channel,
         fallback_enabled=settings.fallback_enabled,
         sms_daily_limit=settings.sms_daily_limit,
+        email_daily_limit=settings.email_daily_limit,
         manual_channels=list(settings.manual_channels or []),
         settings=settings.settings,
         available_channels=available_channels,

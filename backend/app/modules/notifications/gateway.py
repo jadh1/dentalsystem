@@ -222,6 +222,45 @@ class NotificationGateway:
                 )
             channel, addr, resolved_kind, _provider_template = resolved
 
+        # Per-clinic email rate guard (generalizing the SMS cost guard
+        # above — defense-in-depth against a runaway handler or
+        # compromised account hammering a clinic's SMTP/provider, not a
+        # cost guard, since email defaults to unlimited). Identity-level
+        # sends (password reset) never reach this — they bypass the
+        # gateway entirely via email_service.send_templated() directly,
+        # so this limit can never block mandatory security mail.
+        if channel == Channel.EMAIL and not await NotificationGateway._email_within_limit(
+            db, clinic_id
+        ):
+            rest = requested[requested.index(Channel.EMAIL.value) + 1 :]
+            resolved = (
+                await NotificationGateway._resolve_channel(
+                    db,
+                    clinic_id,
+                    notification_type,
+                    patient,
+                    prefs,
+                    locale,
+                    rest,
+                    to_address,
+                    message_kind,
+                )
+                if rest
+                else None
+            )
+            if resolved is None:
+                return await NotificationGateway._skip(
+                    db,
+                    clinic_id,
+                    notification_type,
+                    patient_id,
+                    addr,
+                    "email_rate_limited",
+                    triggered_by_event,
+                    triggered_by_user_id,
+                )
+            channel, addr, resolved_kind, _provider_template = resolved
+
         # Subject is resolved now (email) for the logs view; the body is
         # (re)rendered at dispatch time. Session (free-form) sends carry the
         # literal text in body_text and need no template.
@@ -444,6 +483,40 @@ class NotificationGateway:
                 .where(
                     CommunicationMessage.clinic_id == clinic_id,
                     CommunicationMessage.channel == Channel.SMS.value,
+                    CommunicationMessage.direction == "outbound",
+                    CommunicationMessage.status.not_in(("skipped", "simulated")),
+                    CommunicationMessage.created_at >= day_start,
+                )
+            )
+        ).scalar_one()
+        return used < limit
+
+    @staticmethod
+    async def _email_within_limit(db: AsyncSession, clinic_id: UUID) -> bool:
+        """Per-clinic email daily cap — generalizes ``_sms_within_limit``'s
+        pattern, with an INVERTED disabled sentinel.
+
+        SMS defaults to a positive 100 and ``limit <= 0`` means an admin
+        explicitly locked it out — ``False`` (blocked) is correct there.
+        Email has never been capped before this; a silent new default
+        cap would be a behavior change nobody asked for, so
+        ``email_daily_limit`` defaults to ``0`` meaning *unlimited*, and
+        ``limit <= 0`` here returns ``True`` (not limited) instead.
+        """
+        settings = await NotificationService.get_clinic_settings(db, clinic_id)
+        limit = (
+            settings.email_daily_limit if settings and settings.email_daily_limit is not None else 0
+        )
+        if limit <= 0:
+            return True
+        day_start, _day_end = await clinic_day_bounds_for(db, clinic_id)
+        used = (
+            await db.execute(
+                select(func.count())
+                .select_from(CommunicationMessage)
+                .where(
+                    CommunicationMessage.clinic_id == clinic_id,
+                    CommunicationMessage.channel == Channel.EMAIL.value,
                     CommunicationMessage.direction == "outbound",
                     CommunicationMessage.status.not_in(("skipped", "simulated")),
                     CommunicationMessage.created_at >= day_start,
