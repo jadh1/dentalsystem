@@ -129,6 +129,59 @@ async def test_invalid_email_format_still_answers_without_a_500(client: AsyncCli
 
 
 @pytest.mark.asyncio
+async def test_reset_email_subject_matches_requested_locale(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The body already localizes via RESET_EMAIL_LOCALES; the subject must too."""
+    from app.core.auth.schemas import RESET_SUBJECT_BY_LOCALE
+
+    await _make_user(db_session, email="locale-fr@example.com")
+    captured: dict = {}
+
+    async def fake_send_templated(**kwargs):
+        captured.update(kwargs)
+
+    with patch(
+        "app.core.email.service.email_service.send_templated",
+        new=AsyncMock(side_effect=fake_send_templated),
+    ):
+        r = await client.post(
+            FORGOT_URL, json={"email": "locale-fr@example.com", "locale": "fr"}
+        )
+
+    assert r.status_code == 202
+    assert captured["subject"] == RESET_SUBJECT_BY_LOCALE["fr"].format(
+        product="Dentisflow"
+    )
+
+
+@pytest.mark.asyncio
+async def test_reset_email_subject_falls_back_to_english_for_unsupported_locale(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    from app.core.auth.schemas import RESET_SUBJECT_BY_LOCALE
+
+    await _make_user(db_session, email="locale-xx@example.com")
+    captured: dict = {}
+
+    async def fake_send_templated(**kwargs):
+        captured.update(kwargs)
+
+    with patch(
+        "app.core.email.service.email_service.send_templated",
+        new=AsyncMock(side_effect=fake_send_templated),
+    ):
+        r = await client.post(
+            FORGOT_URL, json={"email": "locale-xx@example.com", "locale": "de"}
+        )
+
+    assert r.status_code == 202
+    assert captured["subject"] == RESET_SUBJECT_BY_LOCALE["en"].format(
+        product="Dentisflow"
+    )
+
+
+@pytest.mark.asyncio
 async def test_rate_limited_when_limiter_enabled(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

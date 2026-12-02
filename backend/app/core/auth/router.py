@@ -48,6 +48,7 @@ from .permissions import (
 from .rbac import granted_permissions_for, resolve_role_id
 from .schemas import (
     RESET_EMAIL_LOCALES,
+    RESET_SUBJECT_BY_LOCALE,
     AuthResponse,
     ClinicMetadataResponse,
     ClinicMetadataUpdate,
@@ -788,7 +789,9 @@ async def forgot_password(
                 to_email=user.email,
                 template_key="password_reset",
                 context={"user_name": user.full_name, "reset_url": reset_url},
-                subject=f"Reset your {settings.DENTISFLOW_PRODUCT_NAME} password",
+                subject=RESET_SUBJECT_BY_LOCALE[locale].format(
+                    product=settings.DENTISFLOW_PRODUCT_NAME
+                ),
                 locale=locale,
                 to_name=user.full_name,
             )
