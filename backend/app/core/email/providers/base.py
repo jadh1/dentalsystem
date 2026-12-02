@@ -6,6 +6,26 @@ from datetime import datetime
 from enum import StrEnum
 
 
+class EmailHeaderInjectionError(ValueError):
+    """Raised when an email header field contains newline characters that could enable header injection attacks."""
+
+    pass
+
+
+def _reject_crlf(value: str | None, field: str) -> None:
+    """Validate that a field value does not contain CR or LF characters.
+
+    Args:
+        value: The value to validate (None values are ignored).
+        field: The name of the field being validated (used in error messages).
+
+    Raises:
+        EmailHeaderInjectionError: If the value contains '\r' or '\n'.
+    """
+    if value is not None and ("\r" in value or "\n" in value):
+        raise EmailHeaderInjectionError(f"{field} contains a header-breaking newline")
+
+
 class EmailStatus(StrEnum):
     """Status of an email send operation."""
 
@@ -45,6 +65,18 @@ class EmailMessage:
     bcc: list[str] = field(default_factory=list)
     headers: dict[str, str] = field(default_factory=dict)
     attachments: list[dict] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        """Validate that header fields do not contain CRLF characters that could enable injection attacks."""
+        _reject_crlf(self.subject, "subject")
+        _reject_crlf(self.to_name, "to_name")
+        _reject_crlf(self.from_name, "from_name")
+        _reject_crlf(self.reply_to, "reply_to")
+
+        # Validate header keys and values
+        for key, value in self.headers.items():
+            _reject_crlf(key, f"headers.{key} (key)")
+            _reject_crlf(value, f"headers.{key} (value)")
 
 
 @dataclass
