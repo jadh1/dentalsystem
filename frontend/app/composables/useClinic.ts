@@ -164,6 +164,13 @@ export function useClinic() {
       })
       currentClinic.value = response.data
       _lastClinicIdCookie.value = clinicId
+      // useCookie's browser-side write happens via a watcher, flushed on
+      // Vue's next microtask — not synchronously on assignment above.
+      // Without this await, `reloadNuxtApp`'s own navigation can fire
+      // before that flush lands, so the reloaded page's very first
+      // request still carries the *old* cookie value and fetchClinic()
+      // resolves back to the clinic the user just switched away from.
+      await nextTick()
       reloadNuxtApp({ force: true })
       return true
     } catch (error) {
