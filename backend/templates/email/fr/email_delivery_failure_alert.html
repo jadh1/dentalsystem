@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}La livraison des e-mails échoue{% endblock %}
+
+{% block content %}
+<h2>La livraison des e-mails échoue</h2>
+
+<p>Bonjour {{ admin_name }},</p>
+
+<p><strong>{{ clinic_name }}</strong> a connu des échecs répétés de livraison d'e-mails. Les patients et le personnel pourraient ne pas recevoir les notifications (rappels de rendez-vous, factures, réinitialisations de mot de passe, et autres messages similaires).</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Type de notification</div>
+            <div class="value">{{ template_key or '—' }}</div>
+        </div>
+    </div>
+    {% if error_message %}
+    <div class="info-row">
+        <div class="label">Détail de l'erreur</div>
+        <div class="value">{{ error_message }}</div>
+    </div>
+    {% endif %}
+</div>
+
+<p>Vérifiez les paramètres e-mail de votre cabinet (expéditeur, configuration SMTP, ou statut du fournisseur) et renvoyez les messages critiques une fois le problème résolu. De nouveaux échecs ne déclencheront pas une nouvelle alerte avant 30 minutes.</p>
+{% endblock %}
+
+{% block footer %}
+<p>Ceci est une notification interne aux administrateurs.</p>
+{% endblock %}

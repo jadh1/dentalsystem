@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Email delivery is failing{% endblock %}
+
+{% block content %}
+<h2>Email delivery is failing</h2>
+
+<p>Hello {{ admin_name }},</p>
+
+<p><strong>{{ clinic_name }}</strong> has had repeated email delivery failures. Patients and staff may not be receiving notifications (appointment reminders, invoices, password resets, and similar messages).</p>
+
+<div class="info-box">
+    <div class="info-row">
+        <div style="flex: 1;">
+            <div class="label">Notification type</div>
+            <div class="value">{{ template_key or '—' }}</div>
+        </div>
+    </div>
+    {% if error_message %}
+    <div class="info-row">
+        <div class="label">Error detail</div>
+        <div class="value">{{ error_message }}</div>
+    </div>
+    {% endif %}
+</div>
+
+<p>Check your clinic's email settings (sender, SMTP configuration, or provider status) and resend any critical messages once resolved. Further failures will not trigger another alert for 30 minutes.</p>
+{% endblock %}
+
+{% block footer %}
+<p>This is an internal administrator notification.</p>
+{% endblock %}
