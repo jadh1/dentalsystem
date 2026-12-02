@@ -42,15 +42,18 @@ test('fresh install: /setup creates an operative Spanish clinic and shows the ge
 
   await page.waitForURL(url => url.pathname === '/', { timeout: 30_000 })
 
-  // Seeded defaults are visible through the API
-  const token = (await page.context().cookies()).find(c => c.name === 'access_token')?.value
-  expect(token).toBeTruthy()
-  const headers = { Authorization: `Bearer ${token}` }
-  const series = await page.request.get(`${API_BASE}/api/v1/billing/series`, { headers })
+  // Seeded defaults are visible through the API. Auth is the HttpOnly
+  // `dp_access` session cookie (ADR 0023), sent automatically by
+  // `page.request.*` since it shares the page's cookie jar — no
+  // Authorization header to build (there's no `access_token` cookie;
+  // these are read-only GETs so no CSRF header is needed either).
+  const sessionCookie = (await page.context().cookies()).find(c => c.name === 'dp_access')?.value
+  expect(sessionCookie).toBeTruthy()
+  const series = await page.request.get(`${API_BASE}/api/v1/billing/series`)
   expect((await series.json()).data.map((s: { prefix: string }) => s.prefix).sort()).toEqual(['FAC', 'RECT'])
-  const cabinets = await page.request.get(`${API_BASE}/api/v1/agenda/cabinets`, { headers })
+  const cabinets = await page.request.get(`${API_BASE}/api/v1/agenda/cabinets`)
   expect((await cabinets.json()).data).toHaveLength(1)
-  const items = await page.request.get(`${API_BASE}/api/v1/catalog/items?page_size=1`, { headers })
+  const items = await page.request.get(`${API_BASE}/api/v1/catalog/items?page_size=1`)
   expect((await items.json()).total).toBeGreaterThan(100)
 
   // Getting-started card with pending steps (clinic address, team…)

@@ -464,8 +464,7 @@ async def test_digest_double_fire_does_not_duplicate_the_agent_session(
             .select_from(AgentSession)
             .where(
                 AgentSession.clinic_id == test_clinic.id,
-                AgentSession.dedup_key
-                == f"copilot_digest:{test_clinic.id}:{user_id}:2032-01-05",
+                AgentSession.dedup_key == f"copilot_digest:{test_clinic.id}:{user_id}:2032-01-05",
             )
         )
     ).scalar_one()

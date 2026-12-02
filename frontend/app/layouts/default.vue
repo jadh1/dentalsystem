@@ -17,6 +17,21 @@ const { public: { productName } } = useRuntimeConfig()
 // the client hydrates with active=null, then flips branches once the
 // fetch resolves, briefly filtering the sidebar down to just Inicio.
 if (import.meta.server) {
+  // Resolve the active clinic FIRST: `useClinic()` above also kicks off
+  // its own resolution via an `immediate: true` watcher, but that
+  // watcher's callback is async and not awaited by calling `useClinic()`
+  // — so without this, `ensureLoaded()` below can run while
+  // `currentClinic` is still null, and `useApi()`'s clinic_id
+  // auto-injection then omits the param entirely. That was invisible
+  // with one membership (the backend default was unambiguous); once an
+  // account has more than one clinic, `get_clinic_context` correctly
+  // 400s ("clinic_id is required: this account has access to multiple
+  // clinics") — surfacing as a silent `useModules` fetch failure that
+  // degrades the sidebar to host-shell-only on every SSR render. A
+  // redundant resolution here (the watcher's own call may already be
+  // in flight) is a harmless duplicate GET, not a correctness issue —
+  // both resolve to the same clinic.
+  await clinic.fetchClinic()
   await ensureLoaded()
 } else {
   ensureLoaded()

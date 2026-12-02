@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic, ClinicMembership, User
+from app.core.auth.models import Clinic, ClinicMembership
 from app.modules.contacts.models import Contact
 from app.modules.lab_orders.models import LabOrder
 from app.modules.notifications.gateway import NotificationGateway
@@ -266,9 +266,7 @@ async def test_lab_order_status_changed_notifies_the_creator(
 ) -> None:
     patient = await _patient(db_session, test_clinic)
     creator_id = await _member_user_id(db_session, test_clinic)
-    contact = Contact(
-        id=uuid4(), clinic_id=test_clinic.id, name="Acme Lab", contact_type="lab"
-    )
+    contact = Contact(id=uuid4(), clinic_id=test_clinic.id, name="Acme Lab", contact_type="lab")
     db_session.add(contact)
     await db_session.flush()
     order = LabOrder(
@@ -307,9 +305,7 @@ async def test_lab_order_status_changed_skips_without_creator(
     db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     patient = await _patient(db_session, test_clinic)
-    contact = Contact(
-        id=uuid4(), clinic_id=test_clinic.id, name="Acme Lab", contact_type="lab"
-    )
+    contact = Contact(id=uuid4(), clinic_id=test_clinic.id, name="Acme Lab", contact_type="lab")
     db_session.add(contact)
     await db_session.flush()
     order = LabOrder(

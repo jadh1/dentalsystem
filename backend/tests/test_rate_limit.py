@@ -26,6 +26,9 @@ def test_environment_accepts_known_values(value: str) -> None:
         SECRET_KEY="x" * 32,
         BUDGET_PUBLIC_SECRET_KEY="x" * 32,
         AGENDA_PUBLIC_SECRET_KEY="x" * 32,
+        # Another prod-only floor (_validate_email_from_address): a real
+        # sender address, so the enum check below isn't masked by it.
+        EMAIL_FROM_ADDRESS="ci@dentisflow.test",
     )
     assert settings.ENVIRONMENT == value
 

@@ -34,12 +34,20 @@ test.describe('admin sees module manager', () => {
     // Clear the search so at least two selectable (uninstalled or
     // installed-removable) cards are on the page — demo seed data varies,
     // so pick whichever two checkboxes render rather than hardcoding names.
-    const checkboxes = loggedIn.locator('[role="checkbox"]')
-    await expect(checkboxes.first()).toBeVisible()
+    // Excludes the toolbar's own "Select all" checkbox, which also matches
+    // `[role="checkbox"]` and precedes every per-card checkbox in the DOM.
+    const checkboxes = loggedIn.locator('[role="checkbox"]:not([aria-label="Select all"])')
+    // The default 5s expect timeout is tight for this page specifically:
+    // the list waits on 3 parallel API calls (modules/status/doctor) before
+    // rendering a single card, and renders nothing until all three land.
+    await expect(checkboxes.first()).toBeVisible({ timeout: 10_000 })
     await checkboxes.nth(0).click()
     await checkboxes.nth(1).click()
 
-    await expect(loggedIn.getByText(/2 selected|2 seleccionad/i)).toBeVisible()
+    // Same cold-list-render allowance as the checkbox visibility wait above
+    // — on a slower runner the two clicks can still be settling their
+    // reactive updates when the default 5s window would otherwise expire.
+    await expect(loggedIn.getByText(/2 selected|2 seleccionad/i)).toBeVisible({ timeout: 10_000 })
 
     const bulkButton = loggedIn.getByRole('button', { name: /install selected|uninstall selected|instalar seleccio|desinstalar seleccio/i }).first()
     await bulkButton.click()

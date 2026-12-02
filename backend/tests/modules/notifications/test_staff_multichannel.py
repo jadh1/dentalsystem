@@ -16,8 +16,6 @@ silently dropped.
 
 from __future__ import annotations
 
-from uuid import uuid4
-
 import pytest
 import pytest_asyncio
 

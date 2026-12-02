@@ -9,7 +9,16 @@ export const ROLES = {
   dentist: 'dentist@demo.clinic',
   hygienist: 'hygienist@demo.clinic',
   assistant: 'assistant@demo.clinic',
-  receptionist: 'receptionist@demo.clinic'
+  receptionist: 'receptionist@demo.clinic',
+  // Dedicated multi-clinic admin (admin in both of its two memberships) —
+  // scripts/seed_second_demo_clinic.py. Deliberately NOT a second
+  // membership on `admin@demo.clinic` itself: several other specs'
+  // raw-API test helpers assume that account is unambiguously
+  // single-clinic and never pass `clinic_id` explicitly, which
+  // `get_clinic_context`'s multi-membership-ambiguity check (K-3) would
+  // otherwise correctly reject. A dedicated account isolates the
+  // precondition to only the specs that opt into it.
+  multiclinic: 'multiclinic@demo.clinic'
 } as const
 
 export type Role = keyof typeof ROLES

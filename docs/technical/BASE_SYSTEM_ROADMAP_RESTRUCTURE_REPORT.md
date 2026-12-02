@@ -538,8 +538,7 @@ no new mechanism required):**
    handler already uses (`on_appointment_scheduled`,
    `on_budget_sent`, etc.), not a new pattern.
 2. A new `NotificationTemplate` per event per locale, following the
-   existing per-locale template convention (`backend/templates/email/
-   <locale>/<key>.html`/`.txt`) — all locales this project already
+   existing per-locale template convention (`backend/templates/email/<locale>/<key>.html`/`.txt`) — all locales this project already
    ships, not a subset.
 3. `copilot_morning_digest`'s own precedent (this engagement's own
    fix) is the direct template for how to add a new `notification_type`

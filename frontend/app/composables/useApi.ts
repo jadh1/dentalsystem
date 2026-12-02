@@ -92,8 +92,8 @@ export function useApi() {
     // via object spread order; skipAuth calls (login, public links)
     // never carry one since there is no authenticated clinic yet.
     const { currentClinic } = useClinicState()
-    const effectiveQuery =
-      !skipAuth && currentClinic.value
+    const effectiveQuery
+      = !skipAuth && currentClinic.value
         ? { clinic_id: currentClinic.value.id, ...query }
         : query
 

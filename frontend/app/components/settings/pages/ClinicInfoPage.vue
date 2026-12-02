@@ -20,6 +20,7 @@ const countryOptions = computed(() => buildCountryOptions(currentLocale.value))
 const currencyOptions = computed(() => buildCurrencyOptions(currentLocale.value))
 const timezoneOptions = buildTimezoneOptions()
 const translateCountry = (value: string | undefined | null) => translateCountryName(currentLocale.value, value)
+const phoneDefaultCountry = computed(() => (form.value.country || undefined) as CountryCode | undefined)
 
 const editing = ref(false)
 const isSaving = ref(false)
@@ -252,7 +253,7 @@ function formatAddress(address?: Record<string, string>): string {
         <UFormField :label="t('settings.phone')">
           <PhoneInput
             v-model="form.phone"
-            :default-country="(form.country || undefined) as CountryCode | undefined"
+            :default-country="phoneDefaultCountry"
           />
         </UFormField>
         <UFormField :label="t('common.email')">

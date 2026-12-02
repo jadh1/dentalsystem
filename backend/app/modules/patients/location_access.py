@@ -51,9 +51,7 @@ class PatientLocationAccessService:
         don't need to know the underlying DB constraint name.
         """
         if scope not in VALID_SCOPES:
-            raise PatientLocationAccessError(
-                f"scope must be one of {VALID_SCOPES}, got {scope!r}"
-            )
+            raise PatientLocationAccessError(f"scope must be one of {VALID_SCOPES}, got {scope!r}")
 
         patient = await db.get(Patient, patient_id)
         if patient is None:
@@ -129,9 +127,7 @@ class PatientLocationAccessService:
         db: AsyncSession, *, patient_id: UUID, active_only: bool = True
     ) -> list[PatientLocationAccess]:
         """Every grant (active, or including revoked history) for one patient."""
-        stmt = select(PatientLocationAccess).where(
-            PatientLocationAccess.patient_id == patient_id
-        )
+        stmt = select(PatientLocationAccess).where(PatientLocationAccess.patient_id == patient_id)
         if active_only:
             stmt = stmt.where(PatientLocationAccess.revoked_at.is_(None))
         result = await db.execute(stmt.order_by(PatientLocationAccess.granted_at.desc()))

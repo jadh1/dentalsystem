@@ -20,13 +20,28 @@ import { test, expect, type Page } from './_fixtures'
 
 const API_BASE = process.env.E2E_API_BASE || 'http://localhost:8000'
 
+/**
+ * Auth here is the HttpOnly `dp_access` session cookie (ADR 0023) —
+ * sent automatically by `ctx.request.*` since it shares the page's
+ * cookie jar. There is no `access_token` cookie to read; a prior
+ * version of this file assumed a bearer-token scheme that this app
+ * doesn't use, so every `Authorization` header built from it was
+ * silently empty. GET is unaffected (cookie auth covers it), but any
+ * unsafe method needs the double-submit `X-CSRF-Token` header echoing
+ * the JS-readable `dp_csrf` cookie, or the backend 403s it — which these
+ * mutating helpers never checked, so a failed create/discard surfaced
+ * only much later as a confusing "disabled input" / "no active draft"
+ * assertion failure in whichever test ran next.
+ */
+async function csrfHeader(page: Page): Promise<Record<string, string>> {
+  const cookies = await page.context().cookies()
+  const csrf = cookies.find(c => c.name === 'dp_csrf')?.value
+  return csrf ? { 'X-CSRF-Token': csrf } : {}
+}
+
 async function getPatientId(page: Page): Promise<string> {
   const ctx = page.context()
-  const cookies = await ctx.cookies()
-  const token = cookies.find(c => c.name === 'access_token')?.value
-  const res = await ctx.request.get(`${API_BASE}/api/v1/patients?page=1&page_size=1`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
-  })
+  const res = await ctx.request.get(`${API_BASE}/api/v1/patients?page=1&page_size=1`)
   if (!res.ok()) throw new Error(`patient list failed: ${res.status()}`)
   const body = (await res.json()) as { data: Array<{ id: string }> }
   const id = body.data[0]?.id
@@ -38,31 +53,31 @@ async function discardDraftIfAny(page: Page, patientId: string): Promise<void> {
   // Clean up any draft left behind by a previous run so tests are
   // independent. Idempotent — silently ignores 404 / no-draft.
   const ctx = page.context()
-  const cookies = await ctx.cookies()
-  const token = cookies.find(c => c.name === 'access_token')?.value
   const draftRes = await ctx.request.get(
-    `${API_BASE}/api/v1/periodontogram/patients/${patientId}/draft`,
-    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    `${API_BASE}/api/v1/periodontogram/patients/${patientId}/draft`
   )
   if (!draftRes.ok()) return
   const body = (await draftRes.json()) as { data: { id: string } | null }
   if (!body.data) return
-  await ctx.request.delete(`${API_BASE}/api/v1/periodontogram/snapshots/${body.data.id}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  const delRes = await ctx.request.delete(`${API_BASE}/api/v1/periodontogram/snapshots/${body.data.id}`, {
+    headers: await csrfHeader(page)
   })
+  if (!delRes.ok()) {
+    throw new Error(`discarding existing draft failed: ${delRes.status()} ${await delRes.text()}`)
+  }
 }
 
 async function ensureDraftExists(page: Page, patientId: string): Promise<void> {
   // Independent tests need a draft to interact with the chart. POST
   // is idempotent (returns existing draft or creates one). Avoids
   // depending on test ordering / leftover state.
-  const ctx = page.context()
-  const cookies = await ctx.cookies()
-  const token = cookies.find(c => c.name === 'access_token')?.value
-  await ctx.request.post(
+  const res = await page.context().request.post(
     `${API_BASE}/api/v1/periodontogram/patients/${patientId}/draft`,
-    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    { headers: await csrfHeader(page) }
   )
+  if (!res.ok()) {
+    throw new Error(`ensureDraftExists failed: ${res.status()} ${await res.text()}`)
+  }
 }
 
 async function navigateToPerioTab(page: Page, patientId: string): Promise<void> {

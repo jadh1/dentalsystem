@@ -36,7 +36,9 @@ async def test_create_list_update_delete_department(client, auth_headers, test_c
     assert "Ortodoncia" in names
 
     updated = await client.put(
-        f"/api/v1/departments/{dept_id}", json={"name": "Ortodoncia y Estética"}, headers=auth_headers
+        f"/api/v1/departments/{dept_id}",
+        json={"name": "Ortodoncia y Estética"},
+        headers=auth_headers,
     )
     assert updated.status_code == 200
     assert updated.json()["data"]["name"] == "Ortodoncia y Estética"
@@ -94,8 +96,11 @@ async def test_assign_and_unassign_staff_to_department(
     dept_id = dept_resp.json()["data"]["id"]
 
     staff_user = User(
-        id=uuid4(), email=f"staff-{uuid4().hex[:8]}@test.com", password_hash="x",
-        first_name="Staff", last_name="Member",
+        id=uuid4(),
+        email=f"staff-{uuid4().hex[:8]}@test.com",
+        password_hash="x",
+        first_name="Staff",
+        last_name="Member",
     )
     db_session.add(staff_user)
     await db_session.flush()
@@ -127,9 +132,7 @@ async def test_assign_and_unassign_staff_to_department(
     assert unassign.json()["data"]["department_id"] is None
 
 
-async def test_assigning_a_foreign_department_is_422(
-    client, auth_headers, test_clinic, db_session
-):
+async def test_assigning_a_foreign_department_is_422(client, auth_headers, test_clinic, db_session):
     from app.core.auth.models import Clinic
 
     other_clinic = Clinic(
@@ -140,8 +143,11 @@ async def test_assigning_a_foreign_department_is_422(
     foreign_dept = Department(id=uuid4(), clinic_id=other_clinic.id, name="Foreign")
     db_session.add(foreign_dept)
     staff_user = User(
-        id=uuid4(), email=f"staff2-{uuid4().hex[:8]}@test.com", password_hash="x",
-        first_name="Staff", last_name="Two",
+        id=uuid4(),
+        email=f"staff2-{uuid4().hex[:8]}@test.com",
+        password_hash="x",
+        first_name="Staff",
+        last_name="Two",
     )
     db_session.add(staff_user)
     await db_session.flush()
@@ -170,8 +176,11 @@ async def test_deleting_a_department_does_not_orphan_the_membership(
     )
     dept_id = dept_resp.json()["data"]["id"]
     staff_user = User(
-        id=uuid4(), email=f"staff3-{uuid4().hex[:8]}@test.com", password_hash="x",
-        first_name="Staff", last_name="Three",
+        id=uuid4(),
+        email=f"staff3-{uuid4().hex[:8]}@test.com",
+        password_hash="x",
+        first_name="Staff",
+        last_name="Three",
     )
     db_session.add(staff_user)
     await db_session.flush()

@@ -43,7 +43,7 @@ describe('useApi() clinic_id auto-injection', () => {
     expect(calledUrl).not.toContain('clinic_id')
   })
 
-  it("adds the switcher's active clinic_id to every call", async () => {
+  it('adds the switcher\'s active clinic_id to every call', async () => {
     await setActiveClinic('clinic-aaa')
     const fetchMock = vi.fn(async () => ({ data: [] }))
     vi.stubGlobal('$fetch', fetchMock)

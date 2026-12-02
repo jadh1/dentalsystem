@@ -73,7 +73,9 @@ async def list_departments(
     rows = (
         (
             await db.execute(
-                select(Department).where(Department.clinic_id == ctx.clinic_id).order_by(Department.name)
+                select(Department)
+                .where(Department.clinic_id == ctx.clinic_id)
+                .order_by(Department.name)
             )
         )
         .scalars()
@@ -88,7 +90,9 @@ async def list_departments(
     return ApiResponse(data=result)
 
 
-@router.post("", response_model=ApiResponse[DepartmentResponse], status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=ApiResponse[DepartmentResponse], status_code=status.HTTP_201_CREATED
+)
 async def create_department(
     data: DepartmentCreate,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
@@ -105,7 +109,9 @@ async def create_department(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Department '{data.name}' already exists in this clinic",
         ) from exc
-    return ApiResponse(data=DepartmentResponse(id=dept.id, clinic_id=dept.clinic_id, name=dept.name))
+    return ApiResponse(
+        data=DepartmentResponse(id=dept.id, clinic_id=dept.clinic_id, name=dept.name)
+    )
 
 
 @router.put("/{department_id}", response_model=ApiResponse[DepartmentResponse])
@@ -146,7 +152,21 @@ async def delete_department(
     """Delete a department. Never orphans a membership: ``ClinicMembership
     .department_id`` is ``ON DELETE SET NULL`` (models.py) — any member
     assigned to this department simply becomes unassigned, the same
-    outcome an explicit unassign via ``PUT /auth/users/{id}`` would give."""
+    outcome an explicit unassign via ``PUT /auth/users/{id}`` would give.
+
+    A department-*scoped role* is different (Phase 4 Batch 6, ADR 0046):
+    ``roles.department_id`` is ``ON DELETE RESTRICT``, deliberately —
+    silently promoting such a role to clinic-wide would violate "narrows,
+    never widens." The caller must delete or reassign the role first;
+    surfaced here as a clean 409, not an unhandled 500.
+    """
     dept = await _department_or_404(db, department_id, ctx.clinic_id)
-    await db.delete(dept)
-    await db.commit()
+    try:
+        await db.delete(dept)
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Department is still scoped by a custom role; delete or reassign the role first",
+        ) from exc

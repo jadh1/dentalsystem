@@ -1,0 +1,252 @@
+"""Every ``select(<clinic-scoped model>)`` must be reachably tenant-scoped.
+
+Repo-wide structural guard, same spirit as ``test_row_lock_populate_existing.py``:
+collects every model with a ``clinic_id`` column (159 at the time this was
+written), then walks every ``select()`` call against one of them across
+``app/``. A call whose enclosing function never mentions ``clinic_id``
+anywhere is flagged — unless explicitly allowlisted below, each with the
+reason it is legitimately exempt.
+
+This was built during the full 13-subsystem tenant-isolation audit
+(``RECONCILIATION_PROGRESS_LEDGER.md`` §6.43): run once over the live
+codebase, every one of the 39 candidates it found was individually
+traced and confirmed benign (not a single genuine cross-tenant defect).
+Those 39 are the allowlist below. A new offender appearing here either:
+
+1. Is a genuine gap — fix the query, don't allowlist it.
+2. Is legitimately exempt (same four shapes as below) — add it with a
+   one-line reason, don't delete the test.
+"""
+
+import ast
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1] / "app"
+
+# (file relative to app/, enclosing function name) -> why this is exempt.
+# Grouped by shape, not alphabetically, so the pattern stays legible.
+ALLOWLIST: dict[tuple[str, str], str] = {
+    # -- module uninstall: deletes/reads across every clinic by design --
+    ("modules/nav_online/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
+    (
+        "modules/prescriptions/__init__.py",
+        "uninstall",
+    ): "module uninstall is global, not per-clinic",
+    ("modules/sdi_it/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
+    ("modules/sistema_ts/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
+    ("modules/verifactu/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
+    # -- the token/signature itself is the access factor (ADR 0006) --
+    (
+        "modules/budget/service.py",
+        "get_by_public_token",
+    ): "public_token is the access factor (ADR 0006), not clinic_id",
+    (
+        "modules/integrations/public.py",
+        "get_api_token_context",
+    ): "bearer-token auth primitive — clinic_id is derived FROM the token row, not an input to it",
+    (
+        "modules/whatsapp_kapso/service.py",
+        "resolve_by_phone_number_id",
+    ): "routing lookup before HMAC verification (same pattern as razorpay's clinic_id path segment) — signature gates trust, not this lookup",
+    # -- internal helper operating on an already clinic-authorized id/object passed by its only caller(s) --
+    (
+        "modules/agenda/service.py",
+        "has_history",
+    ): "operates on an appointment_id already resolved by the caller's own clinic-scoped lookup",
+    (
+        "modules/budget/service.py",
+        "_recalculate_totals",
+    ): "operates on a Budget object already loaded/authorized by its caller",
+    (
+        "modules/calendar_sync/service.py",
+        "dispatch_pending",
+    ): "global FOR UPDATE SKIP LOCKED batch-claim; each claimed row's own clinic_id drives all subsequent per-row work",
+    (
+        "modules/copilot/service.py",
+        "list_messages",
+    ): "conversation_id is validated against ctx.clinic_id by every caller (router.py, bridge.py) before this is called",
+    (
+        "modules/imaging_ai/tasks.py",
+        "reap_stuck_running",
+    ): "global stuck-job sweep by design (status/timeout only) — same batch-claim shape as dispatch_pending",
+    (
+        "modules/imaging_viewer/service.py",
+        "archive_for_study",
+    ): "operates on a study object already loaded/authorized by its caller",
+    (
+        "modules/integrations/gateway.py",
+        "dispatch_outbox",
+    ): "global FOR UPDATE SKIP LOCKED batch-claim; per-row clinic_id drives delivery",
+    (
+        "modules/migration_import/binaries/ingest.py",
+        "_find_staging",
+    ): "staging_id is scoped to one already-running, already-authorized import job",
+    (
+        "modules/migration_import/mappers/applied_treatment.py",
+        "_budget_for_applied_treatment",
+    ): "operates within one already clinic-scoped import job",
+    (
+        "modules/migration_import/mappers/applied_treatment_phase.py",
+        "apply",
+    ): "operates within one already clinic-scoped import job",
+    (
+        "modules/migration_import/mappers/budget_line.py",
+        "_vat_info",
+    ): "catalog/vat lookup by id already resolved within one clinic-scoped import job",
+    (
+        "modules/migration_import/mappers/catalog.py",
+        "_load_decision",
+    ): "operates within one already clinic-scoped import job",
+    (
+        "modules/migration_import/mappers/payment.py",
+        "_split_amounts",
+    ): "operates within one already clinic-scoped import job",
+    (
+        "modules/migration_import/proposals.py",
+        "update_decision",
+    ): "operates within one already clinic-scoped import job",
+    (
+        "modules/migration_import/proposals.py",
+        "list_proposals",
+    ): "operates within one already clinic-scoped import job",
+    (
+        "modules/migration_import/service.py",
+        "get_job_unscoped",
+    ): "internal-only (exception-handling path with a server-known job_id); the real HTTP endpoint uses the clinic-scoped get_job",
+    (
+        "modules/notifications/gateway.py",
+        "dispatch_outbox",
+    ): "global FOR UPDATE SKIP LOCKED batch-claim; per-row clinic_id drives delivery",
+    (
+        "modules/notifications/gateway.py",
+        "recover_stuck_sending",
+    ): "global stuck-message sweep by design, same batch-claim shape",
+    (
+        "modules/notifications/service.py",
+        "budget_treatments_context",
+    ): "budget_id already resolved/authorized by the caller",
+    (
+        "modules/odontogram/service.py",
+        "_select_with_relations",
+    ): "private query-builder helper with no WHERE of its own — both call sites append their own clinic-scoped conditions",
+    (
+        "modules/patients/location_access.py",
+        "list_grants",
+    ): "only called from the router's home-clinic-gated endpoint, which already restricts who may reach it",
+    (
+        "modules/sistema_ts/services/documents.py",
+        "build_request",
+    ): "patient_id already resolved/authorized within one already clinic-scoped document job",
+    (
+        "modules/sistema_ts/services/documents.py",
+        "_latest",
+    ): "operates within one already clinic-scoped document job",
+    (
+        "modules/treatment_plan/events.py",
+        "_resolve_treatment_category_key",
+    ): "treatment_id from a trusted internal event payload; worst case resolves a catalog key, never patient data",
+    (
+        "modules/verifactu/hook.py",
+        "_resolve_id_factura_anterior",
+    ): "invoice.id already loaded/authorized by its caller",
+    (
+        "modules/verifactu/hook.py",
+        "can_edit_billing_party",
+    ): "invoice.id already loaded/authorized by its caller",
+    (
+        "modules/verifactu/hook.py",
+        "regenerate_after_party_change",
+    ): "invoice.id already loaded/authorized by its caller",
+}
+
+
+def _clinic_scoped_models() -> set[str]:
+    models: set[str] = set()
+    for path in sorted(APP.rglob("models.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if (
+                        isinstance(item, ast.AnnAssign)
+                        and isinstance(item.target, ast.Name)
+                        and item.target.id == "clinic_id"
+                    ):
+                        models.add(node.name)
+    return models
+
+
+def _select_targets(call: ast.Call, models: set[str]) -> list[str]:
+    names = []
+    for arg in call.args:
+        if isinstance(arg, ast.Name) and arg.id in models:
+            names.append(arg.id)
+        elif (
+            isinstance(arg, ast.Attribute)
+            and isinstance(arg.value, ast.Name)
+            and arg.value.id in models
+        ):
+            names.append(arg.value.id)
+    return names
+
+
+def _mentions_clinic_id(node: ast.AST) -> bool:
+    for n in ast.walk(node):
+        if isinstance(n, ast.Attribute) and n.attr == "clinic_id":
+            return True
+        if isinstance(n, ast.Name) and n.id == "clinic_id":
+            return True
+    return False
+
+
+def _enclosing_func(
+    tree: ast.AST, target: ast.AST
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    best = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.lineno <= target.lineno <= (node.end_lineno or target.lineno):
+                if best is None or node.lineno > best.lineno:
+                    best = node
+    return best
+
+
+def _offenders() -> list[str]:
+    models = _clinic_scoped_models()
+    skip_dirs = {"migrations", "alembic"}
+    found = []
+    for path in sorted(APP.rglob("*.py")):
+        if any(part in skip_dirs for part in path.parts):
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        rel = str(path.relative_to(APP))
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "select"
+            ):
+                continue
+            targets = _select_targets(node, models)
+            if not targets:
+                continue
+            func = _enclosing_func(tree, node)
+            scope_node = func if func is not None else tree
+            if _mentions_clinic_id(scope_node):
+                continue
+            func_name = func.name if func is not None else "<module>"
+            if (rel, func_name) in ALLOWLIST:
+                continue
+            found.append(f"{rel}:{node.lineno} ({func_name}) selects {targets}")
+    return found
+
+
+def test_every_clinic_scoped_select_is_reachably_tenant_scoped():
+    offenders = _offenders()
+    assert offenders == [], (
+        "select() against a clinic_id-bearing model with no clinic_id "
+        "mention anywhere in its enclosing function, and not in the "
+        "explicit ALLOWLIST (add it there with a reason if it's "
+        "genuinely exempt — e.g. an already-authorized caller, a public "
+        "token/signature primitive, or module uninstall):\n" + "\n".join(offenders)
+    )

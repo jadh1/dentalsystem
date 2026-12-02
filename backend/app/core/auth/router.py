@@ -604,6 +604,14 @@ async def create_user(
     # else ctx.role.
     caller_role_at_target = "admin" if clinic_id != ctx.clinic_id else ctx.role
     await _refuse_role_assignment_beyond_caller(db, clinic_id, caller_role_at_target, data.role)
+    # Phase 4 Batch 6 (ADR 0046): UserCreate has no department_id field
+    # (a pre-existing, documented gap — see the ADR), so a new membership
+    # always starts with department_id=None. A department-scoped role can
+    # therefore never be assigned at creation time; reject loudly here
+    # rather than silently creating a membership whose role doesn't match
+    # its (absent) department. The two-step path (create, then
+    # update_user with both role and department_id) is the accepted way.
+    await _refuse_department_scoped_role_outside_department(db, clinic_id, data.role, None)
 
     # Validate password strength (when given). Without a password the
     # account gets an unusable random hash until an invite link is consumed.
@@ -926,6 +934,33 @@ async def _refuse_if_deactivation_would_orphan_any_clinic(db: AsyncSession, user
         await _refuse_if_last_admin(db, clinic_id, user_id)
 
 
+async def _refuse_department_scoped_role_outside_department(
+    db: AsyncSession, clinic_id: UUID, role_name: str, target_department_id: UUID | None
+) -> None:
+    """422 when ``role_name`` is department-scoped (ADR 0046) and
+    ``target_department_id`` doesn't match the role's own department.
+
+    A department-scoped custom role can never be assigned to a
+    membership outside that department — this is the confinement half
+    of ADR 0046 (the other half, role creation/update, lives in
+    ``router_roles.py``). System roles (``clinic_id IS NULL``) are
+    never department-scoped (DB `CHECK`), so this is a no-op for them.
+    """
+    role = (
+        (await db.execute(select(Role).where(Role.clinic_id == clinic_id, Role.name == role_name)))
+        .scalars()
+        .first()
+    )
+    if role is None or role.department_id is None:
+        return
+    if role.department_id != target_department_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Role '{role_name}' is scoped to a specific department; "
+            "the member's own department must match",
+        )
+
+
 async def _refuse_role_assignment_beyond_caller(
     db: AsyncSession, clinic_id: UUID, caller_role: str, role_name: str
 ) -> None:
@@ -1022,6 +1057,27 @@ async def update_user(
         if not data.is_active:
             user.token_version += 1
 
+    # Phase 4 Batch 4: staff assignment to a department. "omitted" vs
+    # "explicit null" both decode to None on the field itself, so the
+    # field-presence check is what distinguishes "leave unchanged" from
+    # "unassign" — same shape patients.update_patient's own docstring
+    # describes for its own nullable fields. Resolved before the role
+    # block below (Phase 4 Batch 6, ADR 0046): a department-scoped
+    # role's assignment check must see this request's *final* department
+    # — including a department change made in the very same call — not
+    # the membership's pre-update value.
+    if "department_id" in data.model_fields_set:
+        if data.department_id is not None:
+            dept = await db.get(Department, data.department_id)
+            if dept is None or dept.clinic_id != ctx.clinic_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Department not found in this clinic",
+                )
+        effective_department_id = data.department_id
+    else:
+        effective_department_id = membership.department_id
+
     # Update role in membership
     if data.role is not None and data.role != membership.role:
         # Prevent admins from demoting themselves out of the role.
@@ -1036,6 +1092,17 @@ async def update_user(
         membership.role = data.role
         membership.role_id = await resolve_role_id(db, membership.clinic_id, data.role)
 
+    # Phase 4 Batch 6 (ADR 0046): re-check department-scope compatibility
+    # whenever *either* the role or the department changed this request
+    # — covers both directions: assigning a department-scoped role to a
+    # mismatched department (data.role changed), and moving an existing
+    # department-scoped-role holder to a different department without
+    # touching their role at all (only department_id changed).
+    if data.role is not None or "department_id" in data.model_fields_set:
+        await _refuse_department_scoped_role_outside_department(
+            db, ctx.clinic_id, membership.role, effective_department_id
+        )
+
     # Explicit flag wins; a role-only change re-derives it so switching
     # someone to dentist keeps them schedulable without a second click.
     if data.is_professional is not None:
@@ -1043,19 +1110,7 @@ async def update_user(
     elif data.role is not None:
         membership.is_professional = data.role in PROFESSIONAL_ROLES
 
-    # Phase 4 Batch 4: staff assignment to a department. "omitted" vs
-    # "explicit null" both decode to None on the field itself, so the
-    # field-presence check is what distinguishes "leave unchanged" from
-    # "unassign" — same shape patients.update_patient's own docstring
-    # describes for its own nullable fields.
     if "department_id" in data.model_fields_set:
-        if data.department_id is not None:
-            dept = await db.get(Department, data.department_id)
-            if dept is None or dept.clinic_id != ctx.clinic_id:
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail="Department not found in this clinic",
-                )
         membership.department_id = data.department_id
 
     await db.commit()

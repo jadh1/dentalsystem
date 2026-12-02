@@ -502,11 +502,15 @@ def test_cli_rejects_prod_environment_with_test_named_database() -> None:
         database_url=f"postgresql+asyncpg://u:p@{_FAKE_HOST}:5432/dental_clinic_test",
         environment="production",
         extra_env={
-            # Unrelated prod-only requirement (#538) — satisfied here purely
-            # so Settings() construction succeeds and this guard is actually
+            # Unrelated prod-only requirements — satisfied here purely so
+            # Settings() construction succeeds and this guard is actually
             # reached; not something this guard itself checks.
             "BUDGET_PUBLIC_SECRET_KEY": "a" * 32,
             "AGENDA_PUBLIC_SECRET_KEY": "b" * 32,
+            # _validate_email_from_address (added alongside this test's own
+            # guard): a real sender address, since the CI runner has no
+            # ambient EMAIL_FROM_ADDRESS to fall back on like a dev .env does.
+            "EMAIL_FROM_ADDRESS": "ci@dentisflow.test",
         },
     )
     assert result.returncode != 0

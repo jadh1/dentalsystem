@@ -43,9 +43,7 @@ async def test_null_removes_a_limit_and_unsent_keeps_it(db_session, test_clinic)
 
 
 @pytest.mark.asyncio
-async def test_check_sees_usage_committed_by_a_concurrent_request(
-    db_session, test_clinic
-) -> None:
+async def test_check_sees_usage_committed_by_a_concurrent_request(db_session, test_clinic) -> None:
     """A2-dep.copilot-budget (Phase 1 reconciliation D.3/D.4): a plain
     read-then-increment on ``period_input_tokens``/``period_output_tokens``
     let two simultaneous turns both read "under limit" before either

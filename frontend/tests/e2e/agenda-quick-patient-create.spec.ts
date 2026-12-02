@@ -22,6 +22,16 @@ test.describe('agenda — quick patient create', () => {
   test.use({ role: 'receptionist' })
 
   test('receptionist creates a new patient from inside the New Appointment modal', async ({ loggedIn }) => {
+    // The agenda page (and, independently, the New Appointment modal's own
+    // async chunk below) is this suite's heaviest chunk; a fresh dev-server
+    // container pays Vite's on-demand compile cost on its *first* hit to
+    // each — measured cold: ~15-25s nav+networkidle for the page, plus its
+    // own multi-second compile for the modal — comfortably inside this
+    // bumped budget but not the file's 30s default, which this test was
+    // intermittently timing out against before ever reaching its own
+    // assertions.
+    test.setTimeout(90_000)
+
     await loggedIn.goto('/appointments')
     await loggedIn.waitForURL(/\/appointments/, { timeout: 15_000 })
     // Wait for the page to be quiet — the schedule fires
@@ -30,7 +40,7 @@ test.describe('agenda — quick patient create', () => {
     // the event reach the button DOM but the listener never runs, so the
     // modal silently does not open. ``networkidle`` is the cheapest
     // ready signal we have here.
-    await loggedIn.waitForLoadState('networkidle')
+    await loggedIn.waitForLoadState('networkidle', { timeout: 45_000 })
 
     // Open "Nueva cita" via the header button. Desktop only — the mobile
     // entry point is a free-slot tap which is brittle to click reliably
@@ -40,9 +50,11 @@ test.describe('agenda — quick patient create', () => {
     await newAppointmentBtn.click()
 
     // Modal mounts an async chunk — wait for the patient search input
-    // to be ready.
+    // to be ready. On a cold dev-server container this chunk compiles
+    // on demand too (on top of the page's own cold compile above), so
+    // this needs real margin, not just the suite's 5s default.
     const searchInput = loggedIn.locator('input[data-testid="visual-selector-input"]').first()
-    await expect(searchInput).toBeVisible({ timeout: 10_000 })
+    await expect(searchInput).toBeVisible({ timeout: 20_000 })
 
     // Type a name that is unique enough to not collide with seed data
     // even when this spec runs multiple times against the same DB.

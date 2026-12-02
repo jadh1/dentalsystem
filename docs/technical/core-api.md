@@ -292,8 +292,8 @@ All routes under `/api/v1/roles`, scoped to the caller's clinic.
 |--------|------|------------|-------|
 | GET | `/roles` | `admin.roles.read` | 5 system roles + clinic custom roles, with effective grants. |
 | GET | `/roles/catalog` | `admin.roles.read` | Every grantable permission code. |
-| POST | `/roles` | `admin.roles.write` | Create a custom role. 409 on system/duplicate name, 422 on unknown code. |
-| PUT | `/roles/{id}` | `admin.roles.write` | Update a custom role; a rename follows memberships. |
+| POST | `/roles` | `admin.roles.write` | Create a custom role. 409 on system/duplicate name, 422 on unknown code or a foreign-clinic `department_id`. |
+| PUT | `/roles/{id}` | `admin.roles.write` | Update a custom role; a rename follows memberships. Changing `department_id` 409s while any member holds the role (reassign first). |
 | DELETE | `/roles/{id}` | `admin.roles.write` | 409 while any member holds it. |
 | PUT | `/roles/{id}/overrides` | `admin.roles.write` | Per-clinic grant/revoke on a system role; `admin` never accepts revokes. |
 
@@ -303,6 +303,20 @@ string; role deletion 409s while any member holds the role by string or FK.
 Under the flag, the schedules professional gate, verifactu promote check,
 copilot history/nudges/agent contexts, and sidebar nav filtering all resolve
 through the DB (ADR 0029); with the flag off they use the static map.
+
+**Department-scoped custom roles (Phase 4 Batch 6, ADR 0046):** a custom
+role (never a system role) may optionally carry `department_id`, narrowing
+it to one department within its own clinic — `null` (every role before
+this release) means clinic-wide. `rbac.py`'s resolver is unaffected; a
+department-scoped role grants the same permission codes a clinic-wide role
+would, it's just who may hold it that's confined. Assigning a role via
+`PUT /auth/users/{id}` 422s if the target membership's own `department_id`
+doesn't match the role's (checked against the request's *effective*
+department — a simultaneous `department_id` change in the same call counts).
+Deleting a department that a role is still scoped to 409s
+(`roles.department_id` is `ON DELETE RESTRICT`, not `SET NULL` — silently
+widening a department-scoped role to clinic-wide would violate "narrows,
+never widens").
 
 ---
 

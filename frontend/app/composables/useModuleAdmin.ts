@@ -77,7 +77,16 @@ export function useModuleAdmin() {
   const modules = ref<ModuleInfo[]>([])
   const status = ref<ModuleStatus | null>(null)
   const doctor = ref<ModuleDoctorReport | null>(null)
-  const loading = ref(false)
+  // Starts true (not false): the page's own loading-skeleton guard is
+  // `loading.value && modules.value.length === 0`. SSR never calls
+  // refresh() (that only happens in the page's onMounted), so a `false`
+  // default let the server render the real, empty-data FilterBar/list
+  // once before the client synchronously flipped this to `true` on mount
+  // — a real mount-unmount-remount of the search box and card list on
+  // every load (#settings-modules e2e flake, root-caused via a live
+  // browser trace: the SSR'd SearchBar's typed value was lost the instant
+  // the client-side loading state swapped it for the skeleton).
+  const loading = ref(true)
   const applying = ref(false)
   const error = ref<string | null>(null)
 

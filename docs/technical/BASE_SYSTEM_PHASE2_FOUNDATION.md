@@ -844,8 +844,7 @@ here):
    per-request session) — moving to rollback-based isolation changes
    that contract and needs careful, individual verification against
    those tests, not a Batch-2-adjacent change.
-2. Postgres template-database cloning (`CREATE DATABASE ... TEMPLATE
-   <pre-built-schema>`), building on the per-session isolated-database
+2. Postgres template-database cloning (`CREATE DATABASE ... TEMPLATE <pre-built-schema>`), building on the per-session isolated-database
    mechanism this pass just added — clone from a template with the
    schema already built once, instead of re-running ~150 `CREATE TABLE`
    statements per test.

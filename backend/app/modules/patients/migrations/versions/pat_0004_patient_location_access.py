@@ -46,9 +46,7 @@ def upgrade() -> None:
         ["organization_id"],
         ["id"],
     )
-    op.create_index(
-        "ix_patients_organization_id", "patients", ["organization_id"]
-    )
+    op.create_index("ix_patients_organization_id", "patients", ["organization_id"])
     # Backfill existing rows from the patient's own clinic — denormalized
     # at write time going forward (PatientService.create), computed once
     # here for everything that already exists.
@@ -117,12 +115,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_patient_location_access_active", table_name="patient_location_access")
-    op.drop_index(
-        "ix_patient_location_access_clinic_id", table_name="patient_location_access"
-    )
-    op.drop_index(
-        "ix_patient_location_access_patient_id", table_name="patient_location_access"
-    )
+    op.drop_index("ix_patient_location_access_clinic_id", table_name="patient_location_access")
+    op.drop_index("ix_patient_location_access_patient_id", table_name="patient_location_access")
     op.drop_table("patient_location_access")
     op.drop_index("ix_patients_organization_id", table_name="patients")
     op.drop_constraint("fk_patients_organization_id", "patients", type_="foreignkey")

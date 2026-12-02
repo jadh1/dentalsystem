@@ -26,6 +26,10 @@ def _make_settings(**overrides):
         "DATABASE_URL": "postgresql://user:pass@localhost/db",
         "SECRET_KEY": STRONG_KEY,
         "ENVIRONMENT": "development",
+        # Another prod-only floor (_validate_email_from_address): a real
+        # sender address, so the production-boot tests below exercise
+        # SECRET_KEY strength, not this unrelated guard.
+        "EMAIL_FROM_ADDRESS": "ci@dentisflow.test",
     }
     kwargs.update(overrides)
     return Settings(**kwargs)

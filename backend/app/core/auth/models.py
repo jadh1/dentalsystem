@@ -4,7 +4,16 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -158,6 +167,18 @@ class Role(Base, TimestampMixin):
     admin / dentist / hygienist / assistant / receptionist), shared by all
     clinics. A non-null ``clinic_id`` is a clinic-created custom role, which
     can be granted permissions directly (issue #46).
+
+    ``department_id`` (Phase 4 Batch 6, ADR 0046) optionally narrows a
+    *custom* role's scope to one department within its own clinic —
+    ``NULL`` (every role today) means clinic-wide. The permission
+    resolver (``rbac.py``) is deliberately unaffected: this marks *who*
+    may be granted/assigned the role, not *which* permission codes it
+    grants. ``ON DELETE RESTRICT`` on the FK (not ``SET NULL``, unlike
+    ``ClinicMembership.department_id``) is intentional — silently
+    promoting a department-scoped role to clinic-wide on department
+    deletion would violate the "narrows, never widens" rule the
+    ``Department`` docstring already states; deleting or reassigning the
+    role first is the explicit, visible path.
     """
 
     __tablename__ = "roles"
@@ -169,11 +190,20 @@ class Role(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(50))
     is_system: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     description: Mapped[str | None] = mapped_column(Text)
+    department_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("departments.id", ondelete="RESTRICT"), nullable=True, index=True, default=None
+    )
 
     __table_args__ = (
         # System roles are unique by name (clinic_id NULL); custom roles are
         # unique per clinic.
         UniqueConstraint("clinic_id", "name", name="uq_roles_clinic_name"),
+        # A department-scoped role must be a custom role — a system role
+        # (clinic_id NULL) can never be department-scoped.
+        CheckConstraint(
+            "department_id IS NULL OR clinic_id IS NOT NULL",
+            name="ck_roles_department_requires_custom",
+        ),
     )
 
 

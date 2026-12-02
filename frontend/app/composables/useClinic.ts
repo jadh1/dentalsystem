@@ -84,9 +84,9 @@ export function useClinic() {
 
     isLoading.value = true
     try {
-      const preferred =
-        _lastClinicIdCookie.value &&
-        clinics.value.some(c => c.id === _lastClinicIdCookie.value)
+      const preferred
+        = _lastClinicIdCookie.value
+          && clinics.value.some(c => c.id === _lastClinicIdCookie.value)
           ? _lastClinicIdCookie.value
           : clinics.value[0]?.id
       if (preferred) {

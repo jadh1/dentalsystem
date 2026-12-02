@@ -29,7 +29,6 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, User
@@ -98,9 +97,7 @@ async def test_expire_budgets_uses_clinic_local_day_not_server(
     zone test_clinic_today.py uses), so one of the two dates always
     disagrees with server/UTC."""
     user = await _user(db_session)
-    clinic = Clinic(
-        id=uuid4(), name="TZ Clinic", tax_id="B55500001", address={}, settings={}
-    )
+    clinic = Clinic(id=uuid4(), name="TZ Clinic", tax_id="B55500001", address={}, settings={})
     clinic.timezone = "Pacific/Kiritimati"
     db_session.add(clinic)
     await db_session.flush()
@@ -381,5 +378,7 @@ async def test_expire_budgets_crash_mid_tick_leaves_no_partial_state(
 
     await db_session.refresh(budget_a)
     await db_session.refresh(budget_b)
-    assert budget_a.status == "sent", "a crashed tick must leave even the first-touched row untouched"
+    assert budget_a.status == "sent", (
+        "a crashed tick must leave even the first-touched row untouched"
+    )
     assert budget_b.status == "sent", "a crashed tick must leave the second row untouched too"

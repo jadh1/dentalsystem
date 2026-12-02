@@ -11,6 +11,20 @@ frontend as a Nuxt layer under its own Python package.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-02
+
+First release from the rebranded `main` line. `main`'s history (the
+DentalPin → Dentisflow rebrand plus everything since) shares no common
+ancestor with the old `v2.x` tags — see
+`docs/technical/DENTISFLOW_REBRANDING_AND_IDENTITY_MIGRATION_PLAN.md`
+§8.2 for the full finding. Versioning restarts at 3.0.0 on this lineage
+rather than continuing the disconnected 2.x sequence.
+
+Also in this release: full CI/CD repair (backend/frontend lint,
+`modules.json` freshness, the production `EMAIL_FROM_ADDRESS` floor's
+test coverage, the docs portal build, and `frontend-test`'s missing
+module-layer step) and department-scoped custom roles (ADR 0046).
+
 ## [2.11.0] - 2026-11-16
 
 A hardening release. Many endpoints now check that the ids they receive

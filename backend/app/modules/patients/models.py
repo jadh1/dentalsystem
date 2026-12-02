@@ -36,9 +36,7 @@ class Patient(Base, TimestampMixin):
     # a join through clinics. Backfilled for existing rows by pat_0004;
     # new rows are stamped by PatientService.create from ctx.clinic's own
     # organization_id.
-    organization_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("organizations.id"), index=True
-    )
+    organization_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id"), index=True)
     first_name: Mapped[str] = mapped_column(String(100))
     last_name: Mapped[str] = mapped_column(String(100))
     phone: Mapped[str | None] = mapped_column(String(20))

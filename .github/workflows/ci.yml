@@ -459,6 +459,13 @@ jobs:
         run: npx nuxt typecheck
 
   frontend-test:
+    # vitest's `environment: 'nuxt'` (vitest.config.ts) boots a real Nuxt
+    # instance per test file, which reads modules.json to extend every
+    # module layer — same dependency frontend-typecheck and e2e have, so
+    # it needs the same host-resolvable regen (the committed file only has
+    # Docker-mount paths, which don't exist on a bare runner). Without it,
+    # Nuxt can't extend the payments layer and usePayments() never
+    # auto-imports, failing RefundConfirmModal's test.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -471,6 +478,10 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci --no-audit --no-fund
+
+      - name: modules.json with every layer
+        working-directory: frontend
+        run: node scripts/modules-json.mjs ./module_layers
 
       - name: Run tests
         working-directory: frontend

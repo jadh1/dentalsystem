@@ -22,7 +22,14 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 
 from .dependencies import ClinicContext, get_clinic_context, require_permission
-from .models import ClinicMembership, ClinicRoleOverride, Permission, Role, RolePermission
+from .models import (
+    ClinicMembership,
+    ClinicRoleOverride,
+    Department,
+    Permission,
+    Role,
+    RolePermission,
+)
 from .permissions import CORE_PERMISSIONS, ROLES, permission_matches
 from .rbac import granted_permissions_for, invalidate_rbac_cache, resolve_granted_permissions
 
@@ -38,12 +45,28 @@ class RoleCreate(BaseModel):
     name: str = Field(min_length=1, max_length=ROLE_NAME_MAX_LENGTH)
     description: str | None = None
     permissions: list[str] = Field(default_factory=list)
+    department_id: UUID | None = Field(
+        default=None,
+        description="Phase 4 Batch 6 (ADR 0046): optionally narrow this "
+        "custom role's scope to one department in this clinic. Omit for "
+        "a clinic-wide role (every role before this release).",
+    )
 
 
 class RoleUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=ROLE_NAME_MAX_LENGTH)
     description: str | None = None
     permissions: list[str] | None = None
+    department_id: UUID | None = Field(
+        default=None,
+        description="Phase 4 Batch 6 (ADR 0046): omit the field to leave "
+        "unchanged; send explicit `null` to widen back to clinic-wide — "
+        "distinguished via model_fields_set, same convention as "
+        "UserUpdate.department_id. Rejected while the role has any "
+        "assigned member (reassign them first), since changing scope out "
+        "from under an existing holder could silently widen or narrow "
+        "their access.",
+    )
 
 
 class RoleOverrideUpsert(BaseModel):
@@ -65,6 +88,7 @@ class RoleResponse(BaseModel):
     name: str
     is_system: bool
     description: str | None = None
+    department_id: UUID | None = None
     # The role's *own* stored grant codes (already namespaced/qualified).
     permissions: list[str] = Field(default_factory=list)
     # Effective grants for the caller's clinic, wildcard-resolved so the UI can
@@ -188,6 +212,54 @@ async def _refuse_grant_beyond_caller(
         )
 
 
+async def _validate_department_scope(
+    db: AsyncSession, clinic_id: UUID, department_id: UUID
+) -> None:
+    """422 unless ``department_id`` names a department in ``clinic_id``.
+
+    Phase 4 Batch 6 (ADR 0046): a department-scoped role's department
+    must belong to the role's own clinic — a caller cannot scope a role
+    to a department they don't administer by naming another clinic's
+    department id.
+    """
+    dept = await db.get(Department, department_id)
+    if dept is None or dept.clinic_id != clinic_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Department not found in this clinic",
+        )
+
+
+async def _refuse_department_scope_change_with_members(db: AsyncSession, role: Role) -> None:
+    """409 when the role has any assigned member.
+
+    Mirrors ``delete_role``'s own guard exactly: changing a role's
+    department scope out from under an existing holder could silently
+    widen or narrow their access, so the caller must reassign members
+    first — the same explicit, visible path deletion already requires.
+    """
+    assigned = (
+        (
+            await db.execute(
+                select(ClinicMembership.id).where(
+                    ClinicMembership.clinic_id == role.clinic_id,
+                    or_(
+                        ClinicMembership.role == role.name,
+                        ClinicMembership.role_id == role.id,
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if assigned is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Role '{role.name}' is assigned to users; reassign them before changing its department scope",
+        )
+
+
 async def _role_response(
     db: AsyncSession, role: Role, clinic_id: UUID, permissions: list[str] | None = None
 ) -> RoleResponse:
@@ -200,6 +272,7 @@ async def _role_response(
         name=role.name,
         is_system=role.is_system,
         description=role.description,
+        department_id=role.department_id,
         permissions=permissions,
         effective_permissions=effective,
     )
@@ -272,6 +345,8 @@ async def create_role(
         )
 
     await _refuse_grant_beyond_caller(db, ctx, data.permissions)
+    if data.department_id is not None:
+        await _validate_department_scope(db, ctx.clinic_id, data.department_id)
 
     role = Role(
         id=uuid4(),
@@ -279,6 +354,7 @@ async def create_role(
         name=data.name,
         is_system=False,
         description=data.description,
+        department_id=data.department_id,
     )
     db.add(role)
     await db.flush()
@@ -342,6 +418,11 @@ async def update_role(
     if data.permissions is not None:
         await _refuse_grant_beyond_caller(db, ctx, data.permissions)
         await _set_role_permissions(db, role.id, data.permissions)
+    if "department_id" in data.model_fields_set and data.department_id != role.department_id:
+        await _refuse_department_scope_change_with_members(db, role)
+        if data.department_id is not None:
+            await _validate_department_scope(db, ctx.clinic_id, data.department_id)
+        role.department_id = data.department_id
     await db.commit()
     invalidate_rbac_cache()
     return ApiResponse(data=await _role_response(db, role, ctx.clinic_id))

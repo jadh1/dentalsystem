@@ -2,18 +2,21 @@ name: Images health
 
 # Uptime Kuma (status.dentisflow.com) already watches every HTTP surface —
 # demo, site, docs, the raw install files. This covers the one thing it
-# cannot: whether the published images are still anonymously pullable and
-# still carry both architectures.
+# cannot: whether the published images are still pullable (with the same
+# credentials the documented install path uses) and still carry both
+# architectures.
 #
 # The release workflow verifies that at publish time. This catches what
-# happens afterwards — a package flipped to private, a tag overwritten or
-# deleted, a registry-side change. All silent, all fatal: every new
-# self-hoster fails on the first command of the documented install and
-# nobody finds out until one of them bothers to complain.
+# happens afterwards — a tag overwritten or deleted, a registry-side
+# change. All silent, all fatal: every new self-hoster fails on the first
+# command of the documented install and nobody finds out until one of
+# them bothers to complain.
 #
-# Anonymous on purpose. Authenticating would prove the manifest exists
-# while hiding the failure that actually matters — a visitor with no
-# credentials being unable to pull.
+# Authenticated, not anonymous: the repo itself is private, so the GHCR
+# packages inherit private visibility too, and self-hosters are expected
+# to `docker login ghcr.io` before pulling regardless. The check logs in
+# the same way so it actually reflects that install path, rather than
+# permanently failing on a 401 the documented install never hits.
 
 on:
   schedule:
@@ -23,6 +26,7 @@ on:
 permissions:
   contents: read
   issues: write
+  packages: read
 
 env:
   ISSUE_TITLE: "Published images are not pullable"
@@ -35,14 +39,19 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - name: Images are pullable without credentials and ship both arches
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Images are pullable and ship both arches
         run: |
           fail=0
           for image in backend frontend; do
             ref="ghcr.io/${GITHUB_REPOSITORY}-${image}:latest"
 
             if ! manifest=$(docker manifest inspect "$ref" 2>&1); then
-              echo "  FAIL $ref cannot be pulled anonymously"
+              echo "  FAIL $ref cannot be pulled"
               echo "$manifest" | head -3
               fail=1
               continue
@@ -81,15 +90,16 @@ jobs:
           fi
 
           gh issue create --title "$ISSUE_TITLE" --label bug --body \
-          "The published container images could not be pulled anonymously, or
-          are missing an architecture. Every new self-hoster following the
-          README fails on the first command while this is true.
+          "The published container images could not be pulled with the
+          documented GHCR credentials, or are missing an architecture.
+          Every new self-hoster following the README fails on the first
+          command while this is true.
 
           Logs: $RUN_URL
 
-          Most likely causes, in order: the ghcr package visibility was
-          flipped to private, or a release run published only one
-          architecture.
+          Most likely causes, in order: a GHCR permission/token change, a
+          package deleted or renamed, or a release run that published
+          only one architecture.
 
           This issue closes itself on the next green check."
 

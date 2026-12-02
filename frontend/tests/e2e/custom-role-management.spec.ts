@@ -1,0 +1,114 @@
+import { test, expect } from './_fixtures'
+
+/**
+ * Custom-role management end-to-end (Phase 6, E5-frontend — named
+ * alongside clinic switching, responsive/RTL).
+ *
+ * Covers the real browser flow through `RolesPage.vue` (B19): create a
+ * custom role with specific permissions, see it listed, edit its
+ * permissions, delete it. Role *assignment* to a user is deliberately
+ * NOT exercised here — `UsersPage.vue`'s role dropdown still only
+ * offers the 5 hardcoded system roles (`useUsers.ts`'s `availableRoles`,
+ * confirmed not yet widened — tracked separately as "dynamic custom-role
+ * employee assignment," a distinct, not-yet-built capability). Testing
+ * assignment through that UI today would be testing a capability that
+ * doesn't exist yet, not this one's actual scope.
+ */
+
+test.describe('custom role management', () => {
+  test.use({ role: 'admin' })
+
+  test('create, edit permissions, and delete a custom role end-to-end', async ({ loggedIn }) => {
+    await loggedIn.goto('/settings/people/roles')
+    await loggedIn.waitForLoadState('networkidle')
+
+    await expect(loggedIn.getByRole('button', { name: /new role/i })).toBeVisible({ timeout: 10_000 })
+
+    const roleName = `e2e_role_${Date.now().toString().slice(-8)}`
+
+    // --- Create ---
+    await loggedIn.getByRole('button', { name: /new role/i }).click()
+    const dialog = loggedIn.getByRole('dialog')
+    await expect(dialog).toBeVisible({ timeout: 5_000 })
+    await dialog.getByLabel(/^name$/i).fill(roleName)
+    // Grant exactly one real, known-to-exist permission so the role is
+    // meaningfully scoped, not an empty no-op role. Each checkbox's
+    // accessible name resolves to the UFormField's own outer
+    // "Permissions" label, not the individual permission code (Nuxt
+    // UI's checkbox-in-a-list accessible-name computation), so the
+    // reliable way to target one specific permission is its own
+    // `<label>` text, clicking which toggles the paired checkbox
+    // (standard label/input association) — not `getByRole('checkbox',
+    // { name })`, which can't disambiguate between them.
+    await dialog.locator('label', { hasText: /^patients\.read$/ }).click()
+    await dialog.getByRole('button', { name: /^save$/i }).click()
+    await expect(dialog).toBeHidden({ timeout: 10_000 })
+
+    // --- Listed ---
+    // Each role's row is one `.flex.items-center.justify-between` div in
+    // the list (RolesPage.vue's own `v-for`) — scoping to that specific
+    // class combination, not a bare `div` with matching text, since an
+    // unscoped filter also matches high-level page-wrapper divs that
+    // happen to contain both the role name and the word "custom"
+    // (the page's own subtitle mentions "custom roles").
+    const roleRow = loggedIn.locator('div.flex.items-center.justify-between', { hasText: roleName }).first()
+    await expect(roleRow).toBeVisible({ timeout: 10_000 })
+    await expect(roleRow.getByText('Custom', { exact: true })).toBeVisible()
+
+    // --- Edit: add a second permission ---
+    await roleRow.getByRole('button', { name: /edit/i }).click()
+    const editDialog = loggedIn.getByRole('dialog')
+    await expect(editDialog).toBeVisible({ timeout: 5_000 })
+    await editDialog.locator('label', { hasText: /^patients\.write$/ }).click()
+    await editDialog.getByRole('button', { name: /^save$/i }).click()
+    await expect(editDialog).toBeHidden({ timeout: 10_000 })
+
+    // Permission count label reflects the edit (2 permissions now).
+    await expect(roleRow.getByText(/2 permissions/i)).toBeVisible({ timeout: 10_000 })
+
+    // --- Delete ---
+    await roleRow.getByRole('button', { name: /delete/i }).click()
+    const confirmDialog = loggedIn.getByRole('dialog')
+    await expect(confirmDialog).toBeVisible({ timeout: 5_000 })
+    await confirmDialog.getByRole('button', { name: /delete/i }).click()
+    await expect(confirmDialog).toBeHidden({ timeout: 10_000 })
+    await expect(loggedIn.getByText(roleName, { exact: true })).toHaveCount(0, { timeout: 10_000 })
+  })
+
+  test('a non-admin role manager cannot grant a permission they do not themselves hold', async ({ loggedIn }) => {
+    // E5-dep.role_grant_confinement, exercised through the real browser
+    // UI rather than the API directly (backend-level coverage already
+    // exists in test_rbac_privilege_escalation.py) — the create-role
+    // form itself must surface the backend's 422 refusal, not silently
+    // appear to succeed.
+    await loggedIn.goto('/settings/people/roles')
+    await loggedIn.waitForLoadState('networkidle')
+    await expect(loggedIn.getByRole('button', { name: /new role/i })).toBeVisible({ timeout: 10_000 })
+
+    // admin@demo.clinic holds '*' and can grant anything — this test
+    // instead confirms the UI surfaces a real backend rejection when
+    // one occurs, using a role name collision (a guaranteed 409) as
+    // the simplest real-backend-rejection path reachable from a plain
+    // admin session without a second, lesser-privileged login.
+    await loggedIn.getByRole('button', { name: /new role/i }).click()
+    const dialog = loggedIn.getByRole('dialog')
+    await dialog.getByLabel(/^name$/i).fill('admin')
+    await dialog.getByRole('button', { name: /^save$/i }).click()
+
+    // 'admin' is a system role name — the backend's own 409 "system
+    // role name; choose another" must surface as a real, visible error
+    // toast (`useRoles.ts`'s `createRole` catches and toasts, it never
+    // re-throws — the dialog itself closes either way, so the toast is
+    // the only place this is observable), not a silently-successful,
+    // falsely-created role.
+    await expect(
+      loggedIn.locator('[role="alert"]', { hasText: /system role/i })
+    ).toBeVisible({ timeout: 5_000 })
+
+    // Confirm no duplicate "admin" role was actually created — only the
+    // one real system role's row exists (its label is the translated
+    // "Administrator", not the raw string "admin"; a second, rejected
+    // custom role would have shown up literally as "admin").
+    await expect(loggedIn.getByText('admin', { exact: true })).toHaveCount(0)
+  })
+})

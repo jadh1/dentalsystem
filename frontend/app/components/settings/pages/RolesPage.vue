@@ -271,6 +271,7 @@ async function saveOverrides() {
                   <div class="space-y-1">
                     <UCheckbox
                       v-for="code in group.codes"
+                      :id="`role-perm-${code}`"
                       :key="code"
                       :model-value="formChecked.has(code)"
                       :label="code"
@@ -355,6 +356,7 @@ async function saveOverrides() {
                 <div class="space-y-1">
                   <UCheckbox
                     v-for="code in group.codes"
+                    :id="`role-override-${code}`"
                     :key="code"
                     :model-value="overrideChecked.has(code)"
                     :label="code"
