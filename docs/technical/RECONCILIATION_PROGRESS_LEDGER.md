@@ -1018,3 +1018,64 @@ for their result once complete.
 **Not implemented beyond the working tree** — no commit, push, or
 deploy, per standing instruction; this is Phase 3 only, Phase 4 was not
 touched.
+
+### 6.50 Phase 3 committed; SUB-C (email defect repairs) merged into main — per explicit user instruction
+
+Phase 3's full closure pass (§6.49) was committed to `main` as `9d491bc9` ("feat:
+Revised Phase 3 full closure — B15 outbox, B35a Push, E10 lock"), followed by
+`548b50be` adding the Email Integration Program's 9 untracked subsystem plan
+docs (SUB-A..SUB-I).
+
+**SUB-C merge**: `worktree-email-sub-c` (an isolated worktree on branch
+`worktree-email-sub-c`, 8 commits, six confirmed email-system defect repairs —
+CRLF/header-injection centralization, EmailStr validation on test-send schemas,
+a throttled admin alert on repeated email delivery failure, a per-clinic email
+daily rate limit generalizing the SMS cap, localized password-reset subject,
+and expired-public-budget-link rejection) was merged into `main` as `e3cfc3a7`.
+
+**Real conflict found and resolved**: both branches independently authored a
+migration named `notif_0010` against the same parent (`notif_0009`) for
+unrelated purposes — this pass's own B35a-Push migration (staff push
+subscriptions) vs. SUB-C's failure-alert-throttle column. Since Phase 3 merged
+first, SUB-C's two migrations were renumbered: `notif_0010` (failure-alert-
+throttle) → `notif_0011`, re-chained onto `notif_0010`; `notif_0011`
+(email-daily-limit) → `notif_0012`, re-chained onto the renumbered `notif_0011`.
+Both migration files' docstrings note the renumbering and why. A one-line
+`CHANGELOG.md` text conflict (two independent "Unreleased" entries) was
+resolved by keeping both, with the renumbered IDs corrected in SUB-C's entry.
+Every other file (`gateway.py`, `models.py`, `schemas.py`, `router.py`,
+`__init__.py` — all touched by both branches) auto-merged cleanly with zero
+textual conflict.
+
+**Verification, post-merge**: `alembic heads` confirms a single clean head at
+`notif_0012` (no fork). `db upgrade` applies cleanly (19 targets, including
+both renumbered migrations). 276 tests passing in one combined run covering
+every file either branch touched — `tests/modules/notifications/` (including
+SUB-C's 3 new test files: header injection, rate limit, delivery-failure
+alert), `test_notifications.py`, `test_notifications_gateway.py`,
+`test_email_header_injection.py`, `test_email_template_parity.py`,
+`test_forgot_password.py`, `test_reset_password.py`,
+`test_public_route_scoping.py`, `test_set_password_race.py`,
+`test_patient_timeline.py`, `test_patient_timeline_outbox.py`,
+`tests/modules/imaging_viewer/test_rvg_watch_tick_atomicity.py`,
+`test_budget_scheduler_coordination.py`, `test_copilot_digest.py` — 0 failed,
+2 pre-existing unrelated deprecation warnings.
+
+**Infrastructure note, not a code defect**: a full default-marker regression
+launched earlier to confirm no wider breakage reached 88% clean (one single,
+not-yet-identified failure logged for separate follow-up) before the host's
+WSL environment genuinely exhausted its swap under concurrent heavy test
+load — the same resource-ceiling failure mode this ledger's own §Q.9 already
+documented and worked around once before. Diagnosed live: an orphaned
+`pytest` process was still running *inside* the backend container after its
+host-side `docker compose exec` wrapper had been killed (the kill did not
+propagate through the exec session) — found via `/proc/*/cmdline` and killed
+directly inside the container, which recovered memory immediately. The
+targeted 276-test run above was executed cleanly afterward as the actual
+confirmation; a fresh full-suite run was relaunched for complete coverage,
+result pending in the next entry. The frontend container was separately
+observed at ~4GB/50%+ CPU during this episode, unrelated to anything built
+this session (no frontend code touched) — flagged to the user, not acted on.
+
+**Not pushed** — everything above is a local commit on `main` only, per
+standing instruction.

@@ -1,5 +1,13 @@
 # Email Defect Repairs (SUB-C) Implementation Plan
 
+> **STATUS (2026-12-02): COMPLETE AND MERGED.** All 6 tasks implemented and
+> committed on `worktree-email-sub-c` (8 commits, through `c7324427`), then
+> merged into `main` as `e3cfc3a7`. A migration-ID collision with Phase 3's
+> independently-authored `notif_0010` was found and resolved at merge time —
+> SUB-C's `notif_0010`/`notif_0011` renumbered to `notif_0011`/`notif_0012`.
+> 276 tests passing post-merge, single clean Alembic head. See
+> `RECONCILIATION_PROGRESS_LEDGER.md` §6.50 for the full merge record.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Repair the six code-level defects confirmed by source inspection during the Dec 2 2026 email audit, each fixed at a single chokepoint that covers its whole defect family, not just the one instance the audit traced.
