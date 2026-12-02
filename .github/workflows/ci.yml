@@ -535,6 +535,14 @@ jobs:
       - name: Seed demo data
         run: ./scripts/seed-demo.sh --lang es
 
+      - name: Seed multi-clinic E2E fixture
+        # clinic-switching.spec.ts and the RTL describe in
+        # responsive-rtl.spec.ts need a user with >1 membership;
+        # seed_second_demo_clinic.py is this scenario's documented,
+        # explicit precondition — deliberately not part of seed_demo.py
+        # itself (see that script's own docstring).
+        run: docker compose exec -T backend python scripts/seed_second_demo_clinic.py
+
       - name: Install optional modules covered by e2e
         # `periodontogram` ships `auto_install=False`; its spec assumes an
         # operator installed it. Pending installs apply on backend boot.

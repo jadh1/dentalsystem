@@ -7,6 +7,9 @@
 #     devtools full-page reloads abort Playwright navigation (#260):
 #       NUXT_DEVTOOLS=false docker compose up -d frontend
 #   - demo data is seeded (./scripts/seed-demo.sh)
+#   - multi-clinic fixture for clinic-switching.spec.ts / the RTL
+#     describe in responsive-rtl.spec.ts:
+#       docker compose exec -T backend python scripts/seed_second_demo_clinic.py
 #   - Playwright browsers installed on host:
 #       (cd frontend && npx playwright install chromium)
 #
