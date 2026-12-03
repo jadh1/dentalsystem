@@ -1284,3 +1284,42 @@ foreground conversation, **and** Model B as the approved Batch 10 target,
 **and** preserve rather than revert the already-built minimal work — is
 what this entry and ADR 0048 reflect. Flagged here so the collision isn't
 silently lost once resolved.
+
+### 6.53 Two self-corrections to §6.52/the master report: Batch 3 was never "NOT STARTED," and the "7 of 10 fully closed" headline didn't match its own table
+
+Caught by the user directly asking "are these correct?" against a status
+summary this session had already given — re-verifying rather than
+re-asserting found two real errors, both now fixed in
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md`:
+
+**Batch 3's own row had been stale for multiple passes.** It read "NOT
+STARTED — confirmed via exhaustive grep, zero hits for
+`PatientLocationAccess`." A fresh grep this pass found the opposite: the
+data model and service layer are fully built —
+`app/modules/patients/models.py` (`PatientLocationAccess`),
+`location_access.py` (`PatientLocationAccessService` — `grant`/`revoke`/
+`has_access`/`list_grants`, with the home-clinic exclusion and the
+partial-unique-index-backed duplicate-grant rejection already correct),
+migration `pat_0004_patient_location_access.py`, `Patient.organization_id`.
+The module's own docstring already names the real remaining scope
+accurately ("No HTTP endpoint or frontend UI exists yet... a separate,
+later frontend task") — this was the approved scope split all along, not
+an omission anyone introduced. Batch 3 is the same shape as Batches 4/6:
+backend done, UI not yet built — not "complete" (what an earlier summary
+this pass wrongly called it) and not "not started" (what the doc had said
+for however many passes preceded this one).
+
+**The "7 of 10 fully closed" headline was simple bad arithmetic against
+its own table.** The table only ever supported 5 unambiguous closures
+(1, 2, 4, 5, 7) once Batch 3 is correctly classified alongside Batch 6 as
+backend-only, not closed. Corrected count, stated once and not restated
+differently in three different places this time: **5 fully closed, 2
+partially closed (3, 6 — backend/data-model done, frontend or HTTP
+surface missing), 2 in progress (8, 10), 1 deliberately deferred (9).**
+
+**Lesson, stated plainly rather than left implicit**: a status summary
+produced from memory of earlier verification work is not itself
+verification — it was this session's own re-check, prompted by the user's
+"are these correct?", that caught both errors, not a fresh read of
+source. Re-verify the specific claim being restated, every time it's
+restated, not just the first time it's established.
