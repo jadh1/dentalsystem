@@ -43,6 +43,14 @@ CORE_PERMISSIONS: Final[list[str]] = [
     # Department management (Phase 4 Batch 4)
     "admin.departments.read",
     "admin.departments.write",
+    # Organization membership management (Phase 4 Batch 10, ADR 0048) —
+    # gates router_organizations.py's member-management endpoints.
+    # Granted to the organization-system roles below via
+    # ORG_ROLE_PERMISSIONS, never via ROLE_PERMISSIONS (a clinic role,
+    # even admin's "*", must never satisfy require_org_permission — see
+    # ADR 0048 §4's explicit non-goal).
+    "admin.organizations.read",
+    "admin.organizations.write",
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",
@@ -59,6 +67,18 @@ ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
     "hygienist": [],
     "assistant": [],
     "receptionist": [],
+}
+
+#: Organization-scoped role -> core-permission grants (Phase 4 Batch 10,
+#: ADR 0048). A disjoint map from :data:`ROLE_PERMISSIONS` — resolved only
+#: by the organization-scoped resolver functions in ``rbac.py``
+#: (``scope='organization'`` roles), never merged into a clinic role's
+#: grant set. Only two organization-system roles ship this increment, per
+#: the ADR's own scoping note (custom organization roles are a later
+#: increment, not a blocker here).
+ORG_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
+    "org_admin": ["*"],
+    "org_reporting_viewer": ["reports.organization.read"],
 }
 
 

@@ -8,41 +8,35 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic, ClinicMembership
+from app.core.auth.models import Clinic
 
 from .billing import BillingReportService
 
 
 class OrganizationReportService:
-    """Cross-clinic aggregation, scoped to clinics the caller belongs to.
+    """Cross-clinic aggregation, scoped to every clinic in the organization.
 
-    There is no separate org-level role or permission table (Phase 4
-    Batch 10, minimal design — see the master reconciliation report's
-    own row): the acceptance criterion ("must not expose a location the
-    requesting user has no membership in") is satisfied directly by
-    scoping every aggregation to the caller's own ``ClinicMembership``
-    rows, never to "every clinic in the organization".
+    ADR 0048 (Phase 4 Batch 10, Model B): the acceptance criterion ("must
+    not expose a location the requesting user has no membership in") is
+    now satisfied by the org-level permission check in
+    ``require_org_permission`` (the router dependency, checked *before*
+    this service runs at all) — not by additionally filtering to the
+    caller's own ``ClinicMembership`` rows, which was only ever a proxy
+    for that check and which would wrongly exclude clinics from an
+    org-only member (zero ``ClinicMembership`` rows anywhere), the actual
+    case this ADR exists to unlock.
     """
 
     @staticmethod
-    async def _member_clinics(
-        db: AsyncSession, user_id: UUID, organization_id: UUID
-    ) -> list[Clinic]:
+    async def _organization_clinics(db: AsyncSession, organization_id: UUID) -> list[Clinic]:
         result = await db.execute(
-            select(Clinic)
-            .join(ClinicMembership, ClinicMembership.clinic_id == Clinic.id)
-            .where(
-                ClinicMembership.user_id == user_id,
-                Clinic.organization_id == organization_id,
-            )
-            .order_by(Clinic.name)
+            select(Clinic).where(Clinic.organization_id == organization_id).order_by(Clinic.name)
         )
         return list(result.scalars().all())
 
     @staticmethod
     async def billing_summary(
         db: AsyncSession,
-        user_id: UUID,
         organization_id: UUID,
         date_from: date,
         date_to: date,
@@ -53,7 +47,7 @@ class OrganizationReportService:
         ``BillingReportService.get_summary`` this reuses per clinic — no
         logic is duplicated, only aggregated.
         """
-        clinics = await OrganizationReportService._member_clinics(db, user_id, organization_id)
+        clinics = await OrganizationReportService._organization_clinics(db, organization_id)
 
         rows: list[dict[str, Any]] = []
         total_invoiced = Decimal("0")

@@ -161,6 +161,25 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/verifactu/hook.py",
         "regenerate_after_party_change",
     ): "invoice.id already loaded/authorized by its caller",
+    # -- organization-scoped by design (ADR 0048, Phase 4 Batch 10): a
+    # second, orthogonal role scope alongside clinic. Role.clinic_id is
+    # always NULL on these rows (scope='organization', enforced by a DB
+    # CHECK) — there is no clinic_id to scope by, the isolation boundary
+    # here is organization_id via OrganizationMembership/
+    # get_organization_context instead, verified in
+    # test_organization_scoped_rbac.py --
+    ("core/auth/rbac.py", "_load_org_role"): (
+        "org-scoped sibling of _load_role (ADR 0048) — queries scope='organization' "
+        "rows, which are never clinic_id-scoped by construction"
+    ),
+    ("core/auth/router_organizations.py", "_org_role_id"): (
+        "resolves one of the two seeded organization-system roles by name; "
+        "scope='organization', no clinic_id on these rows"
+    ),
+    ("core/auth/seed_rbac.py", "_ensure_org_system_roles"): (
+        "seeds/reconciles the organization-system roles themselves — "
+        "org-scoped sibling of _ensure_system_roles, same reason"
+    ),
 }
 
 

@@ -1,6 +1,6 @@
-# 0048. Organization-scoped RBAC extension (Phase 4 Batch 10, Model B)
+# 0048 — Organization-scoped RBAC extension (Phase 4 Batch 10, Model B)
 
-- Status: Proposed
+- Status: Accepted and implemented (2026-12-03)
 - Date: 2026-12-03
 - Deciders: (pending)
 - Tags: rbac, organizations, multi-tenancy, reports

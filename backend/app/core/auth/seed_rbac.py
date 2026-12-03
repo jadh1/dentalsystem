@@ -37,17 +37,61 @@ from .models import (
     Role,
     RolePermission,
 )
-from .permissions import CORE_PERMISSIONS, ROLE_PERMISSIONS
+from .permissions import CORE_PERMISSIONS, ORG_ROLE_PERMISSIONS, ROLE_PERMISSIONS
 
 logger = logging.getLogger(__name__)
 
 
 async def _ensure_system_roles(db: AsyncSession) -> dict[str, Role]:
-    existing = (await db.execute(select(Role).where(Role.clinic_id.is_(None)))).scalars().all()
+    """The 5 clinic-system roles. Scoped to ``scope='clinic'`` explicitly
+    (not just ``clinic_id IS NULL``) — the 2 organization-system roles
+    (ADR 0048) also have ``clinic_id IS NULL``, and would otherwise be
+    swept into this dict and have their grants wiped by
+    ``_reconcile_role`` computing an empty clinic grant set for a name
+    :data:`ROLE_PERMISSIONS` doesn't know."""
+    existing = (
+        (await db.execute(select(Role).where(Role.clinic_id.is_(None), Role.scope == "clinic")))
+        .scalars()
+        .all()
+    )
     by_name = {r.name: r for r in existing}
     for name in ROLE_PERMISSIONS:
         if name not in by_name:
-            role = Role(id=uuid4(), clinic_id=None, name=name, is_system=True)
+            role = Role(id=uuid4(), clinic_id=None, name=name, is_system=True, scope="clinic")
+            db.add(role)
+            by_name[name] = role
+    await db.flush()
+    return by_name
+
+
+async def _ensure_org_system_roles(db: AsyncSession) -> dict[str, Role]:
+    """The 2 organization-system roles (Phase 4 Batch 10, ADR 0048) —
+    sibling of :func:`_ensure_system_roles`, scoped to
+    ``scope='organization'`` instead of clinic. Normally these already
+    exist (migration 0014 seeds the rows directly, since a migration
+    can't import application code); this only creates them when missing
+    — e.g. a test schema built via ``Base.metadata.create_all()``, which
+    never runs migrations at all."""
+    existing = (
+        (
+            await db.execute(
+                select(Role).where(Role.organization_id.is_(None), Role.scope == "organization")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_name = {r.name: r for r in existing}
+    for name in ORG_ROLE_PERMISSIONS:
+        if name not in by_name:
+            role = Role(
+                id=uuid4(),
+                clinic_id=None,
+                organization_id=None,
+                name=name,
+                is_system=True,
+                scope="organization",
+            )
             db.add(role)
             by_name[name] = role
     await db.flush()
@@ -128,12 +172,25 @@ def _computed_grant_set(role: str) -> list[str]:
     return granted
 
 
+def _computed_org_grant_set(role: str) -> list[str]:
+    """Grant set for an organization-system role (ADR 0048): just
+    :data:`ORG_ROLE_PERMISSIONS` — no manifest merging. No module today
+    declares an organization-scoped grant (manifests only ever declare
+    clinic-role grants), so there is nothing to merge in; keeping this
+    separate from :func:`_computed_grant_set` rather than parameterizing
+    it means a future module manifest growing org-scoped grants is a
+    deliberate, visible addition here, not a silent side effect of reusing
+    the clinic function."""
+    return list(ORG_ROLE_PERMISSIONS.get(role, ()))
+
+
 async def _reconcile_role(
     db: AsyncSession,
     role: Role,
     found: dict[str, tuple[str, Permission]],
+    grant_codes: list[str],
 ) -> None:
-    target_ids = {str(found[c][1].id) for c in _computed_grant_set(role.name)}
+    target_ids = {str(found[c][1].id) for c in grant_codes}
 
     existing = (
         (await db.execute(select(RolePermission).where(RolePermission.role_id == role.id)))
@@ -177,16 +234,20 @@ async def seed_rbac(db: AsyncSession) -> None:
     from .rbac import invalidate_rbac_cache
 
     roles = await _ensure_system_roles(db)
+    org_roles = await _ensure_org_system_roles(db)
     found = await _catalogue(db, roles)
 
     for role in roles.values():
-        await _reconcile_role(db, role, found)
+        await _reconcile_role(db, role, found, _computed_grant_set(role.name))
+    for role in org_roles.values():
+        await _reconcile_role(db, role, found, _computed_org_grant_set(role.name))
 
     await db.commit()
     invalidate_rbac_cache()
 
     logger.info(
-        "RBAC seeded: %d permission rows, %d system roles",
+        "RBAC seeded: %d permission rows, %d system roles, %d organization-system roles",
         len(found),
         len(roles),
+        len(org_roles),
     )

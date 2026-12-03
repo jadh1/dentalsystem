@@ -198,3 +198,81 @@ async def has_permission_for(
     if settings.RBAC_FROM_DB:
         return await has_permission_in_clinic(db, clinic_id, role_name, permission)
     return has_permission(role_name, permission)
+
+
+# ============================================================================
+# Organization-scoped resolution (Phase 4 Batch 10, ADR 0048)
+#
+# Siblings of the clinic functions above, not a fork: same Permission/
+# RolePermission tables, same permission_matches wildcard logic, same
+# _RoleSetCache instance (its key is already (UUID | None, str) — an
+# organization_id and a clinic_id are both just a UUID to the cache, so
+# one invalidate_rbac_cache() call correctly clears both scopes). Only
+# the Role lookup predicate differs: scope='organization' instead of
+# scope='clinic' (implicit via clinic_id in the sibling above).
+#
+# Unlike the clinic functions, there is no RBAC_FROM_DB branch and no
+# legacy-static-map fallback: organization-level permissions did not
+# exist before this ADR, so there is nothing to fall back to and no
+# flag-flip risk analogous to Batch 8's. DB-backed unconditionally.
+# ============================================================================
+
+
+async def _load_org_role(db: AsyncSession, organization_id: UUID, role_name: str) -> Role | None:
+    stmt = (
+        select(Role)
+        .where(Role.name == role_name, Role.scope == "organization")
+        .where((Role.organization_id == organization_id) | (Role.organization_id.is_(None)))
+        .order_by((Role.organization_id.is_(None)).asc())
+    )
+    return (await db.execute(stmt)).scalars().first()
+
+
+async def resolve_granted_permissions_for_org(
+    db: AsyncSession, organization_id: UUID, role_name: str
+) -> set[str]:
+    """Organization-scoped sibling of :func:`resolve_granted_permissions`.
+
+    No clinic-override-equivalent layer exists for organizations this
+    increment (only 2 seeded system roles, no organization-custom roles
+    yet — ADR 0048's own deferred scope) — the role's own
+    ``role_permissions`` rows are the final answer, no override pass."""
+    cache_key = (organization_id, role_name)
+    cached = _role_set_cache.get(*cache_key)
+    if cached is not None:
+        return cached
+
+    role = await _load_org_role(db, organization_id, role_name)
+    if role is None:
+        return set()
+    granted = await _role_granted_permissions(db, role)
+
+    _role_set_cache.put(*cache_key, granted)
+    return granted
+
+
+async def has_permission_in_org(
+    db: AsyncSession, organization_id: UUID, role_name: str, permission: str
+) -> bool:
+    """True if an organization membership with ``role_name`` in
+    ``organization_id`` holds ``permission`` (wildcards honoured)."""
+    granted = await resolve_granted_permissions_for_org(db, organization_id, role_name)
+    if "*" in granted:
+        return True
+    return any(permission_matches(permission, g) for g in granted)
+
+
+async def granted_permissions_for_org(
+    db: AsyncSession, organization_id: UUID, role_name: str
+) -> list[str]:
+    """Effective permission codes for an organization-scoped role."""
+    return sorted(await resolve_granted_permissions_for_org(db, organization_id, role_name))
+
+
+async def has_permission_for_org(
+    db: AsyncSession, organization_id: UUID, role_name: str, permission: str
+) -> bool:
+    """Single-permission check for ``require_org_permission``. Unlike
+    :func:`has_permission_for`, unconditionally DB-backed — see module
+    docstring above."""
+    return await has_permission_in_org(db, organization_id, role_name, permission)

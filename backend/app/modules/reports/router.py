@@ -6,11 +6,17 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from fastapi import status as http_status
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.auth.dependencies import (
+    ClinicContext,
+    OrganizationContext,
+    get_clinic_context,
+    get_organization_context,
+    require_org_permission,
+    require_permission,
+)
 from app.core.csv_safety import csv_row
 from app.core.schemas import ApiResponse
 from app.database import get_db
@@ -617,27 +623,26 @@ async def get_productivity(
 
 @router.get("/organization/billing-summary", response_model=ApiResponse[OrganizationBillingSummary])
 async def get_organization_billing_summary(
-    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
-    _: Annotated[None, Depends(require_permission("reports.organization.read"))],
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("reports.organization.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     date_from: date = Query(..., description="Start date for the report period"),
     date_to: date = Query(..., description="End date for the report period"),
 ) -> ApiResponse[OrganizationBillingSummary]:
     """Billing summary per clinic + organization totals.
 
-    Scoped to clinics in the caller's organization where the caller
-    holds a ``ClinicMembership`` — never "every clinic in the
-    organization". A clinic the requester has no membership in can
-    never appear here, by construction of the underlying query, not by
-    a filter applied after the fact.
+    ADR 0048 §5: gated by ``require_org_permission`` via
+    ``OrganizationContext`` now, not a clinic permission check — the
+    caller no longer needs a ``ClinicMembership`` anywhere (the Model B
+    motivating case this ADR exists to unlock). Scope changes to every
+    clinic in the organization: the org-level permission check above has
+    already gated *who* may call this at all, so scoping further to the
+    caller's own clinic memberships was only ever a proxy for "are they
+    allowed to see the org," which the real org-permission check now
+    does directly.
     """
-    if ctx.organization_id is None:
-        raise HTTPException(
-            status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail="This clinic is not assigned to an organization.",
-        )
     data = await OrganizationReportService.billing_summary(
-        db, ctx.user_id, ctx.organization_id, date_from, date_to
+        db, ctx.organization_id, date_from, date_to
     )
     return ApiResponse(
         data=OrganizationBillingSummary(

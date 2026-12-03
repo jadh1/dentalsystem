@@ -1,21 +1,29 @@
 """Phase 4 Batch 10: organization-level billing report.
 
-Covers the minimal cut's core acceptance criterion from the master
-reconciliation report: "must not expose a location the requesting user
-has no membership in" — by construction, not by a filter bolted on
-after the fact (``OrganizationReportService._member_clinics`` only ever
-selects clinics joined through the caller's own ``ClinicMembership``
-rows).
+ADR 0048 (Model B) moved this endpoint's auth gate and aggregation scope
+from "clinics the caller has a ClinicMembership in" to a real
+organization-scoped permission check (``require_org_permission`` via
+``OrganizationContext``) gating "every clinic in the organization" —
+the privilege-escalation/tenant-isolation/revocation adversarial
+coverage for that move lives in
+``tests/test_organization_scoped_rbac.py``, not duplicated here. This
+file covers what's specific to the report itself: aggregation
+correctness (per-clinic rows + organization totals) and that both
+organization-system roles can reach it per their declared grants.
 """
 
+from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic, ClinicMembership, Organization, User
+from app.core.auth.models import Clinic, Organization, OrganizationMembership, Role, User
 from app.core.auth.service import create_access_token
+from app.modules.billing.models import Invoice
+from app.modules.patients.models import Patient
 
 
 async def _make_org(db: AsyncSession, name: str = "Test Org") -> Organization:
@@ -39,10 +47,6 @@ async def _make_clinic(db: AsyncSession, organization_id, name: str, tax_id: str
     return clinic
 
 
-async def _membership(db: AsyncSession, user_id, clinic_id, role: str = "admin") -> None:
-    db.add(ClinicMembership(id=uuid4(), user_id=user_id, clinic_id=clinic_id, role=role))
-
-
 async def _headers_for(db: AsyncSession, email: str) -> tuple[dict[str, str], User]:
     user = User(
         id=uuid4(),
@@ -57,22 +61,55 @@ async def _headers_for(db: AsyncSession, email: str) -> tuple[dict[str, str], Us
     return {"Authorization": f"Bearer {token}"}, user
 
 
+async def _org_member(db: AsyncSession, user_id, organization_id, role_name: str) -> None:
+    from sqlalchemy import select
+
+    role = (
+        await db.execute(select(Role).where(Role.name == role_name, Role.scope == "organization"))
+    ).scalar_one()
+    db.add(
+        OrganizationMembership(
+            id=uuid4(), user_id=user_id, organization_id=organization_id, role_id=role.id
+        )
+    )
+
+
+async def _invoice(
+    db: AsyncSession, clinic_id, created_by, *, total: str, status: str = "issued"
+) -> None:
+    patient = Patient(id=uuid4(), clinic_id=clinic_id, first_name="Test", last_name="Patient")
+    db.add(patient)
+    await db.flush()
+    db.add(
+        Invoice(
+            id=uuid4(),
+            clinic_id=clinic_id,
+            patient_id=patient.id,
+            invoice_number=f"INV-{uuid4().hex[:8]}",
+            issue_date=date(2026, 6, 1),
+            due_date=date(2026, 6, 30),
+            total=Decimal(total),
+            status=status,
+            created_by=created_by,
+        )
+    )
+
+
 @pytest.mark.asyncio
-async def test_aggregates_only_clinics_the_caller_is_a_member_of(
+async def test_org_admin_sees_aggregated_totals_across_every_clinic(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """The core acceptance criterion: a clinic in the same organization
-    the caller has NO ClinicMembership in must never appear in the
-    aggregate — not merely filtered client-side, unreachable by the
-    underlying query."""
+    """Per-clinic rows and organization totals both reflect every clinic
+    in the organization, summed correctly — not just "clinic is present",
+    the gap the pre-ADR-0048 test suite never actually checked."""
     org = await _make_org(db_session)
-    headers, user = await _headers_for(db_session, "org-report-member@test.clinic")
+    headers, user = await _headers_for(db_session, "org-admin-totals@test.clinic")
+    await _org_member(db_session, user.id, org.id, "org_admin")
 
-    member_clinic = await _make_clinic(db_session, org.id, "Member Clinic", "B11111111")
-    other_clinic = await _make_clinic(
-        db_session, org.id, "Other Clinic (no membership)", "B22222222"
-    )
-    await _membership(db_session, user.id, member_clinic.id, role="admin")
+    clinic_a = await _make_clinic(db_session, org.id, "Clinic A", "B88888881")
+    clinic_b = await _make_clinic(db_session, org.id, "Clinic B", "B88888882")
+    await _invoice(db_session, clinic_a.id, user.id, total="100.00")
+    await _invoice(db_session, clinic_b.id, user.id, total="50.00")
     await db_session.commit()
 
     response = await client.get(
@@ -82,49 +119,23 @@ async def test_aggregates_only_clinics_the_caller_is_a_member_of(
     )
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    clinic_ids = {c["clinic_id"] for c in data["clinics"]}
-    assert str(member_clinic.id) in clinic_ids
-    assert str(other_clinic.id) not in clinic_ids
+    assert Decimal(data["total_invoiced"]) == Decimal("150.00")
+    assert data["invoice_count"] == 2
+    by_clinic = {c["clinic_id"]: c for c in data["clinics"]}
+    assert Decimal(by_clinic[str(clinic_a.id)]["total_invoiced"]) == Decimal("100.00")
+    assert Decimal(by_clinic[str(clinic_b.id)]["total_invoiced"]) == Decimal("50.00")
 
 
 @pytest.mark.asyncio
-async def test_non_admin_role_is_denied(client: AsyncClient, db_session: AsyncSession) -> None:
-    """``reports.organization.read`` is admin-wildcard only — a
-    receptionist (no explicit grant) must be denied, not silently
-    aggregated for."""
-    org = await _make_org(db_session)
-    headers, user = await _headers_for(db_session, "org-report-receptionist@test.clinic")
-    clinic = await _make_clinic(db_session, org.id, "Receptionist Clinic", "B33333333")
-    await _membership(db_session, user.id, clinic.id, role="receptionist")
-    await db_session.commit()
-
-    response = await client.get(
-        "/api/v1/reports/organization/billing-summary",
-        params={"date_from": "2026-01-01", "date_to": "2026-12-31"},
-        headers=headers,
-    )
-    assert response.status_code == 403, response.text
-
-
-@pytest.mark.asyncio
-async def test_clinic_without_an_organization_returns_400(
+async def test_org_reporting_viewer_can_read_the_report(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    """A clinic with ``organization_id IS NULL`` (only reachable via the
-    test schema's relaxed nullability, see ``Clinic.organization_id``'s
-    own docstring) answers 400, not a crash or an empty-looking 200."""
-    headers, user = await _headers_for(db_session, "org-report-no-org@test.clinic")
-    clinic = Clinic(
-        id=uuid4(),
-        name="Orphan Clinic",
-        tax_id="B44444444",
-        organization_id=None,
-        address={"street": "Test St", "city": "Madrid"},
-        settings={},
-    )
-    db_session.add(clinic)
-    await db_session.flush()
-    await _membership(db_session, user.id, clinic.id, role="admin")
+    """``org_reporting_viewer``'s one declared grant
+    (``reports.organization.read``) is exactly this endpoint — a
+    read-only org-level viewer must reach it."""
+    org = await _make_org(db_session)
+    headers, user = await _headers_for(db_session, "org-viewer-reads@test.clinic")
+    await _org_member(db_session, user.id, org.id, "org_reporting_viewer")
     await db_session.commit()
 
     response = await client.get(
@@ -132,4 +143,4 @@ async def test_clinic_without_an_organization_returns_400(
         params={"date_from": "2026-01-01", "date_to": "2026-12-31"},
         headers=headers,
     )
-    assert response.status_code == 400, response.text
+    assert response.status_code == 200, response.text

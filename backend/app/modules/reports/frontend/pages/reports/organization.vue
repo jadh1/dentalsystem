@@ -4,8 +4,8 @@ import { toISODate } from '~~/app/utils/wallClock'
 
 const { t } = useI18n()
 const router = useRouter()
-const { fetchOrganizationBillingSummary, formatCurrency, fetchFailed, resetFetchFailed } =
-  useReports()
+const { fetchOrganizationBillingSummary, formatCurrency, fetchFailed, resetFetchFailed }
+  = useReports()
 
 const isLoading = ref(false)
 const summary = ref<OrganizationBillingSummary | null>(null)
@@ -200,7 +200,10 @@ function goBack() {
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--color-border-subtle)]">
-              <tr v-for="clinic in summary.clinics" :key="clinic.clinic_id">
+              <tr
+                v-for="clinic in summary.clinics"
+                :key="clinic.clinic_id"
+              >
                 <td class="px-3 py-2 text-sm text-muted">
                   {{ clinic.clinic_name }}
                 </td>

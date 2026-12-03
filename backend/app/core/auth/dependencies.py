@@ -13,12 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
-from app.core.auth.rbac import has_permission_for
+from app.core.auth.rbac import has_permission_for, has_permission_for_org
 from app.core.log_context import set_request_context
 from app.database import get_db
 
 from .cookies import ACCESS_COOKIE, CSRF_COOKIE, CSRF_HEADER, SAFE_METHODS
-from .models import Clinic, ClinicMembership, User
+from .models import Clinic, ClinicMembership, Organization, OrganizationMembership, Role, User
 from .service import decode_token
 
 # auto_error=False: a missing bearer header is not a 401 by itself any
@@ -204,6 +204,99 @@ async def block_in_demo() -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This action is disabled on the public demo.",
         )
+
+
+class OrganizationContext:
+    """Organization-scoped sibling of :class:`ClinicContext` (Phase 4
+    Batch 10, ADR 0048). Resolved from the caller's
+    :class:`OrganizationMembership` rows only — never from
+    :class:`ClinicMembership` — so a caller with an organization
+    membership and zero clinic memberships anywhere still resolves one,
+    the actual Model B motivating case."""
+
+    def __init__(self, user: User, organization: Organization, role: str):
+        self.user = user
+        self.organization = organization
+        self.organization_id = organization.id
+        self.role = role
+        self.user_id = user.id
+
+
+async def get_organization_context(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    organization_id: UUID | None = None,
+) -> OrganizationContext:
+    """Get organization context for the current user.
+
+    Mirrors :func:`get_clinic_context` exactly: if ``organization_id`` is
+    not supplied and the user has exactly one ``OrganizationMembership``,
+    that one is used; with more than one, ``organization_id`` is
+    required (no deterministic "first" to silently default to); with
+    zero, 403. Never derived from ``ClinicContext`` or any
+    ``ClinicMembership`` — that is the whole point of this being a
+    separate dependency (ADR 0048 §4's explicit non-goal: a
+    ``ClinicMembership``/clinic role must never satisfy
+    ``require_org_permission``, even an admin-wildcard one).
+    """
+    result = await db.execute(
+        select(OrganizationMembership)
+        .options(selectinload(OrganizationMembership.organization))
+        .where(OrganizationMembership.user_id == current_user.id)
+    )
+    memberships = result.scalars().all()
+
+    if not memberships:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User is not a member of any organization",
+        )
+
+    if organization_id:
+        membership = next(
+            (m for m in memberships if m.organization_id == organization_id),
+            None,
+        )
+        if not membership:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User does not have access to this organization",
+            )
+    elif len(memberships) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="organization_id is required: this account has access to multiple organizations",
+        )
+    else:
+        membership = memberships[0]
+
+    role_row = await db.get(Role, membership.role_id)
+
+    return OrganizationContext(
+        user=current_user,
+        organization=membership.organization,
+        role=role_row.name if role_row is not None else "",
+    )
+
+
+def require_org_permission(permission: str) -> Callable:
+    """FastAPI dependency factory requiring a specific organization-scoped
+    permission. Same shape as :func:`require_permission`, checking
+    :func:`has_permission_for_org` against :class:`OrganizationContext`
+    instead of :class:`ClinicContext`.
+    """
+
+    async def permission_checker(
+        ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> None:
+        if not await has_permission_for_org(db, ctx.organization_id, ctx.role, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission denied: {permission}",
+            )
+
+    return permission_checker
 
 
 def require_permission(permission: str) -> Callable:

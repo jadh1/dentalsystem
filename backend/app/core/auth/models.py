@@ -161,7 +161,8 @@ class User(Base, TimestampMixin):
 
 
 class Role(Base, TimestampMixin):
-    """A role a clinic member can hold.
+    """A role a clinic member — or, as of ADR 0048, an organization member
+    — can hold.
 
     ``clinic_id IS NULL`` marks a **system** role (the standard five:
     admin / dentist / hygienist / assistant / receptionist), shared by all
@@ -179,6 +180,23 @@ class Role(Base, TimestampMixin):
     deletion would violate the "narrows, never widens" rule the
     ``Department`` docstring already states; deleting or reassigning the
     role first is the explicit, visible path.
+
+    ``scope``/``organization_id`` (Phase 4 Batch 10, ADR 0048) add
+    **organization** as a second, orthogonal role scope alongside
+    clinic — never a second authorization engine. ``scope='clinic'``
+    (every row before this release, and the default) is the existing
+    clinic/system-role shape above, entirely unaffected. ``scope=
+    'organization'`` roles are resolved by the sibling organization
+    functions in ``rbac.py`` and must have ``clinic_id``/``department_id``
+    both ``NULL`` (enforced by ``ck_roles_org_scope_excludes_clinic``/
+    ``ck_roles_org_scope_excludes_department``) — the two scopes never
+    mix on one row. ``organization_id IS NULL`` on an organization-scoped
+    row marks the two seeded organization-system roles (``org_admin``,
+    ``org_reporting_viewer``), the same "system row, shared, matched with
+    a per-org fallback" shape ``clinic_id IS NULL`` already has for the
+    five clinic-system roles — see ``rbac.py``'s ``_load_org_role``.
+    ``ON DELETE RESTRICT`` on ``organization_id`` mirrors
+    ``department_id``'s own rationale.
     """
 
     __tablename__ = "roles"
@@ -193,18 +211,74 @@ class Role(Base, TimestampMixin):
     department_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("departments.id", ondelete="RESTRICT"), nullable=True, index=True, default=None
     )
+    scope: Mapped[str] = mapped_column(
+        String(20), default="clinic", server_default=text("'clinic'")
+    )
+    organization_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        default=None,
+    )
 
     __table_args__ = (
-        # System roles are unique by name (clinic_id NULL); custom roles are
-        # unique per clinic.
-        UniqueConstraint("clinic_id", "name", name="uq_roles_clinic_name"),
+        # System roles are unique by name within their scope (clinic_id/
+        # organization_id NULL); custom roles are unique per clinic.
+        UniqueConstraint(
+            "scope", "clinic_id", "organization_id", "name", name="uq_roles_scope_name"
+        ),
         # A department-scoped role must be a custom role — a system role
         # (clinic_id NULL) can never be department-scoped.
         CheckConstraint(
             "department_id IS NULL OR clinic_id IS NOT NULL",
             name="ck_roles_department_requires_custom",
         ),
+        CheckConstraint(
+            "scope IN ('clinic', 'organization')",
+            name="ck_roles_scope_valid",
+        ),
+        # The two scopes never mix on one row (ADR 0048 §1).
+        CheckConstraint(
+            "scope != 'organization' OR clinic_id IS NULL",
+            name="ck_roles_org_scope_excludes_clinic",
+        ),
+        CheckConstraint(
+            "scope != 'organization' OR department_id IS NULL",
+            name="ck_roles_org_scope_excludes_department",
+        ),
+        CheckConstraint(
+            "scope = 'organization' OR organization_id IS NULL",
+            name="ck_roles_clinic_scope_excludes_organization",
+        ),
     )
+
+
+class OrganizationMembership(Base, TimestampMixin):
+    """Association between a user and an organization, with an
+    organization-scoped role (Phase 4 Batch 10, ADR 0048).
+
+    Deliberately independent of ``ClinicMembership``: a user may hold an
+    ``OrganizationMembership`` with zero ``ClinicMembership`` rows
+    anywhere — the actual motivating case the Batch 10 minimal cut
+    couldn't satisfy (org-level access without first being an individual
+    clinic member). Mirrors ``ClinicMembership``'s shape deliberately —
+    same conventions, same mixin — but is a wholly separate table; no
+    existing clinic-tenant-isolation invariant is touched.
+    """
+
+    __tablename__ = "organization_memberships"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_org_memberships_org_user"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    role_id: Mapped[UUID] = mapped_column(ForeignKey("roles.id"), index=True)
+
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])
+    organization: Mapped["Organization"] = relationship(foreign_keys=[organization_id])
+    role_ref: Mapped["Role"] = relationship(foreign_keys=[role_id])
 
 
 class Permission(Base, TimestampMixin):
