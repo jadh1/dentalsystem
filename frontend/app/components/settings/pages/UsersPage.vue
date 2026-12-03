@@ -1,21 +1,48 @@
 <script setup lang="ts">
 import type { UserRole, UserUpdate } from '~/types'
-import type { ClinicUser } from '~/composables/useUsers'
+import { SYSTEM_ROLES, type ClinicUser } from '~/composables/useUsers'
 
 const { t, locale } = useI18n()
 const auth = useAuth()
 const { isAdmin } = usePermissions()
-const { users, isLoading, availableRoles, fetchUsers, createInviteLink, updateUser, deleteUser } = useUsers()
+const {
+  users,
+  isLoading,
+  availableRoles,
+  fetchUsers,
+  fetchAvailableRoles,
+  createInviteLink,
+  updateUser,
+  deleteUser
+} = useUsers()
+
+function isSystemRole(role: UserRole): boolean {
+  return (SYSTEM_ROLES as readonly string[]).includes(role)
+}
+const { departments, fetchDepartments } = useDepartments()
 const { public: { productName } } = useRuntimeConfig()
 
+// Empty-string sentinel for "unassigned" — USelect items need a plain
+// value, and `department_id` itself is only ever `null` (via `||` below)
+// once this leaves the form.
+const UNASSIGNED = ''
+const departmentOptions = computed(() => [
+  { value: UNASSIGNED, label: t('settings.departments.unassigned') },
+  ...departments.value.map(d => ({ value: d.id, label: d.name }))
+])
+const departmentNameById = computed(() => new Map(departments.value.map(d => [d.id, d.name])))
+
+// Custom role names are clinic-authored free text (same convention
+// RolesPage.vue already uses) — only the 5 system roles have an i18n
+// key to translate; a custom role's label is its own name, verbatim.
 const translatedRoles = computed(() =>
-  availableRoles.map(role => ({
+  availableRoles.value.map(role => ({
     value: role.value,
-    label: t(`settings.roles.${role.value}`)
+    label: isSystemRole(role.value) ? t(`settings.roles.${role.value}`) : role.value
   }))
 )
 
-const ROLE_ORDER: Record<UserRole, number> = {
+const ROLE_ORDER: Partial<Record<UserRole, number>> = {
   admin: 0,
   dentist: 1,
   hygienist: 2,
@@ -63,6 +90,7 @@ const editing = ref<ClinicUser | null>(null)
 const editData = ref({ email: '', first_name: '', last_name: '', is_active: true })
 const editSelectedRole = ref<UserRole>('receptionist')
 const editIsProfessional = ref(false)
+const editDepartmentId = ref<string>(UNASSIGNED)
 
 // The checkbox follows the role (dentist/hygienist → professional) but
 // the user can override it afterwards — that's the whole point: an
@@ -98,11 +126,19 @@ async function markSelfProfessional(value: boolean) {
 }
 
 onMounted(() => {
-  if (isAdmin.value) fetchUsers()
+  if (isAdmin.value) {
+    fetchUsers()
+    fetchDepartments()
+    fetchAvailableRoles()
+  }
 })
 
 watch(isAdmin, (value) => {
-  if (value) fetchUsers()
+  if (value) {
+    fetchUsers()
+    fetchDepartments()
+    fetchAvailableRoles()
+  }
 })
 
 function isCurrentUser(userId: string): boolean {
@@ -112,18 +148,24 @@ function isCurrentUser(userId: string): boolean {
 type BadgeColor = 'error' | 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'neutral'
 
 function getRoleBadgeColor(role: UserRole): BadgeColor {
-  const colors: Record<UserRole, BadgeColor> = {
+  // Custom roles (RBAC_FROM_DB, Phase 4 Batch 8) have no inherent
+  // colour — 'secondary' distinguishes them from any of the 5
+  // system-role colours below without needing one per custom role.
+  const colors: Partial<Record<UserRole, BadgeColor>> = {
     admin: 'error',
     dentist: 'info',
     hygienist: 'success',
     assistant: 'warning',
     receptionist: 'neutral'
   }
-  return colors[role] || 'neutral'
+  return colors[role] ?? (isSystemRole(role) ? 'neutral' : 'secondary')
 }
 
 function getRoleLabel(role: UserRole): string {
-  return t(`settings.roles.${role}`)
+  // Custom role names are clinic-authored free text, same convention
+  // RolesPage.vue already uses — only the 5 system roles have an
+  // i18n key to translate.
+  return isSystemRole(role) ? t(`settings.roles.${role}`) : role
 }
 
 function openCreate() {
@@ -140,6 +182,7 @@ function openEdit(user: ClinicUser) {
   }
   editSelectedRole.value = user.role
   editIsProfessional.value = user.is_professional
+  editDepartmentId.value = user.department_id ?? UNASSIGNED
   showEdit.value = true
 }
 
@@ -152,7 +195,8 @@ async function handleUpdate() {
     email: editData.value.email,
     role: editSelectedRole.value,
     is_active: editData.value.is_active,
-    is_professional: editIsProfessional.value
+    is_professional: editIsProfessional.value,
+    department_id: editDepartmentId.value || null
   }
   const result = await updateUser(editing.value.id, data)
   isUpdating.value = false
@@ -276,6 +320,14 @@ async function handleDelete() {
             icon="i-lucide-stethoscope"
           >
             {{ t('settings.isProfessional') }}
+          </UBadge>
+          <UBadge
+            v-if="user.department_id && departmentNameById.get(user.department_id)"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-network"
+          >
+            {{ departmentNameById.get(user.department_id) }}
           </UBadge>
           <UBadge
             v-if="!user.is_active"
@@ -442,6 +494,15 @@ async function handleDelete() {
                 <USwitch v-model="editIsProfessional" />
                 <span class="text-sm text-muted">{{ t('settings.isProfessional') }}</span>
               </div>
+            </UFormField>
+
+            <UFormField :label="t('common.department')">
+              <USelect
+                v-model="editDepartmentId"
+                :items="departmentOptions"
+                value-key="value"
+                label-key="label"
+              />
             </UFormField>
 
             <div

@@ -8,13 +8,14 @@
  * Emits `saved` after a successful create; `update:open` to close.
  */
 import type { UserCreate, UserRole } from '~/types'
+import { SYSTEM_ROLES } from '~/composables/useUsers'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'update:open', v: boolean): void, (e: 'saved'): void }>()
 
 const { t, locale } = useI18n()
 const toast = useToast()
-const { availableRoles, createUser, createInviteLink } = useUsers()
+const { availableRoles, fetchAvailableRoles, createUser, createInviteLink } = useUsers()
 const { public: { productName } } = useRuntimeConfig()
 
 const isOpen = computed({
@@ -22,8 +23,18 @@ const isOpen = computed({
   set: (v: boolean) => emit('update:open', v)
 })
 
+function isSystemRole(role: UserRole): boolean {
+  return (SYSTEM_ROLES as readonly string[]).includes(role)
+}
+
+// Custom role names are clinic-authored free text, same convention
+// RolesPage.vue already uses — only the 5 system roles have an i18n
+// key to translate (RBAC_FROM_DB, Phase 4 Batch 8).
 const translatedRoles = computed(() =>
-  availableRoles.map(role => ({ value: role.value, label: t(`settings.roles.${role.value}`) }))
+  availableRoles.value.map(role => ({
+    value: role.value,
+    label: isSystemRole(role.value) ? t(`settings.roles.${role.value}`) : role.value
+  }))
 )
 
 const PROFESSIONAL_ROLES: UserRole[] = ['dentist', 'hygienist']
@@ -47,6 +58,7 @@ watch(() => props.open, (open) => {
   isProfessional.value = true
   invite.value = null
   copied.value = false
+  fetchAvailableRoles()
 })
 
 async function submit() {

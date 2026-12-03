@@ -1,4 +1,4 @@
-import type { User, UserCreate, UserRole, UserUpdate, PaginatedResponse, ApiResponse } from '~/types'
+import type { SystemRole, User, UserCreate, UserRole, UserUpdate, PaginatedResponse, ApiResponse } from '~/types'
 import { errorMessage } from '~/utils/error'
 
 export interface ClinicUser {
@@ -10,6 +10,23 @@ export interface ClinicUser {
   role: UserRole
   is_professional: boolean
   created_at: string
+  department_id: string | null
+}
+
+// The 5 built-in roles, unchanged by RBAC_FROM_DB activation (Phase 4
+// Batch 8) — custom roles are additive, never a replacement. Exported so
+// callers (e.g. UsersPage.vue's label/colour lookups) can tell a system
+// role from a clinic-authored custom one without duplicating this list.
+export const SYSTEM_ROLES: readonly SystemRole[] = [
+  'admin',
+  'dentist',
+  'hygienist',
+  'assistant',
+  'receptionist'
+]
+
+function _systemRoleOptions(): { value: UserRole, label: string }[] {
+  return SYSTEM_ROLES.map(value => ({ value, label: value }))
 }
 
 export function useUsers() {
@@ -21,15 +38,33 @@ export function useUsers() {
   const isLoading = ref(false)
   const error = ref<string | null>(null)
 
-  // Available roles for user creation
+  // Available roles for user creation/assignment: the 5 system roles
+  // plus this clinic's own custom roles (RBAC_FROM_DB, Phase 4 Batch 8
+  // — `_role_is_valid_for_clinic` on the backend accepts a custom role
+  // name once the flag is on; before that, assigning one here would
+  // 422 at the API boundary, same as today). Starts system-only and
+  // widens once `fetchAvailableRoles` resolves, so the picker is never
+  // empty while that request is in flight.
   // Note: Labels are role codes - use t(`settings.roles.${role}`) in templates for translation
-  const availableRoles: { value: UserRole, label: string }[] = [
-    { value: 'admin', label: 'admin' },
-    { value: 'dentist', label: 'dentist' },
-    { value: 'hygienist', label: 'hygienist' },
-    { value: 'assistant', label: 'assistant' },
-    { value: 'receptionist', label: 'receptionist' }
-  ]
+  const availableRoles = ref<{ value: UserRole, label: string }[]>(_systemRoleOptions())
+
+  async function fetchAvailableRoles(): Promise<void> {
+    try {
+      const response = await api.get<ApiResponse<{ name: string, is_system: boolean }[]>>(
+        '/api/v1/roles',
+        { errorToast: false }
+      )
+      const customRoles = response.data
+        .filter(r => !r.is_system)
+        .map(r => ({ value: r.name as UserRole, label: r.name }))
+      availableRoles.value = [..._systemRoleOptions(), ...customRoles]
+    } catch (e) {
+      // Custom-role listing is additive — a failed fetch must never
+      // block basic user management, so the 5 system roles already
+      // set above stay as a safe, fully-functional fallback.
+      console.error('Failed to fetch available roles:', e)
+    }
+  }
 
   async function fetchUsers(): Promise<void> {
     isLoading.value = true
@@ -215,8 +250,9 @@ export function useUsers() {
     users: readonly(users),
     isLoading: readonly(isLoading),
     error: readonly(error),
-    availableRoles,
+    availableRoles: readonly(availableRoles),
     fetchUsers,
+    fetchAvailableRoles,
     createUser,
     createInviteLink,
     updateUser,

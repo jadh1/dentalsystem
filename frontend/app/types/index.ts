@@ -117,7 +117,14 @@ export interface MeResponse {
   permissions: string[]
 }
 
-export type UserRole = 'admin' | 'dentist' | 'hygienist' | 'assistant' | 'receptionist'
+export type SystemRole = 'admin' | 'dentist' | 'hygienist' | 'assistant' | 'receptionist'
+
+// A membership's role is one of the 5 system roles OR a clinic-authored
+// custom role name (RBAC_FROM_DB, Phase 4 Batch 8) — `string & {}` keeps
+// the 5 literals autocompleting in editors while still accepting any
+// custom role string, instead of TypeScript collapsing the union to a
+// bare `string` the moment a plain `string` branch is added.
+export type UserRole = SystemRole | (string & {})
 
 // Professional type — members with `is_professional` on their
 // membership. Usually dentists/hygienists, but any role qualifies
@@ -149,6 +156,10 @@ export interface UserUpdate {
   role?: UserRole
   is_active?: boolean
   is_professional?: boolean
+  // `null` unassigns; omitting the key (not sending `department_id` at
+  // all) leaves it unchanged — the backend tells the two apart via
+  // `model_fields_set`. Always sent explicitly from the edit form.
+  department_id?: string | null
 }
 
 // Patient types
