@@ -454,6 +454,28 @@
     "administrative": {
       "title": "Administratif"
     },
+    "sharedLocations": {
+      "title": "Emplacements partagés",
+      "description": "Cliniques hors de l'établissement d'origine de ce patient disposant d'un accès explicite et révocable.",
+      "grant": "Partager l'accès",
+      "grantModalTitle": "Partager avec un autre établissement",
+      "searchLabel": "Clinique",
+      "searchPlaceholder": "Rechercher par nom de clinique…",
+      "noResults": "Aucune clinique trouvée",
+      "scopeLabel": "Niveau d'accès",
+      "scopeTreatment": "Traitement (accès clinique complet)",
+      "scopeReadOnly": "Lecture seule (visibilité du dossier)",
+      "revoke": "Révoquer l'accès",
+      "empty": "Non partagé avec un autre établissement.",
+      "granted": "Accès accordé",
+      "revoked": "Accès révoqué",
+      "errors": {
+        "fetchFailed": "Impossible de charger les emplacements partagés",
+        "grantFailed": "Impossible d'accorder l'accès",
+        "revokeFailed": "Impossible de révoquer l'accès",
+        "alreadyGranted": "Cette clinique dispose déjà d'un accès actif"
+      }
+    },
     "header": {
       "ariaLabel": "En-tête du patient"
     },
@@ -1292,6 +1314,8 @@
       "overrides": "Dérogations",
       "overridesTitle": "Dérogations de permissions — {name}",
       "overridesHelp": "Accorder des permissions supplémentaires ou révoquer certaines permissions par défaut de ce rôle, pour ce cabinet uniquement. Les autres cabinets ne sont pas affectés.",
+      "clinicWide": "Tout l'établissement (tous les services)",
+      "departmentScopeHelp": "Limitez éventuellement ce rôle à un seul service. Laissez sur « tout l'établissement » pour qu'il s'applique partout. Ne peut pas être modifié tant que quelqu'un détient ce rôle.",
       "created": "Rôle créé",
       "saved": "Rôle enregistré",
       "deleted": "Rôle supprimé",
@@ -1318,6 +1342,26 @@
         "fetchFailed": "Impossible de charger les services",
         "saveFailed": "Impossible d'enregistrer le service",
         "deleteFailed": "Impossible de supprimer le service"
+      }
+    },
+    "organization": {
+      "title": "Organisation",
+      "description": "Gérez qui peut administrer ou consulter les rapports sur l'ensemble des cabinets de votre organisation.",
+      "newMember": "Ajouter un membre",
+      "role": "Rôle",
+      "removeMember": "Retirer le membre",
+      "removeConfirm": "Retirer {name} de cette organisation ? Il/elle conserve l'accès aux cabinets individuels dont il/elle est déjà membre.",
+      "noOrganization": "Vous n'appartenez à aucune organisation pour le moment.",
+      "accessDenied": "Vous n'avez pas d'accès administrateur à cette organisation.",
+      "noMembers": "Aucun membre de l'organisation pour le moment",
+      "added": "Membre ajouté",
+      "saved": "Rôle mis à jour",
+      "removed": "Membre retiré",
+      "errors": {
+        "fetchFailed": "Impossible de charger les membres de l'organisation",
+        "addFailed": "Impossible d'ajouter le membre",
+        "saveFailed": "Impossible de mettre à jour le rôle",
+        "removeFailed": "Impossible de retirer le membre"
       }
     },
     "errors": {
@@ -3171,7 +3215,15 @@
         "desc": "Essayez une plage de dates plus large ou supprimez les filtres."
       }
     },
-    "loadError": "Impossible de charger les données du rapport"
+    "loadError": "Impossible de charger les données du rapport",
+    "organization": {
+      "title": "Organisation",
+      "description": "Résumé de facturation sur l'ensemble des cabinets de votre organisation",
+      "byClinic": "Par cabinet",
+      "clinic": "Cabinet",
+      "noClinics": "Aucun cabinet trouvé dans votre organisation",
+      "noOrganization": "Ce cabinet n'est rattaché à aucune organisation"
+    }
   },
   "billingSettings": {
     "title": "Préférences de facturation",

@@ -200,6 +200,84 @@ const B19_ROLE_MANAGEMENT_KEYS = new Set([
   'common.description'
 ])
 
+// 2026-12-03: Phase 4 Batch 6 (department-scope picker on RolesPage.vue)
+// and Batch 10 (organization membership management UI) both shipped
+// en/ar/fr only, same partial-translation mechanism as every batch above.
+// Also covers reports.organization.* (the pre-existing Batch 10 minimal-cut
+// org billing report page), which had never been registered here either —
+// found while closing out this same session's regression pass.
+const BATCH6_AND_10_ORGANIZATION_KEYS = new Set([
+  'settings.roles.clinicWide',
+  'settings.roles.departmentScopeHelp',
+  'settings.organization.title',
+  'settings.organization.description',
+  'settings.organization.newMember',
+  'settings.organization.role',
+  'settings.organization.removeMember',
+  'settings.organization.removeConfirm',
+  'settings.organization.noOrganization',
+  'settings.organization.accessDenied',
+  'settings.organization.noMembers',
+  'settings.organization.added',
+  'settings.organization.saved',
+  'settings.organization.removed',
+  'settings.organization.errors.fetchFailed',
+  'settings.organization.errors.addFailed',
+  'settings.organization.errors.saveFailed',
+  'settings.organization.errors.removeFailed',
+  'common.department',
+  'reports.organization.title',
+  'reports.organization.description',
+  'reports.organization.byClinic',
+  'reports.organization.clinic',
+  'reports.organization.noClinics',
+  'reports.organization.noOrganization'
+])
+
+// Phase 4 Batch 4 (DepartmentsPage.vue) shipped en/ar/fr only — never
+// registered here either. Found alongside the Batch 6/10 gap above
+// while closing out this session's regression pass.
+const BATCH4_DEPARTMENTS_KEYS = new Set([
+  'settings.departments.title',
+  'settings.departments.description',
+  'settings.departments.newDepartment',
+  'settings.departments.editDepartment',
+  'settings.departments.deleteDepartment',
+  'settings.departments.deleteConfirm',
+  'settings.departments.memberCount',
+  'settings.departments.noDepartments',
+  'settings.departments.unassigned',
+  'settings.departments.created',
+  'settings.departments.saved',
+  'settings.departments.deleted',
+  'settings.departments.errors.fetchFailed',
+  'settings.departments.errors.saveFailed',
+  'settings.departments.errors.deleteFailed'
+])
+
+// Phase 4 Batch 3 (PatientLocationAccess cross-location sharing UI)
+// shipped en/ar/fr only — same mechanism, found the same way.
+const BATCH3_SHARED_LOCATIONS_KEYS = new Set([
+  'patients.sharedLocations.title',
+  'patients.sharedLocations.description',
+  'patients.sharedLocations.grant',
+  'patients.sharedLocations.grantModalTitle',
+  'patients.sharedLocations.searchLabel',
+  'patients.sharedLocations.searchPlaceholder',
+  'patients.sharedLocations.noResults',
+  'patients.sharedLocations.scopeLabel',
+  'patients.sharedLocations.scopeTreatment',
+  'patients.sharedLocations.scopeReadOnly',
+  'patients.sharedLocations.revoke',
+  'patients.sharedLocations.empty',
+  'patients.sharedLocations.granted',
+  'patients.sharedLocations.revoked',
+  'patients.sharedLocations.errors.fetchFailed',
+  'patients.sharedLocations.errors.grantFailed',
+  'patients.sharedLocations.errors.revokeFailed',
+  'patients.sharedLocations.errors.alreadyGranted'
+])
+
 const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
   // ar already had full parity before the business-category/progress-verb
   // batch (shipped en/es only, see MODULES_PARTIAL_KEYS above) — it needs
@@ -211,15 +289,15 @@ const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
   // above. Never registered — found while closing out a Phase 1
   // regression pass.
   'host/fr.json': MODULES_PARTIAL_KEYS,
-  'host/de.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/es.json': union(MODULES_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/hi.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/hu.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/it.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/pl.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/pt.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/ta.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS),
-  'host/te.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS)
+  'host/de.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/es.json': union(MODULES_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/hi.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/hu.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/it.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/pl.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/pt.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/ta.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS),
+  'host/te.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS)
 }
 
 // 2026-11-20: the same UI-polish pass touched a batch of module layers

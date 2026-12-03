@@ -454,6 +454,28 @@
     "administrative": {
       "title": "Administrative"
     },
+    "sharedLocations": {
+      "title": "Shared locations",
+      "description": "Clinics outside this patient's home location with explicit, revocable access.",
+      "grant": "Share access",
+      "grantModalTitle": "Share with another location",
+      "searchLabel": "Clinic",
+      "searchPlaceholder": "Search by clinic name…",
+      "noResults": "No clinics found",
+      "scopeLabel": "Access level",
+      "scopeTreatment": "Treatment (full clinical access)",
+      "scopeReadOnly": "Read-only (chart visibility)",
+      "revoke": "Revoke access",
+      "empty": "Not shared with any other location.",
+      "granted": "Access granted",
+      "revoked": "Access revoked",
+      "errors": {
+        "fetchFailed": "Could not load shared locations",
+        "grantFailed": "Could not grant access",
+        "revokeFailed": "Could not revoke access",
+        "alreadyGranted": "This clinic already has active access"
+      }
+    },
     "header": {
       "ariaLabel": "Patient header"
     },
@@ -1292,6 +1314,8 @@
       "overrides": "Overrides",
       "overridesTitle": "Permission overrides — {name}",
       "overridesHelp": "Grant extra permissions or revoke some of this role's defaults for this clinic only. Other clinics are unaffected.",
+      "clinicWide": "Clinic-wide (all departments)",
+      "departmentScopeHelp": "Optionally narrow this role to one department. Leave it clinic-wide to apply everywhere. Cannot be changed while someone holds this role.",
       "created": "Role created",
       "saved": "Role saved",
       "deleted": "Role deleted",
@@ -1318,6 +1342,26 @@
         "fetchFailed": "Could not load departments",
         "saveFailed": "Could not save department",
         "deleteFailed": "Could not delete department"
+      }
+    },
+    "organization": {
+      "title": "Organization",
+      "description": "Manage who can administer or view reporting across every clinic in your organization.",
+      "newMember": "Add member",
+      "role": "Role",
+      "removeMember": "Remove member",
+      "removeConfirm": "Remove {name} from this organization? They keep access to any individual clinics they already belong to.",
+      "noOrganization": "You don't belong to any organization yet.",
+      "accessDenied": "You don't have organization-admin access here.",
+      "noMembers": "No organization members yet",
+      "added": "Member added",
+      "saved": "Role updated",
+      "removed": "Member removed",
+      "errors": {
+        "fetchFailed": "Could not load organization members",
+        "addFailed": "Could not add member",
+        "saveFailed": "Could not update role",
+        "removeFailed": "Could not remove member"
       }
     },
     "errors": {

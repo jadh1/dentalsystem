@@ -21,6 +21,17 @@ const {
   deleteRole,
   setRoleOverrides
 } = useRoles()
+const { departments, fetchDepartments } = useDepartments()
+
+// Empty-string sentinel for "clinic-wide" — same convention as
+// UsersPage.vue's UNASSIGNED; `department_id` itself is only ever a
+// UUID or `null` once this leaves the form.
+const CLINIC_WIDE = ''
+const departmentScopeOptions = computed(() => [
+  { value: CLINIC_WIDE, label: t('settings.roles.clinicWide') },
+  ...departments.value.map(d => ({ value: d.id, label: d.name }))
+])
+const departmentNameById = computed(() => new Map(departments.value.map(d => [d.id, d.name])))
 
 const SYSTEM_ORDER: Record<string, number> = {
   admin: 0,
@@ -48,6 +59,7 @@ const sortedRoles = computed<Role[]>(() =>
 onMounted(() => {
   fetchRoles()
   fetchCatalog()
+  fetchDepartments()
 })
 
 // ---- Create/edit custom role -----------------------------------------
@@ -57,12 +69,14 @@ const isSaving = ref(false)
 const editingRole = ref<Role | null>(null)
 const formName = ref('')
 const formDescription = ref('')
+const formDepartmentId = ref(CLINIC_WIDE)
 const formChecked = ref<Set<string>>(new Set())
 
 function openCreate() {
   editingRole.value = null
   formName.value = ''
   formDescription.value = ''
+  formDepartmentId.value = CLINIC_WIDE
   formChecked.value = new Set()
   showEditor.value = true
 }
@@ -71,6 +85,7 @@ function openEditCustom(role: Role) {
   editingRole.value = role
   formName.value = role.name
   formDescription.value = ''
+  formDepartmentId.value = role.department_id ?? CLINIC_WIDE
   formChecked.value = new Set(role.permissions)
   showEditor.value = true
 }
@@ -87,17 +102,20 @@ async function saveRole() {
   isSaving.value = true
   try {
     const permissions = [...formChecked.value]
+    const department_id = formDepartmentId.value || null
     if (editingRole.value) {
       await updateRole(editingRole.value.id, {
         name: formName.value.trim(),
         description: formDescription.value.trim() || undefined,
-        permissions
+        permissions,
+        department_id
       })
     } else {
       await createRole({
         name: formName.value.trim(),
         description: formDescription.value.trim() || undefined,
-        permissions
+        permissions,
+        department_id
       })
     }
     showEditor.value = false
@@ -208,6 +226,14 @@ async function saveOverrides() {
           >
             {{ role.is_system ? t('settings.roles.system') : t('settings.roles.custom') }}
           </UBadge>
+          <UBadge
+            v-if="role.department_id && departmentNameById.get(role.department_id)"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-network"
+          >
+            {{ departmentNameById.get(role.department_id) }}
+          </UBadge>
           <UButton
             v-if="role.is_system"
             size="sm"
@@ -259,6 +285,19 @@ async function saveOverrides() {
               <UInput
                 v-model="formDescription"
                 class="w-full"
+                :disabled="isSaving"
+              />
+            </UFormField>
+            <UFormField
+              :label="t('common.department')"
+              :help="t('settings.roles.departmentScopeHelp')"
+            >
+              <USelect
+                v-model="formDepartmentId"
+                class="w-full"
+                :items="departmentScopeOptions"
+                value-key="value"
+                label-key="label"
                 :disabled="isSaving"
               />
             </UFormField>

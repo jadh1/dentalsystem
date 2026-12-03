@@ -78,6 +78,24 @@ export default defineNuxtPlugin(() => {
     order: 30
   })
 
+  // Phase 4 Batch 10, Model B (ADR 0048): organization membership
+  // management — the frontend half of `/api/v1/organizations/members`.
+  // No `permission:` gate: organization-level permissions aren't part
+  // of the clinic-scoped `/me` payload `usePermissions()` reads, so
+  // this page gates itself (see its own top-of-file note) rather than
+  // being hidden from the nav entirely for the common zero-organization
+  // case.
+  registerSettingsPage({
+    path: 'organization',
+    category: 'people',
+    labelKey: 'settings.organization.title',
+    descriptionKey: 'settings.organization.description',
+    icon: 'i-lucide-building-2',
+    component: () => import('~/components/settings/pages/OrganizationMembersPage.vue'),
+    searchKeywords: ['organization', 'organizacion', 'org admin', 'multi-location', 'multi-clinic'],
+    order: 40
+  })
+
   // ---- Clinical (stub) ----------------------------------------------
   registerSettingsPage({
     path: 'catalog',

@@ -92,10 +92,21 @@ export function useApi() {
     // via object spread order; skipAuth calls (login, public links)
     // never carry one since there is no authenticated clinic yet.
     const { currentClinic } = useClinicState()
-    const effectiveQuery
+    // Phase 4 Batch 10 (ADR 0048): same auto-injection shape as
+    // clinic_id above, for the organization-scoped sibling dependency
+    // (get_organization_context). Harmless on every endpoint that
+    // doesn't declare an organization_id param — FastAPI ignores an
+    // unused query param — so it's safe to inject globally rather than
+    // threading it through every org-gated call site individually.
+    const { currentOrganizationId } = useOrganizationState()
+    const withClinic
       = !skipAuth && currentClinic.value
         ? { clinic_id: currentClinic.value.id, ...query }
         : query
+    const effectiveQuery
+      = !skipAuth && currentOrganizationId.value
+        ? { organization_id: currentOrganizationId.value, ...withClinic }
+        : withClinic
 
     const url = _withQuery(path, effectiveQuery)
 

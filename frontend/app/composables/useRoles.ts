@@ -14,6 +14,7 @@ export interface Role {
   name: string
   is_system: boolean
   description: string | null
+  department_id: string | null
   permissions: string[]
   effective_permissions: string[]
 }
@@ -85,6 +86,7 @@ export function useRoles() {
     name: string
     description?: string
     permissions: string[]
+    department_id?: string | null
   }): Promise<Role | null> {
     try {
       const response = await api.post<ApiResponse<Role>>('/api/v1/roles', data, {
@@ -105,7 +107,7 @@ export function useRoles() {
 
   async function updateRole(
     roleId: string,
-    data: { name?: string, description?: string, permissions?: string[] }
+    data: { name?: string, description?: string, permissions?: string[], department_id?: string | null }
   ): Promise<Role | null> {
     try {
       const response = await api.put<ApiResponse<Role>>(`/api/v1/roles/${roleId}`, data, {
