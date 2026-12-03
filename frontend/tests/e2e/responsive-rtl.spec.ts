@@ -116,6 +116,18 @@ test.describe('RTL (Arabic locale)', () => {
     await loggedIn.goto('/')
     await loggedIn.waitForLoadState('networkidle')
 
+    // `useModules()`'s navigationItems (and this switcher's own
+    // `<ClientOnly>` subtree) are computed/mounted client-side, after
+    // hydration — on the *first* request carrying the `ar` cookie set
+    // by this file's `beforeEach`, that client-side i18n init can race
+    // the SSR-resolved locale (the same lazy-chunk class of bug as
+    // #259/#235/#202, just on a dynamically-computed subtree instead
+    // of static template text). A reload re-hydrates against a cookie
+    // that is already `ar` from the previous request — no mid-flight
+    // transition left to race.
+    await loggedIn.reload()
+    await loggedIn.waitForLoadState('networkidle')
+
     const switcher = loggedIn.getByRole('button', { name: /تبديل العيادة/ }) // "Switch clinic"
     await expect(switcher).toBeVisible({ timeout: 10_000 })
   })
