@@ -417,6 +417,11 @@ function collect() {
                 @edit="openSectionModal('billing')"
               />
 
+              <SharedLocationsCard
+                :patient="patient"
+                :can-edit="canEditPatient"
+              />
+
               <!-- Danger zone -->
               <div class="alert-surface-danger rounded-token-lg px-4 py-3 flex items-center justify-between gap-4">
                 <div class="min-w-0">

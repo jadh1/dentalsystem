@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from .models import Patient, PatientLocationAccess
 
@@ -126,8 +127,18 @@ class PatientLocationAccessService:
     async def list_grants(
         db: AsyncSession, *, patient_id: UUID, active_only: bool = True
     ) -> list[PatientLocationAccess]:
-        """Every grant (active, or including revoked history) for one patient."""
-        stmt = select(PatientLocationAccess).where(PatientLocationAccess.patient_id == patient_id)
+        """Every grant (active, or including revoked history) for one patient.
+
+        Eager-loads ``.clinic`` — the UI needs the target clinic's name,
+        not just its id, and there is no other endpoint that would let it
+        resolve a clinic it doesn't belong to (``/clinics/{id}`` 403s for
+        any clinic but the caller's own).
+        """
+        stmt = (
+            select(PatientLocationAccess)
+            .where(PatientLocationAccess.patient_id == patient_id)
+            .options(selectinload(PatientLocationAccess.clinic))
+        )
         if active_only:
             stmt = stmt.where(PatientLocationAccess.revoked_at.is_(None))
         result = await db.execute(stmt.order_by(PatientLocationAccess.granted_at.desc()))

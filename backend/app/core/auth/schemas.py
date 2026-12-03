@@ -140,6 +140,18 @@ class ClinicMetadataResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ClinicSearchResult(BaseModel):
+    """Minimal clinic identity for cross-clinic pickers (Phase 4 Batch 3's
+    location-access grant UI). Deliberately id + name only — no tax_id,
+    address, phone, or any other clinic metadata; searching clinics by
+    name must not double as a way to harvest another business's details."""
+
+    id: UUID
+    name: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MeResponse(BaseModel):
     """Schema for /me endpoint response."""
 

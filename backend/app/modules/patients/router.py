@@ -283,6 +283,7 @@ async def grant_patient_location_access(
     except PatientLocationAccessError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     await db.commit()
+    await db.refresh(grant, attribute_names=["clinic"])
     return ApiResponse(data=PatientLocationAccessResponse.model_validate(grant))
 
 

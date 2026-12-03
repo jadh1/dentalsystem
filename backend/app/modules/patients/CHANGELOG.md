@@ -30,8 +30,27 @@
   other `clinic_id`-scoped table (appointments, documents, invoices,
   clinical notes, …) is unaffected and deliberately unchanged — per the
   approved design, a grant shares patient *identity*, not the owning
-  clinic's existing clinical/financial records. Frontend UI remains
-  deferred, per the original batch scope.
+  clinic's existing clinical/financial records.
+
+- feat(ui): Phase 4 Batch 3's frontend — the last remaining gap this
+  batch had. `SharedLocationsCard.vue`, a new info card on the patient
+  detail page's Datos tab (after Administrative, before the danger
+  zone), lists active grants by clinic name, with a "Share access"
+  modal (search a clinic by name, pick a scope, grant) and a per-row
+  revoke action. Gated the same way the other info cards are
+  (`canEdit`, i.e. `patients.write`) — the backend's own
+  `_patient_in_home_clinic_or_404` is the real enforcement, so this is
+  convenience, not the authorization boundary.
+  `useLocationAccess.ts` wraps the three existing endpoints plus a new
+  one this needed: `GET /api/v1/auth/clinics/search?q=` (core auth
+  module, `ClinicSearchResult` — id + name only, gated on
+  `patients.write`) — there was previously no way for the UI to find a
+  target clinic to grant to, since `/clinics/{id}` deliberately 403s
+  for any clinic but the caller's own. `PatientLocationAccessResponse`
+  gained `clinic_name` (read off a new one-directional `PatientLocationAccess.clinic`
+  relationship, eager-loaded in `list_grants` / refreshed after
+  `grant`) so the UI never needs a second round trip per grant to
+  resolve a name.
 
 - fix(ui): the date-of-birth field in the patient list's create modal and the demographics edit modal now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 

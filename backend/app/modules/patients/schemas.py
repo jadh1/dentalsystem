@@ -9,7 +9,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, EmailStr, Field
 
 # --- Billing -------------------------------------------------------------
 
@@ -157,10 +157,17 @@ class PatientLocationAccessResponse(BaseModel):
     id: UUID
     patient_id: UUID
     clinic_id: UUID
+    # Read off the ORM relationship (grant.clinic.name), not a second
+    # query the frontend would otherwise need — the dedicated
+    # /clinics/{clinic_id} lookup is deliberately 403 for any clinic but
+    # the caller's own, so this is the only way the grant list can show
+    # a name instead of a bare UUID. Requires the router's query to
+    # eager-load `.clinic` (selectinload) or this raises on access.
+    clinic_name: str = Field(validation_alias=AliasPath("clinic", "name"))
     scope: str
     granted_by_user_id: UUID
     granted_at: datetime
     revoked_by_user_id: UUID | None
     revoked_at: datetime | None
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)

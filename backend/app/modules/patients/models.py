@@ -137,6 +137,10 @@ class PatientLocationAccess(Base, TimestampMixin):
     # explicitly would be meaningless and is rejected at the service
     # layer, not here).
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    # One-directional (no back_populates) — Clinic has no need for a
+    # collection of every grant naming it, only the UI resolving a
+    # grant's clinic name needs this direction.
+    clinic: Mapped[Clinic] = relationship()
     granted_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # "treatment" (full clinical read/write at the granted location) or

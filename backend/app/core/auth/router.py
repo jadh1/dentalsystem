@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from jose import JWTError
 from slowapi import Limiter
@@ -53,6 +53,7 @@ from .schemas import (
     ClinicMetadataResponse,
     ClinicMetadataUpdate,
     ClinicResponse,
+    ClinicSearchResult,
     ForgotPasswordRequest,
     InviteLinkResponse,
     MeResponse,
@@ -1230,6 +1231,40 @@ async def list_user_clinics(
         page=1,
         page_size=len(clinics),
     )
+
+
+@router.get("/clinics/search", response_model=ApiResponse[list[ClinicSearchResult]])
+async def search_clinics(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("patients.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    q: str = Query(min_length=2, max_length=100),
+) -> ApiResponse[list[ClinicSearchResult]]:
+    """Find a clinic by (partial, case-insensitive) name — the picker
+    behind Phase 4 Batch 3's cross-location access grant, which needs to
+    name a target clinic that is deliberately **not** restricted to the
+    caller's own organization (`test_a_grant_for_one_clinic_does_not_grant
+    _access_at_another`'s own docstring: "regardless of organization
+    boundaries"). Gated on `patients.write` — the same permission the
+    grant endpoint itself requires, since this search has no purpose
+    other than feeding that picker. Returns id + name only (`ClinicSearchResult`)
+    — never tax_id/address/phone, so this can't double as a way to look
+    up another business's details. The caller's own clinic is excluded
+    (you don't need to search for yourself to grant cross-location access
+    to yourself).
+
+    Registered before `/clinics/{clinic_id}` deliberately — a static
+    path must come before a parameterized one with the same prefix, or
+    Starlette tries to parse "search" as a UUID path parameter and 422s.
+    """
+    result = await db.execute(
+        select(Clinic)
+        .where(Clinic.id != ctx.clinic_id, func.lower(Clinic.name).contains(q.lower()))
+        .order_by(Clinic.name)
+        .limit(20)
+    )
+    clinics = result.scalars().all()
+    return ApiResponse(data=[ClinicSearchResult.model_validate(c) for c in clinics])
 
 
 @router.get("/clinics/{clinic_id}", response_model=ApiResponse[ClinicMetadataResponse])

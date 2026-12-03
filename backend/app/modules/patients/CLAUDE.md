@@ -85,9 +85,18 @@ index, `revoked_at IS NULL`) allows unlimited historical rows per
 clinic, stamped by `PatientService.create_patient`) makes "all patients
 in this organization" an indexed query without joining through clinics
 — no code reads it for access control yet; that is the later
-13-subsystem tenant-isolation audit's job, which this batch unblocks.
-No HTTP endpoint or frontend UI exists yet (separate, later frontend
-task per the approved batch scope).
+13-subsystem tenant-isolation audit's job, which this batch unblocks
+(closed — `test_tenant_scope_convention.py`).
+
+**HTTP + UI are both delivered.** `POST`/`DELETE`/`GET
+.../location-access` (grant/revoke/audit, home-clinic-only, see
+`permissions.md`); `SharedLocationsCard.vue` on the patient detail
+page's Datos tab — list active grants by clinic name, a "Share access"
+modal (search-by-name picker over the new `GET
+/api/v1/auth/clinics/search`, deliberately not organization-restricted
+— same as the grant endpoint itself, per
+`test_a_grant_for_one_clinic_does_not_grant_access_at_another`), and a
+per-row revoke action.
 
 ## Gotchas
 
