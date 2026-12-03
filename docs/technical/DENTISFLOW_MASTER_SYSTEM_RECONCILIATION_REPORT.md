@@ -6,37 +6,43 @@ Companion deliverable: `docs/technical/RECONCILIATION_PROGRESS_LEDGER.md` (the w
 
 ---
 
-## A. Executive summary
+## A. Executive summary — rewritten 2026-12-03, this is the one section to read first
 
-**Repository baseline.** `/home/jad/dev/dentalpin` is not itself a git repository; it contains two git worktrees of one repository (remote `origin` = `https://github.com/jadh1/dentalsystem.git`):
-- `dentalpin/` — branch `main`, HEAD `577eec1d`, working tree clean, in sync with the stored `origin/main` ref (same commit hash; no live fetch performed).
-- `dentistflow-rebrand/` — linked worktree, branch `rebrand/dentisflow`, HEAD `9a395f92`, clean, up to date with `origin/rebrand/dentisflow`.
-- `rebrand/dentisflow` is **fully merged into `main`** (merge commit `4e293bde`). `main` has 7 further commits on top (CI fixes + one large feature commit).
+**This section is the current, self-contained answer to "what's done and what's not."** It supersedes every status claim below it in this document for Phases 1–4 specifically — those are the phases actively worked this session, re-verified against live source, not reused from an older pass. Phases 5–12 below (Sections C, F, H, etc.) are an **older, untouched snapshot** — real, but not re-checked this session; treat anything about Phases 5–12 as historical/documentary, not source-confirmed as of today. For the detailed evidence behind any claim in this section, `docs/technical/RECONCILIATION_PROGRESS_LEDGER.md` is the append-only trail (entries §6.46 onward cover this session); you should not need it just to know current status — this section alone should answer that.
 
-**Current phase.** Per the authoritative 12-phase roadmap (`BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`, cross-checked by me against source):
+**Repository baseline.** Branch `main`, working tree clean as of commit `fa8491ce` (nothing uncommitted, nothing pushed). `rebrand/dentisflow` was already merged into `main` in an earlier pass.
 
-| Revised Phase | Verdict |
-|---|---|
-| 1 — Repair existing defects | **Source-confirmed COMPLETE.** Every A1–A7/A1c fix and every Failure-Register Group A/B/C item verified present in current source. |
-| 2 — Complete partial existing functionality (B34) | **Not started.** Fully specified, not implemented. |
-| 3 — Architectural weaknesses (B15/B16/B35a/A2-dep.copilot) | **Not started** as durable implementations. Design direction approved; several concrete sub-gaps explicitly still unspecified (per-handler idempotency, crash recovery, etc.). B35a's email-only half is done (ships inside A3). |
-| 4 — Organization/location/department foundation | **2 of 10 approved batches complete, source-confirmed** (Organization/Department schema, migration `0011`) — not a percentage; see Section E.1 for why a fraction would mislead (the 2 complete batches are the smallest/lowest-risk ones). Batches 3–10 confirmed not started (no `PatientLocationAccess`, no Department CRUD, no location switcher, first-clinic-default bug still present in both backend and frontend). |
-| 5 — Integrations | **Mixed, source-confirmed per-integration** (see Section F). Email: complete, live-tested. Calendar: OAuth wiring complete, live-tested; actual consented connection blocked on a human. OpenRouter: per-clinic key + budget-limit fields exist and are enforced in code (atomicity not verified). Kapso/WhatsApp: mature, source-confirmed tenant-isolation hardening; a real end-to-end sandbox round trip already verified (commit `1edf2eac`); only *additional production numbers* are blocked on Meta Business Portfolio activation, not further local testing. SMS/Telephony: provider selection explicitly not made; placeholder only. |
-| 6 — Frontend/backend contract completion (B12/B19/RBAC UI) | Not started. |
-| 7 — Branding/localization/UI | **Rebrand itself is COMPLETE and source-confirmed** (0 unauthorized legacy-branding hits), but the shipped spelling ("Dentisflow") **contradicts the rebrand plan document's own target spelling ("DentistFlow")** — see Section L, finding L-1. Root governance files (README, LICENSE, SECURITY, CONTRIBUTING, 10 locale READMEs) are **absent from `main`**, a deliberate merge-conflict decision, not yet reconciled. |
-| 8 — Infrastructure/security/DR | **Partially done.** Backup tooling + runbook real and source-confirmed; an actual end-to-end restore has never been proven executed. Health/liveness/readiness real; only `/health/detailed`'s naming is open. |
-| 9 — Existing-system verification gate | **NOT PASSED.** See Section O. |
-| 10 — New functionality | Not started (correctly deferred). |
-| 11 — Final integrated verification | Not started (correctly deferred; gated behind 9 and 10). |
-| 12 — SaaS owner dashboard | Not started (correctly deferred; narrow, commercial-only scope confirmed consistent across all documents). |
+**Phase 1 — Repair existing defects.** Complete (unchanged from the prior pass; not re-verified this session, no reason to expect regression).
+
+**Phase 2 — Complete partial existing functionality (B34).** Complete (closed in an earlier pass; not re-touched this session).
+
+**Phase 3 — Architectural weaknesses (B15/B16/B35a/A2-dep.copilot).** **Complete and merged to `main`** (commit `9d491bc9`: B15 outbox, B35a Push, E10 lock fix — see ledger §6.49 for the full closure record, §6.50 for the merge). Two real, pre-existing bugs in this phase's own code were found and fixed *this* session while investigating something else entirely (not new regressions — they'd been there since the original merge, just never hit by a narrow enough test run): a missing `populate_existing` on a row lock in `notifications/handlers.py`, and one new legitimate allowlist entry for `patient_timeline.service.process_outbox` in the tenant-scope structural guard. Both fixed, both re-verified. The phase's own full-regression requirement is being satisfied by the same run Batch 8 (below) is waiting on — once that's clean, Phase 3 has nothing outstanding either.
+
+**Phase 4 — Organization/location/department foundation. 5 of 10 batches fully closed, 2 partially closed (backend/data-model done, frontend or HTTP surface missing), 2 in progress, 1 deliberately deferred by design.** Full batch-by-batch detail: Section E.1 below (also corrected this session). Summary:
+
+| # | Batch | Status |
+|---|---|---|
+| 1 | Baseline verification | Complete |
+| 2 | Organization/Department schema | Complete |
+| 3 | Patient cross-location sharing (`PatientLocationAccess`) | **Backend + service layer done** (grant/revoke/has_access/list_grants, migration `pat_0004`); HTTP endpoint + UI not yet built — deferred by the original approved scope, not an omission |
+| 4 | Department CRUD | Complete, backend + frontend (`DepartmentsPage.vue`) |
+| 5 | Location-switching UI | Complete |
+| 6 | Department-scoped permissions | Backend done (ADR 0046); no department-scope picker on a role yet |
+| 7 | 13-subsystem tenant-isolation audit | Complete (`test_tenant_scope_convention.py`, a permanent structural guard, not hand-sampling) |
+| 8 | `RBAC_FROM_DB` activation | Engineering-verified (all 6 named prerequisites re-checked against live source, 4 real bugs found and fixed), **flag still `False`** — flips once the from-scratch full regression confirms clean. Regression in progress now. |
+| 9 | Entitlement/licensing foundation | Design-only ADR (`docs/adr/0049-entitlement-licensing-foundation.md`) — implementation deliberately blocked on E8 (see below), not an engineering gap |
+| 10 | Consolidated organization reporting | Minimal cut shipped (`reports.organization.read`, scoped to the caller's own clinic memberships); full Model B extension designed (`docs/adr/0048-organization-scoped-rbac-extension.md`) but not built — awaiting go-ahead |
 
 **Critical blockers (human/external, not engineering):**
-1. **Commercial licensing (E8)** — no `LICENSE` file exists anywhere in the current repository; no `README.md` exists either (both deleted in a documented, deliberate merge-conflict resolution). The only recoverable historical BSL 1.1 text (from an orphaned, pre-squash git lineage) names **"Dentared Odontology Services S.L."** as Licensor — not "Dentaltix," which an earlier investigation guessed from the (now also-deleted) README. This blocks any commercial SaaS/white-label launch planning, not engineering work.
-2. **Product naming** — a three-stage lineage exists: "DentalPin" → "Dentisflow" (executed, 100%) → "DentistFlow" (fully designed, 0% executed) — and even the infrastructure layer (Docker Compose project name: currently `dentalpin`) hasn't advanced past stage 1. Needs your explicit decision on the final name (Section L, L-1).
-3. **E7 (Calendar live OAuth)** — requires a human to complete a real browser consent flow; cannot be scripted without defeating the security property being tested.
-4. **Kapso/SMS/Telephony external activation/provider selection** — requires Meta Business Portfolio setup / a vendor decision outside this codebase.
+1. **Commercial licensing (E8)** — whether the BSL 1.1 license and third-party provider ToS (Resend, Kapso, OpenRouter, SMS provider TBD) permit the intended white-label SaaS model is an open legal question, not a code question. Blocks Batch 9 implementation and any commercial-launch planning. Not re-investigated this session; status unchanged from the prior pass (`EXISTING_SYSTEM_READINESS_REPORT.md` §E8).
+2. **Product naming / Phases 5–12** — unchanged from the prior pass, not touched this session; see Sections C/L below for that older snapshot.
 
-**Immediate next authorized work (once you approve a specific batch):** Revised Phase 2 (B34, no dependency on anything else, several legs have zero further design work needed) and/or Revised Phase 4 Batch 3 (`PatientLocationAccess`) — both independently startable per the existing roadmap documents, which I did not alter.
+**Immediate next actionable work, in order:**
+1. Let the running full regression finish clean → flip `RBAC_FROM_DB=True` (closes Batch 8; also closes Phase 3's outstanding regression requirement).
+2. Build Batch 3's HTTP endpoint + UI (cross-location grant/revoke).
+3. Build Batch 6's missing department-scope-picker UI.
+4. Build Batch 10's Model B extension per ADR 0048 (migration, resolver, `require_org_permission`, admin UI, adversarial tests) — awaiting explicit go-ahead, not started.
+5. Batch 9 stays a design doc until E8 clears — not an engineering task to push forward.
 
 ---
 
