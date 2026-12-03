@@ -1301,6 +1301,25 @@
         "deleteFailed": "Impossible de supprimer le rôle"
       }
     },
+    "departments": {
+      "title": "Services",
+      "description": "Regrouper le personnel du cabinet pour la planification et les rapports.",
+      "newDepartment": "Nouveau service",
+      "editDepartment": "Modifier le service",
+      "deleteDepartment": "Supprimer le service",
+      "deleteConfirm": "Supprimer le service « {name} » ? Ses membres deviendront non affectés.",
+      "memberCount": "{count} membre(s)",
+      "noDepartments": "Aucun service pour le moment",
+      "unassigned": "Non affecté",
+      "created": "Service créé",
+      "saved": "Service enregistré",
+      "deleted": "Service supprimé",
+      "errors": {
+        "fetchFailed": "Impossible de charger les services",
+        "saveFailed": "Impossible d'enregistrer le service",
+        "deleteFailed": "Impossible de supprimer le service"
+      }
+    },
     "errors": {
       "loadUsers": "Erreur lors du chargement des utilisateurs",
       "createUser": "Erreur lors de la création de l'utilisateur",
@@ -1540,6 +1559,7 @@
     "password": "Mot de passe",
     "passwordPlaceholder": "Minimum 8 caractères",
     "role": "Rôle",
+    "department": "Service",
     "readOnly": "Lecture seule",
     "createdBy": "Créé par",
     "date": "Date",

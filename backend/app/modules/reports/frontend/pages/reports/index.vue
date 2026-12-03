@@ -36,9 +36,12 @@ const canPayments = computed(() => can('payments.reports.read'))
 const canScheduling = computed(() => can('reports.scheduling.read'))
 const canBilling = computed(() => can('reports.billing.read'))
 const canBudgets = computed(() => can('reports.budgets.read'))
+const canOrganization = computed(() => can('reports.organization.read'))
 
 const noAccess = computed(
-  () => !canPayments.value && !canScheduling.value && !canBilling.value && !canBudgets.value
+  () =>
+    !canPayments.value && !canScheduling.value && !canBilling.value
+    && !canBudgets.value && !canOrganization.value
 )
 
 // FilterDateRange v-model expects { from: string|null, to: string|null }.
@@ -83,6 +86,13 @@ const drilldownCards = computed(() => [
     icon: 'i-lucide-wallet',
     to: '/reports/payments',
     visible: canPayments.value
+  },
+  {
+    key: 'organization',
+    label: t('reports.organization.title'),
+    icon: 'i-lucide-building-2',
+    to: '/reports/organization',
+    visible: canOrganization.value
   }
 ])
 </script>

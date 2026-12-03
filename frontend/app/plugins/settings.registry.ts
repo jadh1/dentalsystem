@@ -62,6 +62,21 @@ export default defineNuxtPlugin(() => {
     searchKeywords: ['roles', 'permisos', 'permissions', 'custom role', 'rol personalizado'],
     order: 20
   })
+  // Phase 4 Batch 4: department management — the frontend half of
+  // /api/v1/departments, which shipped backend-complete with 7/7 tests
+  // and no UI until now, the same backend-first precedent B19 (roles)
+  // set. Staff assignment itself lives in the Users page's edit form.
+  registerSettingsPage({
+    path: 'departments',
+    category: 'people',
+    labelKey: 'settings.departments.title',
+    descriptionKey: 'settings.departments.description',
+    icon: 'i-lucide-network',
+    permission: PERMISSIONS.admin.departmentsRead,
+    component: () => import('~/components/settings/pages/DepartmentsPage.vue'),
+    searchKeywords: ['departamentos', 'departments', 'equipos', 'teams', 'ubicacion', 'location'],
+    order: 30
+  })
 
   // ---- Clinical (stub) ----------------------------------------------
   registerSettingsPage({

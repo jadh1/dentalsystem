@@ -16,7 +16,9 @@ Read-only consumer of every business module.
 `reports.billing.read`, `reports.budgets.read`,
 `reports.scheduling.read`, `reports.financial.read`,
 `reports.patient_stats.read`, `reports.operational.read` (v0.2.0;
-the last two are reserved for the next families).
+the last two are reserved for the next families),
+`reports.organization.read` (Phase 4 Batch 10 — admin wildcard only;
+no other role is granted it by default).
 
 ## Tools exposed
 

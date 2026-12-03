@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat(Phase 4 Batch 10): new `GET /organization/billing-summary` endpoint,
+  gated by a new `reports.organization.read` permission (admin wildcard
+  only). Aggregates per-clinic billing summaries + organization totals
+  across every clinic in the caller's organization where the caller
+  holds a `ClinicMembership` — never "every clinic in the organization".
+  Minimal design (no new table/migration, no second org-level role
+  system): reuses `BillingReportService.get_summary` per clinic. New
+  `/reports/organization` page + drilldown chip (gated on the new
+  permission). i18n keys added to `en.json`/`es.json` only — the other
+  11 locale files are left with the resulting parity gap, not fixed
+  (missing keys fall back to `en` per `i18n.config.ts`, so this is a
+  disclosed, non-breaking gap, not a silent one).
 - fix(#689): the numbering-gaps report groups sequentials by the invoice's `fiscal_year` (the year its number was drawn in) instead of the year the draft was created, so one year's counter can no longer fill another year's gap.
 
 - fix: date-only fields (`YYYY-MM-DD`) are parsed as local midnight

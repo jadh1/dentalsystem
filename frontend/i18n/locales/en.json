@@ -1301,6 +1301,25 @@
         "deleteFailed": "Could not delete role"
       }
     },
+    "departments": {
+      "title": "Departments",
+      "description": "Group staff within your clinic for scheduling and reporting.",
+      "newDepartment": "New department",
+      "editDepartment": "Edit department",
+      "deleteDepartment": "Delete department",
+      "deleteConfirm": "Delete the department \"{name}\"? Its members become unassigned.",
+      "memberCount": "{count} members",
+      "noDepartments": "No departments yet",
+      "unassigned": "Unassigned",
+      "created": "Department created",
+      "saved": "Department saved",
+      "deleted": "Department deleted",
+      "errors": {
+        "fetchFailed": "Could not load departments",
+        "saveFailed": "Could not save department",
+        "deleteFailed": "Could not delete department"
+      }
+    },
     "errors": {
       "loadUsers": "Error loading users",
       "createUser": "Error creating user",
@@ -1557,6 +1576,7 @@
     "password": "Password",
     "passwordPlaceholder": "Minimum 8 characters",
     "role": "Role",
+    "department": "Department",
     "readOnly": "Read only",
     "createdBy": "Created by",
     "date": "Date",
@@ -3168,7 +3188,15 @@
         "desc": "Try a wider date range or remove filters."
       }
     },
-    "loadError": "Couldn't load report data"
+    "loadError": "Couldn't load report data",
+    "organization": {
+      "title": "Organization",
+      "description": "Billing summary across every clinic in your organization",
+      "byClinic": "By clinic",
+      "clinic": "Clinic",
+      "noClinics": "No clinics found in your organization",
+      "noOrganization": "This clinic is not assigned to an organization"
+    }
   },
   "billingSettings": {
     "title": "Billing preferences",

@@ -16,12 +16,14 @@ Returned by `ReportsModule.get_permissions()`
 | `reports.financial.read` | Outstanding aging buckets + issued trend (invoice axis only) | `GET /api/v1/reports/billing/aging`, `/billing/issued-trend` |
 | `reports.patient_stats.read` | Patient demographics + visits | `GET /api/v1/reports/patients/demographics`, `/patients/visits` |
 | `reports.operational.read` | Operational KPIs (visits/productivity) | `GET /api/v1/reports/operational/productivity` |
+| `reports.organization.read` | Cross-clinic billing summary across the caller's organization (Phase 4 Batch 10) | `GET /api/v1/reports/organization/billing-summary` |
 
 ## Role assignment
 
 Admin wildcard; dentist reads billing/scheduling/financial/patient-stats/operational;
 hygienist reads scheduling/operational; assistant reads scheduling;
 receptionist reads billing/scheduling/financial/patient-stats.
+`organization.read` is admin-wildcard only — no other role is granted it.
 
 See `backend/app/modules/reports/__init__.py` for the canonical role table.
 

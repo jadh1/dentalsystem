@@ -5,6 +5,7 @@ from .billing import BillingReportService
 from .budget import BudgetReportService
 from .financial import FinancialReportService
 from .operational import OperationalReportService
+from .organization import OrganizationReportService
 from .patients import PatientStatsService
 from .scheduling import SchedulingReportService
 
@@ -14,6 +15,7 @@ __all__ = [
     "BudgetReportService",
     "FinancialReportService",
     "OperationalReportService",
+    "OrganizationReportService",
     "PatientStatsService",
     "SchedulingReportService",
 ]

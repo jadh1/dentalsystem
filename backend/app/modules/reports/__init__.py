@@ -84,6 +84,7 @@ class ReportsModule(BaseModule):
             "financial.read",  # Outstanding aging + issued trend (invoice axis)
             "patient_stats.read",  # Patient demographics family (next)
             "operational.read",  # Operational KPI family (next)
+            "organization.read",  # Cross-clinic org-level aggregation (Phase 4 Batch 10)
         ]
 
     def get_tools(self) -> list:

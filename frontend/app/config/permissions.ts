@@ -65,7 +65,8 @@ export const PERMISSIONS = {
     billingRead: 'reports.billing.read',
     budgetsRead: 'reports.budgets.read',
     schedulingRead: 'reports.scheduling.read',
-    financialRead: 'reports.financial.read'
+    financialRead: 'reports.financial.read',
+    organizationRead: 'reports.organization.read'
   },
   documents: {
     read: 'media.documents.read',

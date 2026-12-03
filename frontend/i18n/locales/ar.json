@@ -1301,6 +1301,25 @@
         "deleteFailed": "تعذر حذف الدور"
       }
     },
+    "departments": {
+      "title": "الأقسام",
+      "description": "تجميع الموظفين داخل عيادتك للجدولة والتقارير.",
+      "newDepartment": "قسم جديد",
+      "editDepartment": "تعديل القسم",
+      "deleteDepartment": "حذف القسم",
+      "deleteConfirm": "حذف القسم \"{name}\"؟ سيصبح أعضاؤه بلا تعيين.",
+      "memberCount": "{count} عضو",
+      "noDepartments": "لا توجد أقسام حتى الآن",
+      "unassigned": "غير معيّن",
+      "created": "تم إنشاء القسم",
+      "saved": "تم حفظ القسم",
+      "deleted": "تم حذف القسم",
+      "errors": {
+        "fetchFailed": "تعذر تحميل الأقسام",
+        "saveFailed": "تعذر حفظ القسم",
+        "deleteFailed": "تعذر حذف القسم"
+      }
+    },
     "errors": {
       "loadUsers": "خطأ في تحميل المستخدمين",
       "createUser": "خطأ في إنشاء المستخدم",
@@ -1540,6 +1559,7 @@
     "password": "كلمة المرور",
     "passwordPlaceholder": "٨ أحرف على الأقل",
     "role": "الدور",
+    "department": "القسم",
     "readOnly": "قراءة فقط",
     "createdBy": "أنشأه",
     "date": "التاريخ",

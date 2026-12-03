@@ -6,7 +6,8 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
@@ -34,6 +35,8 @@ from .schemas import (
     HoursByProfessional,
     IssuedTrend,
     NumberingGap,
+    OrganizationBillingSummary,
+    OrganizationClinicBillingSummary,
     OverdueInvoice,
     PaymentMethodSummary,
     PlanPipelineItem,
@@ -54,6 +57,7 @@ from .services import (
     BudgetReportService,
     FinancialReportService,
     OperationalReportService,
+    OrganizationReportService,
     PatientStatsService,
     SchedulingReportService,
 )
@@ -602,5 +606,50 @@ async def get_productivity(
             by_professional=[ProductivityProfessional(**p) for p in data["by_professional"]],
             by_cabinet=[ProductivityCabinet(**c) for c in data["by_cabinet"]],
             plan_pipeline=[PlanPipelineItem(**p) for p in data["plan_pipeline"]],
+        )
+    )
+
+
+# ============================================================================
+# Organization reports (Phase 4 Batch 10)
+# ============================================================================
+
+
+@router.get("/organization/billing-summary", response_model=ApiResponse[OrganizationBillingSummary])
+async def get_organization_billing_summary(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("reports.organization.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    date_from: date = Query(..., description="Start date for the report period"),
+    date_to: date = Query(..., description="End date for the report period"),
+) -> ApiResponse[OrganizationBillingSummary]:
+    """Billing summary per clinic + organization totals.
+
+    Scoped to clinics in the caller's organization where the caller
+    holds a ``ClinicMembership`` — never "every clinic in the
+    organization". A clinic the requester has no membership in can
+    never appear here, by construction of the underlying query, not by
+    a filter applied after the fact.
+    """
+    if ctx.organization_id is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail="This clinic is not assigned to an organization.",
+        )
+    data = await OrganizationReportService.billing_summary(
+        db, ctx.user_id, ctx.organization_id, date_from, date_to
+    )
+    return ApiResponse(
+        data=OrganizationBillingSummary(
+            organization_id=data["organization_id"],
+            period_start=data["period_start"],
+            period_end=data["period_end"],
+            clinics=[OrganizationClinicBillingSummary(**c) for c in data["clinics"]],
+            total_invoiced=data["total_invoiced"],
+            total_paid=data["total_paid"],
+            total_pending=data["total_pending"],
+            invoice_count=data["invoice_count"],
+            paid_count=data["paid_count"],
+            overdue_count=data["overdue_count"],
         )
     )

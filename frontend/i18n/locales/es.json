@@ -2940,7 +2940,15 @@
         "desc": "Prueba un rango más amplio o elimina filtros."
       }
     },
-    "loadError": "No se pudieron cargar los datos del informe"
+    "loadError": "No se pudieron cargar los datos del informe",
+    "organization": {
+      "title": "Organización",
+      "description": "Resumen de facturación de todas las clínicas de tu organización",
+      "byClinic": "Por clínica",
+      "clinic": "Clínica",
+      "noClinics": "No se encontraron clínicas en tu organización",
+      "noOrganization": "Esta clínica no está asignada a una organización"
+    }
   },
   "notifications": {
     "communications": {

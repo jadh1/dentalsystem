@@ -380,3 +380,42 @@ class Productivity(BaseModel):
     by_professional: list[ProductivityProfessional]
     by_cabinet: list[ProductivityCabinet]
     plan_pipeline: list[PlanPipelineItem]
+
+
+# ============================================================================
+# Organization reports (Phase 4 Batch 10)
+# ============================================================================
+
+
+class OrganizationClinicBillingSummary(BaseModel):
+    """One clinic's billing summary within an organization-level report."""
+
+    clinic_id: UUID
+    clinic_name: str
+
+    total_invoiced: Decimal
+    total_paid: Decimal
+    total_pending: Decimal
+
+    invoice_count: int
+    paid_count: int
+    overdue_count: int
+
+
+class OrganizationBillingSummary(BaseModel):
+    """Cross-clinic billing summary for every clinic in the caller's
+    organization the caller holds a membership in."""
+
+    organization_id: UUID
+    period_start: date
+    period_end: date
+
+    clinics: list[OrganizationClinicBillingSummary]
+
+    total_invoiced: Decimal
+    total_paid: Decimal
+    total_pending: Decimal
+
+    invoice_count: int
+    paid_count: int
+    overdue_count: int

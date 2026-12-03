@@ -212,6 +212,31 @@ export interface IssuedTrendPoint {
   count: number
 }
 
+// Organization report types (Phase 4 Batch 10)
+export interface OrganizationClinicBillingSummary {
+  clinic_id: string
+  clinic_name: string
+  total_invoiced: string
+  total_paid: string
+  total_pending: string
+  invoice_count: number
+  paid_count: number
+  overdue_count: number
+}
+
+export interface OrganizationBillingSummary {
+  organization_id: string
+  period_start: string
+  period_end: string
+  clinics: OrganizationClinicBillingSummary[]
+  total_invoiced: string
+  total_paid: string
+  total_pending: string
+  invoice_count: number
+  paid_count: number
+  overdue_count: number
+}
+
 export function useReports() {
   const api = useApi()
   const { t } = useI18n()
@@ -708,6 +733,27 @@ export function useReports() {
   }
 
   // ============================================================================
+  // Organization reports (Phase 4 Batch 10)
+  // ============================================================================
+
+  async function fetchOrganizationBillingSummary(
+    dateFrom: string,
+    dateTo: string
+  ): Promise<OrganizationBillingSummary | null> {
+    try {
+      const response = await api.get<ApiResponse<OrganizationBillingSummary>>(
+        `/api/v1/reports/organization/billing-summary?date_from=${dateFrom}&date_to=${dateTo}`,
+        { errorToast: false }
+      )
+      return response.data
+    } catch (e) {
+      console.error('Failed to fetch organization billing summary:', e)
+      fetchFailed.value = true
+      return null
+    }
+  }
+
+  // ============================================================================
   // Helpers
   // ============================================================================
 
@@ -801,6 +847,8 @@ export function useReports() {
     fetchPaymentsByMethod,
     fetchPaymentsByProfessional,
     fetchAgingReceivables,
+    // Organization
+    fetchOrganizationBillingSummary,
     // Helpers
     formatCurrency,
     getBudgetStatusLabel,
