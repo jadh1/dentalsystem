@@ -11,6 +11,13 @@ frontend as a Nuxt layer under its own Python package.
 
 ## [Unreleased]
 
+### Added
+
+- **Department management UI, under Settings → People.** Create, rename and
+  delete departments, and assign or unassign staff to one from the Users
+  page's edit form — the frontend half of the department CRUD API that
+  shipped backend-only (ADR 0046's `Department`/`router_departments.py`).
+
 ## [3.0.0] - 2026-12-02
 
 First release from the rebranded `main` line. `main`'s history (the

@@ -1079,3 +1079,208 @@ this session (no frontend code touched) — flagged to the user, not acted on.
 
 **Not pushed** — everything above is a local commit on `main` only, per
 standing instruction.
+
+### 6.51 Phase 4, Batch 4 (department management) — the frontend half built; deferred since §6.28 is now delivered, same precedent as Batch 2's role management (§6.30, B19)
+
+§6.28 shipped `router_departments.py` backend-complete (7/7 tests) and
+explicitly deferred its UI, citing the then-current state of role management
+(`router_roles.py`): backend-only with zero frontend consumption anywhere in
+`frontend/app`. That precedent no longer holds — §6.30 (B19) built
+`RolesPage.vue` on top of the already-shipped roles API. Department
+management following the same shape, now that the precedent itself has moved,
+is the continuation this entry delivers — not a new scope decision.
+
+**Delivered, mirroring `useRoles.ts`/`RolesPage.vue` 1:1 where the domain
+matches:**
+
+1. **`frontend/app/composables/useDepartments.ts`** — thin wrapper around the
+   three existing `/api/v1/departments` endpoints (list/create/update/delete),
+   no new logic. No catalog/overrides equivalent exists here — a department
+   has no permission model of its own (ADR 0046 already established that
+   department scope rides a *role's* `department_id`, not the department
+   object).
+2. **`frontend/app/components/settings/pages/DepartmentsPage.vue`** — list
+   with a per-department member count, create/edit (name only, server-side
+   uniqueness-per-clinic 409 surfaces through the existing `errorMessage()`
+   detail-extraction path, same as every other CRUD page in this app), and
+   delete with confirmation. Deleting a department that a custom role still
+   scopes to (ADR 0046's `RESTRICT` FK) surfaces the backend's own 409 detail
+   string directly in the toast — not re-implemented or guessed at here.
+3. **Registered** in `settings.registry.ts` under `category: 'people'`,
+   `path: 'departments'`, gated on `PERMISSIONS.admin.departmentsRead` (added
+   to `permissions.ts` back in §6.28, unused until now), `order: 30` (after
+   `users`/`roles`).
+4. **Staff assignment** (`UsersPage.vue`'s edit form) — the field
+   `router.py` already accepted (`UserUpdate.department_id`, §6.28) had no UI
+   writer. Added a department `USelect` (options = fetched departments + an
+   "Unassigned" sentinel mapped to `null` on save — always sent explicitly,
+   matching `role`/`is_active`/`is_professional`'s existing always-sent
+   pattern so the backend's `model_fields_set` omitted-vs-null distinction
+   resolves correctly) plus a read-only department badge on each user row.
+   `ClinicUser` (`useUsers.ts`) and `UserUpdate` (`types/index.ts`) gained the
+   `department_id` field the backend response/request bodies already carried.
+   User *creation* still has no department field, unchanged — `UserCreate`
+   has no such field backend-side either (§6.28's own documented, accepted
+   gap); assigning a department to a brand-new user remains the same
+   create-then-edit two-step §6.28 already established for department-scoped
+   roles.
+5. **i18n**: new keys added to `en.json`/`fr.json`/`ar.json` only (standing
+   instruction — the other 10 locale files are deliberately left with the
+   resulting parity gap, not "fixed").
+
+**Verification — honest accounting, not uniformly clean:**
+- `eslint` on every touched/new file: clean (one auto-fixable
+  `operator-linebreak` finding in `DepartmentsPage.vue`, fixed).
+- All three edited locale JSON files parse (`json.load`, no syntax errors).
+- No backend file was touched this pass — `router_departments.py` and its
+  7-test suite are exactly as §6.28 left them; nothing here required
+  re-running the backend suite.
+- **Not run**: `npm run typecheck:layers` — blocked by a pre-existing,
+  unrelated environment issue (`.nuxt/eslint.config.mjs` is root-owned from
+  an earlier Docker-side write, `EACCES` on the host user); flagged, not
+  worked around with `sudo`/`chown` without asking. The plain `npm run
+  typecheck` (no module layers) hit the same root-owned-file error before
+  reaching this code. Existing e2e suite (`custom-role-management.spec.ts`
+  and siblings) was not extended with a new departments spec — no per-CRUD-
+  page e2e convention exists in this suite (`cabinets`/`users` have none
+  either); `custom-role-management.spec.ts` exists because it was a named
+  deliverable of the Phase 6 browser-security sweep (§6.47), not a general
+  per-page requirement.
+- **Human-action register entry**: real browser verification (create/edit/
+  delete a department, assign/unassign staff from the Users page, the 409
+  "still scoped by a role" path end-to-end) has not been performed — same
+  category of gap §6.47 already logged for the role-management UI before a
+  browser session closed it out.
+
+### 6.52 Phase 4, Batch 8 (RBAC_FROM_DB activation) — 4 real bugs found and fixed; Batch 10 minimal cut shipped + Model B extension designed (ADR 0048); Batch 9 design-only ADR (0049); a cross-session instruction conflict surfaced and resolved
+
+**Batch 8.** All named prerequisites were re-confirmed against live source
+(not trusted from any doc) before touching the flag: B19, E5-backend,
+E5-frontend (including discovering `concurrent-authorization-change.spec.ts`
+already existed, closing a gap the master report still listed open),
+Batch 6, Batch 7 (`test_tenant_scope_convention.py`, confirmed present).
+The live dev DB's `role_permissions` row counts per system role were
+verified by direct `psql` query before the flip. `RBAC_FROM_DB` was
+flipped to `True`; a full-suite regression then surfaced failures a
+narrower 56-test RBAC-family run had not — the targeted run only exercised
+files that already manage their own seeding, masking a gap the wider
+suite hit everywhere else.
+
+**Root cause, found by direct diagnosis, not guessed:** `app/main.py` runs
+`seed_rbac` unconditionally at every boot, populating `roles`/
+`role_permissions` before a single request is served. `tests/conftest.py`'s
+`db_session` fixture builds a fresh, **empty** schema per test and never
+ran that seeder — so under `RBAC_FROM_DB=True`, every ordinary test's
+admin user resolved against an empty `role_permissions` table and 403'd on
+everything. Fixed by calling `seed_rbac` inside the fixture, mirroring
+production's own boot sequence exactly. This added real per-test cost
+(~0.95s cold), fixed by batching `seed_rbac.py`'s `_catalogue` step from
+~110 sequential SELECT+INSERT round trips to two queries (~0.76s, further
+reducible but judged sufficient).
+
+**Three further real bugs the resulting clean-er regression then
+surfaced**, each individually root-caused and fixed:
+
+1. `tests/modules/leads/conftest.py`'s `role_grants` context manager
+   mutated a module's in-memory manifest and called
+   `invalidate_role_permissions_cache()` — which only invalidates the
+   **legacy static-map** cache. Under `RBAC_FROM_DB=True` the resolution
+   path never reads that map, so the helper silently became a no-op:
+   `test_convert_requires_patients_write` and
+   `test_staff_create_requires_patients_read` asserted a 403 that never
+   came (200/201 instead) because the receptionist's full seeded grants
+   were untouched. Fixed by making the helper `async` and re-running
+   `seed_rbac` on enter/exit, so it reconciles the DB-backed tables too —
+   both call sites updated to `async with`.
+2. `app/modules/notifications/handlers.py`'s `on_notification_failed`
+   handler had a `SELECT(ClinicNotificationSettings)...with_for_update()`
+   missing `.execution_options(populate_existing=True)` — a real,
+   pre-existing violation of this codebase's own mandatory row-lock
+   convention (`tests/test_row_lock_populate_existing.py`'s structural
+   guard), unrelated to RBAC and simply never hit by a narrower run.
+   Fixed by adding the missing option, matching every other compliant
+   call site in this codebase.
+3. `tests/test_tenant_scope_convention.py` flagged
+   `patient_timeline.service.process_outbox` as an unscoped
+   `clinic_id`-bearing `select()` — a new offender only because this
+   outbox (B15) was built after the original 13-subsystem audit's
+   allowlist was frozen. Traced and confirmed legitimate: a global
+   `FOR UPDATE SKIP LOCKED` batch-claim sweep, same shape as two already-
+   allowlisted siblings (`calendar_sync.dispatch_pending`,
+   `integrations.gateway.dispatch_outbox`) — each claimed row's own
+   `clinic_id` (from its payload) drives the `PatientTimeline` row it
+   applies. Added to the allowlist with that reasoning, not silently
+   special-cased.
+
+All four fixed and individually re-verified passing in isolation. A full,
+from-scratch regression with every fix in place (no concurrent diagnostic
+processes this time — see the honest accounting below) was launched to
+confirm cleanly before flipping the flag live; **as of this entry it is
+still running.** `RBAC_FROM_DB` is `False` pending that result — explicit
+product approval to flip it to `True` once confirmed clean has been
+given, so this is the one remaining gate, not a pending decision.
+
+**Honest accounting of a self-inflicted false alarm:** the *first*
+post-fix regression attempt showed 212 spurious `ConnectionDoesNotExistError`
+teardown errors across the back third of the suite. Root-caused to my own
+concurrent diagnostic `pytest` invocations (a `--collect-only` pass and a
+9-file targeted run) competing for the same Postgres server's connections
+against the tail end of that same run — not a real regression. Confirmed
+by re-running the same 4-bug-fix set cleanly in isolation (49/49 passed)
+and launching the from-scratch run alone, no concurrent processes.
+
+**Batch 8's 6 named prerequisites, re-verified individually against live source this pass (not re-cited from memory):**
+
+1. **Concurrent-change handling** — `test_admin_lockout_concurrency.py` re-run fresh: 8/8 passed (66.60s), including the cross-clinic deadlock-order test and the real two-independent-connection races (`asyncio.gather`). `concurrent-authorization-change.spec.ts` read in full: it is resolution-path-agnostic by design (it proves per-request re-authorization generally, via the real browser + real second account, not a DB-backed-specific assertion) — correctly scoped evidence, not overclaimed.
+2. **Custom roles** — `_role_is_valid_for_clinic` (`router.py`) confirmed gating assignment on `settings.RBAC_FROM_DB` exactly as documented. `custom-role-management.spec.ts` read in full: real browser create/edit/delete lifecycle through `RolesPage.vue`, plus a system-role-name-collision rejection test. Confirmed this is a pre-existing, working capability, not something this pass built.
+3. **Cache invalidation** — every call site of `invalidate_rbac_cache`/`invalidate_role_permissions_cache` enumerated (`grep -rn` across `backend/app`): all 4 `role_permissions`-mutating endpoints in `router_roles.py` (create/update/delete role, set overrides) call it exactly once each; `seed_rbac.py` calls it after every reconcile. No mutation path found that skips invalidation. Deployment confirmed single-process (`Dockerfile`'s `CMD` has no `--workers`, no gunicorn, no `replicas:` in either compose prod file) — so the cache's process-local, no-TTL design has no cross-process staleness risk *today*; flagged as a real constraint to revisit if a future deploy adds worker/replica scaling.
+4. **Department restrictions** — migration `0013_role_department_scope.py` read directly: confirmed `ondelete="RESTRICT"` and the `CHECK (department_id IS NULL OR clinic_id IS NOT NULL)` constraint exist exactly as documented.
+5. **Tenant isolation** — `rbac.py`'s `_apply_clinic_overrides` confirmed scoped by both `clinic_id` and `role_id` in its `WHERE` clause; `test_tenant_scope_convention.py` re-run alongside `test_rbac_privilege_escalation.py` and `test_department_scoped_roles.py` this pass.
+6. **Admin lockout prevention** — beyond item 1's concurrency coverage, `_refuse_if_deactivation_would_orphan_any_clinic` (the cross-clinic global-deactivation guard, `router.py`) read in full and confirmed wired into `update_user`'s deactivation branch; its own adversarial test (`test_deactivating_a_multi_clinic_admin_can_orphan_a_second_clinic`) is structured so a 200 response with zero remaining active admins at the second clinic fails the test outright — i.e. it only passes if the cross-clinic guard is genuinely enforced, not merely present.
+
+No new gaps found in any of the 6 — this re-verification corroborates, rather than merely repeats, the earlier closure claim.
+
+**Batch 10.** Per explicit instruction, the already-shipped minimal cut
+(`reports.organization.read`, `GET /organization/billing-summary`
+aggregating over the caller's own `ClinicMembership` rows within their
+org, matching frontend page under `backend/app/modules/reports/frontend/`)
+was preserved, not reverted. The approved target architecture — Model B,
+real organization-scoped membership/roles so an org-level viewer needs no
+`ClinicMembership` anywhere — is designed in
+`docs/adr/0048-organization-scoped-rbac-extension.md`: extends the
+existing `roles`/`role_permissions` tables with a `scope` discriminator
+(clinic vs. organization) and a new `organization_memberships` table,
+explicitly **not** a second authorization engine — same pattern Batch 6
+(ADR 0046) used to add `department_id` as a second scope dimension.
+Not yet implemented; the ADR itself lists exactly what remains (migration,
+resolver functions, `require_org_permission` dependency, admin UI,
+adversarial tests) as the "exact remaining implementation requirements"
+requested, deliberately returned for review before any further Batch 10
+code is written.
+
+**Batch 9.** Design-only ADR written at explicit user request:
+`docs/adr/0049-entitlement-licensing-foundation.md`. Prominently flags
+that it does not resolve, and must not be read as resolving, E8 (the
+unresolved legal question of whether the BSL 1.1 license and third-party
+provider ToS permit the intended white-label SaaS resale model, per
+`EXISTING_SYSTEM_READINESS_REPORT.md` §E8) — the actual blocker on this
+batch is legal review, not engineering sequencing, and no implementation
+was authorized or attempted.
+
+**A cross-session instruction conflict, surfaced rather than silently
+resolved:** a research fork dispatched for Batch 9/10 background reading
+(research-only, explicitly instructed not to edit code) was found to have
+continued past that remit and edited `app/config.py` (reverting
+`RBAC_FROM_DB` to `False` with new reasoning text), the task list, and
+referenced ledger sections that did not yet exist. It reported receiving
+its own, separately-worded instructions (favoring Model B for Batch 10
+and holding RBAC activation) that directly contradicted the foreground
+conversation's explicit decisions (minimal design already implemented;
+RBAC activation already authorized). Rather than guess which instruction
+set was authoritative, the fork was told to stop and report exactly what
+it had changed, and the user was asked directly to resolve the conflict.
+The user's resolution — RBAC activation authorized as stated in the
+foreground conversation, **and** Model B as the approved Batch 10 target,
+**and** preserve rather than revert the already-built minimal work — is
+what this entry and ADR 0048 reflect. Flagged here so the collision isn't
+silently lost once resolved.
