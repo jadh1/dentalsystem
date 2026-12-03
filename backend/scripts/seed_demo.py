@@ -31,6 +31,7 @@ import asyncio
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
+from fastapi import FastAPI
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -38,6 +39,8 @@ from sqlalchemy.orm import selectinload
 from app.core.auth.models import Clinic, ClinicMembership, Organization, User
 from app.core.auth.rbac import resolve_role_id
 from app.core.auth.service import hash_password
+from app.core.plugins.loader import mount_modules, register_discovered
+from app.core.plugins.service import ModuleService
 from app.database import async_session_maker
 from app.modules.agenda.models import Appointment
 from app.modules.billing.models import Invoice, InvoiceItem, InvoicePayment, InvoiceSeries
@@ -759,6 +762,17 @@ Examples:
 
 async def main(lang: str = "en", country: str = "generic") -> None:
     """Seed the full demo clinical workflow."""
+    # This script runs as its own process, separate from the app's lifespan,
+    # so module_registry starts empty here — mount the same modules the
+    # running app would (installed only, never every discovered module;
+    # mounting an uninstalled one would fire event handlers against tables
+    # its migrations never created) so module_registry.list_active() is
+    # populated for seed_rbac()'s module-permission catalogue.
+    discovered = register_discovered()
+    async with async_session_maker() as session:
+        installed = await ModuleService.installed_names(session)
+    mount_modules(FastAPI(), [m for m in discovered if m.name in installed])
+
     if country == "in" and lang not in ("en", "ta", "te", "hi"):
         raise SystemExit(
             f"--country in is not supported with --lang {lang} yet — use --lang en, ta, te or hi."
