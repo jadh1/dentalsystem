@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership, User
 from app.core.auth.permissions import invalidate_role_permissions_cache
+from app.core.auth.seed_rbac import seed_rbac
 from app.core.auth.service import create_access_token
 from app.core.plugins.registry import module_registry
 from app.modules.patients.models import Patient
@@ -72,14 +73,22 @@ async def make_headers(db: AsyncSession, clinic_id: UUID, role: str = STAFF_ROLE
     return {"Authorization": f"Bearer {token}"}
 
 
-@contextlib.contextmanager
-def role_grants(role: str, perms: list[str], module_name: str = "patients"):
+@contextlib.asynccontextmanager
+async def role_grants(db: AsyncSession, role: str, perms: list[str], module_name: str = "patients"):
     """Temporarily replace one role's grants in a module's manifest.
 
     Every built-in role holds `patients.read` / `patients.write`, so the
     cross-module permission dependencies (POST / needs patients.read,
     /convert needs patients.write) can only be exercised by taking one
     away — which is what this does, then puts it back.
+
+    Async (and takes `db`) because the manifest mutation alone only
+    moves the legacy static grant map (`get_role_permissions`); under
+    RBAC_FROM_DB the request path resolves permissions from the
+    `role_permissions` table instead, which `invalidate_role_permissions_cache`
+    never touches. Re-running `seed_rbac` reconciles that table to the
+    mutated manifest's output (and back again on exit) regardless of
+    which path is active, so this helper means the same thing under both.
     """
     module = module_registry.get(module_name)
     assert module is not None, f"module {module_name} is not registered"
@@ -87,6 +96,7 @@ def role_grants(role: str, perms: list[str], module_name: str = "patients"):
     original = manifest["role_permissions"].get(role)
     manifest["role_permissions"][role] = perms
     invalidate_role_permissions_cache()
+    await seed_rbac(db)
     try:
         yield
     finally:
@@ -95,6 +105,7 @@ def role_grants(role: str, perms: list[str], module_name: str = "patients"):
         else:
             manifest["role_permissions"][role] = original
         invalidate_role_permissions_cache()
+        await seed_rbac(db)
 
 
 @pytest_asyncio.fixture

@@ -165,7 +165,7 @@ async def test_convert_requires_patients_write(
 
     # The receptionist's leads permissions are untouched: the 403 below
     # is the patients.write dependency, not a blanket denial.
-    with role_grants(STAFF_ROLE, ["read"]):
+    async with role_grants(db_session, STAFF_ROLE, ["read"]):
         assert (
             await client.patch(f"{BASE}{lead['id']}", json={"status": "contacted"}, headers=headers)
         ).status_code == 200

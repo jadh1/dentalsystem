@@ -42,16 +42,6 @@ from .permissions import CORE_PERMISSIONS, ROLE_PERMISSIONS
 logger = logging.getLogger(__name__)
 
 
-async def _article_permission(db: AsyncSession, module: str, code: str) -> Permission:
-    """Fetch an existing permission row or insert it (by unique ``code``)."""
-    perm = (await db.execute(select(Permission).where(Permission.code == code))).scalars().first()
-    if perm is None:
-        perm = Permission(id=uuid4(), module=module, code=code)
-        db.add(perm)
-        await db.flush()
-    return perm
-
-
 async def _ensure_system_roles(db: AsyncSession) -> dict[str, Role]:
     existing = (await db.execute(select(Role).where(Role.clinic_id.is_(None)))).scalars().all()
     by_name = {r.name: r for r in existing}
@@ -94,11 +84,25 @@ async def _catalogue(db: AsyncSession, roles: dict[str, Role]) -> dict[str, tupl
                 for grant in role_grants:
                     add(name, f"{name}.*" if grant == "*" else f"{name}.{grant}")
 
-    # Persist each unique code (safe: unique on ``code``).
+    # Persist each unique code in two round trips rather than one per code —
+    # this runs on every app boot *and* (via the test `db_session` fixture,
+    # which re-seeds against a fresh empty schema per test) every single
+    # test, so an O(n) SELECT+INSERT per permission here is a real cost at
+    # suite scale, not just a style nit.
+    existing = (
+        (await db.execute(select(Permission).where(Permission.code.in_(found.keys()))))
+        .scalars()
+        .all()
+    )
+    by_code = {p.code: p for p in existing}
+    for code, (module, _placeholder) in found.items():
+        if code not in by_code:
+            by_code[code] = Permission(id=uuid4(), module=module, code=code)
+            db.add(by_code[code])
+    await db.flush()
+
     for code in found:
-        module = found[code][0]
-        perm = await _article_permission(db, module, code)
-        found[code] = (module, perm)
+        found[code] = (found[code][0], by_code[code])
     return found
 
 

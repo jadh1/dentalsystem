@@ -78,6 +78,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "dispatch_outbox",
     ): "global FOR UPDATE SKIP LOCKED batch-claim; per-row clinic_id drives delivery",
     (
+        "modules/patient_timeline/service.py",
+        "process_outbox",
+    ): "global FOR UPDATE SKIP LOCKED batch-claim (B15); each row's own clinic_id (from its payload) drives the PatientTimeline row it applies",
+    (
         "modules/migration_import/binaries/ingest.py",
         "_find_staging",
     ): "staging_id is scoped to one already-running, already-authorized import job",

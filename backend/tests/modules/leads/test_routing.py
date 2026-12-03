@@ -528,7 +528,7 @@ async def test_staff_create_requires_patients_read(
     headers = await make_headers(db_session, test_clinic.id, role=STAFF_ROLE)
     await make_patient(db_session, test_clinic.id, phone="600111222")
 
-    with role_grants(STAFF_ROLE, []):
+    async with role_grants(db_session, STAFF_ROLE, []):
         denied = await client.post("/api/v1/leads/", json=ENQUIRY, headers=headers)
     assert denied.status_code == 403, denied.text
 

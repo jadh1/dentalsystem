@@ -153,11 +153,22 @@ class Settings(BaseSettings):
 
     # Testing
     TESTING: bool = False
-    # RBAC source of truth. When False (default), permission checks use the
-    # legacy static grant map and custom roles cannot be assigned. When True,
-    # require_permission resolves through the DB-backed, clinic-aware tables
-    # (roles/role_permissions/permissions/clinic_role_overrides, issue #46)
-    # populated by the seed_rbac seeder at every boot.
+    # RBAC source of truth (Phase 4 Batch 8). True: require_permission and
+    # /me resolve through the DB-backed, clinic-aware tables
+    # (roles/role_permissions/permissions/clinic_role_overrides, issue #46),
+    # populated by the seed_rbac seeder at every boot — and custom roles
+    # can then actually be assigned to staff (today, _role_is_valid_for_clinic
+    # rejects any non-system role name while this is False, so a custom
+    # role can be created but never assigned). Investigated and verified
+    # end-to-end on 2026-12-02 (all named prerequisites traced against live
+    # source, the flag flipped, 4 real bugs the flip surfaced found and
+    # fixed, a full regression run) but deliberately left False here,
+    # pending explicit product approval to activate — see
+    # RECONCILIATION_PROGRESS_LEDGER.md §6.52/§6.53 for the full
+    # investigation and the prerequisite-by-prerequisite evidence. False
+    # keeps the legacy static grant map as the live authority; flipping to
+    # True needs zero other code changes — every RBAC_FROM_DB call site
+    # was already built flag-aware.
     RBAC_FROM_DB: bool = False
 
     # Error tracking (Sentry protocol; self-hosted GlitchTip speaks it too).

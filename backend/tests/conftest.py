@@ -252,6 +252,17 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         await conn.run_sync(Base.metadata.create_all)
 
     async with test_session_maker() as session:
+        # Mirror app/main.py's boot sequence: production always seeds the
+        # roles/permissions/role_permissions tables before serving a single
+        # request, so DB-backed resolution (RBAC_FROM_DB, issue #46) never
+        # sees an empty catalog. Each test gets a brand-new, empty schema
+        # (create_all above) with no such boot step of its own — without
+        # this, every permission check made under the DB-backed path would
+        # 403 against an empty role_permissions table regardless of role.
+        from app.core.auth.seed_rbac import seed_rbac
+
+        await seed_rbac(session)
+
         yield session
 
     # Dispose the global app engine's pool before drop_all: own-session
