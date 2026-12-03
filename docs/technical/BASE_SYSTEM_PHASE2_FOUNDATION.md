@@ -249,14 +249,6 @@ sitting beside, not replacing, the existing per-module `installable`/
 model to exist first (an entitlement belongs to an organization, not a
 single clinic/location), so it is sequenced after, not implemented here.
 
-**Third-party licensing verification, explicitly requested, genuinely
-open**: whether Dentisflow's BSL 1.1 license and each integrated provider's
-terms of service (Resend, Kapso, OpenRouter, a to-be-selected SMS/telephony
-provider, Google and Microsoft's own API terms of service for the OAuth
-applications now being prepared) permit the intended white-label resale
-model has **not** been legally reviewed in this engagement — flagged as
-requiring a real legal review, not something I can verify or attest to
-through code inspection.
 
 ### Section 10 — Integration architecture: preserved, confirmed
 

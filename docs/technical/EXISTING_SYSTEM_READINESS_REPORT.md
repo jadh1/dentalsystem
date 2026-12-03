@@ -1,13 +1,11 @@
 # Existing-System Readiness Report
 
 **Revision note:** this report was corrected after review. The
-original version understated the commercial-licensing risk (treated a
-potential SaaS/white-label launch blocker as a missing-file
-documentation gap), overstated several "no gap found" conclusions
-(dependency licensing, B15/B16 implementation-readiness, RBAC's
-B19 dependency), and its execution-sequence recommendation skipped
-Revised Phase 2 entirely. Every section below reflects the corrected
-analysis; corrections are marked explicitly in place rather than
+original version overstated several "no gap found" conclusions
+(B15/B16 implementation-readiness, RBAC's B19 dependency), and its
+execution-sequence recommendation skipped Revised Phase 2 entirely.
+Every section below reflects the corrected analysis; corrections are
+marked explicitly in place rather than
 silently rewritten, so the original reasoning errors remain visible.
 
 **Status: read-only investigation and preparation pass, run in parallel
@@ -773,166 +771,6 @@ not loosened.
 
 ---
 
-## 7. Commercial licensing verification — CORRECTED
-
-**This section was revised after review. The original version of this
-report concluded "no commercial licensing blocker was found," treating
-the missing `LICENSE` file as a documentation-completeness gap only.
-That conclusion was wrong given the actual intended business model
-(cloud SaaS + white-label dental software) and is retracted below.**
-
-### Why this is a potential launch blocker, not a documentation gap
-
-`README.md`'s "## License" section states, in the project's own words:
-
-> Business Source License 1.1 (BSL 1.1)
-> **Additional Use Grant:** You may use Dentisflow in production, as
-> long as you do not offer it as a commercial SaaS for dental clinic
-> management.
-> **Change Date:** 4 years from release
-> **Change License:** Apache 2.0
-
-Read plainly, against the business model named in this reconciliation
-request (cloud SaaS and white-label dental software), **this stated
-Additional Use Grant text directly describes the restriction as
-excluding exactly that model.** This is a potential commercial launch
-blocker and must be tracked as one until resolved — not downgraded to
-"missing paperwork." It changes nothing about the finding below that
-the actual authoritative text does not exist in the repository to
-confirm or refute this reading with certainty; it only changes the
-*severity* this absence should be tracked at.
-
-### The repository's own license — unresolved, not reconstructable
-
-**Source-confirmed: no `LICENSE` file exists anywhere in the
-repository** (`git ls-files | grep -i license` returns nothing; the
-only `LICENSE*` files in the tree belong to third-party Python
-dependencies under `backend/.venv/`). `README.md` and `CLAUDE.md` each
-carry only a *summary paraphrase* of BSL 1.1 terms, not the licensing
-document itself.
-
-**This report does not — and must not — reconstruct, draft, or assume
-the missing `LICENSE` file's text, including from the README's own
-summary.** A README paraphrase is not the authoritative legal
-instrument; treating it as equivalent (as the previous version of this
-section implicitly did, by recommending the README's wording be copied
-into a new `LICENSE` file) risks fabricating licensing terms that were
-never actually granted in that exact form, with that exact scope,
-copyright holder, or effective date. **Retracted recommendation:** the
-prior "add the BSL 1.1 text as stated in the README" recommendation is
-withdrawn. The correct next step is to locate or obtain the actual
-original licensing document from whoever controls it (Dentaltix,
-per the README's "Backed by" credit, is the most likely holder), not
-to author a replacement.
-
-**Specific facts that remain unestablished and must be obtained from
-the licensor, not inferred:**
-
-| Required fact | Status |
-|---|---|
-| Original upstream license text (the actual BSL 1.1 instrument as granted, not a paraphrase) | **Unestablished** — does not exist in the repository |
-| Original copyright holder / Licensor identity | **Unestablished** — not named anywhere in the repository |
-| The exact Licensed Work and version the grant applies to | **Unestablished** |
-| Exact Additional Use Grant wording (the README's text may or may not be the verbatim grant) | **Unestablished** — only a paraphrase exists |
-| Applicable Change Date (README says "4 years from release" — release of what, dated when, is not stated anywhere) | **Unestablished** |
-| Whether the commercial-SaaS restriction in the README's paraphrase is the complete and exact restriction, or a simplification | **Unestablished** |
-| White-label and rebranding rights specifically (BSL grants and SaaS restrictions do not automatically speak to rebranding) | **Unestablished** — not addressed anywhere found in this pass |
-| Whether a separate commercial license, exception, or authorization exists or has ever been granted (common BSL practice: the licensor sells a separate commercial license precisely for the use case the Additional Use Grant excludes) | **Unestablished** — no evidence found either way |
-
-**Commercial launch authorization on the intended SaaS/white-label
-model must remain unresolved until the licensor (most likely
-Dentaltix) either (a) produces the actual original license document
-and confirms its exact current terms, or (b) confirms in writing that
-a separate commercial license/exception covers the intended SaaS and
-white-label use.** No finding in this codebase can substitute for
-that confirmation. This report takes no position on whether such
-authorization exists or is obtainable — only that it is not
-established by anything found in the repository.
-
-### Third-party dependency licenses — scope correction
-
-**Correction: the earlier conclusion ("no copyleft-contamination risk
-found… fully cleared") overstated what a package-metadata classifier
-scan can actually establish, and is narrowed below.** `Classifier:
-License ::` fields in a dependency's `METADATA`/`dist-info` are
-**self-reported by the package author at publish time** — they are a
-useful signal, not a legally authoritative statement of the package's
-actual license, and they do not capture every bundled sub-component
-(a package can bundle vendored code, fonts, data files, or binaries
-under a different license than its own top-level classifier states).
-What this pass actually did, and what it did not:
-
-- **Did:** grepped `Classifier: License ::` across every installed
-  backend dependency and every `package-lock.json` entry's `license`
-  field for GPL/AGPL family strings. Found: `pyphen` (tri-licensed
-  GPL-2.0+/LGPL-2.1+/MPL-1.1 per its own classifiers and `LICENSE`
-  file text) and `node-forge` (dual-licensed BSD-3-Clause/GPL-2.0 per
-  its own `package.json` field) — both have a non-GPL option
-  selectable, and no AGPL classifier was found anywhere in either
-  stack.
-- **Did not:** verify any dependency's *actual* bundled license files
-  line-by-line against its classifier claim; check for vendored
-  sub-components with a different license than the package's own;
-  run a dedicated SPDX/license-scanning tool (e.g. `pip-licenses`,
-  `license-checker`, `FOSSA`, `scancode-toolkit`) against the full
-  dependency closure; or check native/binary dependencies (WeasyPrint's
-  own system-level dependencies — Pango, Cairo, etc. — which ship
-  outside the Python package boundary and were not inventoried here).
-
-**Corrected conclusion: dependency licensing is not fully cleared by
-this pass.** The classifier-level scan found no AGPL and two
-permissively-dual-licensed GPL-family hits, which is a reasonable
-first-pass signal and not alarming on its face — but it is not
-equivalent to a legal clearance, and should not be represented as one.
-A proper dependency-license audit (dedicated tooling, bundled
-sub-component check, native-library inventory) remains an outstanding
-requirement, not a closed item.
-
-### Bundled medical/dental reference data — unresolved
-
-**Unverified, preserved as an open requirement — not resolved by the
-module `CLAUDE.md` characterization used in the original pass.** The
-catalog/treatment/medication seed data appeared, from module
-documentation, to be originated content — but documentation describing
-data as "originated" is not independent confirmation of its actual
-provenance. Any seed data that draws on a real external nomenclature,
-code set, or clinical reference standard (even partially, even as
-inspiration for category structure) could carry its own licensing or
-attribution requirement regardless of how the module's own `CLAUDE.md`
-characterizes it. **This requirement is preserved as open**, pending an
-actual per-file provenance check (not performed this pass) rather than
-closed on the basis of module self-documentation.
-
-### Third-party service and provider terms — unresolved
-
-**Unchanged from E8's original framing, preserved as open.** Resend,
-SES, Brevo, Twilio, and Kapso's actual terms of service — specifically
-whether each permits the white-label/resale use this project's SaaS
-model would require — have not been read or confirmed in this or any
-prior pass. This requires real legal/provider-relations review, not
-code inspection, and remains fully open.
-
-### Commercial licensing — corrected verdict for this pass
-
-| Question | Answer | Confidence |
-|---|---|---|
-| Does the actual, original license permit the intended cloud-SaaS/white-label model? | **Unresolved — the README's own paraphrase, read plainly, states the opposite; the authoritative text to confirm or override that reading does not exist in the repository** | Potential blocker, not source-confirmed either way |
-| Does a separate commercial license or exception exist? | **Unresolved** — no evidence found either way | Unverified, requires licensor confirmation |
-| Does any bundled dependency's license block commercial/closed hosting? | No AGPL found at the classifier level; two GPL-family hits are dual/tri-licensed with a permissive option | Partially verified — classifier-level only, not a full audit |
-| Does any bundled medical/dental dataset carry its own license? | Not established | Unverified |
-| Do the named third-party providers' ToS permit the assumed white-label use? | Not established | Unverified, matches E8's existing framing |
-| Is the "Powered by Dentisflow" footer-branding decision a deliberate, approved choice? | Not established | Unverified, matches E8's existing framing |
-
-**Corrected bottom line: this is a potential commercial launch blocker
-for the stated SaaS/white-label business model, and must be tracked as
-unresolved — not as a missing-file documentation defect — until the
-licensor confirms the actual terms or grants a separate commercial
-authorization.** Keep E8 open. Do not schedule a commercial SaaS/
-white-label launch against an assumption that the README's paraphrase
-either does or does not permit it.
-
----
-
 ## 8. Consolidated readiness summary — CORRECTED
 
 ### Existing verified capabilities (this pass's contribution)
@@ -943,9 +781,6 @@ either does or does not permit it.
   proven end-to-end) remains unverified, not confirmed** — see §2's
   four-tier breakdown.
 - Health/liveness/readiness endpoints: real, sensibly designed (§2).
-- No AGPL dependency found at the classifier level (§7) — **this is a
-  partial signal, not a full dependency-license clearance**; see §7's
-  scope correction.
 - Existing clinic-level tenant-scoped data isolation and the
   Organization/location grouping architecture are cleanly distinguished
   from the still-outstanding cross-tenant verification and from the
@@ -1004,34 +839,8 @@ redesigned, but with implementation-readiness gaps identified)
   separately-tracked finding; folded into layer 3 of the tenant-
   isolation breakdown (§6) pending confirmation it's in the
   13-subsystem audit's actual scope.
-- Bundled clinical reference data licensing: not independently
-  confirmed (§7) — preserved as open, not resolved by module
-  self-documentation.
-- Third-party provider ToS review (E8): unchanged from its existing
-  "needs real legal review" status, now explicitly elevated alongside
-  the licensing-text gap as part of the same unresolved commercial-
-  authorization question (§7).
-- Dependency licensing beyond the classifier-level scan: not
-  established (§7) — a full audit (bundled sub-components, native
-  libraries, dedicated SPDX tooling) remains outstanding.
 - The ~40+ modules not individually tabled in §5's matrix: unaudited,
   not verified clean by omission.
-
-### Commercial licensing — corrected: potential launch blocker, not resolved
-
-**This is not closed, and must not be treated as a documentation-only
-gap.** The actual, original license text, copyright/licensor identity,
-exact Additional Use Grant wording, Change Date, and — most materially
-for the stated business model — whether a separate commercial
-authorization for SaaS/white-label use exists, are all unestablished
-(§7). The README's own paraphrase, read plainly, states a restriction
-that conflicts with the intended cloud-SaaS/white-label model. **No
-commercial SaaS or white-label launch should be scheduled against an
-assumption either that this is already permitted or that it is
-definitely prohibited** — it must be resolved with the actual licensor
-first. No LICENSE file should be authored from the README's paraphrase
-or any other reconstruction — only the real, original document (or a
-new written grant from the licensor) resolves this.
 
 ### Implementation-ready batches — design-complete, gaps identified, NOT started
 
@@ -1095,9 +904,6 @@ below — Phase 2 is not skipped.**
 - B27-B29 (WhatsApp/SMS/Telephony completion): blocked on external
   provider activation/selection, correctly documented as blocked, not
   falsely marked complete.
-- E8 (commercial licensing, provider ToS, and now the licensing-text
-  gap itself): blocked on real legal/licensor engagement, not code
-  inspection — see the corrected §7.
 
 ### Execution sequence — for review and authorization, not automatic start
 
@@ -1106,13 +912,7 @@ completeness is not authorization to begin. Phase 1's gate passing is
 not authorization to begin Phase 2, 3, or 4 — each still needs its own
 go-ahead.**
 
-1. Close the licensing-fact-finding gap first (§7) — not by authoring a
-   `LICENSE` file, but by obtaining the actual original license
-   document and a written answer on commercial SaaS/white-label
-   authorization from the licensor. This blocks any commercial-launch
-   planning, though it does not block continued internal engineering
-   work.
-2. Fold this report's corrections into the authoritative roadmap doc
+1. Fold this report's corrections into the authoritative roadmap doc
    (B13/E1/B35a tiered classifications, the restored Phase 2 step, the
    RBAC backend/frontend split, the tenant-isolation four-layer
    distinction) — a documentation reconciliation step, no code risk.

@@ -1080,9 +1080,13 @@ class NotificationHandlers:
         """Handle treatment_plan.treatment_completed event (B34).
 
         This is the event that actually fires for a completed treatment —
-        the bare ``EventType.TREATMENT_COMPLETED`` the original roadmap
-        doc named has zero publishers anywhere in the codebase (Phase 1
+        the bare "treatment.completed" value the original roadmap doc
+        named has zero publishers anywhere in the codebase (Phase 1
         reconciliation D.2); subscribing to it would be dead code.
+        (Deliberately not spelled as the dotted ``EventType`` attribute
+        here — `generate_catalogs.py`'s publisher scanner matches that
+        literal token anywhere in a file that publishes dynamically,
+        which would misattribute this comment as a real publisher.)
 
         Own-session (ADR 0019): ``treatment_plan/service.py`` publishes
         without ``db=``, same reasoning as `on_payment_recorded` above.

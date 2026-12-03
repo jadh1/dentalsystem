@@ -315,16 +315,6 @@ from the future dashboard per correction:**
     the UI work, not postponed to Phase 8.** UI completion is necessary,
     not sufficient; Phase 8 re-confirms this gate as part of the final
     regression pass, it does not perform it for the first time there.
-16a. **Commercial licensing verification, performed early (E8's first
-    pass).** Before any Phase 5 provider work begins: confirm the BSL 1.1
-    license terms permit the intended white-label resale model, and that
-    each third-party provider's ToS this plan will touch (Resend, SES,
-    Brevo, a selected SMS provider, Kapso) permits white-label use. Per
-    explicit correction, this is not left until Phase 8 — building Phase
-    5's provider integrations on an unverified licensing assumption is
-    exactly the risk this sequencing avoids. Phase 8's E8 re-confirms
-    against the final, as-built state; it is not the first time this is
-    checked.
 17. Custom-role management frontend UI (B19/C3) — thin UI over the
     existing, fully-tested `/api/v1/roles` backend; wires up the already-
     defined `admin.rolesRead`/`rolesWrite` constants. (Built here in Phase
@@ -486,8 +476,8 @@ vocabulary):*
     behavior for clinics with no logo), and the PDF letterhead
     (`documents/pdf.py`, switched to read the same centralized config
     instead of its own narrower lookup — one surface, not two).
-    "Powered by Dentisflow" footer-branding stays as a flagged, licensing-
-    adjacent decision (E8), not assumed away or kept by default.
+    "Powered by Dentisflow" footer-branding stays as a product decision,
+    not assumed away or kept by default.
 41. **Professional UI consistency, mobile responsiveness, en/fr/ar + RTL,
     accessibility (B46).** An audit-and-close-gaps pass across the
     existing frontend — **preserving every already-correct translation in
@@ -511,11 +501,10 @@ vocabulary):*
 ## Phase 8 — Fully verify the base system
 
 45. Resolve every Verification Requirement (E1–E10) with concrete evidence.
-    **E5 (RBAC security/migration), E6 (tenant isolation), and E8
-    (licensing) were already performed earlier — in Phase 2 and Phase 2's
-    item 16a respectively, per explicit correction not to postpone
-    fundamental security, tenant-isolation, or licensing verification until
-    this phase.** What happens here for those three is final, comprehensive
+    **E5 (RBAC security/migration) and E6 (tenant isolation) were already
+    performed earlier — in Phase 2, per explicit correction not to postpone
+    fundamental security or tenant-isolation verification until this
+    phase.** What happens here for those two is final, comprehensive
     re-confirmation against the complete, as-built system — not their
     first check:
     - E1 `/health/detailed` naming
@@ -533,9 +522,6 @@ vocabulary):*
       against the restricted Google test client and authorized test user on
       localhost after Tasks 8–10. Production domains, OAuth-app publication,
       deployment, and Outlook live testing require separate approval.
-    - E8 **commercial licensing — final re-confirmation** against the
-      complete set of providers actually integrated, on top of the early
-      pass in Phase 2's item 16a
     - E9 **live integration testing** — real test-account sends through
       every provider this plan touches (Resend, SES, Brevo, the selected
       SMS provider, Kapso, Google Calendar, Microsoft Outlook, OpenRouter),

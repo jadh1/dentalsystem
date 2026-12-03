@@ -102,7 +102,7 @@ ADRs) for the full story.
 | AEAT | Agencia Estatal de Administración Tributaria — Spanish tax authority. |
 | FNMT | Spanish certificate authority issuing the digital certs used for AEAT mTLS. |
 | SIF | Sistema Informático de Facturación — invoicing software. Regulated under RD 1007/2023 art. 13. |
-| Producer | "Productor del SIF" — the legally responsible party for compliance. See `backend/app/modules/verifactu/README.md`. |
+| Producer | "Productor del SIF" — the legally responsible party for compliance. See `backend/app/modules/verifactu/services/sistema_informatico.py`. |
 | Declaración responsable | Producer's signed compliance declaration. Required before enabling Veri\*Factu in `prod`. |
 | RegistroAlta / RegistroAnulacion | Veri\*Factu submission entries. |
 | Huella | SHA-256 chained hash linking each fiscal record to the previous one. |

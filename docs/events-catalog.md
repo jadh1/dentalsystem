@@ -85,7 +85,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `migration.job.failed` | `EventType.MIGRATION_JOB_FAILED` | `migration_import` | — |
 | `migration.job.started` | `EventType.MIGRATION_JOB_STARTED` | `migration_import` | — |
 | `notification.delivered` | `EventType.NOTIFICATION_DELIVERED` | `notifications` | — |
-| `notification.failed` | `EventType.NOTIFICATION_FAILED` | `notifications` | `patient_timeline` |
+| `notification.failed` | `EventType.NOTIFICATION_FAILED` | `notifications` | `notifications`, `patient_timeline` |
 | `notification.queued` | `EventType.NOTIFICATION_QUEUED` | `notifications` | — |
 | `notification.reply_received` | `EventType.NOTIFICATION_REPLY_RECEIVED` | `notifications` | `patient_timeline` |
 | `notification.sent` | `EventType.NOTIFICATION_SENT` | `notifications` | `patient_timeline` |
@@ -749,6 +749,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Publishers:**
   - `notifications` — `backend/app/modules/notifications/gateway.py`
 - **Subscribers:**
+  - `notifications`
   - `patient_timeline`
 
 ### `notification.queued`

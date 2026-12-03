@@ -39,12 +39,7 @@ outside its own directory), so it has no bearing on Model A or B, but a
 future "organization" design must not reuse the word "tenant" or touch this
 module, or the two concepts will get conflated by the next reader.
 
-**One licensing fact, not an engineering blocker:** Dentisflow's BSL 1.1
-grant permits production use, self-hosted or Licensor-operated, but
-prohibits a *third party* from offering Dentisflow itself as a hosted
-commercial SaaS "substantially similar" to the Licensor's own. Building
-Model A/B is unrestricted; *who* may later operate it as hosted SaaS is a
-business question, addressed once in §F and not revisited.
+Building Model A/B is unrestricted.
 
 Net audit result across every product module checked (14 modules,
 clinical + financial + integrations): **clinic-scoping discipline is
@@ -86,7 +81,6 @@ six investigation transcripts this report was compiled from.
 | 23 | No exchange-rate/multi-currency infrastructure exists anywhere | Missing | High |
 | 24 | Event bus payloads carry `clinic_id` by convention (documented per event type), not by structural/type enforcement | Partially implemented | Medium-high |
 | 25 | Patient model: strict one-clinic ownership (`Patient.clinic_id` non-nullable FK), zero cross-branch matching/dedup/sharing code anywhere | Verified working | High |
-| 26 | BSL 1.1's Additional Use Grant permits production use but bars a third party from offering Dentisflow as commercial hosted SaaS "substantially similar" to the Licensor's own | Verified (direct license quote) | High |
 | 27 | Adding fields to `/auth/clinics`/`/me`/`/refresh` response shapes is backward-compatible (no frontend code assumes array length 1 except `useClinic.fetchClinic` itself) | Verified working | High |
 | 28 | Unknown/absent JWT claims don't break decode on either old or new tokens during a rolling deploy (`.get()` with defaults throughout) | Verified working | High |
 | 29 | DB is single shared Postgres, row-scoped by `clinic_id` — not DB-per-tenant; organizations is a rows-within-one-DB concept, consistent with existing architecture | Verified working | High |

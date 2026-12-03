@@ -1,6 +1,6 @@
 # 0004 — BSL 1.1 license, Apache 2.0 after 4 years
 
-- **Status:** accepted
+- **Status:** superseded by 0050
 - **Date:** 2026-04-27
 - **Tags:** licensing
 

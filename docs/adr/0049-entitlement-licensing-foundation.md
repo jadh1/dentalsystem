@@ -1,6 +1,6 @@
-# 0049. Entitlement/licensing foundation (Phase 4 Batch 9)
+# 0049 — Entitlement/licensing foundation (Phase 4 Batch 9)
 
-- Status: Proposed — design only, not authorized for implementation
+- Status: superseded by 0050 — moot, there is no license model left to gate entitlements on
 - Date: 2026-12-03
 - Deciders: (pending)
 - Tags: licensing, entitlements, organizations

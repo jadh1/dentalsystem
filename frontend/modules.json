@@ -330,6 +330,7 @@
         "/reports/billing",
         "/reports/budgets",
         "/reports",
+        "/reports/organization",
         "/reports/scheduling"
       ]
     },

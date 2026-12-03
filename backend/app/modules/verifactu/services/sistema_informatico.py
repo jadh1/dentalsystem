@@ -4,7 +4,7 @@ The producer is the entity legally responsible for the software under
 the RRSIF (Real Decreto 1007/2023). For Dentisflow this varies by
 deployment:
 
-* SaaS hosted by Dentared S.L. → Dentared is the producer.
+* SaaS hosted by the clinic's software vendor → the vendor is the producer.
 * Self-hosted by a clinic with their own IT (autodesarrollo) → the
   clinic itself is the producer.
 * Self-hosted via integrator/partner → the integrator is the producer.

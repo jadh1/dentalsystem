@@ -41,6 +41,11 @@ export default defineConfig({
     // would try to parse as components.
     "**/TEMPLATE.md",
     "**/*-template.md",
+    // Internal agent planning docs (not site content) — these are free-form
+    // prose that can contain `{...}`/template-like text Vue's markdown
+    // compiler tries to parse as a component expression (broke the build
+    // on commit 4e293bde's "docs: record the SUB-C merge into main" push).
+    "superpowers/**",
   ],
   // Rewrite every `README.md` to `index.md` so each folder resolves
   // cleanly under `/<folder>/` (otherwise VitePress emits
@@ -68,6 +73,10 @@ export default defineConfig({
     /\.\.\/CLAUDE$/,
     /backend\/app\/modules\/[^/]+\/CLAUDE$/,
     /\/(index|README)$/,
+    // superpowers/** is excluded above (srcExclude) — a handful of real
+    // pages link into it for reference; those links are dead by
+    // construction once the target is excluded, not broken.
+    /\/superpowers\//,
   ],
   themeConfig: {
     nav: generateNav(),
@@ -92,7 +101,6 @@ export default defineConfig({
     footer: {
       message:
         'Source: <a href="https://github.com/jadh1/dentalsystem">github.com/jadh1/dentalsystem</a>',
-      copyright: "BSL 1.1 (converts to Apache 2.0 after 4 years)",
     },
   },
   markdown: {

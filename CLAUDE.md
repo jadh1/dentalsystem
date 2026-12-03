@@ -4,7 +4,6 @@ Working notes for AI agents on Dentisflow.
 
 ## Project
 
-Dentisflow — source-available (BSL 1.1) dental clinic management software with a modular plugin architecture.
 
 | Component | Tech |
 |-----------|------|

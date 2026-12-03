@@ -1,9 +1,8 @@
 # Verifactu module
 
-Spanish AEAT compliance (Veri\*Factu, RD 1007/2023). The deep
-operator-facing guide is `./README.md` — start there for producer
-responsibility, deployment models, and the AEAT integration. This
-file is the agent quick reference.
+Spanish AEAT compliance (Veri\*Factu, RD 1007/2023). This file is the
+agent quick reference for producer responsibility, deployment models,
+and the AEAT integration.
 
 ## Public API
 
@@ -85,7 +84,7 @@ See `hook.py` and `README.md` for the architecture.
   confirmation in the wizard.
 - **Producer responsibility is per-deployment.** SaaS operator,
   self-hosting clinic, or integrator — they each carry it differently.
-  See `README.md` "Producer responsibility".
+  See `services/sistema_informatico.py`'s own docstring.
 
 ## Related ADRs
 
@@ -93,7 +92,6 @@ See `hook.py` and `README.md` for the architecture.
 - `docs/adr/0002-per-module-alembic-branches.md`
 - `docs/adr/0003-event-bus-over-direct-imports.md` (and the
   documented exception — `BillingComplianceHook`)
-- `docs/adr/0004-bsl-license.md`
 
 ## CHANGELOG
 
