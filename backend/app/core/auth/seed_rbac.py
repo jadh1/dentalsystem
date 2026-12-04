@@ -199,33 +199,41 @@ async def _reconcile_role(
     )
     existing_by_perm = {str(rp.permission_id): rp for rp in existing}
 
+    # Batched the same way _catalogue batches its own existence check
+    # (one SELECT here, not one per newly-granted permission) — this runs
+    # on every boot *and* every single test via the db_session fixture, so
+    # an O(n) SELECT per grant here is a real cost at suite scale.
+    existing_defaults = (
+        (
+            await db.execute(
+                select(ModuleDefaultRolePermission).where(
+                    ModuleDefaultRolePermission.role == role.name
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    existing_default_keys = {(d.module, str(d.permission_id)) for d in existing_defaults}
+
     for code, (module, perm) in found.items():
         pid = str(perm.id)
         in_target = pid in target_ids
         row = existing_by_perm.get(pid)
         if in_target and row is None:
             db.add(RolePermission(id=uuid4(), role_id=role.id, permission_id=perm.id))
-            await _record_module_default(db, role, module, perm)
+            key = (module, pid)
+            if key not in existing_default_keys:
+                existing_default_keys.add(key)
+                db.add(
+                    ModuleDefaultRolePermission(
+                        id=uuid4(), module=module, role=role.name, permission_id=perm.id
+                    )
+                )
         elif not in_target and row is not None:
             await db.delete(row)
 
     await db.flush()
-
-
-async def _record_module_default(
-    db: AsyncSession, role: Role, module: str, perm: Permission
-) -> None:
-    stmt = select(ModuleDefaultRolePermission).where(
-        ModuleDefaultRolePermission.module == module,
-        ModuleDefaultRolePermission.role == role.name,
-        ModuleDefaultRolePermission.permission_id == perm.id,
-    )
-    if (await db.execute(stmt)).scalars().first() is None:
-        db.add(
-            ModuleDefaultRolePermission(
-                id=uuid4(), module=module, role=role.name, permission_id=perm.id
-            )
-        )
 
 
 async def seed_rbac(db: AsyncSession) -> None:
