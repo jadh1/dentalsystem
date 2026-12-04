@@ -10,10 +10,23 @@ Which operation that is depends on whether a schema template is
 available (2026-12-04, measured ~17x faster than create_all/drop_all —
 see conftest.py's ``pytest_collection_finish``): with one, ``db_session``
 clones a fresh database from it via ``recreate_from_template_async``,
-and that clone happens in the *next* test's setup, not this test's own
+and that clone happens in the *next* cycle's setup, not this cycle's own
 teardown — the destructive op genuinely moves. Without one (no reachable
 Postgres at all; not this test environment, but kept working), it's the
-original ``Base.metadata.drop_all`` within the same test's teardown.
+original ``Base.metadata.drop_all`` within the same cycle's teardown.
+
+Deliberately one self-contained test, not two/three separate test
+*functions* relying on running back-to-back in the same process: CI
+shards by hashing each test's node ID independently
+(``ci_shard.py``: ``sha256(nodeid) % shard_count``) — nothing keys two
+different test functions to the same shard, so a cross-test-function
+version of this check is only ever correct by chance. Confirmed the
+hard way (2026-12-04): a two-function version worked until a rename
+shifted the hash outcomes and split them across shards, leaving one
+function to run alone with an empty ``_ORDER``. Driving
+``db_session.__wrapped__`` (the undecorated async generator
+``pytest_asyncio.fixture`` wraps) directly, twice, keeps both cycles in
+one test — and therefore one shard, deterministically.
 
 This doesn't reproduce the deadlock itself (timing/protocol-dependent
 across event loops, and per #188 doesn't reliably reproduce even in CI).
@@ -24,8 +37,9 @@ operation actually ran.
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.database as database_module
 import tests.conftest as conftest_module
@@ -67,47 +81,46 @@ def _spy_dispose_and_destructive_ops(monkeypatch):
     monkeypatch.setattr(conftest_module, "recreate_from_template_async", spy_recreate)
 
 
-@pytest.mark.asyncio
-async def test_a_uses_db_session(db_session: AsyncSession) -> None:
-    """Just needs to go through one full db_session setup/teardown cycle."""
-    assert db_session is not None
+async def _run_one_db_session_cycle() -> None:
+    """Drive `db_session`'s setup → yield → teardown once, without going
+    through pytest's fixture injection (which caches a function-scoped
+    fixture's result for the lifetime of one test — calling it twice via
+    `request.getfixturevalue` would return the same cached cycle, not
+    two independent ones)."""
+    gen = conftest_module.db_session.__wrapped__()
+    await gen.__anext__()  # setup, then yields the session
+    with contextlib.suppress(StopAsyncIteration):
+        await gen.__anext__()  # resumes past yield, runs teardown
 
 
 @pytest.mark.asyncio
-async def test_b_uses_db_session_again(db_session: AsyncSession) -> None:
-    """A second cycle — its own setup is what actually destroys/recreates
-    the schema test_a's teardown left behind (whichever mechanism is
-    active), since that destructive op lives in setup, not teardown,
-    under the template path."""
-    assert db_session is not None
-
-
-@pytest.mark.asyncio
-async def test_c_dispose_happened_before_the_destructive_op() -> None:
-    """Runs after test_a and test_b's teardown/setup have fully completed
-    (serial, no xdist).
-
-    Pre-fix (either path): only the autouse ``_dispose_app_engine``
-    fixture disposes the engine, and it's torn down *last* (LIFO) — so
-    the destructive op is recorded before dispose and this fails.
-    Post-fix: db_session disposes explicitly first.
+async def test_dispose_happens_before_the_next_cycles_destructive_op() -> None:
+    """Pre-fix: only the autouse ``_dispose_app_engine`` fixture disposes
+    the engine, and it's torn down *last* (LIFO) relative to a normal
+    fixture's own teardown — so the destructive op would be recorded
+    before dispose and this fails. Post-fix: db_session disposes
+    explicitly first, every cycle.
     """
+    await _run_one_db_session_cycle()
+    await _run_one_db_session_cycle()
+
     assert "dispose" in _ORDER, "engine.dispose() was never called"
 
     destructive_indices = [
         i for i, m in enumerate(_ORDER) if m in ("drop_all", "recreate_from_template")
     ]
-    # At least 2: test_a's own setup (cloning/creating fresh — nothing to
-    # dispose yet, since nothing in this file ran before it; not a
-    # meaningful comparison) and test_b's setup, which destroys/rebuilds
-    # whatever test_a's body left behind — *that* one is what the
-    # invariant is actually about.
+    # At least 2: the first cycle's own setup (cloning/creating fresh —
+    # nothing to dispose yet, since nothing ran before it; not a
+    # meaningful comparison) and the second cycle's setup, which
+    # destroys/rebuilds whatever the first cycle's body left behind —
+    # *that* one is what the invariant is actually about.
     assert len(destructive_indices) >= 2, (
-        "expected at least 2 destructive ops (test_a's initial setup + "
-        f"test_b's cleanup of it), got order: {_ORDER}"
+        "expected at least 2 destructive ops (first cycle's initial setup "
+        f"+ second cycle's cleanup of it), got order: {_ORDER}"
     )
     first_op, second_op = destructive_indices[0], destructive_indices[1]
     dispose_indices = [i for i, m in enumerate(_ORDER) if m == "dispose"]
     assert any(first_op < d < second_op for d in dispose_indices), (
-        f"dispose must happen between test_a's destructive op and test_b's — got order: {_ORDER}"
+        f"dispose must happen between the first cycle's destructive op and the second's — "
+        f"got order: {_ORDER}"
     )
