@@ -153,23 +153,36 @@ class Settings(BaseSettings):
 
     # Testing
     TESTING: bool = False
-    # RBAC source of truth (Phase 4 Batch 8). True: require_permission and
-    # /me resolve through the DB-backed, clinic-aware tables
-    # (roles/role_permissions/permissions/clinic_role_overrides, issue #46),
-    # populated by the seed_rbac seeder at every boot — and custom roles
-    # can then actually be assigned to staff (today, _role_is_valid_for_clinic
-    # rejects any non-system role name while this is False, so a custom
-    # role can be created but never assigned). Investigated and verified
-    # end-to-end on 2026-12-02 (all named prerequisites traced against live
-    # source, the flag flipped, 4 real bugs the flip surfaced found and
-    # fixed, a full regression run) but deliberately left False here,
-    # pending explicit product approval to activate — see
-    # RECONCILIATION_PROGRESS_LEDGER.md §6.52/§6.53 for the full
-    # investigation and the prerequisite-by-prerequisite evidence. False
-    # keeps the legacy static grant map as the live authority; flipping to
-    # True needs zero other code changes — every RBAC_FROM_DB call site
-    # was already built flag-aware.
-    RBAC_FROM_DB: bool = False
+    # RBAC source of truth (Phase 4 Batch 8), activated 2026-12-04. True:
+    # require_permission and /me resolve through the DB-backed,
+    # clinic-aware tables (roles/role_permissions/permissions/
+    # clinic_role_overrides, issue #46), populated by the seed_rbac
+    # seeder at every boot — and custom roles can now actually be
+    # assigned to staff (_role_is_valid_for_clinic's gate). Also now the
+    # only resolution path for organization-scoped roles (Batch 10,
+    # ADR 0048) — org_admin/org_reporting_viewer have no legacy map to
+    # fall back to, so this flip is also what makes those usable.
+    #
+    # Activated on explicit product instruction before the final
+    # from-scratch full regression finished — not because that
+    # regression failed, but because it hadn't completed yet (two prior
+    # full attempts died from unrelated infrastructure issues: this
+    # session's own concurrent test contention, then a mid-run container
+    # rebuild — see RECONCILIATION_PROGRESS_LEDGER.md §6.52/§6.53/§6.54).
+    # The decision to flip now rests on everything short of that one
+    # end-to-end run: all 6 named prerequisites individually re-verified
+    # against live source, 4 real bugs the flip originally surfaced
+    # already found and fixed and re-verified in isolation, live
+    # end-to-end manual verification against the running server, and
+    # Batch 10's own org-scoped RBAC extension (built directly on this
+    # path, no fallback) already passing its own 22 tests. A fourth full
+    # regression is running in the background as this flips; if it finds
+    # something real, that will be reported and this flag reconsidered
+    # — the activation is not being presented as "regression-confirmed,"
+    # it is "evidence-based, pending a still-running final check."
+    # False reverts to the legacy static grant map; every RBAC_FROM_DB
+    # call site was already built flag-aware either way.
+    RBAC_FROM_DB: bool = True
 
     # Error tracking (Sentry protocol; self-hosted GlitchTip speaks it too).
     # Unset by default — the app runs without any error reporter. Set

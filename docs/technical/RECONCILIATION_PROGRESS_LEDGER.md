@@ -1307,3 +1307,60 @@ verification — it was this session's own re-check, prompted by the user's
 "are these correct?", that caught both errors, not a fresh read of
 source. Re-verify the specific claim being restated, every time it's
 restated, not just the first time it's established.
+
+### 6.54 Phase 4, Batch 8 — `RBAC_FROM_DB` activated (2026-12-04), on explicit instruction, ahead of a final full regression's completion
+
+Flipped to `True` in `app/config.py` on explicit product instruction,
+before the fourth full-regression attempt (launched this same session,
+on now-stable containers) finished — not because that run failed, but
+because it was still in progress and the instruction was to activate
+now rather than wait. Stated plainly rather than overclaimed: this is
+**not** "a clean full regression confirmed it," it is "the flip is
+activated on the evidence already in hand, with one more check still
+running in the background."
+
+**What the activation decision actually rests on:**
+- All 6 named prerequisites individually re-verified against live
+  source (§6.52's addendum): concurrent-change handling, custom roles,
+  cache invalidation, department restrictions, tenant isolation,
+  admin-lockout prevention.
+- The 4 real bugs the flip originally surfaced (§6.52) — found, fixed,
+  each re-verified passing in isolation since.
+- Live, manual end-to-end verification against the actual running dev
+  server, redone fresh after this flip (not reused from the prior
+  flip's own verification): `admin@demo.clinic` → `/me` 200, 78
+  resolved permissions, correct clinic role; `GET /api/v1/roles` 200,
+  returns all 7 roles (5 system + the new `org_admin`/
+  `org_reporting_viewer`) with correctly DB-resolved
+  `effective_permissions`; `receptionist@demo.clinic` → `GET
+  /api/v1/roles` 403 "Permission denied: admin.roles.read", exactly as
+  expected.
+- Batch 10's entire org-scoped RBAC extension (ADR 0048) was built
+  directly on this path with no legacy fallback — its own 22 tests
+  (10 in `test_organization_scoped_rbac.py`, 12 more per the Batch 10
+  commits) already only ever ran against `RBAC_FROM_DB=True`
+  (forced on via each test's own fixture) and pass.
+
+**What this does not include**: a clean, uninterrupted, from-scratch
+full-suite run with the flag already `True` at process start. Three
+prior attempts this session failed to produce one — twice from
+infrastructure (this session's own concurrent test contention, then a
+mid-run container rebuild by concurrent work), described honestly in
+§6.52/§6.53. A fourth attempt is running now, launched *before* this
+flip (so it is validating the codebase's general health under the
+pre-flip default, not exercising the `True` path itself — noted here so
+a future reader doesn't mistake its eventual clean/dirty result for
+flip-specific evidence). If it finds something real, that is a separate
+finding to act on, not a retroactive invalidation of the evidence above.
+
+**Batches 3 and 6's frontend gaps, closed and committed since §6.52/§6.53
+were written**: Batch 3's `SharedLocationsCard.vue` + the supporting
+`GET /auth/clinics/search` endpoint (commit `cb9a3986`); Batch 6's
+department-scope picker on `RolesPage.vue` (commit `3add0565`). Phase 4
+is now 7 of 10 batches fully closed (1,2,3,4,5,6,7), Batch 8 activated
+as of this entry, Batch 9 removed (ADR 0050, closed-source decision —
+superseded the licensing-foundation question this batch existed to
+support), Batch 10 fully built (migration `0014`, `organization_memberships`,
+`rbac.py` resolver siblings, `require_org_permission`,
+`router_organizations.py`, frontend org-members page — commit `c627f8db`
++ `3add0565`).
