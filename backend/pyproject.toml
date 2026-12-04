@@ -10,6 +10,15 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.109.0",
+    # Not imported directly — FastAPI 0.165's native-telemetry ASGI
+    # middleware pulls this in transitively, with no upper bound of its
+    # own. 1.46.0 changed `_logs.get_logger()`'s signature in a way
+    # FastAPI's shim doesn't handle, so every ASGI request raised
+    # TypeError the moment pip re-resolved to it (2026-12-04, CI's
+    # `pip install -e ".[dev]"` has no lock file to pin against — only
+    # the Docker build's `uv sync --frozen` does). Pinned below the
+    # break until FastAPI ships a compatible shim.
+    "opentelemetry-api<1.46.0",
     "uvicorn[standard]>=0.27.0",
     "sqlalchemy[asyncio]>=2.0.25",
     "asyncpg>=0.29.0",
