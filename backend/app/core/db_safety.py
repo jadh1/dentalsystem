@@ -485,3 +485,110 @@ def drop_isolated_session_database(session_url: str) -> None:
         asyncio.run(_drop_isolated_session_database_async(session_url))
     except Exception:
         pass
+
+
+# --------------------------------------------------------------------------- #
+# Per-test schema setup via template clone, not create_all/drop_all.
+#
+# Measured (2026-12-04), same schema, same machine: Base.metadata.create_all
+# + drop_all averages 6.12s/test (181 tables); CREATE DATABASE ... TEMPLATE
+# + DROP DATABASE averages 0.35s/test — ~17x on this piece specifically.
+# Postgres clones a template via a storage-layer file copy rather than
+# replaying every CREATE TABLE/index/constraint statement, so the cost
+# stops scaling with table count.
+#
+# Deliberately a *sibling* database, not a repurposing of the per-process
+# isolated database above: `app.database`'s module-level `engine` binds
+# permanently to `DATABASE_URL` at import time (see conftest.py's own
+# comment on this), which conftest.py sets equal to the per-process
+# database's URL — so that database's *name* must stay stable for the
+# whole session. The template lives at a second, fixed name derived from
+# it (`<base>_template`); `db_session` drops-and-recreates the per-process
+# database *from* that template every test, never renaming or replacing
+# it, so `engine`'s connection pool is reconnecting to the same name it
+# has always known about — it never needs to learn a new URL mid-session.
+# --------------------------------------------------------------------------- #
+
+
+def _template_database_name(base_name: str) -> str:
+    return f"{base_name}_template"
+
+
+async def _create_template_database_async(base_url: str) -> str | None:
+    base_name = _identity(base_url)[2]
+    template_name = _template_database_name(base_name)
+    try:
+        conn = await asyncpg.connect(_maintenance_dsn(base_url), timeout=5)
+    except Exception:
+        return None
+    try:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{template_name}" WITH (FORCE)')
+        await conn.execute(f'CREATE DATABASE "{template_name}"')
+    finally:
+        await conn.close()
+    return make_url(base_url).set(database=template_name).render_as_string(hide_password=False)
+
+
+def create_template_database(base_url: str) -> str | None:
+    """Create an empty sibling database to hold the schema template, next
+    to the per-process isolated database `base_url` names. Returns its
+    full URL, or `None` if the server can't be reached (same no-Postgres
+    contract as `create_isolated_session_database` — the caller falls
+    back to the unchanged create_all/drop_all path in that case). Called
+    once, eagerly, synchronously, at `conftest.py` import time."""
+    return asyncio.run(_create_template_database_async(base_url))
+
+
+async def mark_as_template_async(url: str) -> None:
+    """Flip `datistemplate` so Postgres allows `CREATE DATABASE ...
+    TEMPLATE` to clone from it. Requires `CREATEDB`, not superuser — the
+    CI/dev Postgres role already has it (it's the one that just created
+    this database)."""
+    name = _identity(url)[2]
+    conn = await asyncpg.connect(_maintenance_dsn(url), timeout=5)
+    try:
+        await conn.execute(f"UPDATE pg_database SET datistemplate = TRUE WHERE datname = '{name}'")
+    finally:
+        await conn.close()
+
+
+async def recreate_from_template_async(target_url: str, template_url: str) -> None:
+    """Drop the database `target_url` names (if it exists) and recreate
+    it as a clone of `template_url` — `db_session`'s replacement for
+    `create_all`. The caller must ensure no connection is open against
+    `target_url` first (same requirement `drop_all` already had, via
+    `app_engine.dispose()` — see conftest.py); `CREATE DATABASE`/`DROP
+    DATABASE` cannot run against a database anything is connected to."""
+    target_name = _identity(target_url)[2]
+    template_name = _identity(template_url)[2]
+    conn = await asyncpg.connect(_maintenance_dsn(target_url), timeout=5)
+    try:
+        await conn.execute(f'DROP DATABASE IF EXISTS "{target_name}" WITH (FORCE)')
+        await conn.execute(f'CREATE DATABASE "{target_name}" TEMPLATE "{template_name}"')
+    finally:
+        await conn.close()
+
+
+async def _drop_template_database_async(template_url: str) -> None:
+    name = _identity(template_url)[2]
+    try:
+        conn = await asyncpg.connect(_maintenance_dsn(template_url), timeout=5)
+    except Exception:
+        return
+    try:
+        # A template can't be dropped while datistemplate is still set.
+        await conn.execute(f"UPDATE pg_database SET datistemplate = FALSE WHERE datname = '{name}'")
+        await conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    except Exception:
+        pass
+    finally:
+        await conn.close()
+
+
+def drop_template_database(template_url: str) -> None:
+    """Best-effort teardown for `pytest_sessionfinish`, mirroring
+    `drop_isolated_session_database` — never raises."""
+    try:
+        asyncio.run(_drop_template_database_async(template_url))
+    except Exception:
+        pass

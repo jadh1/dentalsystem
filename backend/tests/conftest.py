@@ -1,5 +1,6 @@
 """Pytest configuration and fixtures."""
 
+import asyncio
 import os
 from collections.abc import AsyncGenerator
 
@@ -10,9 +11,13 @@ from app.config import settings
 from app.core.db_safety import (
     assert_safe_test_database_static,
     create_isolated_session_database,
+    create_template_database,
     drop_isolated_session_database,
+    drop_template_database,
     ensure_live_verified,
     ensure_live_verified_async,
+    mark_as_template_async,
+    recreate_from_template_async,
 )
 
 # Fail closed (string/URL checks only — see assert_safe_test_database_static's
@@ -90,6 +95,15 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 settings.DATABASE_URL = TEST_DATABASE_URL
 
 
+#: Set by `pytest_sessionstart` below, once module registration (further
+#: down this file) has populated `Base.metadata` with every table — the
+#: schema template `db_session` clones from instead of running
+#: `create_all` per test. `None` when there's no reachable Postgres at
+#: all (manifest/catalog CI jobs) or template setup itself fails; either
+#: way `db_session` falls back to the original create_all/drop_all path.
+_TEMPLATE_DATABASE_URL: str | None = None
+
+
 def pytest_sessionfinish() -> None:
     """Drop this process's isolated session database, if one was
     created. Runs once, at the very end of the whole pytest session —
@@ -100,6 +114,8 @@ def pytest_sessionfinish() -> None:
     """
     if _ISOLATED_SESSION_DATABASE_URL is not None:
         drop_isolated_session_database(_ISOLATED_SESSION_DATABASE_URL)
+    if _TEMPLATE_DATABASE_URL is not None:
+        drop_template_database(_TEMPLATE_DATABASE_URL)
 
 
 import pytest
@@ -196,6 +212,50 @@ from app.modules.verifactu.models import (  # noqa: F401
 mount_modules(app, register_discovered())
 
 
+async def _build_schema_template(template_url: str) -> None:
+    """Create every table once, in the template database, then mark it
+    as a template. Needs `Base.metadata` fully populated — not just by
+    `mount_modules(app, register_discovered())` above, but by every test
+    *module's* own import-time side effects too (a handful add a table
+    to `Base.metadata` directly when imported, e.g.
+    test_module_yaml_loader.py's `seed_demo_items`) — which is why this
+    runs from `pytest_collection_finish`, not `pytest_sessionstart`:
+    collection is what imports every test module, and it hasn't happened
+    yet at sessionstart time (confirmed the hard way — sessionstart ran
+    before collection, so this test's table was missing from the
+    template and every test in that file errored with
+    `UndefinedTableError`)."""
+    engine = create_async_engine(template_url, echo=False, poolclass=NullPool)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    await engine.dispose()
+    await mark_as_template_async(template_url)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Build the schema template `db_session` clones from — once, here,
+    rather than per test. Fires after collection has imported every test
+    module (pytest's own hook-timing guarantee), so `Base.metadata` has
+    every table, including ones only a specific test module adds, by the
+    time this runs.
+
+    Skips cleanly (`_TEMPLATE_DATABASE_URL` stays `None`) when there's no
+    reachable Postgres at all — the manifest/catalog CI jobs' case,
+    where `_ISOLATED_SESSION_DATABASE_URL` is already `None` for the same
+    reason. `db_session` falls back to plain create_all/drop_all whenever
+    this is `None`, so that path keeps working unchanged either way.
+    """
+    del session  # unused — the hook signature requires it
+    global _TEMPLATE_DATABASE_URL
+    if _ISOLATED_SESSION_DATABASE_URL is None:
+        return
+    template_url = create_template_database(TEST_DATABASE_URL)
+    if template_url is None:
+        return
+    asyncio.run(_build_schema_template(template_url))
+    _TEMPLATE_DATABASE_URL = template_url
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def _dispose_app_engine() -> AsyncGenerator[None, None]:
     """Dispose the global app engine after every test.
@@ -240,6 +300,21 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
     # called from a running event loop".
     await ensure_live_verified_async(TEST_DATABASE_URL, _REAL_APP_DATABASE_URL)
 
+    if _TEMPLATE_DATABASE_URL is not None:
+        # Clone the template instead of replaying 180+ CREATE TABLE
+        # statements — measured ~17x faster for this piece alone
+        # (2026-12-04: 6.12s avg create_all+drop_all vs 0.35s avg clone+
+        # drop, same schema, same machine). Every test still gets its
+        # own real, independent database on its own connection — nothing
+        # about test isolation changes (the 30+ tests that open a
+        # *second* connection within one test, to simulate real
+        # concurrent access, keep working exactly as before); only how
+        # the empty schema gets there changes. Safe to run here: the
+        # previous test's teardown below already disposed both engines
+        # before yielding this fixture back, so nothing is connected to
+        # this database right now.
+        await recreate_from_template_async(TEST_DATABASE_URL, _TEMPLATE_DATABASE_URL)
+
     # Create a new engine for each test to avoid connection conflicts
     # NullPool: with one engine per test, pooled idle connections pile up
     # across ~800 tests and CI Postgres hits max_connections (100).
@@ -248,8 +323,10 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
         test_engine, class_=AsyncSession, expire_on_commit=False
     )
 
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    if _TEMPLATE_DATABASE_URL is None:
+        # No reachable template (see pytest_sessionstart) — original path.
+        async with test_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
 
     async with test_session_maker() as session:
         # Mirror app/main.py's boot sequence: production always seeds the
@@ -265,17 +342,23 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 
         yield session
 
-    # Dispose the global app engine's pool before drop_all: own-session
-    # event handlers (patient_timeline & co.) leave connections on
-    # app.database.engine, and if those outlive the drop their locks
-    # block it — the full-suite deadlock in #188. _dispose_app_engine
+    # Dispose the global app engine's pool before drop_all (or, with a
+    # template, before the *next* test's recreate): own-session event
+    # handlers (patient_timeline & co.) leave connections on
+    # app.database.engine, and if those outlive the drop/recreate their
+    # locks block it — the full-suite deadlock in #188. _dispose_app_engine
     # (autouse, above) is set up first and so torn down *last* — after
-    # this drop_all — so relying on it alone isn't enough; dispose
-    # explicitly here, first.
+    # this — so relying on it alone isn't enough; dispose explicitly
+    # here, first.
     await app_engine.dispose()
 
-    async with test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+    if _TEMPLATE_DATABASE_URL is None:
+        # No template — drop_all here, same as always.
+        async with test_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+    # With a template, the *next* test's recreate_from_template_async
+    # drops and rebuilds this database from scratch anyway — doing it
+    # again here would just be redundant DDL work.
 
     await test_engine.dispose()
 
