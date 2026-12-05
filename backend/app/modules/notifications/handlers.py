@@ -358,6 +358,20 @@ class NotificationHandlers:
                             context=context,
                             patient_id=patient.id,
                             triggered_by_event="appointment.updated",
+                            # E4: own-session, no bus-level redelivery — but
+                            # a double-submitted reschedule request
+                            # publishes APPOINTMENT_UPDATED twice for the
+                            # same logical reschedule, which without a
+                            # dedup_key would double-send. Same slot-aware
+                            # shape as the reminder sweep's own key
+                            # (tasks.py) — new slot, not old, since that's
+                            # what makes two reschedules TO THE SAME slot
+                            # collapse into one notification while two
+                            # distinct reschedules still each send.
+                            dedup_key=(
+                                f"appointment_reschedule:{appointment_id}:"
+                                f"{appointment.start_time.isoformat()}"
+                            ),
                         )
 
                 await db.commit()
@@ -982,6 +996,7 @@ class NotificationHandlers:
         try:
             clinic_id = UUID(data["clinic_id"])
             patient_id = UUID(data["patient_id"])
+            payment_id = data["payment_id"]
         except (KeyError, ValueError, TypeError) as e:
             logger.error(f"Error handling payment.recorded: {e}", exc_info=True)
             return
@@ -1019,6 +1034,11 @@ class NotificationHandlers:
                     context=context,
                     patient_id=patient.id,
                     triggered_by_event="payment.recorded",
+                    # E4: own-session — a double-submitted "record payment"
+                    # request publishes this event twice for one real
+                    # payment; dedup on the payment's own id (unique by
+                    # construction, one notification per payment ever).
+                    dedup_key=f"payment_recorded:{payment_id}",
                 )
                 await db.commit()
 
@@ -1101,6 +1121,7 @@ class NotificationHandlers:
             if not patient_id_raw:
                 return
             patient_id = UUID(patient_id_raw)
+            item_id = data["item_id"]
         except (KeyError, ValueError, TypeError) as e:
             logger.error(f"Error handling treatment_plan.treatment_completed: {e}", exc_info=True)
             return
@@ -1133,6 +1154,12 @@ class NotificationHandlers:
                     context=context,
                     patient_id=patient.id,
                     triggered_by_event="treatment_plan.treatment_completed",
+                    # E4: own-session — a double-submitted "complete
+                    # treatment" request publishes this event twice for
+                    # one real completion; dedup on the plan item's own
+                    # id (unique by construction, one notification per
+                    # item ever completed).
+                    dedup_key=f"treatment_completed:{item_id}",
                 )
                 await db.commit()
 

@@ -115,6 +115,15 @@ async def _notify_rejected(payload: dict) -> None:
     :data:`REJECTED_ALERT_THROTTLE` (default 30 min). Otherwise a
     systemic issue (bad NIF, expired cert) processed in a single batch
     would email admins dozens of times in a row.
+
+    Registered directly as the ``verifactu.record.rejected`` handler
+    (`__init__.py`) — E4 fix, 2026-12-05: a previous sync wrapper
+    (`on_rejected_event`) fired this via ``loop.create_task(...)``
+    without awaiting it, so `event_bus.publish`'s own documented
+    contract ("after await, every handler has finished") didn't hold —
+    a process restart right after publish could lose the alert
+    silently. This function is already async and already matches the
+    bus's own handler signature, so the wrapper was pure indirection.
     """
 
     clinic_id_str = payload.get("clinic_id")
@@ -198,12 +207,3 @@ async def _notify_rejected(payload: dict) -> None:
         await db.commit()
 
 
-def on_rejected_event(payload: dict) -> None:
-    """Bus adapter for ``verifactu.record.rejected`` — forwards to the async handler."""
-    import asyncio
-
-    try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(_notify_rejected(payload))
-    except RuntimeError:
-        asyncio.run(_notify_rejected(payload))

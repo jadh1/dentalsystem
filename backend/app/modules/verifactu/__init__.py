@@ -76,11 +76,15 @@ class VerifactuModule(BaseModule):
         from app.core.events import EventType
 
         from .events import on_invoice_paid
-        from .tasks import on_rejected_event
+        from .tasks import _notify_rejected
 
         return {
             "invoice.paid": on_invoice_paid,
-            EventType.VERIFACTU_RECORD_REJECTED: on_rejected_event,
+            # E4 fix, 2026-12-05: registered directly (async, matches the
+            # bus's own handler signature) — see _notify_rejected's own
+            # docstring for why the previous sync wrapper was a bug, not
+            # just indirection.
+            EventType.VERIFACTU_RECORD_REJECTED: _notify_rejected,
         }
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:

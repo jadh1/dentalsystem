@@ -133,6 +133,10 @@ async def test_payment_recorded_enqueues(
         {
             "clinic_id": str(test_clinic.id),
             "patient_id": str(patient.id),
+            # E4: real payload always carries this (payments/workflow.py) —
+            # also the dedup_key source now, so a well-formed payload is
+            # required to exercise the handler at all.
+            "payment_id": str(uuid4()),
             "amount": "100.00",
             "currency": "EUR",
             "method": "card",
@@ -181,6 +185,9 @@ async def test_treatment_plan_treatment_completed_enqueues(
         {
             "clinic_id": str(test_clinic.id),
             "patient_id": str(patient.id),
+            # E4: real payload always carries this (treatment_plan's
+            # publishers) — also the dedup_key source now.
+            "item_id": str(uuid4()),
             "item_name": "Root canal",
         }
     )
