@@ -400,29 +400,46 @@ class EmailService:
         # with this key today, but caller values still win if it ever does.
         context = {"product_name": settings.DENTISFLOW_PRODUCT_NAME, **context}
 
-        # SUB-F: clinic_logo/brand_color injected here, once, instead of
-        # threading them through every one of handlers.py's ~13 call
-        # sites the way clinic_name is today — same "single authoritative
-        # source" reasoning as product_name above. Caller-supplied values
-        # still win (identical precedence rule).
-        if (
-            db is not None
-            and clinic_id is not None
-            and ("clinic_logo" not in context or "brand_color" not in context)
-        ):
+        # SUB-F: clinic_logo/brand_color/email/phone/address injected here,
+        # once, instead of threading them through every one of
+        # handlers.py's ~13 call sites the way clinic_name is today — same
+        # "single authoritative source" reasoning as product_name above.
+        # Caller-supplied values still win (identical precedence rule).
+        # clinic_email/clinic_phone/clinic_address close the "patient
+        # communication template variables" gap (clinic location contact
+        # details weren't available to any template before this).
+        _branding_keys = (
+            "clinic_logo",
+            "brand_color",
+            "clinic_email",
+            "clinic_phone",
+            "clinic_address",
+        )
+        if db is not None and clinic_id is not None and any(k not in context for k in _branding_keys):
             from sqlalchemy import select as _select
 
             from app.core.auth.models import Clinic as _Clinic
 
             clinic_branding = (
                 await db.execute(
-                    _select(_Clinic.logo, _Clinic.brand_color).where(_Clinic.id == clinic_id)
+                    _select(
+                        _Clinic.logo,
+                        _Clinic.brand_color,
+                        _Clinic.email,
+                        _Clinic.phone,
+                        _Clinic.address,
+                    ).where(_Clinic.id == clinic_id)
                 )
             ).first()
             if clinic_branding is not None:
-                logo_value, brand_color_value = clinic_branding
+                logo_value, brand_color_value, email_value, phone_value, address_value = (
+                    clinic_branding
+                )
                 context.setdefault("clinic_logo", logo_value)
                 context.setdefault("brand_color", brand_color_value)
+                context.setdefault("clinic_email", email_value)
+                context.setdefault("clinic_phone", phone_value)
+                context.setdefault("clinic_address", address_value or {})
 
         # Render HTML template
         body_html = self._render_template(
