@@ -24,7 +24,14 @@
   --color-border-strong: rgba(15, 17, 22, 0.16);
   --color-text: rgba(15, 17, 22, 0.92);
   --color-text-muted: #615D59;
-  --color-text-subtle: #94908A;
+  /* B46 a11y audit (2026-12-05): #94908A measured 3.04:1 on --color-canvas
+     and 2.77:1 on --color-primary-soft via axe-core — both fail WCAG AA's
+     4.5:1 floor for normal-weight text (confirmed live on the settings
+     sidebar's 12px category descriptions). Darkened to clear 4.5:1 against
+     every light-theme surface this token actually renders on (white
+     surface 5.37:1, canvas 5.15:1, surface-muted 4.8:1, primary-soft
+     4.68:1) while staying visually "subtle" relative to --color-text-muted. */
+  --color-text-subtle: #6E6A65;
   --color-text-disabled: #BAB6B0;
 
   /* Primary */
@@ -78,7 +85,12 @@
   --color-border-strong: rgba(255, 250, 240, 0.18);
   --color-text: rgba(255, 250, 240, 0.92);
   --color-text-muted: #A39E97;
-  --color-text-subtle: #787570;
+  /* B46 a11y audit (2026-12-05): same WCAG AA contrast fix as the light
+     theme above, lightened instead of darkened — #787570 measured
+     3.42-3.98:1 against this theme's own surfaces. Clears 4.5:1 against
+     canvas (5.6:1), surface (5.21:1), surface-muted (4.81:1) and the
+     flattened primary-soft-on-canvas active-nav-item background (4.6:1). */
+  --color-text-subtle: #928E87;
   --color-text-disabled: #525049;
 
   /* Primary — sky-400 for better punch on dark */

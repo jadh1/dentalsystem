@@ -776,7 +776,7 @@ function computeInstallPreview(name: string): string[] {
       <div class="rounded-md border border-default bg-[var(--color-bg-surface)] p-6 flex items-center gap-3">
         <UIcon
           name="i-lucide-loader-2"
-          class="w-6 h-6 animate-spin text-primary-accent shrink-0"
+          class="w-6 h-6 animate-spin will-change-transform text-primary-accent shrink-0"
         />
         <span class="text-default">
           {{ applyModuleCount > 0

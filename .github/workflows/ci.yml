@@ -740,7 +740,18 @@ jobs:
 
       - name: Run E2E
         working-directory: frontend
-        run: npx playwright test --reporter=list
+        run: npx playwright test --reporter=list --grep-invert "@a11y"
+
+      - name: Run accessibility audit (B46, axe-core)
+        # Same `continue-on-error: true` posture as the dependency-audit
+        # jobs above, for the same reason: this is a new audit category
+        # starting from a real, already-fixed finding (the settings
+        # sidebar's text-subtle contrast), not a backlog proven clean —
+        # visible findings on every run, not a blind gate on the
+        # required e2e job above.
+        working-directory: frontend
+        continue-on-error: true
+        run: npx playwright test accessibility --reporter=list
 
       - name: Upload Nuxt log on failure
         if: failure()
