@@ -45,7 +45,14 @@ class StaffTaskService:
         clinic_id: UUID,
         payload: StaffTaskCreate,
         created_by: UUID | None,
+        *,
+        commit: bool = True,
     ) -> StaffTask:
+        """``commit=False`` flushes instead of committing — for a caller
+        that owns a wider transaction (e.g. an event handler running
+        inside its publisher's own transaction, telephony's missed-call
+        follow-up). Same convention as
+        ``NotificationGateway.record_inbound_reply``."""
         if payload.assignee_id is not None:
             await _check_assignee(db, clinic_id, payload.assignee_id)
         task = StaffTask(
@@ -67,8 +74,9 @@ class StaffTaskService:
             StaffTaskService._event_payload(task),
             db=db,
         )
-        await db.commit()
-        await db.refresh(task)
+        if commit:
+            await db.commit()
+            await db.refresh(task)
         return task
 
     @staticmethod

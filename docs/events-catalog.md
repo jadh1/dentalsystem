@@ -33,7 +33,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `budget.viewed` | `EventType.BUDGET_VIEWED` | `budget` | `patient_timeline` |
 | `call.answered` | `EventType.CALL_ANSWERED` | `telephony` | — |
 | `call.ended` | `EventType.CALL_ENDED` | `telephony` | — |
-| `call.missed` | `EventType.CALL_MISSED` | `telephony` | — |
+| `call.missed` | `EventType.CALL_MISSED` | `telephony` | `telephony` |
 | `call.ringing` | `EventType.CALL_RINGING` | `telephony` | — |
 | `call.unknown_caller` | `EventType.CALL_UNKNOWN_CALLER` | `telephony` | — |
 | `clinic.created` | `EventType.CLINIC_CREATED` | `core:core` | `agenda`, `billing`, `catalog`, `medication_catalog`, `notifications`, `schedules` |
@@ -366,7 +366,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Constant:** `EventType.CALL_MISSED`
 - **Publishers:**
   - `telephony` — `backend/app/modules/telephony/service.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `telephony`
 
 ### `call.ringing`
 

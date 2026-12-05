@@ -13,10 +13,14 @@ community modules posting into the same gateway. Community, removable.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter
 
+from app.core.events.types import EventType
 from app.core.plugins import BaseModule
 
+from .handlers import on_call_missed
 from .models import CallLog, TelephonySettings
 from .router import router
 
@@ -32,7 +36,9 @@ class TelephonyModule(BaseModule):
         "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
-        "depends": ["patients"],
+        # "staff_tasks" added for the missed-call follow-up handler
+        # (handlers.on_call_missed) — StaffTaskService.create_task.
+        "depends": ["patients", "staff_tasks"],
         "installable": True,
         "auto_install": False,
         "removable": True,
@@ -66,3 +72,9 @@ class TelephonyModule(BaseModule):
     def get_permissions(self) -> list[str]:
         # Namespaced → telephony.settings.* / telephony.calls.*
         return ["settings.read", "settings.write", "calls.read", "calls.write"]
+
+    def get_event_handlers(self) -> dict[EventType, Any]:
+        # Phase 5 missed-call follow-up — the ADR 0003 extensibility
+        # point (call.missed/call.answered) this module's own docs
+        # flagged as deliberately unused until now.
+        return {EventType.CALL_MISSED: on_call_missed}

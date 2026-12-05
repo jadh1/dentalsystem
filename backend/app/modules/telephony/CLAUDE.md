@@ -67,13 +67,35 @@ path); authenticity is the HMAC — a guessed id without the secret is
 `call.unknown_caller` alongside a ringing event with no patient match.
 All published with `db=` (transactional). Payload: (clinic_id,
 call_log_id, call_id, event, direction, from_number, to_number,
-patient_id|null). No bundled subscriber — patient_timeline /
-integrations may subscribe without importing this module.
+patient_id|null). **The published event reflects the final status,
+not the incoming event name**: an inbound call that "ends" without
+ever being answered is reclassified `missed` (see Semantics above) and
+publishes `CALL_MISSED`, never `CALL_ENDED` — a prior version of this
+code published the literal incoming event name here, which silently
+hid this exact case from any `call.missed` subscriber (found and fixed
+alongside the handler below).
+
+## Events consumed
+
+- `call.missed` → `handlers.on_call_missed` (Phase 5 missed-call
+  follow-up). Only acts when the call matched a patient: creates an
+  unassigned, claimable `StaffTask` ("Llamada perdida: <patient>"),
+  assigned to the clinic's longest-standing admin as a fallback so the
+  existing `staff_task.created` → email wiring (B34) also fires —
+  reusing both the task board and the notification pipeline rather
+  than inventing a new broadcast channel for a missing single
+  recipient. Runs inside the publisher's own transaction
+  (`StaffTaskService.create_task(..., commit=False)`); a failure here
+  is caught and logged, never allowed to break call ingest itself.
 
 ## Dependencies
 
-`manifest.depends = ["patients"]` — the caller-match import and the
-`patient_id` FK. Signing comes from core (`app.core.webhooks`).
+`manifest.depends = ["patients", "staff_tasks"]` — `patients` for the
+caller-match import and the `patient_id` FK; `staff_tasks` for the
+missed-call follow-up handler above. Signing comes from core
+(`app.core.webhooks`). The handler degrades gracefully (skips, logs
+nothing) if `staff_tasks` isn't actually installed on an existing
+clinic that had telephony installed before this dependency was added.
 
 ## Secrets
 

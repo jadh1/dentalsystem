@@ -198,6 +198,13 @@ class TelephonyService:
                 ).scalar_one()
 
         row.status = status
+        # The event actually published can differ from the incoming `event`
+        # string — see the "ended" -> "missed" reclassification below, which
+        # must publish CALL_MISSED, not CALL_ENDED, or a call.missed
+        # subscriber silently never sees calls from a PBX that sends plain
+        # "ended" instead of an explicit missed event (bug found while
+        # wiring the first such subscriber — Phase 5 missed-call follow-up).
+        effective_event = event
         if status == "answered" and row.answered_at is None:
             row.answered_at = _parse_ts(payload.get("answered_at")) or now
         if status in ("ended", "missed"):
@@ -210,6 +217,7 @@ class TelephonyService:
             # An inbound call that ends without ever being answered was missed.
             if status == "ended" and row.answered_at is None and row.direction == "inbound":
                 row.status = "missed"
+                effective_event = "call.missed"
 
         settings.last_event_at = now
         await db.flush()
@@ -218,14 +226,14 @@ class TelephonyService:
             "clinic_id": str(clinic_id),
             "call_log_id": str(row.id),
             "call_id": call_id,
-            "event": event,
+            "event": effective_event,
             "direction": row.direction,
             "from_number": row.from_number,
             "to_number": row.to_number,
             "patient_id": str(row.patient_id) if row.patient_id else None,
         }
-        await event_bus.publish(_BUS_EVENT[event], bus_payload, db=db)
-        if event == "call.ringing" and row.patient_id is None:
+        await event_bus.publish(_BUS_EVENT[effective_event], bus_payload, db=db)
+        if effective_event == "call.ringing" and row.patient_id is None:
             await event_bus.publish(EventType.CALL_UNKNOWN_CALLER, bus_payload, db=db)
         return row
 

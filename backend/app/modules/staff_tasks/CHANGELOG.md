@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- feat: `StaffTaskService.create_task` accepts `commit: bool = True` —
+  `commit=False` flushes instead, for a caller that owns a wider
+  transaction (telephony's missed-call follow-up event handler). Same
+  convention as `NotificationGateway.record_inbound_reply`. Additive,
+  default-preserving; existing callers (router, agent tool) unaffected.
+
 - fix(ui): the create-task modal's due-date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#863): `assignee_id` must be a member of the task's clinic, on create and on update. An unknown id was a 500, and another clinic's user was stored with their name shown in `assignee_name`. Both now return 400.

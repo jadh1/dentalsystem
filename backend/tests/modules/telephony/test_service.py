@@ -117,6 +117,44 @@ async def test_ended_without_answer_becomes_missed(db_session: AsyncSession, tes
 
 
 @pytest.mark.asyncio
+async def test_ended_without_answer_publishes_call_missed_not_call_ended(
+    db_session: AsyncSession, test_clinic
+):
+    """A PBX that sends plain "ended" (no explicit "missed" event) for an
+    unanswered inbound call must still publish CALL_MISSED — a
+    call.missed subscriber (the Phase 5 follow-up feature) must never
+    silently miss this path."""
+    from app.core.events import EventType, event_bus
+
+    settings = await _settings(db_session, test_clinic.id)
+    seen_missed: list[dict] = []
+    seen_ended: list[dict] = []
+
+    async def capture_missed(data, *, db):
+        seen_missed.append(data)
+
+    async def capture_ended(data, *, db):
+        seen_ended.append(data)
+
+    event_bus.subscribe(EventType.CALL_MISSED, capture_missed)
+    event_bus.subscribe(EventType.CALL_ENDED, capture_ended)
+    try:
+        await TelephonyService.ingest_event(
+            db_session, settings, _event("call.ringing", call_id="c-2b")
+        )
+        row = await TelephonyService.ingest_event(
+            db_session, settings, _event("call.ended", call_id="c-2b")
+        )
+        assert row.status == "missed"
+        assert len(seen_missed) == 1
+        assert seen_missed[0]["event"] == "call.missed"
+        assert seen_ended == []
+    finally:
+        event_bus.unsubscribe(EventType.CALL_MISSED, capture_missed)
+        event_bus.unsubscribe(EventType.CALL_ENDED, capture_ended)
+
+
+@pytest.mark.asyncio
 async def test_unusable_event_is_ignored(db_session: AsyncSession, test_clinic):
     settings = await _settings(db_session, test_clinic.id)
     assert (

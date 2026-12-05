@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix: an inbound call that "ends" without ever being answered now
+  publishes `CALL_MISSED` (not `CALL_ENDED`) — the incoming event name
+  and the actually-recorded status could silently disagree, hiding
+  this exact, documented case from any `call.missed` subscriber.
+- feat: Phase 5 missed-call follow-up — subscribes to its own
+  `call.missed` event. A matched call creates an unassigned, claimable
+  staff-board task, assigned to the clinic's longest-standing admin so
+  the existing `staff_task.created` email wiring also fires. New
+  `manifest.depends` on `staff_tasks`.
+
 - feat: `/calls` migrated to the shared `DataListLayout` with a call-detail
   slideover (notes editing inline); `GET /calls` gained a `direction`
   filter (inbound/outbound) alongside the existing status filter;
