@@ -18,7 +18,14 @@ export const ROLES = {
   // `get_clinic_context`'s multi-membership-ambiguity check (K-3) would
   // otherwise correctly reject. A dedicated account isolates the
   // precondition to only the specs that opt into it.
-  multiclinic: 'multiclinic@demo.clinic'
+  multiclinic: 'multiclinic@demo.clinic',
+  // Organization-scoped admin (ADR 0048) — holds an `OrganizationMembership`
+  // with the `org_admin` system role, no `ClinicMembership` role implied by
+  // it (deliberately separate accounts: see dependencies.py's own note that
+  // a clinic role must never satisfy `require_org_permission`).
+  // scripts/seed_org_admin_fixture.py's documented, explicit precondition —
+  // same one-off-seed pattern as `multiclinic` above.
+  orgAdmin: 'org-admin@demo.clinic'
 } as const
 
 export type Role = keyof typeof ROLES
