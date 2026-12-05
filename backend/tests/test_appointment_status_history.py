@@ -145,8 +145,8 @@ async def test_post_transition_returns_history_and_publishes_events(
             "patient_id": patient_id,
             "professional_id": clinic_setup["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-01T09:00:00Z",
-            "end_time": "2026-05-01T09:30:00Z",
+            "start_time": "2031-05-01T09:00:00Z",
+            "end_time": "2031-05-01T09:30:00Z",
         },
     )
     assert created.status_code == 201
@@ -188,8 +188,8 @@ async def test_invalid_transition_returns_400(
             "patient_id": patient_id,
             "professional_id": clinic_setup["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-02T09:00:00Z",
-            "end_time": "2026-05-02T09:30:00Z",
+            "start_time": "2031-05-02T09:00:00Z",
+            "end_time": "2031-05-02T09:30:00Z",
         },
     )
     apt_id = created.json()["data"]["id"]
@@ -220,8 +220,8 @@ async def test_same_state_transition_returns_409(
             "patient_id": patient_id,
             "professional_id": clinic_setup["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-03T09:00:00Z",
-            "end_time": "2026-05-03T09:30:00Z",
+            "start_time": "2031-05-03T09:00:00Z",
+            "end_time": "2031-05-03T09:30:00Z",
         },
     )
     apt_id = created.json()["data"]["id"]
@@ -251,8 +251,8 @@ async def test_get_transitions_returns_chronological_history(
             "patient_id": patient_id,
             "professional_id": clinic_setup["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-04T09:00:00Z",
-            "end_time": "2026-05-04T09:30:00Z",
+            "start_time": "2031-05-04T09:00:00Z",
+            "end_time": "2031-05-04T09:30:00Z",
         },
     )
     apt_id = created.json()["data"]["id"]
@@ -302,8 +302,8 @@ async def test_put_status_still_creates_event(
             "patient_id": patient_id,
             "professional_id": clinic_setup["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-05T09:00:00Z",
-            "end_time": "2026-05-05T09:30:00Z",
+            "start_time": "2031-05-05T09:00:00Z",
+            "end_time": "2031-05-05T09:30:00Z",
         },
     )
     apt_id = created.json()["data"]["id"]

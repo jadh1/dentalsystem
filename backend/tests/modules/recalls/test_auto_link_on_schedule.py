@@ -48,8 +48,8 @@ async def _schedule(client: AsyncClient, headers: dict, patient_id: str, profess
             "patient_id": patient_id,
             "professional_id": professional_id,
             "cabinet": "Gabinete 1",
-            "start_time": "2026-09-10T09:00:00Z",
-            "end_time": "2026-09-10T09:30:00Z",
+            "start_time": "2031-09-10T09:00:00Z",
+            "end_time": "2031-09-10T09:30:00Z",
         },
     )
 

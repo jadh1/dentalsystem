@@ -67,8 +67,8 @@ async def _appointment(client: AsyncClient, headers: dict, patient_id: str, dent
             "patient_id": patient_id,
             "professional_id": dentist_id,
             "cabinet": "Gabinete 1",
-            "start_time": "2026-09-10T09:00:00Z",
-            "end_time": "2026-09-10T09:30:00Z",
+            "start_time": "2031-09-10T09:00:00Z",
+            "end_time": "2031-09-10T09:30:00Z",
         },
     )
     assert r.status_code == 201, r.text

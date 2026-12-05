@@ -223,8 +223,8 @@ async def test_create_appointment(
             "patient_id": patient_id,
             "professional_id": clinic_setup["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-04-01T10:00:00Z",
-            "end_time": "2026-04-01T10:30:00Z",
+            "start_time": "2031-04-01T10:00:00Z",
+            "end_time": "2031-04-01T10:30:00Z",
             "treatment_type": "Revision",
         },
     )
@@ -251,8 +251,8 @@ async def test_appointment_time_conflict(
         "patient_id": patient_id,
         "professional_id": clinic_setup["dentist_id"],
         "cabinet": "Gabinete 1",
-        "start_time": "2026-04-02T10:00:00Z",
-        "end_time": "2026-04-02T10:30:00Z",
+        "start_time": "2031-04-02T10:00:00Z",
+        "end_time": "2031-04-02T10:30:00Z",
     }
 
     # First appointment should succeed

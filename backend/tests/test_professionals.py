@@ -268,8 +268,8 @@ async def test_admin_marked_professional_is_listed_and_schedulable(
             "patient_id": patient_id,
             "professional_id": admin_id,
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-02T10:00:00Z",
-            "end_time": "2026-05-02T10:30:00Z",
+            "start_time": "2031-05-02T10:00:00Z",
+            "end_time": "2031-05-02T10:30:00Z",
         },
     )
     assert response.status_code == 201, response.text
@@ -304,8 +304,8 @@ async def test_create_appointment_with_valid_professional(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-01T10:00:00Z",
-            "end_time": "2026-05-01T10:30:00Z",
+            "start_time": "2031-05-01T10:00:00Z",
+            "end_time": "2031-05-01T10:30:00Z",
         },
     )
     assert response.status_code == 201
@@ -336,8 +336,8 @@ async def test_create_appointment_with_hygienist(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["hygienist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-01T11:00:00Z",
-            "end_time": "2026-05-01T11:30:00Z",
+            "start_time": "2031-05-01T11:00:00Z",
+            "end_time": "2031-05-01T11:30:00Z",
         },
     )
     assert response.status_code == 201
@@ -368,8 +368,8 @@ async def test_create_appointment_with_invalid_professional_role(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["receptionist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-01T12:00:00Z",
-            "end_time": "2026-05-01T12:30:00Z",
+            "start_time": "2031-05-01T12:00:00Z",
+            "end_time": "2031-05-01T12:30:00Z",
         },
     )
     assert response.status_code == 400
@@ -399,8 +399,8 @@ async def test_create_appointment_with_nonexistent_professional(
             "patient_id": patient_id,
             "professional_id": "00000000-0000-0000-0000-000000000000",
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-01T13:00:00Z",
-            "end_time": "2026-05-01T13:30:00Z",
+            "start_time": "2031-05-01T13:00:00Z",
+            "end_time": "2031-05-01T13:30:00Z",
         },
     )
     assert response.status_code == 400
@@ -430,8 +430,8 @@ async def test_update_appointment_professional(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-02T10:00:00Z",
-            "end_time": "2026-05-02T10:30:00Z",
+            "start_time": "2031-05-02T10:00:00Z",
+            "end_time": "2031-05-02T10:30:00Z",
         },
     )
     appointment_id = create_response.json()["data"]["id"]
@@ -472,8 +472,8 @@ async def test_update_appointment_to_invalid_professional(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-03T10:00:00Z",
-            "end_time": "2026-05-03T10:30:00Z",
+            "start_time": "2031-05-03T10:00:00Z",
+            "end_time": "2031-05-03T10:30:00Z",
         },
     )
     appointment_id = create_response.json()["data"]["id"]
@@ -516,8 +516,8 @@ async def test_appointment_response_includes_professional(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-04T10:00:00Z",
-            "end_time": "2026-05-04T10:30:00Z",
+            "start_time": "2031-05-04T10:00:00Z",
+            "end_time": "2031-05-04T10:30:00Z",
         },
     )
     assert create_response.status_code == 201
@@ -554,8 +554,8 @@ async def test_list_appointments_includes_professional(
             "patient_id": patient_id,
             "professional_id": clinic_with_professionals["dentist_id"],
             "cabinet": "Gabinete 1",
-            "start_time": "2026-05-05T10:00:00Z",
-            "end_time": "2026-05-05T10:30:00Z",
+            "start_time": "2031-05-05T10:00:00Z",
+            "end_time": "2031-05-05T10:30:00Z",
         },
     )
 
@@ -563,7 +563,7 @@ async def test_list_appointments_includes_professional(
     response = await client.get(
         "/api/v1/agenda/appointments",
         headers=auth_headers,
-        params={"start_date": "2026-05-05T00:00:00Z", "end_date": "2026-05-05T23:59:59Z"},
+        params={"start_date": "2031-05-05T00:00:00Z", "end_date": "2031-05-05T23:59:59Z"},
     )
     assert response.status_code == 200
     data = response.json()

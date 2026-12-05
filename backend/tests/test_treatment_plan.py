@@ -1822,8 +1822,8 @@ async def test_appointment_update_with_empty_planned_items_unlinks_them(
         json={
             "patient_id": setup["patient_id"],
             "professional_id": setup["user_id"],
-            "start_time": "2026-05-04T10:00:00Z",
-            "end_time": "2026-05-04T10:30:00Z",
+            "start_time": "2031-05-04T10:00:00Z",
+            "end_time": "2031-05-04T10:30:00Z",
             "planned_item_ids": item_ids,
         },
     )
@@ -1853,8 +1853,8 @@ async def test_remove_booked_item_answers_409_until_the_appointment_is_cancelled
         json={
             "patient_id": setup["patient_id"],
             "professional_id": setup["user_id"],
-            "start_time": "2026-05-04T10:00:00Z",
-            "end_time": "2026-05-04T10:30:00Z",
+            "start_time": "2031-05-04T10:00:00Z",
+            "end_time": "2031-05-04T10:30:00Z",
             "planned_item_ids": item_ids,
         },
     )
