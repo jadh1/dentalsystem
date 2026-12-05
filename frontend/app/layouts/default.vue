@@ -485,6 +485,7 @@ function isActive(to: string): boolean {
           about them.
         -->
         <OnboardingGuideBar />
+        <EmailVerificationBanner />
         <!--
           ClientOnly is load-bearing: slot registrations happen in
           `plugins/slots.client.ts` files, so during SSR this slot is

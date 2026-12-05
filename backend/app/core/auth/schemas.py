@@ -59,6 +59,10 @@ class UserResponse(BaseModel):
     last_name: str
     professional_id: str | None = None
     is_active: bool
+    # SUB-B: surfaced so the frontend can show an "unverified" banner.
+    # None, not a derived bool — the UI doesn't need the timestamp today,
+    # but passing the raw ORM value needs no computed-field plumbing.
+    email_verified_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -251,6 +255,25 @@ class ResetPasswordRequest(BaseModel):
     password: str = Field(min_length=12)
 
 
+# --- Email verification (SUB-B) -----------------------------------------
+
+# Same en/ar/fr-only policy as RESET_EMAIL_LOCALES — anything else falls
+# back to English via the email service's own template fallback chain.
+VERIFY_EMAIL_LOCALES = ("en", "fr", "ar")
+
+VERIFY_EMAIL_SUBJECT_BY_LOCALE: dict[str, str] = {
+    "en": "Confirm your {product} email address",
+    "fr": "Confirmez votre adresse e-mail {product}",
+    "ar": "تأكيد عنوان بريدك الإلكتروني في {product}",
+}
+
+
+class VerifyEmailRequest(BaseModel):
+    """Consume an email-verification token. Public, unauthenticated."""
+
+    token: str
+
+
 class UserWithRoleResponse(BaseModel):
     """Schema for user with their clinic role."""
 
@@ -263,6 +286,7 @@ class UserWithRoleResponse(BaseModel):
     is_professional: bool = False
     created_at: str
     department_id: UUID | None = None
+    email_verified_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -339,8 +363,9 @@ class SystemSetup(BaseModel):
     timezone: str | None = Field(default=None, max_length=64)
     currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
     # ISO-3166 alpha-2. Drives the country preset (tz/currency defaults,
-    # tax-id format, VAT preset seeded by catalog). None keeps the legacy
-    # Europe/Madrid + EUR defaults so pre-existing callers don't change.
+    # tax-id format, VAT preset seeded by catalog). None defaults to "LB"
+    # (Lebanon) in the /setup handler — not the historical Europe/Madrid
+    # + EUR fallback.
     country: str | None = Field(default=None, pattern="^[A-Za-z]{2}$")
     # Communication language for the clinic (patient-facing). Defaults from
     # the country preset.

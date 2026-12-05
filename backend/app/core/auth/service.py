@@ -306,6 +306,33 @@ def create_reset_token(user_id: UUID, token_version: int = 0) -> tuple[str, date
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM), expire
 
 
+EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS = 48
+
+
+def create_email_verification_token(
+    user_id: UUID, email: str, token_version: int = 0
+) -> tuple[str, datetime]:
+    """One-time "confirm your email" token (SUB-B).
+
+    Bound to the specific ``email`` it was issued for (not just
+    ``user_id``) — if the address changes again before an old link is
+    clicked, that old link must not verify the *new* address. Also
+    carries ``token_version`` for the same staleness reasoning as
+    :func:`create_reset_token`, but consuming it does **not** bump the
+    version: verifying an email is not a security-sensitive action that
+    should invalidate other sessions, unlike a password change.
+    """
+    expire = datetime.now(UTC) + timedelta(hours=EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS)
+    payload = {
+        "sub": str(user_id),
+        "email": email,
+        "exp": expire,
+        "type": "verify_email",
+        "token_version": token_version,
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM), expire
+
+
 def decode_token(token: str) -> dict[str, Any]:
     """Decode and validate a JWT token.
 

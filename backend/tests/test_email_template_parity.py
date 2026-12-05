@@ -51,12 +51,18 @@ _B34_PATIENT_FACING_TEMPLATES = {
 # choice (same mechanism as password_reset/appointment_reschedule), not
 # an oversight.
 _FAILURE_ALERT_TEMPLATES = {"email_delivery_failure_alert.html"}
+# SUB-B: the account email-verification message is a new, self-contained
+# feature (schema landed first; the send/verify endpoints and this
+# template are the rest of it) — same en/ar/fr-only shape as every other
+# entry in this dict, not a full-locale rollout.
+_EMAIL_VERIFICATION_TEMPLATES = {"email_verification.html"}
 LOCALE_ONLY_TEMPLATES: dict[str, set[str]] = {
     locale: (
         _PASSWORD_RESET_TEMPLATES
         | _APPOINTMENT_RESCHEDULE_TEMPLATES
         | _B34_PATIENT_FACING_TEMPLATES
         | _FAILURE_ALERT_TEMPLATES
+        | _EMAIL_VERIFICATION_TEMPLATES
     )
     for locale in RESET_EMAIL_LOCALES
 }

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}تأكيد بريدك الإلكتروني - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>تأكيد عنوان بريدك الإلكتروني</h2>
+
+<p>مرحباً {{ user_name }}،</p>
+
+<p>يرجى تأكيد أن <strong>{{ email }}</strong> هو عنوان البريد الإلكتروني لحسابك في {{ product_name }}. اضغط على الزر أدناه للتحقق منه.</p>
+
+{% if verify_url %}
+<div class="button-container">
+    <a href="{{ verify_url }}" class="button">تأكيد بريدي الإلكتروني</a>
+</div>
+{% endif %}
+
+<div class="alert alert-info">
+    ينتهي صلاحية هذا الرابط بعد 48 ساعة.
+</div>
+
+<p>إذا لم تطلب ذلك، يمكنك تجاهل هذا البريد الإلكتروني بأمان.</p>
+{% endblock %}

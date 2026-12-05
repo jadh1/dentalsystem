@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm your email - {{ clinic_name | default(product_name) }}{% endblock %}
+
+{% block content %}
+<h2>Confirm your email address</h2>
+
+<p>Hello {{ user_name }},</p>
+
+<p>Please confirm that <strong>{{ email }}</strong> is your email address for your {{ product_name }} account. Click the button below to verify it.</p>
+
+{% if verify_url %}
+<div class="button-container">
+    <a href="{{ verify_url }}" class="button">Confirm my email</a>
+</div>
+{% endif %}
+
+<div class="alert alert-info">
+    This link expires in 48 hours.
+</div>
+
+<p>If you didn't request this, you can safely ignore this email.</p>
+{% endblock %}

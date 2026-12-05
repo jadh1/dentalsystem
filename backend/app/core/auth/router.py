@@ -21,6 +21,7 @@ from app.core.plugins import module_registry
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
+from . import rate_limit_storage
 from .cookies import (
     ACCESS_COOKIE,
     CSRF_COOKIE,
@@ -49,6 +50,8 @@ from .rbac import granted_permissions_for, resolve_role_id
 from .schemas import (
     RESET_EMAIL_LOCALES,
     RESET_SUBJECT_BY_LOCALE,
+    VERIFY_EMAIL_LOCALES,
+    VERIFY_EMAIL_SUBJECT_BY_LOCALE,
     AuthResponse,
     ClinicMetadataResponse,
     ClinicMetadataUpdate,
@@ -69,10 +72,12 @@ from .schemas import (
     UserResponse,
     UserUpdate,
     UserWithRoleResponse,
+    VerifyEmailRequest,
 )
 from .service import (
     RefreshTokenError,
     create_access_token,
+    create_email_verification_token,
     create_invite_token,
     create_reset_token,
     decode_token,
@@ -94,7 +99,22 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 # brute force. pytest sets TESTING=true via conftest; CI e2e sets it in
 # its .env (its specs log in far above 5/minute).
 _limiter_enabled = not settings.TESTING
-limiter = Limiter(key_func=get_remote_address, enabled=_limiter_enabled)
+# Cross-replica fix (Q.25.4/Q.27): outside tests, count hits in the
+# Postgres-backed storage (migration 0017) so N replicas share one
+# authoritative counter per key instead of each counting independently.
+# Tests keep slowapi's in-process MemoryStorage (storage_uri=None,
+# the default) — existing tests that temporarily flip `limiter.enabled`
+# (e.g. test_rate_limited_when_limiter_enabled) are calibrated against a
+# fresh in-process counter and would become flaky against a durable
+# cross-run Postgres counter that doesn't reset between pytest invocations.
+_rate_limit_storage_uri = (
+    None if settings.TESTING else f"{rate_limit_storage.STORAGE_SCHEME}://local"
+)
+limiter = Limiter(
+    key_func=get_remote_address,
+    enabled=_limiter_enabled,
+    storage_uri=_rate_limit_storage_uri,
+)
 
 
 async def _role_is_valid_for_clinic(db: AsyncSession, clinic_id: UUID, role: str) -> bool:
@@ -136,6 +156,39 @@ async def _refresh_rate_key(request: Request) -> str:
     except Exception:
         pass
     return get_remote_address(request)
+
+
+async def _send_verification_email(user: User, locale: str | None = None) -> None:
+    """Mint and send a SUB-B email-verification link. Best-effort.
+
+    Called from account-creation and email-change paths; a send failure
+    here must never fail the enclosing request — the user already has a
+    working, if unverified, account, and can always use
+    ``/resend-verification-email`` afterward.
+    """
+    token, _expires_at = create_email_verification_token(
+        user.id, user.email, token_version=user.token_version
+    )
+    origins = settings.allowed_origins_list
+    base = origins[0].rstrip("/") if origins else ""
+    verify_url = f"{base}/verify-email?token={token}"
+    resolved_locale = locale if locale in VERIFY_EMAIL_LOCALES else "en"
+
+    from app.core.email.service import email_service
+
+    try:
+        await email_service.send_templated(
+            to_email=user.email,
+            template_key="email_verification",
+            context={"user_name": user.full_name, "email": user.email, "verify_url": verify_url},
+            subject=VERIFY_EMAIL_SUBJECT_BY_LOCALE[resolved_locale].format(
+                product=settings.DENTISFLOW_PRODUCT_NAME
+            ),
+            locale=resolved_locale,
+            to_name=user.full_name,
+        )
+    except Exception:  # noqa: BLE001 — never block the caller on a send failure
+        logger.warning("Verification email failed to send", exc_info=True)
 
 
 @router.get("/setup/status", response_model=ApiResponse[SetupStatusResponse])
@@ -188,26 +241,26 @@ async def setup(
             detail=error_msg,
         )
 
-    preset = get_preset(data.country)
-    if data.country and not tax_id_matches(preset, data.clinic_tax_id):
+    # No country on the request → default to Lebanon (LB), not the old
+    # Europe/Madrid/EUR "no country" fallback. An unknown/explicit country
+    # still resolves through get_preset() → GENERIC as before.
+    country = data.country or "LB"
+    preset = get_preset(country)
+    if not tax_id_matches(preset, data.clinic_tax_id):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid tax id format for {data.country} ({preset.tax_id_label})",
+            detail=f"Invalid tax id format for {country} ({preset.tax_id_label})",
         )
 
-    # No country → keep the historical defaults; an unknown country → GENERIC
-    # (currency/timezone come from the client, which lets the user pick them).
-    timezone = data.timezone or (preset.timezone if data.country else "Europe/Madrid")
-    currency = data.currency or (preset.currency if data.country else "EUR")
+    timezone = data.timezone or preset.timezone
+    currency = data.currency or preset.currency
     language = data.language or preset.language
-    clinic_settings: dict = {"communication_language": language}
-    if data.country:
-        clinic_settings["country"] = data.country
+    clinic_settings: dict = {"communication_language": language, "country": country}
 
     address = {
         key: value
         for key, value in {
-            "country": data.country,
+            "country": country,
             "street": data.clinic_street,
             "city": data.clinic_city,
             "postal_code": data.clinic_postal_code,
@@ -264,7 +317,7 @@ async def setup(
         EventType.CLINIC_CREATED,
         {
             "clinic_id": str(clinic.id),
-            "country": data.country,
+            "country": country,
             "currency": currency,
             "timezone": timezone,
             "language": language,
@@ -273,6 +326,8 @@ async def setup(
             "source": "setup",
         },
     )
+
+    await _send_verification_email(user, locale=language)
 
     return await _start_session(request, response, db, user, clinic.id)
 
@@ -549,6 +604,7 @@ async def list_users(
             is_professional=m.is_professional,
             created_at=m.user.created_at.isoformat(),
             department_id=m.department_id,
+            email_verified_at=m.user.email_verified_at,
         )
         for m in memberships
     ]
@@ -658,6 +714,8 @@ async def create_user(
     )
     db.add(membership)
     await db.commit()
+
+    await _send_verification_email(user)
 
     return ApiResponse(data=UserResponse.model_validate(user))
 
@@ -854,6 +912,68 @@ async def reset_password(
     return ApiResponse(data=None, message="Your password has been changed. Please sign in again.")
 
 
+# --- Email verification (SUB-B) -------------------------------------------
+
+
+@router.post("/verify-email", response_model=ApiResponse[None])
+@limiter.limit("10/hour")
+async def verify_email(
+    request: Request,
+    data: VerifyEmailRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[None]:
+    """Consume an email-verification token. Public, rate limited.
+
+    Idempotent: verifying an already-verified address just returns
+    success. The token's ``email`` claim must match the account's
+    *current* email — a link sent to an address the user has since
+    changed away from must not verify the new one.
+    """
+    try:
+        payload = decode_token(data.token)
+    except JWTError:
+        logger.warning("Email verification: invalid or expired token presented")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired link"
+        ) from None
+    if payload.get("type") != "verify_email" or not payload.get("sub"):
+        logger.warning("Email verification: wrong-purpose or malformed token presented")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid link")
+
+    user = (
+        await db.execute(select(User).where(User.id == UUID(payload["sub"])))
+    ).scalar_one_or_none()
+    if (
+        user is None
+        or not user.is_active
+        or payload.get("token_version", 0) != user.token_version
+        or payload.get("email") != user.email
+    ):
+        logger.warning("Email verification: stale, revoked, or email-mismatched token presented")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or used link")
+
+    if user.email_verified_at is None:
+        user.email_verified_at = datetime.now(UTC)
+        await db.commit()
+        logger.info("Email verified for user %s", user.id)
+
+    return ApiResponse(data=None, message="Email address confirmed.")
+
+
+@router.post("/resend-verification-email", response_model=ApiResponse[None])
+@limiter.limit("3/hour")
+async def resend_verification_email(
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> ApiResponse[None]:
+    """Re-send the verification link for the caller's own account."""
+    if current_user.email_verified_at is not None:
+        return ApiResponse(data=None, message="This email address is already confirmed.")
+
+    await _send_verification_email(current_user)
+    return ApiResponse(data=None, message="Verification email sent.")
+
+
 async def _refuse_if_last_admin(db: AsyncSession, clinic_id: UUID, user_id: UUID) -> None:
     """400 when ``user_id`` is the clinic's only active admin.
 
@@ -1035,7 +1155,8 @@ async def update_user(
         )
 
     # Check email uniqueness if changing email
-    if data.email is not None and data.email != user.email:
+    email_changed = data.email is not None and data.email != user.email
+    if email_changed:
         email_check = await db.execute(
             select(User.id).where(func.lower(User.email) == data.email, User.id != user.id).limit(1)
         )
@@ -1045,6 +1166,10 @@ async def update_user(
                 detail="Email already registered",
             )
         user.email = data.email
+        # SUB-B: a verified claim on the old address says nothing about the
+        # new one — reset and re-send, same as any "confirm your new email"
+        # flow.
+        user.email_verified_at = None
 
     # Update user fields
     if data.first_name is not None:
@@ -1121,6 +1246,9 @@ async def update_user(
     await db.refresh(user)
     await db.refresh(membership)
 
+    if email_changed:
+        await _send_verification_email(user)
+
     return ApiResponse(
         data=UserWithRoleResponse(
             id=user.id,
@@ -1132,6 +1260,7 @@ async def update_user(
             is_professional=membership.is_professional,
             created_at=user.created_at.isoformat(),
             department_id=membership.department_id,
+            email_verified_at=user.email_verified_at,
         )
     )
 
