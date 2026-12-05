@@ -37,6 +37,7 @@ interface PatientBrief {
 const { t, locale } = useI18n()
 const router = useRouter()
 const toast = useToast()
+const { confirm } = useConfirm()
 const api = useApi()
 const { can } = usePermissions()
 const { downloadPDF, deleteBudget } = useBudgets()
@@ -278,8 +279,14 @@ function validityBadge(b: BudgetListItem): { label: string, color: 'success' | '
   return null
 }
 
+const showNewBudgetModal = ref(false)
+
 function createBudget() {
-  router.push('/budgets/new')
+  showNewBudgetModal.value = true
+}
+
+function onBudgetCreated(budget: { id: string }) {
+  router.push(`/budgets/${budget.id}`)
 }
 
 async function handleDownloadPDF(b: BudgetListItem, ev: Event) {
@@ -299,7 +306,13 @@ async function handleDownloadPDF(b: BudgetListItem, ev: Event) {
 async function handleDelete(b: BudgetListItem, ev: Event) {
   ev.preventDefault()
   ev.stopPropagation()
-  if (!confirm(t('budget.confirmations.delete'))) return
+  const confirmed = await confirm({
+    title: t('budget.title'),
+    message: t('budget.confirmations.delete'),
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
+  if (!confirmed) return
   try {
     await deleteBudget(b.id)
     toast.add({ title: t('common.success'), description: t('budget.messages.deleted'), color: 'success' })
@@ -515,4 +528,9 @@ async function handleDelete(b: BudgetListItem, ev: Event) {
       </DataListItem>
     </template>
   </DataListLayout>
+
+  <NewBudgetModal
+    v-model:open="showNewBudgetModal"
+    @created="onBudgetCreated"
+  />
 </template>

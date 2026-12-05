@@ -1,195 +1,47 @@
 <script setup lang="ts">
-import type { Patient, BudgetCreate } from '~~/app/types'
+/**
+ * Deep-link wrapper for ``/budgets/new`` — "New quote" is a modal now
+ * (NewBudgetModal.vue, opened directly from /budgets), but patient
+ * profiles still link here with ``?patient_id=X&from=patient`` (see
+ * patients/QuickActionsCard.vue, patients/AdministrationTab.vue). This
+ * page renders the list page underneath with the modal pre-opened, so
+ * those existing links keep working without touching the other module.
+ */
 import { PERMISSIONS } from '~~/app/config/permissions'
-import { errorMessage } from '~~/app/utils/error'
-import { toISODate } from '~~/app/utils/wallClock'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
-const toast = useToast()
 const { can } = usePermissions()
-const { createBudget } = useBudgets()
 
-// Track if coming from patient page
-const comesFromPatient = computed(() => route.query.from === 'patient' && route.query.patient_id)
-const backLabel = computed(() => comesFromPatient.value ? t('common.back') : t('budget.title'))
+const comesFromPatient = computed(() => route.query.from === 'patient' && !!route.query.patient_id)
 
-function goBack() {
-  if (comesFromPatient.value) {
-    router.push(`/patients/${route.query.patient_id}`)
-  } else {
-    router.push('/budgets')
-  }
-}
-
-// Check permission
 if (!can(PERMISSIONS.budget.write)) {
-  router.push('/budgets')
+  router.replace('/budgets')
 }
 
-// Form state
-const selectedPatient = ref<Patient | null>(null)
-const isCreating = ref(false)
+const open = ref(true)
 
-const form = reactive({
-  valid_from: toISODate(new Date()),
-  valid_until: '',
-  patient_notes: '',
-  internal_notes: ''
-})
-
-// DatePicker's v-model is `string | null`. valid_from is required (the
-// native `required` attribute on the old input blocked an empty submit
-// via the form's own constraint validation) — a clear falls back to the
-// current value instead, since DatePicker has no participation in that
-// mechanism. valid_until stays optional, matching `|| undefined` below.
-const validFromModel = computed({
-  get: () => form.valid_from || null,
-  set: (v: string | null) => { form.valid_from = v ?? form.valid_from }
-})
-const validUntilModel = computed({
-  get: () => form.valid_until || null,
-  set: (v: string | null) => { form.valid_until = v ?? '' }
-})
-
-// Computed: can submit if patient is selected
-const canSubmit = computed(() => !!selectedPatient.value && !isCreating.value)
-
-async function handleCreate() {
-  if (!selectedPatient.value) return
-
-  isCreating.value = true
-
-  try {
-    const data: BudgetCreate = {
-      patient_id: selectedPatient.value.id,
-      valid_from: form.valid_from,
-      valid_until: form.valid_until || undefined,
-      patient_notes: form.patient_notes || undefined,
-      internal_notes: form.internal_notes || undefined
-    }
-
-    const budget = await createBudget(data)
-
-    toast.add({
-      title: t('common.success'),
-      description: t('budget.messages.created'),
-      color: 'success'
-    })
-
-    // Navigate to the new budget to add items (preserve patient context)
-    const queryParams = comesFromPatient.value
-      ? `?from=patient&patientId=${route.query.patient_id}`
-      : ''
-    router.push(`/budgets/${budget.id}${queryParams}`)
-  } catch (e) {
-    toast.add({
-      title: t('common.error'),
-      description: errorMessage(e, t('budget.errors.create')),
-      color: 'error'
-    })
-  } finally {
-    isCreating.value = false
+function onUpdateOpen(value: boolean) {
+  open.value = value
+  if (!value) {
+    router.push(comesFromPatient.value ? `/patients/${route.query.patient_id}` : '/budgets')
   }
+}
+
+function onCreated(budget: { id: string }) {
+  const queryParams = comesFromPatient.value
+    ? `?from=patient&patientId=${route.query.patient_id}`
+    : ''
+  router.replace(`/budgets/${budget.id}${queryParams}`)
 }
 </script>
 
 <template>
-  <div class="max-w-2xl mx-auto space-y-6">
-    <!-- Header -->
-    <div class="flex items-center gap-4">
-      <UButton
-        variant="ghost"
-        color="neutral"
-        icon="i-lucide-arrow-left"
-        @click="goBack"
-      >
-        {{ backLabel }}
-      </UButton>
-      <h1 class="text-display text-default">
-        {{ t('budget.new') }}
-      </h1>
-    </div>
-
-    <UCard>
-      <form
-        class="space-y-6"
-        @submit.prevent="handleCreate"
-      >
-        <!-- Patient selection -->
-        <UFormField
-          :label="t('budget.patient')"
-          required
-        >
-          <PatientVisualSelector
-            v-model="selectedPatient"
-            :placeholder="t('budget.selectPatient')"
-          />
-          <p class="text-caption text-subtle mt-1">
-            {{ t('budget.selectPatientHint') }}
-          </p>
-        </UFormField>
-
-        <!-- Other modules (treatment_plan) may warn about existing plans. -->
-        <ModuleSlot
-          name="budget.new.form"
-          :ctx="{ patient: selectedPatient }"
-        />
-
-        <!-- Validity dates -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <UFormField
-            :label="t('budget.validFrom')"
-            required
-          >
-            <DatePicker v-model="validFromModel" />
-          </UFormField>
-          <UFormField :label="t('budget.validUntil')">
-            <DatePicker v-model="validUntilModel" />
-            <p class="text-caption text-subtle mt-1">
-              {{ t('budget.validUntilHint') }}
-            </p>
-          </UFormField>
-        </div>
-
-        <!-- Notes -->
-        <UFormField :label="t('budget.patientNotes')">
-          <UTextarea
-            v-model="form.patient_notes"
-            :placeholder="t('budget.patientNotesPlaceholder')"
-            :rows="6"
-          />
-        </UFormField>
-
-        <UFormField :label="t('budget.internalNotes')">
-          <UTextarea
-            v-model="form.internal_notes"
-            :placeholder="t('budget.internalNotesPlaceholder')"
-            :rows="6"
-          />
-        </UFormField>
-
-        <!-- Actions -->
-        <div class="flex justify-end gap-3 pt-4 border-t border-default">
-          <UButton
-            variant="outline"
-            color="neutral"
-            @click="goBack"
-          >
-            {{ t('common.cancel') }}
-          </UButton>
-          <UButton
-            type="submit"
-            color="primary"
-            icon="i-lucide-plus"
-            :disabled="!canSubmit"
-            :loading="isCreating"
-          >
-            {{ t('budget.createAndAddItems') }}
-          </UButton>
-        </div>
-      </form>
-    </UCard>
+  <div>
+    <NewBudgetModal
+      :open="open"
+      @update:open="onUpdateOpen"
+      @created="onCreated"
+    />
   </div>
 </template>

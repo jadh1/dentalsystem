@@ -24,6 +24,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 const { t, locale } = useI18n()
 const router = useRouter()
 const toast = useToast()
+const { confirm } = useConfirm()
 const api = useApi()
 const { can } = usePermissions()
 const { currentClinic } = useClinic()
@@ -161,8 +162,14 @@ function daysOverdue(inv: InvoiceListItem): number {
   return Math.max(0, Math.floor(ms / (24 * 3600 * 1000)))
 }
 
+const showNewInvoiceModal = ref(false)
+
 function createInvoice() {
-  router.push('/invoices/new')
+  showNewInvoiceModal.value = true
+}
+
+function onInvoiceCreated(invoice: { id: string }) {
+  router.push(`/invoices/${invoice.id}`)
 }
 
 async function handleDelete(inv: InvoiceListItem, ev: Event) {
@@ -176,7 +183,13 @@ async function handleDelete(inv: InvoiceListItem, ev: Event) {
     })
     return
   }
-  if (!confirm(t('invoice.confirmations.delete'))) return
+  const confirmed = await confirm({
+    title: t('invoice.title'),
+    message: t('invoice.confirmations.delete'),
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
+  if (!confirmed) return
   try {
     await deleteInvoice(inv.id)
     toast.add({ title: t('common.success'), description: t('invoice.messages.deleted'), color: 'success' })
@@ -409,4 +422,9 @@ async function handleDelete(inv: InvoiceListItem, ev: Event) {
       </DataListItem>
     </template>
   </DataListLayout>
+
+  <NewInvoiceModal
+    v-model:open="showNewInvoiceModal"
+    @created="onInvoiceCreated"
+  />
 </template>
