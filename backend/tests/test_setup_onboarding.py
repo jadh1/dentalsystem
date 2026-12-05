@@ -195,12 +195,12 @@ async def test_setup_unknown_country_generic_no_prices(client: AsyncClient, db_s
 
 
 @pytest.mark.asyncio
-async def test_setup_without_country_keeps_legacy_defaults(client: AsyncClient, db_session):
+async def test_setup_without_country_defaults_to_lebanon(client: AsyncClient, db_session):
     r = await client.post("/api/v1/auth/setup", json=_BASE)
     assert r.status_code == 201
     clinic = (await db_session.execute(select(Clinic))).scalar_one()
-    assert clinic.timezone == "Europe/Madrid" and clinic.currency == "EUR"
-    assert "country" not in clinic.settings
+    assert clinic.timezone == "Asia/Beirut" and clinic.currency == "USD"
+    assert clinic.settings["country"] == "LB"
 
 
 @pytest.mark.asyncio

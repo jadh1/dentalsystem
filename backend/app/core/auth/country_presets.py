@@ -93,7 +93,9 @@ _ROWS: list[tuple[str, str, str, str]] = [
     ("MA", "MAD", "Africa/Casablanca", "fr"),
     ("IN", "INR", "Asia/Kolkata", "en"),
     ("AU", "AUD", "Australia/Sydney", "en"),
-    ("LB", "LBP", "Asia/Beirut", "en"),
+    # USD, not LBP: most Lebanese clinics invoice in USD given the local
+    # currency's instability.
+    ("LB", "USD", "Asia/Beirut", "en"),
 ]
 
 COUNTRY_PRESETS: dict[str, CountryPreset] = {
