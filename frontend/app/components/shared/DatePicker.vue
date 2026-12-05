@@ -11,11 +11,17 @@ interface Props {
   modelValue: string | null
   placeholder?: string
   disabled?: boolean
+  /** ISO `YYYY-MM-DD` — dates after this are disabled in the calendar. */
+  maxDate?: string | null
+  /** ISO `YYYY-MM-DD` — dates before this are disabled in the calendar. */
+  minDate?: string | null
 }
 
 const props = withDefaults(defineProps<Props>(), {
   placeholder: undefined,
-  disabled: false
+  disabled: false,
+  maxDate: null,
+  minDate: null
 })
 
 const emit = defineEmits<{
@@ -37,6 +43,9 @@ const calendarValue = computed({
 
 const labelText = computed(() => props.modelValue ?? props.placeholder ?? t('shared.datePicker.placeholder'))
 
+const maxCalendarValue = computed(() => isoToCalendarDate(props.maxDate))
+const minCalendarValue = computed(() => isoToCalendarDate(props.minDate))
+
 function selectToday() {
   emit('update:modelValue', calendarDateToISO(clinicTodayCalendarDate(currentClinic.value?.timezone)))
   isOpen.value = false
@@ -56,13 +65,19 @@ function clear() {
       icon="i-lucide-calendar"
       trailing-icon="i-lucide-chevron-down"
       :disabled="disabled"
+      block
+      class="w-full justify-start"
     >
       {{ labelText }}
     </UButton>
 
     <template #content>
       <div class="p-3 flex flex-col gap-2">
-        <UCalendar v-model="calendarValue" />
+        <UCalendar
+          v-model="calendarValue"
+          :max-value="maxCalendarValue"
+          :min-value="minCalendarValue"
+        />
         <div class="flex items-center justify-between gap-2">
           <UButton
             size="xs"

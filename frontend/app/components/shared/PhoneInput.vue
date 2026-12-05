@@ -15,7 +15,7 @@ import {
   parsePhoneNumberFromString,
   type CountryCode
 } from 'libphonenumber-js'
-import { countryOptions, guessBrowserCountry } from '~/utils/countries'
+import { countryOptions } from '~/utils/countries'
 
 interface Props {
   modelValue: string
@@ -47,11 +47,14 @@ const { currentClinic } = useClinic()
 
 const clinicCountry = computed(() => currentClinic.value?.settings?.country as CountryCode | undefined)
 
+// Deliberately no browser-locale-based fallback here: a clinic with no
+// stored country (legacy data) must fall through to the product's own
+// Lebanon default, not whatever a browser's Accept-Language header
+// implies (e.g. 'en-GB' silently producing 'GB' instead of 'LB').
 const country = ref<CountryCode>(
   props.defaultCountry
   ?? clinicCountry.value
-  ?? (guessBrowserCountry() as CountryCode | null)
-  ?? 'US'
+  ?? 'LB'
 )
 
 const rawInput = ref('')
@@ -174,6 +177,7 @@ const placeholderText = computed(() => props.placeholder ?? t('shared.phoneInput
     :placeholder="placeholderText"
     :color="showInvalid ? 'error' : undefined"
     class="w-full"
+    :ui="{ base: 'ps-24' }"
     @update:model-value="onInput"
     @blur="onBlur"
   >
