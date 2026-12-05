@@ -2409,6 +2409,66 @@
     "title": "Benachrichtigungen",
     "description": "E-Mail-Benachrichtigungen der Praxis konfigurieren",
     "pageDescription": "Legen Sie fest, welche Benachrichtigungen automatisch gesendet werden und welche manuell ausgelöst werden müssen.",
+    "templatesPage": {
+      "title": "E-Mail-Vorlagen",
+      "description": "Passen Sie Betreff und Inhalt jeder E-Mail an. Das Bearbeiten einer Systemvorlage erstellt eine eigene Version für Ihre Praxis — die Systemvorlage bleibt unverändert.",
+      "empty": "Keine Vorlagen für diese Sprache gefunden.",
+      "system": "System",
+      "custom": "Angepasst",
+      "inactive": "Inaktiv",
+      "active": "Aktiv",
+      "updatedAt": "Aktualisiert",
+      "subject": "Betreff",
+      "bodyHtml": "HTML-Inhalt",
+      "bodyText": "Nur-Text-Inhalt",
+      "descriptionField": "Interne Beschreibung",
+      "override": "Anpassen",
+      "revert": "Auf System zurücksetzen",
+      "overrideHint": "Dies erstellt eine praxisspezifische Kopie. Die Systemvorlage bleibt unverändert und wird weiterhin von allen anderen Praxen verwendet.",
+      "created": "Vorlage erstellt",
+      "saved": "Vorlage gespeichert",
+      "deleted": "Auf Systemvorlage zurückgesetzt",
+      "errors": {
+        "fetchFailed": "Vorlagen konnten nicht geladen werden",
+        "saveFailed": "Vorlage konnte nicht gespeichert werden",
+        "deleteFailed": "Vorlage konnte nicht zurückgesetzt werden"
+      }
+    },
+    "logsPage": {
+      "title": "Versandprotokoll",
+      "description": "Alle E-Mail-/WhatsApp-/SMS-Nachrichten, die diese Praxis gesendet oder zu senden versucht hat, mit aktuellem Status.",
+      "empty": "Keine Nachrichten gefunden.",
+      "resolve": "Klären",
+      "resolveTitle": "Manuelle Prüfung klären",
+      "resolveHint": "Hat diese Nachricht an {address} laut externer Belege (Dashboard Ihres Mail-Anbieters, Serverprotokoll) tatsächlich den Empfänger erreicht?",
+      "confirmedSent": "Ja, wurde gesendet — als gesendet markieren",
+      "confirmedNotSent": "Nein — erneut in die Warteschlange stellen",
+      "resolved": "Nachricht geklärt",
+      "columns": {
+        "sentAt": "Gesendet",
+        "to": "An",
+        "template": "Vorlage",
+        "status": "Status",
+        "attempts": "Versuche"
+      },
+      "status": {
+        "all": "Alle Status",
+        "queued": "Wartend",
+        "sending": "Wird gesendet",
+        "sent": "Gesendet",
+        "simulated": "Simuliert",
+        "failed": "Fehlgeschlagen",
+        "skipped": "Übersprungen",
+        "delivered": "Zugestellt",
+        "read": "Gelesen",
+        "needs_manual_review": "Prüfung erforderlich",
+        "received": "Empfangen"
+      },
+      "errors": {
+        "fetchFailed": "Versandprotokoll konnte nicht geladen werden",
+        "resolveFailed": "Nachricht konnte nicht geklärt werden"
+      }
+    },
     "autoVsManual": "Automatische vs. manuelle Benachrichtigungen",
     "autoVsManualDescription": "Definieren Sie, welche Benachrichtigungen beim Eintreten eines Ereignisses automatisch gesendet werden und welche der Benutzer manuell senden muss.",
     "notificationType": "Benachrichtigungstyp",

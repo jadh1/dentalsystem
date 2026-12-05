@@ -2409,6 +2409,66 @@
     "title": "Notifiche",
     "description": "Configura le notifiche e-mail dello studio",
     "pageDescription": "Configura quali notifiche vengono inviate automaticamente e quali richiedono l'invio manuale.",
+    "templatesPage": {
+      "title": "Modelli email",
+      "description": "Personalizza l'oggetto e il corpo di ogni email. Modificando un modello di sistema si crea una versione specifica dello studio — il modello di sistema resta invariato.",
+      "empty": "Nessun modello trovato per questa lingua.",
+      "system": "Sistema",
+      "custom": "Personalizzato",
+      "inactive": "Inattivo",
+      "active": "Attivo",
+      "updatedAt": "Aggiornato",
+      "subject": "Oggetto",
+      "bodyHtml": "Corpo HTML",
+      "bodyText": "Corpo testo semplice",
+      "descriptionField": "Descrizione interna",
+      "override": "Personalizza",
+      "revert": "Ripristina il sistema",
+      "overrideHint": "Questo crea una copia specifica per lo studio. Il modello di sistema resta invariato e continua a essere usato dagli altri studi.",
+      "created": "Modello creato",
+      "saved": "Modello salvato",
+      "deleted": "Ripristinato il modello di sistema",
+      "errors": {
+        "fetchFailed": "Impossibile caricare i modelli",
+        "saveFailed": "Impossibile salvare il modello",
+        "deleteFailed": "Impossibile ripristinare il modello"
+      }
+    },
+    "logsPage": {
+      "title": "Registro degli invii",
+      "description": "Tutti i messaggi email/WhatsApp/SMS che questo studio ha inviato o tentato di inviare, con lo stato attuale.",
+      "empty": "Nessun messaggio trovato.",
+      "resolve": "Risolvi",
+      "resolveTitle": "Risolvi revisione manuale",
+      "resolveHint": "In base a prove esterne a questa app (la dashboard del tuo fornitore email, un log del server), questo messaggio a {address} è stato effettivamente inviato?",
+      "confirmedSent": "Sì, è partito — segna come inviato",
+      "confirmedNotSent": "No, non è partito — rimetti in coda",
+      "resolved": "Messaggio risolto",
+      "columns": {
+        "sentAt": "Inviato",
+        "to": "A",
+        "template": "Modello",
+        "status": "Stato",
+        "attempts": "Tentativi"
+      },
+      "status": {
+        "all": "Tutti gli stati",
+        "queued": "In coda",
+        "sending": "Invio in corso",
+        "sent": "Inviato",
+        "simulated": "Simulato",
+        "failed": "Non riuscito",
+        "skipped": "Ignorato",
+        "delivered": "Consegnato",
+        "read": "Letto",
+        "needs_manual_review": "Richiede revisione",
+        "received": "Ricevuto"
+      },
+      "errors": {
+        "fetchFailed": "Impossibile caricare il registro degli invii",
+        "resolveFailed": "Impossibile risolvere questo messaggio"
+      }
+    },
     "autoVsManual": "Notifiche automatiche e manuali",
     "autoVsManualDescription": "Definisci quali notifiche partono automaticamente al verificarsi di un evento e quali l'utente deve inviare manualmente.",
     "notificationType": "Tipo di notifica",

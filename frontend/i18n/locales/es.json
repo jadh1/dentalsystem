@@ -1216,6 +1216,10 @@
     "countryPlaceholder": "Selecciona un país",
     "countrySearchPlaceholder": "Buscar país…",
     "phone": "Teléfono",
+    "logo": "Logo",
+    "logoHelp": "Se muestra en recetas, certificados y otros documentos generados que no tengan su propio encabezado personalizado.",
+    "brandColor": "Color de marca",
+    "brandColorHelp": "Color de acento usado en los correos y PDF generados.",
     "timezone": "Zona horaria",
     "timezoneHelp": "Todos los horarios y citas se interpretan en esta zona.",
     "currency": "Moneda",
@@ -1393,6 +1397,31 @@
       "setPasswordSubtitle": "Te han invitado a {productName}. Crea tu contraseña para entrar.",
       "setPasswordSubmit": "Guardar y entrar",
       "invalidToken": "Este enlace no es válido o ya se ha usado. Pide uno nuevo al administrador de tu clínica."
+    },
+    "agentApprovals": {
+      "title": "Aprobaciones de agentes",
+      "description": "Revisa y decide sobre las acciones del agente de IA que esperan aprobación humana antes de ejecutarse.",
+      "empty": "No hay solicitudes en este estado.",
+      "approve": "Aprobar",
+      "reject": "Rechazar",
+      "approved": "Aprobada",
+      "rejected": "Rechazada",
+      "executed": "Ejecutada",
+      "failedAfterApproval": "Aprobada, pero la acción falló",
+      "reviewNotes": "Notas de revisión",
+      "notesOptional": "Notas (opcional)",
+      "status": {
+        "pending": "Pendiente",
+        "approved": "Aprobada",
+        "rejected": "Rechazada",
+        "executed": "Ejecutada",
+        "failed": "Fallida"
+      },
+      "errors": {
+        "fetchFailed": "No se pudieron cargar las solicitudes de aprobación",
+        "approveFailed": "No se pudo aprobar la solicitud",
+        "rejectFailed": "No se pudo rechazar la solicitud"
+      }
     }
   },
   "selector": {
@@ -2965,6 +2994,66 @@
     "title": "Notificaciones",
     "description": "Configura las notificaciones por email de la clínica",
     "pageDescription": "Configura qué notificaciones se envían automáticamente y cuáles requieren envío manual.",
+    "templatesPage": {
+      "title": "Plantillas de email",
+      "description": "Personaliza el asunto y el cuerpo de cada email. Editar una plantilla del sistema crea tu propia versión para la clínica — la del sistema nunca se modifica.",
+      "empty": "No hay plantillas para este idioma.",
+      "system": "Sistema",
+      "custom": "Personalizada",
+      "inactive": "Inactiva",
+      "active": "Activa",
+      "updatedAt": "Actualizada",
+      "subject": "Asunto",
+      "bodyHtml": "Cuerpo HTML",
+      "bodyText": "Cuerpo en texto plano",
+      "descriptionField": "Descripción interna",
+      "override": "Personalizar",
+      "revert": "Volver al sistema",
+      "overrideHint": "Esto crea una copia específica de tu clínica. La plantilla del sistema no cambia y sigue siendo la que usan las demás clínicas.",
+      "created": "Plantilla creada",
+      "saved": "Plantilla guardada",
+      "deleted": "Se volvió a la plantilla del sistema",
+      "errors": {
+        "fetchFailed": "No se pudieron cargar las plantillas",
+        "saveFailed": "No se pudo guardar la plantilla",
+        "deleteFailed": "No se pudo revertir la plantilla"
+      }
+    },
+    "logsPage": {
+      "title": "Registro de envíos",
+      "description": "Todos los mensajes de email/WhatsApp/SMS que esta clínica ha enviado o intentado enviar, con su estado actual.",
+      "empty": "No se encontraron mensajes.",
+      "resolve": "Resolver",
+      "resolveTitle": "Resolver revisión manual",
+      "resolveHint": "Según la evidencia fuera de esta app (el panel de tu proveedor de correo, un log del servidor), ¿este mensaje a {address} realmente se envió?",
+      "confirmedSent": "Sí, se envió — marcar como enviado",
+      "confirmedNotSent": "No se envió — reencolar",
+      "resolved": "Mensaje resuelto",
+      "columns": {
+        "sentAt": "Enviado",
+        "to": "Para",
+        "template": "Plantilla",
+        "status": "Estado",
+        "attempts": "Intentos"
+      },
+      "status": {
+        "all": "Todos los estados",
+        "queued": "En cola",
+        "sending": "Enviando",
+        "sent": "Enviado",
+        "simulated": "Simulado",
+        "failed": "Fallido",
+        "skipped": "Omitido",
+        "delivered": "Entregado",
+        "read": "Leído",
+        "needs_manual_review": "Requiere revisión",
+        "received": "Recibido"
+      },
+      "errors": {
+        "fetchFailed": "No se pudo cargar el registro de envíos",
+        "resolveFailed": "No se pudo resolver este mensaje"
+      }
+    },
     "autoVsManual": "Notificaciones automáticas vs manuales",
     "autoVsManualDescription": "Define qué notificaciones se envían automáticamente cuando ocurre un evento y cuáles requieren que el usuario las envíe manualmente.",
     "notificationType": "Tipo de notificación",
@@ -3081,6 +3170,14 @@
       "smsConnect": "Configurar",
       "smsDailyLimitLabel": "Límite diario de SMS",
       "smsDailyLimitHelp": "Máximo de SMS salientes al día para la clínica."
+    },
+    "quietHours": {
+      "cardTitle": "Horario de silencio",
+      "cardDescription": "Los mensajes previstos durante este horario se retienen y se envían cuando termina, en vez de salir de inmediato — un único horario compartido para todos los canales.",
+      "enableLabel": "Activar horario de silencio",
+      "enableHelp": "Solo afecta a los envíos automáticos; el personal puede seguir enviando manualmente en cualquier momento.",
+      "start": "Inicio",
+      "end": "Fin"
     },
     "channelSent": {
       "email": "Email enviado correctamente",

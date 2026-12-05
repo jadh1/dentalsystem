@@ -1262,6 +1262,8 @@
     "phone": "Téléphone",
     "logo": "Logo",
     "logoHelp": "Affiché sur les ordonnances, certificats et autres documents générés qui n'ont pas leur propre en-tête personnalisé.",
+    "brandColor": "Couleur de marque",
+    "brandColorHelp": "Couleur d'accent utilisée dans les e-mails et PDF générés.",
     "timezone": "Fuseau horaire",
     "timezoneHelp": "Tous les horaires et rendez-vous sont interprétés dans ce fuseau horaire.",
     "currency": "Devise",
@@ -1504,6 +1506,31 @@
       "setPasswordSubtitle": "Vous êtes invité sur {productName}. Créez votre mot de passe pour vous connecter.",
       "setPasswordSubmit": "Enregistrer et se connecter",
       "invalidToken": "Ce lien est invalide ou déjà utilisé. Demandez-en un nouveau à l'administrateur de votre cabinet."
+    },
+    "agentApprovals": {
+      "title": "Approbations des agents",
+      "description": "Examinez et décidez des actions de l'agent IA en attente d'approbation humaine avant leur exécution.",
+      "empty": "Aucune demande dans cet état.",
+      "approve": "Approuver",
+      "reject": "Rejeter",
+      "approved": "Approuvée",
+      "rejected": "Rejetée",
+      "executed": "Exécutée",
+      "failedAfterApproval": "Approuvée, mais l'action a échoué",
+      "reviewNotes": "Notes de révision",
+      "notesOptional": "Notes (facultatif)",
+      "status": {
+        "pending": "En attente",
+        "approved": "Approuvée",
+        "rejected": "Rejetée",
+        "executed": "Exécutée",
+        "failed": "Échouée"
+      },
+      "errors": {
+        "fetchFailed": "Impossible de charger les demandes d'approbation",
+        "approveFailed": "Impossible d'approuver la demande",
+        "rejectFailed": "Impossible de rejeter la demande"
+      }
     }
   },
   "selector": {
@@ -2564,6 +2591,66 @@
     "title": "Notifications",
     "description": "Configurer les notifications email de la clinique",
     "pageDescription": "Configurez quelles notifications sont envoyées automatiquement et lesquelles nécessitent un envoi manuel.",
+    "templatesPage": {
+      "title": "Modèles d'e-mail",
+      "description": "Personnalisez l'objet et le contenu de chaque e-mail. Modifier un modèle système crée votre propre version pour le cabinet — le modèle système reste inchangé.",
+      "empty": "Aucun modèle trouvé pour cette langue.",
+      "system": "Système",
+      "custom": "Personnalisé",
+      "inactive": "Inactif",
+      "active": "Actif",
+      "updatedAt": "Mis à jour",
+      "subject": "Objet",
+      "bodyHtml": "Corps HTML",
+      "bodyText": "Corps en texte brut",
+      "descriptionField": "Description interne",
+      "override": "Personnaliser",
+      "revert": "Revenir au modèle système",
+      "overrideHint": "Cela crée une copie propre à votre cabinet. Le modèle système reste inchangé et continue d'être utilisé par les autres cabinets.",
+      "created": "Modèle créé",
+      "saved": "Modèle enregistré",
+      "deleted": "Retour au modèle système",
+      "errors": {
+        "fetchFailed": "Impossible de charger les modèles",
+        "saveFailed": "Impossible d'enregistrer le modèle",
+        "deleteFailed": "Impossible de revenir au modèle système"
+      }
+    },
+    "logsPage": {
+      "title": "Journal d'envoi",
+      "description": "Tous les messages e-mail/WhatsApp/SMS que ce cabinet a envoyés ou tenté d'envoyer, avec leur statut actuel.",
+      "empty": "Aucun message trouvé.",
+      "resolve": "Résoudre",
+      "resolveTitle": "Résoudre la révision manuelle",
+      "resolveHint": "D'après des preuves extérieures à cette application (tableau de bord de votre fournisseur de messagerie, journal du serveur), ce message à {address} est-il réellement parti ?",
+      "confirmedSent": "Oui, il est parti — marquer comme envoyé",
+      "confirmedNotSent": "Non, il n'est pas parti — remettre en file d'attente",
+      "resolved": "Message résolu",
+      "columns": {
+        "sentAt": "Envoyé",
+        "to": "À",
+        "template": "Modèle",
+        "status": "Statut",
+        "attempts": "Tentatives"
+      },
+      "status": {
+        "all": "Tous les statuts",
+        "queued": "En file d'attente",
+        "sending": "Envoi en cours",
+        "sent": "Envoyé",
+        "simulated": "Simulé",
+        "failed": "Échoué",
+        "skipped": "Ignoré",
+        "delivered": "Livré",
+        "read": "Lu",
+        "needs_manual_review": "Révision requise",
+        "received": "Reçu"
+      },
+      "errors": {
+        "fetchFailed": "Impossible de charger le journal d'envoi",
+        "resolveFailed": "Impossible de résoudre ce message"
+      }
+    },
     "autoVsManual": "Notifications automatiques vs manuelles",
     "autoVsManualDescription": "Définissez quelles notifications sont envoyées automatiquement lorsqu'un événement se produit et lesquelles nécessitent que l'utilisateur les envoie manuellement.",
     "notificationType": "Type de notification",
@@ -2688,6 +2775,14 @@
       "smsConnect": "Configurer",
       "smsDailyLimitLabel": "Limite quotidienne de SMS",
       "smsDailyLimitHelp": "Nombre maximal de SMS sortants par jour pour la clinique."
+    },
+    "quietHours": {
+      "cardTitle": "Heures de silence",
+      "cardDescription": "Les messages prévus pendant cette plage sont retenus et envoyés à la fin de celle-ci, au lieu de partir immédiatement — une seule plage partagée pour tous les canaux.",
+      "enableLabel": "Activer les heures de silence",
+      "enableHelp": "S'applique uniquement aux envois automatiques ; le personnel peut toujours envoyer manuellement à tout moment.",
+      "start": "Début",
+      "end": "Fin"
     },
     "channelSent": {
       "email": "Email envoyé avec succès",

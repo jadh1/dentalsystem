@@ -2409,6 +2409,66 @@
     "title": "Powiadomienia",
     "description": "Skonfiguruj powiadomienia e-mail gabinetu",
     "pageDescription": "Skonfiguruj, które powiadomienia są wysyłane automatycznie, a które wymagają ręcznego wysłania.",
+    "templatesPage": {
+      "title": "Szablony e-maili",
+      "description": "Dostosuj temat i treść każdego e-maila. Edycja szablonu systemowego tworzy własną wersję dla kliniki — szablon systemowy pozostaje niezmieniony.",
+      "empty": "Nie znaleziono szablonów dla tego języka.",
+      "system": "Systemowy",
+      "custom": "Niestandardowy",
+      "inactive": "Nieaktywny",
+      "active": "Aktywny",
+      "updatedAt": "Zaktualizowano",
+      "subject": "Temat",
+      "bodyHtml": "Treść HTML",
+      "bodyText": "Treść tekstowa",
+      "descriptionField": "Opis wewnętrzny",
+      "override": "Dostosuj",
+      "revert": "Przywróć systemowy",
+      "overrideHint": "Spowoduje to utworzenie kopii dla tej kliniki. Szablon systemowy pozostaje niezmieniony i jest nadal używany przez inne kliniki.",
+      "created": "Szablon utworzony",
+      "saved": "Szablon zapisany",
+      "deleted": "Przywrócono szablon systemowy",
+      "errors": {
+        "fetchFailed": "Nie udało się wczytać szablonów",
+        "saveFailed": "Nie udało się zapisać szablonu",
+        "deleteFailed": "Nie udało się przywrócić szablonu"
+      }
+    },
+    "logsPage": {
+      "title": "Rejestr wysyłek",
+      "description": "Wszystkie wiadomości e-mail/WhatsApp/SMS, które ta klinika wysłała lub próbowała wysłać, wraz z aktualnym statusem.",
+      "empty": "Nie znaleziono wiadomości.",
+      "resolve": "Rozstrzygnij",
+      "resolveTitle": "Rozstrzygnij ręczną weryfikację",
+      "resolveHint": "Na podstawie dowodów poza tą aplikacją (panel dostawcy poczty, log serwera) — czy ta wiadomość do {address} faktycznie została wysłana?",
+      "confirmedSent": "Tak, została wysłana — oznacz jako wysłaną",
+      "confirmedNotSent": "Nie została wysłana — wyślij ponownie",
+      "resolved": "Wiadomość rozstrzygnięta",
+      "columns": {
+        "sentAt": "Wysłano",
+        "to": "Do",
+        "template": "Szablon",
+        "status": "Status",
+        "attempts": "Próby"
+      },
+      "status": {
+        "all": "Wszystkie statusy",
+        "queued": "W kolejce",
+        "sending": "Wysyłanie",
+        "sent": "Wysłano",
+        "simulated": "Symulowano",
+        "failed": "Nieudane",
+        "skipped": "Pominięto",
+        "delivered": "Dostarczono",
+        "read": "Przeczytano",
+        "needs_manual_review": "Wymaga weryfikacji",
+        "received": "Odebrano"
+      },
+      "errors": {
+        "fetchFailed": "Nie udało się wczytać rejestru wysyłek",
+        "resolveFailed": "Nie udało się rozstrzygnąć tej wiadomości"
+      }
+    },
     "autoVsManual": "Powiadomienia automatyczne i ręczne",
     "autoVsManualDescription": "Określ, które powiadomienia są wysyłane automatycznie przy wystąpieniu zdarzenia, a które użytkownik musi wysłać ręcznie.",
     "notificationType": "Rodzaj powiadomienia",

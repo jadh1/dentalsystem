@@ -2409,6 +2409,66 @@
     "title": "Értesítések",
     "description": "A rendelő e-mail-értesítéseinek beállítása",
     "pageDescription": "Állítsa be, mely értesítések menjenek ki automatikusan, és melyekhez kelljen kézi küldés.",
+    "templatesPage": {
+      "title": "E-mail sablonok",
+      "description": "Testre szabhatja az egyes e-mailek tárgyát és törzsét. Egy rendszersablon szerkesztése saját, klinikai verziót hoz létre — a rendszersablon változatlan marad.",
+      "empty": "Nincs sablon ehhez a nyelvhez.",
+      "system": "Rendszer",
+      "custom": "Egyéni",
+      "inactive": "Inaktív",
+      "active": "Aktív",
+      "updatedAt": "Frissítve",
+      "subject": "Tárgy",
+      "bodyHtml": "HTML tartalom",
+      "bodyText": "Egyszerű szöveges tartalom",
+      "descriptionField": "Belső leírás",
+      "override": "Testreszabás",
+      "revert": "Visszaállítás rendszersablonra",
+      "overrideHint": "Ez egy klinikaspecifikus másolatot hoz létre. A rendszersablon változatlan marad, és továbbra is minden más klinika ezt használja.",
+      "created": "Sablon létrehozva",
+      "saved": "Sablon mentve",
+      "deleted": "Visszaállítva a rendszersablonra",
+      "errors": {
+        "fetchFailed": "A sablonok betöltése sikertelen",
+        "saveFailed": "A sablon mentése sikertelen",
+        "deleteFailed": "A sablon visszaállítása sikertelen"
+      }
+    },
+    "logsPage": {
+      "title": "Kézbesítési napló",
+      "description": "Minden e-mail/WhatsApp/SMS üzenet, amelyet ez a klinika elküldött vagy megpróbált elküldeni, az aktuális állapotukkal.",
+      "empty": "Nem található üzenet.",
+      "resolve": "Megoldás",
+      "resolveTitle": "Kézi ellenőrzés megoldása",
+      "resolveHint": "Az alkalmazáson kívüli bizonyítékok alapján (az e-mail szolgáltató irányítópultja, egy szerverlog) ez az üzenet valóban kiment a {address} részére?",
+      "confirmedSent": "Igen, kiment — jelölje elküldöttnek",
+      "confirmedNotSent": "Nem ment ki — küldje újra",
+      "resolved": "Üzenet megoldva",
+      "columns": {
+        "sentAt": "Elküldve",
+        "to": "Címzett",
+        "template": "Sablon",
+        "status": "Állapot",
+        "attempts": "Kísérletek"
+      },
+      "status": {
+        "all": "Minden állapot",
+        "queued": "Várakozik",
+        "sending": "Küldés",
+        "sent": "Elküldve",
+        "simulated": "Szimulált",
+        "failed": "Sikertelen",
+        "skipped": "Kihagyva",
+        "delivered": "Kézbesítve",
+        "read": "Elolvasva",
+        "needs_manual_review": "Ellenőrzés szükséges",
+        "received": "Beérkezett"
+      },
+      "errors": {
+        "fetchFailed": "A kézbesítési napló betöltése sikertelen",
+        "resolveFailed": "Az üzenet megoldása sikertelen"
+      }
+    },
     "autoVsManual": "Automatikus és kézi értesítések",
     "autoVsManualDescription": "Határozza meg, mely értesítések induljanak automatikusan egy esemény bekövetkeztekor, és melyeket kelljen a felhasználónak kézzel elküldenie.",
     "notificationType": "Értesítés típusa",

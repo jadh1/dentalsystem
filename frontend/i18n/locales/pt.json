@@ -2409,6 +2409,66 @@
     "title": "Notificações",
     "description": "Configure as notificações por email da clínica",
     "pageDescription": "Configure que notificações são enviadas automaticamente e quais exigem envio manual.",
+    "templatesPage": {
+      "title": "Modelos de email",
+      "description": "Personalize o assunto e o corpo de cada email. Editar um modelo do sistema cria a sua própria versão para a clínica — o modelo do sistema permanece inalterado.",
+      "empty": "Nenhum modelo encontrado para este idioma.",
+      "system": "Sistema",
+      "custom": "Personalizado",
+      "inactive": "Inativo",
+      "active": "Ativo",
+      "updatedAt": "Atualizado",
+      "subject": "Assunto",
+      "bodyHtml": "Corpo HTML",
+      "bodyText": "Corpo em texto simples",
+      "descriptionField": "Descrição interna",
+      "override": "Personalizar",
+      "revert": "Repor o sistema",
+      "overrideHint": "Isto cria uma cópia específica da clínica. O modelo do sistema permanece inalterado e continua a ser usado pelas outras clínicas.",
+      "created": "Modelo criado",
+      "saved": "Modelo guardado",
+      "deleted": "Reposto o modelo do sistema",
+      "errors": {
+        "fetchFailed": "Não foi possível carregar os modelos",
+        "saveFailed": "Não foi possível guardar o modelo",
+        "deleteFailed": "Não foi possível repor o modelo"
+      }
+    },
+    "logsPage": {
+      "title": "Registo de envios",
+      "description": "Todas as mensagens de email/WhatsApp/SMS que esta clínica enviou ou tentou enviar, com o estado atual.",
+      "empty": "Nenhuma mensagem encontrada.",
+      "resolve": "Resolver",
+      "resolveTitle": "Resolver revisão manual",
+      "resolveHint": "Com base em evidências fora desta app (o painel do seu fornecedor de email, um registo do servidor), esta mensagem para {address} foi realmente enviada?",
+      "confirmedSent": "Sim, foi enviada — marcar como enviada",
+      "confirmedNotSent": "Não foi enviada — voltar a colocar na fila",
+      "resolved": "Mensagem resolvida",
+      "columns": {
+        "sentAt": "Enviado",
+        "to": "Para",
+        "template": "Modelo",
+        "status": "Estado",
+        "attempts": "Tentativas"
+      },
+      "status": {
+        "all": "Todos os estados",
+        "queued": "Em fila",
+        "sending": "A enviar",
+        "sent": "Enviado",
+        "simulated": "Simulado",
+        "failed": "Falhou",
+        "skipped": "Ignorado",
+        "delivered": "Entregue",
+        "read": "Lido",
+        "needs_manual_review": "Requer revisão",
+        "received": "Recebido"
+      },
+      "errors": {
+        "fetchFailed": "Não foi possível carregar o registo de envios",
+        "resolveFailed": "Não foi possível resolver esta mensagem"
+      }
+    },
     "autoVsManual": "Notificações automáticas vs. manuais",
     "autoVsManualDescription": "Defina que notificações são enviadas automaticamente quando ocorre um evento e quais exigem que o utilizador as envie manualmente.",
     "notificationType": "Tipo de notificação",

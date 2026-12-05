@@ -1262,6 +1262,8 @@
     "phone": "Phone",
     "logo": "Logo",
     "logoHelp": "Shown on prescriptions, certificates and other generated documents that have no letterhead override of their own.",
+    "brandColor": "Brand color",
+    "brandColorHelp": "Accent color used across generated emails and PDFs.",
     "timezone": "Timezone",
     "timezoneHelp": "All schedules and appointments are interpreted in this timezone.",
     "currency": "Currency",
@@ -1521,6 +1523,31 @@
       "setPasswordSubtitle": "You've been invited to {productName}. Create your password to sign in.",
       "setPasswordSubmit": "Save and sign in",
       "invalidToken": "This link is invalid or already used. Ask your clinic administrator for a new one."
+    },
+    "agentApprovals": {
+      "title": "Agent approvals",
+      "description": "Review and decide on AI agent actions awaiting human approval before they run.",
+      "empty": "No requests in this state.",
+      "approve": "Approve",
+      "reject": "Reject",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "executed": "Executed",
+      "failedAfterApproval": "Approved, but the action failed",
+      "reviewNotes": "Review notes",
+      "notesOptional": "Notes (optional)",
+      "status": {
+        "pending": "Pending",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "executed": "Executed",
+        "failed": "Failed"
+      },
+      "errors": {
+        "fetchFailed": "Could not load approval requests",
+        "approveFailed": "Could not approve the request",
+        "rejectFailed": "Could not reject the request"
+      }
     }
   },
   "selector": {
@@ -2581,6 +2608,66 @@
     "title": "Notifications",
     "description": "Configure clinic email notifications",
     "pageDescription": "Configure which notifications are sent automatically and which require manual sending.",
+    "templatesPage": {
+      "title": "Email templates",
+      "description": "Customize the subject and body of each email. Editing a system template creates your clinic's own version — the system one is never changed.",
+      "empty": "No templates found for this locale.",
+      "system": "System",
+      "custom": "Custom",
+      "inactive": "Inactive",
+      "active": "Active",
+      "updatedAt": "Updated",
+      "subject": "Subject",
+      "bodyHtml": "HTML body",
+      "bodyText": "Plain-text body",
+      "descriptionField": "Internal description",
+      "override": "Customize",
+      "revert": "Revert to system",
+      "overrideHint": "This creates a clinic-specific copy. The system template stays unchanged and is used by every other clinic.",
+      "created": "Template created",
+      "saved": "Template saved",
+      "deleted": "Reverted to the system template",
+      "errors": {
+        "fetchFailed": "Could not load templates",
+        "saveFailed": "Could not save the template",
+        "deleteFailed": "Could not revert the template"
+      }
+    },
+    "logsPage": {
+      "title": "Delivery log",
+      "description": "Every email/WhatsApp/SMS message this clinic has sent or attempted to send, with its current status.",
+      "empty": "No messages found.",
+      "resolve": "Resolve",
+      "resolveTitle": "Resolve manual review",
+      "resolveHint": "Based on evidence outside this app (your mail provider's dashboard, a server log), did this message to {address} actually go out?",
+      "confirmedSent": "Yes, it went out — mark as sent",
+      "confirmedNotSent": "No, it didn't — requeue it",
+      "resolved": "Message resolved",
+      "columns": {
+        "sentAt": "Sent",
+        "to": "To",
+        "template": "Template",
+        "status": "Status",
+        "attempts": "Attempts"
+      },
+      "status": {
+        "all": "All statuses",
+        "queued": "Queued",
+        "sending": "Sending",
+        "sent": "Sent",
+        "simulated": "Simulated",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "delivered": "Delivered",
+        "read": "Read",
+        "needs_manual_review": "Needs review",
+        "received": "Received"
+      },
+      "errors": {
+        "fetchFailed": "Could not load the delivery log",
+        "resolveFailed": "Could not resolve this message"
+      }
+    },
     "autoVsManual": "Automatic vs manual notifications",
     "autoVsManualDescription": "Define which notifications are sent automatically when an event occurs and which require the user to send them manually.",
     "notificationType": "Notification type",
@@ -2705,6 +2792,14 @@
       "smsConnect": "Configure",
       "smsDailyLimitLabel": "SMS daily limit",
       "smsDailyLimitHelp": "Max outbound SMS per day for the clinic."
+    },
+    "quietHours": {
+      "cardTitle": "Quiet hours",
+      "cardDescription": "Messages due during this window are held and sent once it ends, instead of going out immediately — one shared window for every channel.",
+      "enableLabel": "Enable quiet hours",
+      "enableHelp": "Applies to automatic sends only; staff can still send manually at any time.",
+      "start": "Start",
+      "end": "End"
     },
     "channelSent": {
       "email": "Email sent successfully",
