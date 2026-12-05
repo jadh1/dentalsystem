@@ -76,7 +76,8 @@
       "outsideHours": "Outside configured hours",
       "confirmOutside": "This slot is outside working hours. Create the appointment anyway?",
       "confirm": "Create anyway",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "confirmOutsideTitle": "Outside working hours"
     },
     "onboarding": {
       "hoursLabel": "Clinic hours",

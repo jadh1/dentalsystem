@@ -22,6 +22,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { confirm } = useConfirm()
 const { can } = usePermissions()
 const {
   listForOwner,
@@ -123,7 +124,12 @@ async function handleSubmit(payload: {
 
 async function handleDelete(entry: RecentNoteEntry) {
   // Destructive, no undo endpoint — same confirm the other note surfaces use.
-  const confirmed = window.confirm(t('clinicalNotes.confirms.delete'))
+  const confirmed = await confirm({
+    title: t('clinicalNotes.title', 'Clinical notes'),
+    message: t('clinicalNotes.confirms.delete'),
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
   if (!confirmed) return
   const ok = await deleteNote(entry.id)
   if (ok) await refreshFull()

@@ -13,6 +13,7 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const toast = useToast()
+const { confirm } = useConfirm()
 const { can } = usePermissions()
 const { currentClinic } = useClinic()
 const {
@@ -202,7 +203,13 @@ async function handleIssue() {
 
 async function handleVoid() {
   if (!currentInvoice.value) return
-  if (!confirm(t('invoice.confirmations.void'))) return
+  const confirmed = await confirm({
+    title: t('invoice.title'),
+    message: t('invoice.confirmations.void'),
+    confirmColor: 'error',
+    icon: 'i-lucide-alert-triangle'
+  })
+  if (!confirmed) return
 
   isProcessing.value = true
   try {

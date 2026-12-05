@@ -15,6 +15,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 const props = defineProps<{ caseId: string }>()
 
 const { t, te, locale } = useI18n()
+const { confirm } = useConfirm()
 const toast = useToast()
 const { can } = usePermissions()
 const api = useApi()
@@ -291,7 +292,13 @@ async function savePlanLink() {
 }
 
 async function removePlanLink() {
-  if (!confirm(t('orthodontics.plan.confirmUnlink'))) return
+  const confirmed = await confirm({
+    title: t('orthodontics.title', 'Orthodontics'),
+    message: t('orthodontics.plan.confirmUnlink'),
+    confirmColor: 'warning',
+    icon: 'i-lucide-unlink'
+  })
+  if (!confirmed) return
   try {
     item.value = await unlinkPlan(props.caseId)
     await refresh()

@@ -5,6 +5,7 @@ import { errorDetail } from '~~/app/utils/error'
 import { toISODate } from '~~/app/utils/wallClock'
 
 const { t } = useI18n()
+const { confirm } = useConfirm()
 const toast = useToast()
 const auth = useAuth()
 const { can } = usePermissions()
@@ -163,7 +164,13 @@ async function saveOverride() {
 
 async function confirmDelete(o: ProfessionalOverride) {
   if (!selectedProfessional.value) return
-  if (!window.confirm(t('schedules.overrides.confirmDelete'))) return
+  const confirmed = await confirm({
+    title: t('schedules.overrides.title', 'Working hours override'),
+    message: t('schedules.overrides.confirmDelete'),
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
+  if (!confirmed) return
   await deleteOverride(selectedProfessional.value, o.id)
   overrides.value = await fetchOverrides(selectedProfessional.value)
 }
@@ -178,7 +185,14 @@ function padTime(value: string): string {
 
 onMounted(async () => {
   await fetchProfessionals()
-  if (!isAdmin.value && auth.user.value) {
+  if (!auth.user.value) return
+  // Non-admins only ever manage their own hours, so they always default to
+  // self. Admins get the picker (so they can manage anyone), but still
+  // default to themselves when they're also a listed professional — an
+  // admin who is also a dentist shouldn't have to pick their own name
+  // every time they open this page.
+  const isSelfAProfessional = professionalOptions.value.some(p => p.value === auth.user.value!.id)
+  if (!isAdmin.value || isSelfAProfessional) {
     selectedProfessional.value = auth.user.value.id
   }
 })

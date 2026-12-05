@@ -76,7 +76,8 @@
       "outsideHours": "خارج الساعات المحددة",
       "confirmOutside": "هذه الفترة خارج ساعات العمل. إنشاء الموعد على أي حال؟",
       "confirm": "الإنشاء على أي حال",
-      "cancel": "إلغاء"
+      "cancel": "إلغاء",
+      "confirmOutsideTitle": "خارج ساعات العمل"
     },
     "onboarding": {
       "hoursLabel": "ساعات عمل العيادة",

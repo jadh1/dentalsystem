@@ -4,6 +4,7 @@ import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { confirm } = useConfirm()
 const {
   listQueue,
   retryRecord,
@@ -54,7 +55,13 @@ async function retry(item: VerifactuQueueItem) {
 }
 
 async function retryAll() {
-  if (!confirm(t('verifactu.queue.retryAllConfirm'))) return
+  const confirmed = await confirm({
+    title: t('verifactu.title', 'Verifactu'),
+    message: t('verifactu.queue.retryAllConfirm'),
+    confirmColor: 'warning',
+    icon: 'i-lucide-refresh-cw'
+  })
+  if (!confirmed) return
   retryingAll.value = true
   try {
     const r = await retryAllRejected()

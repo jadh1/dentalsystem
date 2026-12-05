@@ -5,6 +5,7 @@ import { errorDetail } from '~~/app/utils/error'
 import { toISODate } from '~~/app/utils/wallClock'
 
 const { t } = useI18n()
+const { confirm } = useConfirm()
 const toast = useToast()
 const { can } = usePermissions()
 const {
@@ -142,7 +143,13 @@ async function saveOverride() {
 }
 
 async function confirmDelete(o: ClinicOverride) {
-  if (!window.confirm(t('schedules.overrides.confirmDelete'))) return
+  const confirmed = await confirm({
+    title: t('schedules.overrides.title', 'Working hours override'),
+    message: t('schedules.overrides.confirmDelete'),
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
+  if (!confirmed) return
   await deleteOverride(o.id)
   overrides.value = await fetchOverrides()
 }

@@ -16,6 +16,7 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const toast = useToast()
+const { confirm } = useConfirm()
 const { can } = usePermissions()
 const api = useApi()
 
@@ -221,7 +222,13 @@ function handleItemAdded() {
 
 async function handleRemoveItem(item: DeepReadonly<BudgetItem>) {
   if (!currentBudget.value) return
-  if (!confirm(t('budget.items.remove') + '?')) return
+  const confirmed = await confirm({
+    title: t('budget.title'),
+    message: t('budget.items.remove') + '?',
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
+  if (!confirmed) return
 
   try {
     await removeItem(currentBudget.value.id, item.id)
@@ -317,7 +324,13 @@ function resetSignatureForm() {
 
 async function handleCancel() {
   if (!currentBudget.value) return
-  if (!confirm(t('budget.confirmations.cancel'))) return
+  const confirmed = await confirm({
+    title: t('budget.title'),
+    message: t('budget.confirmations.cancel'),
+    confirmColor: 'error',
+    icon: 'i-lucide-alert-triangle'
+  })
+  if (!confirmed) return
 
   try {
     await cancelBudget(currentBudget.value.id)
@@ -377,7 +390,13 @@ function resetSendForm() {
 
 async function handleResend() {
   if (!currentBudget.value) return
-  if (!confirm(t('budget.confirmations.resend'))) return
+  const confirmed = await confirm({
+    title: t('budget.title'),
+    message: t('budget.confirmations.resend'),
+    confirmColor: 'warning',
+    icon: 'i-lucide-send'
+  })
+  if (!confirmed) return
 
   try {
     const newBudget = await resendBudget(currentBudget.value.id)

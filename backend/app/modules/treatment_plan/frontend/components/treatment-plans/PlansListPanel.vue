@@ -9,6 +9,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const { confirm } = useConfirm()
 const router = useRouter()
 const toast = useToast()
 const { can } = usePermissions()
@@ -66,7 +67,13 @@ function createPlan() {
 
 async function handleDelete(plan: TreatmentPlan, event: Event) {
   event.stopPropagation()
-  if (!confirm(t('treatmentPlans.confirmations.delete'))) return
+  const confirmed = await confirm({
+    title: t('treatmentPlans.title', 'Treatment plans'),
+    message: t('treatmentPlans.confirmations.delete'),
+    confirmColor: 'error',
+    icon: 'i-lucide-trash-2'
+  })
+  if (!confirmed) return
 
   try {
     await deletePlan(plan.id)

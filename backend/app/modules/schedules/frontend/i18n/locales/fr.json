@@ -76,7 +76,8 @@
       "outsideHours": "En dehors des horaires configurés",
       "confirmOutside": "Ce créneau est en dehors des heures de travail. Créer le rendez-vous quand même ?",
       "confirm": "Créer quand même",
-      "cancel": "Annuler"
+      "cancel": "Annuler",
+      "confirmOutsideTitle": "Hors des heures de travail"
     },
     "onboarding": {
       "hoursLabel": "Horaires du cabinet",
