@@ -48,6 +48,43 @@ jobs:
         working-directory: backend
         run: uv lock --check
 
+  python-dependency-audit:
+    # Phase 8 "Dep. scanning" — zero vulnerability scanning existed for
+    # either Python or JS before this job (and its frontend-dependency-
+    # audit sibling below). pip-audit checks every installed package
+    # (including transitive deps pulled in by uv.lock) against the PyPI
+    # Advisory Database + OSV.
+    #
+    # `continue-on-error: true`, deliberately, until the existing backlog
+    # is triaged: a first run (2026-12-05) found real findings in pillow,
+    # weasyprint, aiohttp, urllib3, python-jose, dnspython, certifi,
+    # pyasn1, ecdsa, multidict, brotli — remediation means version bumps
+    # that need their own testing (weasyprint/pillow feed this app's own
+    # PDF/image features directly), not a blind CI flip. This job is
+    # visible and always runs — every PR's dependency posture is in the
+    # log — but does not yet block merges on the pre-existing backlog.
+    # Flip to blocking once that backlog has an owner and a plan; new
+    # findings introduced after that point should fail the build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        working-directory: backend
+        run: pip install -e ".[dev]"
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Audit installed packages for known vulnerabilities
+        continue-on-error: true
+        run: pip-audit
+
   backend-test-shards:
     strategy:
       fail-fast: false
@@ -68,6 +105,22 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      # SUB-D: backs test_email_smtp_mailpit_integration.py — the first
+      # test that sends a real email through SMTPProvider and asserts
+      # arrival via Mailpit's own REST API, rather than ConsoleProvider
+      # or a mock. A native `services:` container (not docker compose)
+      # is reachable from this job's runner at localhost, same as the
+      # postgres block above.
+      mailpit:
+        image: axllent/mailpit:v1.34.0
+        ports:
+          - 8025:8025
+          - 1025:1025
+        options: >-
+          --health-cmd "wget --spider -q http://localhost:8025/ || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     env:
       DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/dental_clinic_test
@@ -81,6 +134,13 @@ jobs:
       SECRET_KEY: test-secret-key-for-ci-must-be-32-chars-min
       ENVIRONMENT: test
       TESTING: "true"
+      # Native services: container, not docker compose — reachable at
+      # localhost from this job's own runner process (unlike dev, where
+      # tests run inside the backend container and reach it as `mailpit`;
+      # see docker-compose.yml's own MAILPIT_HOST comment).
+      MAILPIT_HOST: localhost
+      MAILPIT_SMTP_PORT: "1025"
+      MAILPIT_API_PORT: "8025"
 
     steps:
       - uses: actions/checkout@v5
@@ -386,6 +446,23 @@ jobs:
       - name: Check docs layout
         run: python scripts/check_docs_layout.py
 
+  legacy-branding-check:
+    # Fails on any unauthorized legacy-branding reference (old DentalPin
+    # name) outside the script's own allowlist. Authors fix a genuine new
+    # hit by renaming it; a legitimate historical/evidentiary quote gets
+    # a one-line reason added to scripts/check_no_legacy_branding.py.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Check for legacy branding
+        run: python scripts/check_no_legacy_branding.py
+
   docs-portal-build:
     # Smoke test: the VitePress documentation portal (ADR 0009) builds
     # cleanly. Runs on every PR — fast (under a minute) and surfaces
@@ -431,6 +508,40 @@ jobs:
       - name: Run ESLint
         working-directory: frontend
         run: npm run lint
+
+  frontend-dependency-audit:
+    # Phase 8 "Dep. scanning" — JS sibling of python-dependency-audit
+    # above. The install steps elsewhere in this file pass `--no-audit`
+    # deliberately (fast, deterministic `npm ci`, #388) — this is the
+    # one place `npm audit` actually runs.
+    #
+    # `continue-on-error: true`, deliberately, until the existing backlog
+    # is triaged: a first run (2026-12-05) found 69 findings (30 high, 8
+    # critical), almost entirely in dev-time tooling (vite, vitest, nuxt,
+    # @nuxt/devtools) rather than the production bundle — real, but not
+    # the same urgency as a runtime-shipped vulnerability, and resolving
+    # them means major-version bumps that need their own build/test pass,
+    # not a blind CI flip. This job is visible and always runs — the log
+    # always carries current findings — but does not yet block merges on
+    # the pre-existing backlog. Flip to blocking once that backlog has an
+    # owner and a plan; new findings introduced after that point should
+    # fail the build.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Audit dependencies for known vulnerabilities
+        # --package-lock-only: audits the lockfile tree directly, no
+        # `npm ci`/node_modules install needed — this job only reports,
+        # it never builds or runs anything.
+        working-directory: frontend
+        continue-on-error: true
+        run: npm audit --audit-level=high --package-lock-only
 
   frontend-typecheck:
     # vue-tsc over the host app plus every module Nuxt layer. The backend

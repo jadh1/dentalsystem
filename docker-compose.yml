@@ -132,6 +132,14 @@ services:
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # SUB-D: the Mailpit integration tests run inside this container
+      # (docker-compose exec backend pytest), so the compose network's
+      # own hostname is the correct default — not "localhost", which is
+      # what CI's native GitHub Actions `services:` container would use
+      # instead (set via that job's own `env:` block, not here).
+      MAILPIT_HOST: ${MAILPIT_HOST:-mailpit}
+      MAILPIT_SMTP_PORT: ${MAILPIT_SMTP_PORT:-1025}
+      MAILPIT_API_PORT: ${MAILPIT_API_PORT:-8025}
       # EMAIL_FROM_NAME is no longer a standalone setting — it's always
       # derived from DENTISFLOW_PRODUCT_NAME below. Not forwarded here.
       # Single authoritative platform identity, read by both the backend

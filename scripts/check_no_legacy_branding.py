@@ -61,6 +61,13 @@ HISTORICAL_EXACT_FILES = (
     # alongside it for the same reason the surrounding BASE_SYSTEM_*
     # docs above are whole-file exempt, not line-scoped.
     "docs/technical/EMAIL_MAILPIT_TESTING_PREPARATION.md",
+    # Same category as the BASE_SYSTEM_*/EXISTING_SYSTEM_READINESS_REPORT.md
+    # exemptions above: a reconciliation/investigation report from this
+    # project's own ongoing audit effort, quoting old commit messages,
+    # container/volume names, and migration file names as evidentiary
+    # record of what was actually found. Never retroactively "corrected".
+    "docs/technical/DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md",
+    "docs/technical/RECONCILIATION_PROGRESS_LEDGER.md",
 )
 
 # Alembic migration files that already shipped are never retroactively
@@ -98,7 +105,15 @@ LINE_EXCEPTIONS: dict[str, tuple[str, ...]] = {
         "nombre_sistema",
         "nombre_razon",
     ),
-    "backend/app/modules/nav_online/models.py": ("software_id",),
+    "backend/app/modules/nav_online/models.py": (
+        "software_id",
+        # Explanatory comment naming the old product name to document a
+        # real, already-fixed regression (the rebrand's text substitution
+        # briefly widened this fixed-width NAV placeholder past spec) —
+        # rewriting the name out would make the comment unable to explain
+        # what actually happened.
+        "regression finding, Phase 1",
+    ),
     # Explanatory comment deliberately naming the old domain to justify why
     # there is no new hardcoded default — editing the name out would make
     # the comment nonsensical, and inventing a new unconfirmed domain here

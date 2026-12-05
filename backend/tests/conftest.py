@@ -471,3 +471,31 @@ async def test_patient(db_session: AsyncSession, test_clinic: Clinic) -> Patient
     await db_session.commit()
 
     return patient
+
+
+@pytest_asyncio.fixture
+async def mailpit_api() -> AsyncGenerator[AsyncClient, None]:
+    """SUB-D: an ``AsyncClient`` bound to Mailpit's own REST API.
+
+    Function-scoped: this project's pytest-asyncio defaults to a
+    function-scoped event loop (`asyncio_default_fixture_loop_scope`),
+    and a session-scoped async fixture conflicts with that (`ScopeMismatch`)
+    unless every consumer opts into a matching `loop_scope` marker. Mailpit
+    itself is still the external, never-torn-down-by-this-suite container
+    either way — only the client wrapper is per-test. Skips (not errors)
+    when unreachable, so a developer who hasn't run `docker-compose up
+    mailpit` still gets a clean local `pytest` run, the same posture
+    already used for `pdftotext` in CI (see that step's own comment in
+    ci.yml).
+    """
+    base_url = f"http://{os.environ.get('MAILPIT_HOST', 'localhost')}:{os.environ.get('MAILPIT_API_PORT', '8025')}"
+    async with AsyncClient(base_url=base_url, timeout=2.0) as client:
+        try:
+            resp = await client.get("/")
+            resp.raise_for_status()
+        except Exception:  # noqa: BLE001 — any connectivity failure means "skip", not "error"
+            pytest.skip(
+                f"Mailpit not reachable at {base_url} — run `docker-compose up mailpit` "
+                "or set MAILPIT_HOST/MAILPIT_API_PORT"
+            )
+        yield client
