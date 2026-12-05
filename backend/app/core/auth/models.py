@@ -9,6 +9,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -437,3 +438,22 @@ class RefreshToken(Base):
     replaced_by: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     user_agent_hash: Mapped[str | None] = mapped_column(String(64), default=None)
     last_ip: Mapped[str | None] = mapped_column(String(64), default=None)
+
+
+class AuthRateLimitCounter(Base):
+    """Cross-replica rate-limiter storage (Q.25.4/Q.27, migration 0017).
+
+    Schema-registration only — ``rate_limit_storage.PostgresRateLimitStorage``
+    reads/writes this table via raw ``psycopg`` SQL, not the ORM (slowapi
+    calls ``Storage`` methods synchronously, so this can't go through the
+    app's async session). This class exists purely so ``Base.metadata``
+    knows about the table — both for Alembic's autogenerate diffing and
+    for the test suite's ``Base.metadata.create_all()`` path, which does
+    not run Alembic migrations at all.
+    """
+
+    __tablename__ = "auth_rate_limit_counters"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    count: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

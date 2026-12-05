@@ -62,33 +62,17 @@ class ResolvedRole:
         return any(permission_matches(permission, p) for p in self.granted)
 
 
-class _RoleSetCache:
-    """Per-process, TTL-less cache keyed by (clinic_id, role_name).
-
-    Cleared whenever a role/permission/override mutates (``invalidate``).
-    Falls back to a DB read on a miss; correct even if the cache is cold.
-    """
-
-    _cache: dict[tuple[UUID | None, str], set[str]]
-
-    def __init__(self) -> None:
-        self._cache = {}
-
-    def get(self, clinic_id: UUID | None, role_name: str) -> set[str] | None:
-        return self._cache.get((clinic_id, role_name))
-
-    def put(self, clinic_id: UUID | None, role_name: str, granted: set[str]) -> None:
-        self._cache[(clinic_id, role_name)] = granted
-
-    def invalidate(self) -> None:
-        self._cache.clear()
-
-
-_role_set_cache = _RoleSetCache()
-
-
 def invalidate_rbac_cache() -> None:
-    _role_set_cache.invalidate()
+    """No-op (cross-replica RBAC-cache remediation, Q.25.4/Q.27).
+
+    Resolution is unconditionally DB-backed now (see
+    :func:`resolve_granted_permissions`'s docstring) — there is no
+    process-local cache left to clear. Kept as a callable so every
+    existing call site (role/permission/override/membership mutations in
+    ``router_roles.py``, ``router_organizations.py``, ``seed_rbac.py``)
+    does not need to change; removing a no-op call from each of those
+    would be pure churn for zero behavior change.
+    """
 
 
 async def _load_role(db: AsyncSession, clinic_id: UUID | None, role_name: str) -> Role | None:
@@ -139,20 +123,23 @@ async def resolve_granted_permissions(
 ) -> set[str]:
     """Return the effective granted permission set (wildcards excluded) for a
     role in a clinic. ``clinic_id`` may be ``None`` to resolve the pure system
-    default (no clinic overrides)."""
-    cache_key = (clinic_id, role_name)
-    cached = _role_set_cache.get(*cache_key)
-    if cached is not None:
-        return cached
+    default (no clinic overrides).
 
+    Cross-replica RBAC-cache remediation (Q.25.4/Q.27, Option C from
+    ``docs/technical/cross-replica-architecture-investigation.md``):
+    unconditionally DB-backed, no process-local cache. A revoked
+    permission, a changed role, or a removed membership is correct on the
+    very next request on *any* replica — there is no second source of
+    truth left to go stale across replicas. The cost is 2-3 extra indexed
+    queries per call versus the old warm-cache path; cheap on Postgres
+    and the same cost every cold-cache miss already paid.
+    """
     role = await _load_role(db, clinic_id, role_name)
     if role is None:
         return set()
     granted = await _role_granted_permissions(db, role)
     if clinic_id is not None:
         granted = await _apply_clinic_overrides(db, clinic_id, role.id, granted)
-
-    _role_set_cache.put(*cache_key, granted)
     return granted
 
 
@@ -204,17 +191,18 @@ async def has_permission_for(
 # Organization-scoped resolution (Phase 4 Batch 10, ADR 0048)
 #
 # Siblings of the clinic functions above, not a fork: same Permission/
-# RolePermission tables, same permission_matches wildcard logic, same
-# _RoleSetCache instance (its key is already (UUID | None, str) — an
-# organization_id and a clinic_id are both just a UUID to the cache, so
-# one invalidate_rbac_cache() call correctly clears both scopes). Only
-# the Role lookup predicate differs: scope='organization' instead of
-# scope='clinic' (implicit via clinic_id in the sibling above).
+# RolePermission tables, same permission_matches wildcard logic, both
+# unconditionally DB-backed with no process-local cache (Q.25.4/Q.27).
+# Only the Role lookup predicate differs: scope='organization' instead
+# of scope='clinic' (implicit via clinic_id in the sibling above).
 #
 # Unlike the clinic functions, there is no RBAC_FROM_DB branch and no
 # legacy-static-map fallback: organization-level permissions did not
 # exist before this ADR, so there is nothing to fall back to and no
 # flag-flip risk analogous to Batch 8's. DB-backed unconditionally.
+#
+# No process-local cache here either (Q.25.4/Q.27 cross-replica fix) —
+# same reasoning as resolve_granted_permissions above.
 # ============================================================================
 
 
@@ -237,18 +225,10 @@ async def resolve_granted_permissions_for_org(
     increment (only 2 seeded system roles, no organization-custom roles
     yet — ADR 0048's own deferred scope) — the role's own
     ``role_permissions`` rows are the final answer, no override pass."""
-    cache_key = (organization_id, role_name)
-    cached = _role_set_cache.get(*cache_key)
-    if cached is not None:
-        return cached
-
     role = await _load_org_role(db, organization_id, role_name)
     if role is None:
         return set()
-    granted = await _role_granted_permissions(db, role)
-
-    _role_set_cache.put(*cache_key, granted)
-    return granted
+    return await _role_granted_permissions(db, role)
 
 
 async def has_permission_in_org(

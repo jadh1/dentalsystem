@@ -75,6 +75,14 @@ dependencies = [
     # client is boto3; its sync calls run via asyncio.to_thread, so no
     # aioboto3 dependency chain is needed.
     "boto3>=1.34",
+    # Cross-replica rate-limiter storage (Q.25.4/Q.27): a tiny sync
+    # Postgres-backed slowapi/limits.Storage backend, keyed on the same
+    # Postgres the app already hard-depends on — no Redis. slowapi calls
+    # Storage methods synchronously from its own decorator chain (not
+    # awaited), so this can't use asyncpg or the asyncio.to_thread
+    # pattern boto3 uses above; a small dedicated sync connection pool
+    # is the correct tool here, not a workaround.
+    "psycopg[binary,pool]>=3.1",
 ]
 
 [project.optional-dependencies]

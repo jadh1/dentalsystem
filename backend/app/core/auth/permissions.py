@@ -56,6 +56,8 @@ CORE_PERMISSIONS: Final[list[str]] = [
     "agents.supervise",
     "agents.configure",
     "agents.manage",
+    # Unified cross-channel integration health view (B24)
+    "admin.integrations.read",
 ]
 
 # Role -> core-permission grants. Module-namespaced perms are NOT here;
@@ -82,16 +84,13 @@ ORG_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
 }
 
 
-# Memoized merge of core grants + manifest grants. Cleared whenever the
-# in-memory module registry mutates (boot-time module register, future
-# install/uninstall hooks).
-_role_perms_cache: dict[str, list[str]] = {}
-
-
 def invalidate_role_permissions_cache() -> None:
-    """Drop the cached per-role permission lists. Called by the registry
-    when modules are added or removed."""
-    _role_perms_cache.clear()
+    """No-op (cross-replica RBAC-cache remediation, Q.25.4/Q.27).
+
+    ``get_role_permissions`` no longer memoizes — see its docstring.
+    Kept as a callable so the registry's existing call site doesn't need
+    to change.
+    """
 
 
 def get_role_permissions(role: str) -> list[str]:
@@ -106,11 +105,15 @@ def get_role_permissions(role: str) -> list[str]:
        #91). Entries are prefixed with ``{module_name}.``
        — so a manifest declaring ``{"dentist": ["clinic_hours.read"]}``
        contributes ``"<module>.clinic_hours.read"`` to the dentist role.
-    """
-    cached = _role_perms_cache.get(role)
-    if cached is not None:
-        return list(cached)
 
+    Not memoized (cross-replica RBAC-cache remediation, Q.25.4/Q.27,
+    Option C): a prior per-role cache here could keep serving a stale
+    permission list on a replica other than the one that handled a
+    module install/uninstall, for strictly longer than that replica's
+    own next restart would anyway. ``module_registry.list_active()`` is
+    an in-memory list scan, not a query — recomputing this on every call
+    costs nothing worth caching.
+    """
     base = list(ROLE_PERMISSIONS.get(role, []))
     seen = set(base)
 
@@ -131,7 +134,6 @@ def get_role_permissions(role: str) -> list[str]:
                 seen.add(qualified)
                 base.append(qualified)
 
-    _role_perms_cache[role] = list(base)
     return base
 
 

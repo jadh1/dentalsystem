@@ -555,15 +555,14 @@ async def test_revoking_an_override_takes_effect_on_the_very_next_resolution(
     test_clinic: Clinic,
     rbac_from_db: None,
 ) -> None:
-    """Stale authorization cache: `_role_set_cache` is a per-process,
-    TTL-less cache keyed by (clinic_id, role_name) — correctness
-    depends entirely on every mutation path calling
-    `invalidate_rbac_cache()`, not on any time-based expiry. Prove it
-    directly at the resolver level: populate the cache for
-    `receptionist`, grant an override, confirm the *next* resolution
-    reflects it (not the cached pre-grant set), then revoke it and
-    confirm the resolution reflects the revocation too — both
-    directions, not just one."""
+    """Cross-replica correctness (Q.25.4/Q.27): `resolve_granted_permissions`
+    is unconditionally DB-backed, with no process-local cache to go stale
+    across replicas — `invalidate_rbac_cache()` is kept only as a no-op
+    for existing call sites and is deliberately *not* called here, to
+    prove the resolver itself needs no invalidation step at all. Grant an
+    override, confirm the very next resolution reflects it; revoke it,
+    confirm the resolution reflects that too — both directions, not just
+    one."""
     granted = await resolve_granted_permissions(db_session, test_clinic.id, "receptionist")
     assert "admin.departments.read" not in granted
 
@@ -586,7 +585,6 @@ async def test_revoking_an_override_takes_effect_on_the_very_next_resolution(
         )
     )
     await db_session.commit()
-    invalidate_rbac_cache()
 
     after_grant = await resolve_granted_permissions(db_session, test_clinic.id, "receptionist")
     assert "admin.departments.read" in after_grant, (
@@ -600,7 +598,6 @@ async def test_revoking_an_override_takes_effect_on_the_very_next_resolution(
         )
     )
     await db_session.commit()
-    invalidate_rbac_cache()
 
     after_revoke = await resolve_granted_permissions(db_session, test_clinic.id, "receptionist")
     assert "admin.departments.read" not in after_revoke, (
