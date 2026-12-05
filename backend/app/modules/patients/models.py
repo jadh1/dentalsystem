@@ -30,6 +30,15 @@ class Patient(Base, TimestampMixin):
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    # Immutable, backend-generated, human-facing identifier — independent
+    # of name/phone/national ID, which can all change or be absent.
+    # Allocated once by PatientService.allocate_patient_number (row-locked
+    # counter, same concurrency-safe pattern as
+    # billing.InvoiceSeriesService.generate_number) and never edited
+    # afterward. Nullable only because pre-existing rows are backfilled by
+    # the migration that introduces this column, not because a patient can
+    # legitimately lack one going forward.
+    patient_number: Mapped[str | None] = mapped_column(String(20), default=None)
     # Denormalized from clinic.organization_id at write time, never
     # recomputed (Phase 4 Batch 3, BASE_SYSTEM_PHASE2_FOUNDATION.md) — an
     # indexed, efficient "all patients in this organization" query without
@@ -64,6 +73,19 @@ class Patient(Base, TimestampMixin):
     billing_tax_id: Mapped[str | None] = mapped_column(String(50), default=None)
     billing_address: Mapped[dict | None] = mapped_column(JSONB, default=None)
     billing_email: Mapped[str | None] = mapped_column(String(255), default=None)
+
+    __table_args__ = (
+        # Partial, not a plain UniqueConstraint: NULL stays legal forever
+        # at the schema level (defense in depth only — the application
+        # path always allocates one), so two NULLs must not collide.
+        Index(
+            "ix_patients_clinic_patient_number",
+            "clinic_id",
+            "patient_number",
+            unique=True,
+            postgresql_where=text("patient_number IS NOT NULL"),
+        ),
+    )
 
     # Relationships
     #
@@ -166,3 +188,20 @@ class PatientLocationAccess(Base, TimestampMixin):
             postgresql_where=text("revoked_at IS NULL"),
         ),
     )
+
+
+class PatientSequence(Base, TimestampMixin):
+    """One row per clinic: the row-locked counter behind
+    ``patient_number``. Same concurrency-safe shape as
+    ``billing.InvoiceSeries`` (``.with_for_update()`` in
+    ``PatientService.allocate_patient_number``), simplified — patients
+    have no series concept (no prefix choice, no yearly reset), just one
+    counter per clinic.
+    """
+
+    __tablename__ = "patient_sequences"
+
+    clinic_id: Mapped[UUID] = mapped_column(
+        ForeignKey("clinics.id"), primary_key=True
+    )
+    current_number: Mapped[int] = mapped_column(default=0)

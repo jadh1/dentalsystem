@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Patient, PatientCreate, PaginatedResponse, ApiResponse } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
+import { toISODate } from '~~/app/utils/wallClock'
 import { PATIENT_STATUS_ROLE, type PatientStatus } from '~~/app/config/severity'
 import { PERMISSIONS } from '~~/app/config/permissions'
 
@@ -194,7 +195,6 @@ const newPatient = reactive<PatientCreate>({
   last_name: '',
   phone: '',
   email: '',
-  national_id: '',
   date_of_birth: '',
   notes: ''
 })
@@ -222,7 +222,6 @@ function resetForm() {
     last_name: '',
     phone: '',
     email: '',
-    national_id: '',
     date_of_birth: '',
     notes: ''
   })
@@ -236,7 +235,6 @@ async function createPatient() {
       last_name: newPatient.last_name,
       phone: newPatient.phone || null,
       email: newPatient.email || null,
-      national_id: newPatient.national_id || null,
       date_of_birth: newPatient.date_of_birth || null,
       notes: newPatient.notes || null
     }, { errorToast: false })
@@ -396,7 +394,11 @@ function patientCity(p: Patient): string {
                 />
               </div>
               <div class="text-caption text-subtle truncate">
-                <span v-if="patientCity(patient)">{{ patientCity(patient) }} · </span><span dir="ltr">{{ patient.phone || patient.email || '—' }}</span>
+                <span
+                  v-if="patient.patient_number"
+                  dir="ltr"
+                  class="tnum"
+                >{{ patient.patient_number }} · </span><span v-if="patientCity(patient)">{{ patientCity(patient) }} · </span><span dir="ltr">{{ patient.phone || patient.email || '—' }}</span>
               </div>
             </div>
             <div class="shrink-0 flex items-center gap-3 ms-auto">
@@ -431,7 +433,11 @@ function patientCity(p: Patient): string {
                   />
                 </div>
                 <div class="text-caption text-subtle truncate">
-                  <span dir="ltr">{{ patient.phone || patient.email || '—' }}</span>
+                  <span
+                    v-if="patient.patient_number"
+                    dir="ltr"
+                    class="tnum"
+                  >{{ patient.patient_number }} · </span><span dir="ltr">{{ patient.phone || patient.email || '—' }}</span>
                 </div>
               </div>
               <StatusBadge
@@ -515,21 +521,20 @@ function patientCity(p: Patient): string {
               </UFormField>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <UFormField :label="t('patients.nationalId')">
-                <UInput
-                  v-model="newPatient.national_id"
-                  placeholder="12345678A"
-                />
-              </UFormField>
-              <UFormField :label="t('patients.dateOfBirth')">
-                <DatePicker v-model="dateOfBirthModel" />
-              </UFormField>
-            </div>
+            <UFormField :label="t('patients.dateOfBirth')">
+              <DatePicker
+                v-model="dateOfBirthModel"
+                :max-date="toISODate(new Date())"
+              />
+            </UFormField>
+            <p class="text-caption text-subtle -mt-2">
+              {{ t('patients.nationalIdMovedHint') }}
+            </p>
 
             <UFormField :label="t('patients.notes')">
               <UTextarea
                 v-model="newPatient.notes"
+                class="w-full"
                 :placeholder="t('patients.notes')"
                 :rows="3"
               />

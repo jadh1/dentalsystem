@@ -59,6 +59,10 @@ class PatientUpdate(BaseModel):
 class PatientResponse(BaseModel):
     id: UUID
     clinic_id: UUID
+    # Immutable, backend-generated — never accepted on PatientCreate/
+    # PatientUpdate. NULL only for rows that predate this column and the
+    # backfill migration somehow missed (should not happen in practice).
+    patient_number: str | None
     first_name: str
     last_name: str
     phone: str | None

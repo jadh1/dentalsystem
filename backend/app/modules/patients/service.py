@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.events import EventType, event_bus
 from app.core.list_query import parse_sort
 
-from .models import Patient, PatientLocationAccess
+from .models import Patient, PatientLocationAccess, PatientSequence
 
 # Public field name → SQL column. Decouples the URL from internal naming
 # and prevents callers from sorting by arbitrary columns.
@@ -303,6 +303,39 @@ class PatientService:
         return (await db.execute(stmt)).scalar_one_or_none()
 
     @staticmethod
+    async def allocate_patient_number(db: AsyncSession, clinic_id: UUID) -> str:
+        """Concurrency-safe per-clinic counter — same two-step shape as
+        ``india_gst``'s document sequence (itself modeled on billing's
+        ``InvoiceSeriesService.generate_number``): ``INSERT ... ON
+        CONFLICT DO NOTHING`` creates the counter row on first use
+        (atomic — no get-then-insert race window), then ``SELECT ... FOR
+        UPDATE`` serializes the increment. A plain get-or-create (select,
+        then insert if missing) was tried first and failed under real
+        concurrency — two simultaneous first-patient creates for the same
+        clinic both saw no row and both tried to INSERT, and the loser
+        hit a raw UniqueViolationError instead of proceeding — this is
+        the actual race-free fix, pinned by
+        test_concurrent_patient_creation_never_collides.
+        """
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        await db.execute(
+            pg_insert(PatientSequence)
+            .values(clinic_id=clinic_id, current_number=0)
+            .on_conflict_do_nothing(index_elements=["clinic_id"])
+        )
+        result = await db.execute(
+            select(PatientSequence)
+            .where(PatientSequence.clinic_id == clinic_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        sequence = result.scalar_one()
+        sequence.current_number += 1
+        await db.flush()
+        return f"P-{sequence.current_number:06d}"
+
+    @staticmethod
     async def create_patient(db: AsyncSession, clinic_id: UUID, data: dict) -> Patient:
         # organization_id is denormalized from the clinic, stamped once
         # at creation (Phase 4 Batch 3) — looked up here rather than
@@ -313,7 +346,13 @@ class PatientService:
         organization_id = await db.scalar(
             select(Clinic.organization_id).where(Clinic.id == clinic_id)
         )
-        patient = Patient(clinic_id=clinic_id, organization_id=organization_id, **data)
+        patient_number = await PatientService.allocate_patient_number(db, clinic_id)
+        patient = Patient(
+            clinic_id=clinic_id,
+            organization_id=organization_id,
+            patient_number=patient_number,
+            **data,
+        )
         db.add(patient)
         await db.flush()
 

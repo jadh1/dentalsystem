@@ -145,8 +145,15 @@ const actionItems = computed(() => [
           />
         </div>
 
-        <!-- Metadata strip — age · gender · DNI · contact icons -->
+        <!-- Metadata strip — patient # · age · gender · DNI · contact icons -->
         <div class="flex items-center gap-x-2.5 gap-y-1 flex-wrap text-caption text-muted">
+          <span
+            v-if="patient.patient_number"
+            dir="ltr"
+            class="tnum"
+          >
+            {{ patient.patient_number }}
+          </span>
           <span
             v-if="age != null"
             class="tnum"

@@ -10,6 +10,8 @@ export interface User {
   is_active: boolean
   created_at: string
   updated_at: string
+  // SUB-B: null until the user clicks a verification link for this email.
+  email_verified_at?: string | null
 }
 
 export interface ClinicMembership {
@@ -176,6 +178,8 @@ export interface PatientBillingAddress {
 export interface Patient {
   id: string
   clinic_id: string
+  // Immutable, backend-generated (e.g. "P-000123") — never editable.
+  patient_number?: string | null
   first_name: string
   last_name: string
   phone?: string
@@ -322,6 +326,10 @@ export interface AppointmentCreate {
   treatment_type?: string // Legacy field
   planned_item_ids?: string[] // List of PlannedTreatmentItem IDs
   color?: string
+  // Audit-only: set when the caller already confirmed the "outside
+  // working hours" frontend warning. Never a server-side gate.
+  outside_hours_override?: boolean
+  override_reason?: string
 }
 
 export interface AppointmentUpdate extends Partial<AppointmentCreate> {
