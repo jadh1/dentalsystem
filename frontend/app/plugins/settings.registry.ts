@@ -114,6 +114,24 @@ export default defineNuxtPlugin(() => {
     order: 45
   })
 
+  // B24 — unified cross-channel integration health view (email,
+  // WhatsApp, SMS, telephony, calendar sync, AI copilot), replacing the
+  // email-only delivery log as the place an admin checks "is this
+  // integration working." Core infrastructure (aggregates across
+  // modules via the plugin registry), same reasoning as agent-approvals
+  // above for registering here rather than from a module-local plugin.
+  registerSettingsPage({
+    path: 'integration-health',
+    category: 'integrations',
+    labelKey: 'settings.integrationHealth.title',
+    descriptionKey: 'settings.integrationHealth.description',
+    icon: 'i-lucide-activity',
+    permission: PERMISSIONS.admin.integrationsRead,
+    component: () => import('~/components/settings/pages/IntegrationHealthPage.vue'),
+    searchKeywords: ['integrations', 'health', 'status', 'email', 'whatsapp', 'sms', 'telephony', 'calendar', 'copilot'],
+    order: 46
+  })
+
   // ---- Clinical (stub) ----------------------------------------------
   registerSettingsPage({
     path: 'catalog',

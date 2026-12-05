@@ -5,6 +5,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- feat: B24 unified cross-channel integration health view —
+  `get_integration_health` owns the `sms` entry (real-vendor-connected
+  check + message counts via `notifications.NotificationService`,
+  already a `depends`). No `verified` concept exists for this module
+  yet, so that field stays `None` rather than a fabricated `False`.
 - feat(i18n): Hindi (`hi`) locale for the module's frontend layer.
 ### Added
 

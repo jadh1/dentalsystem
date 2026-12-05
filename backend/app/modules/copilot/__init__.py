@@ -99,3 +99,8 @@ class CopilotModule(BaseModule):
                 name="Send the copilot morning digest to opted-in clinics (hourly gate)",
             ),
         ]
+
+    async def get_integration_health(self, db, clinic_id):
+        from .integration_health import copilot_integration_health
+
+        return [await copilot_integration_health(db, clinic_id)]

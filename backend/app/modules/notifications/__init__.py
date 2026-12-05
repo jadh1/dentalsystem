@@ -1,12 +1,17 @@
 """Notifications module - email notifications and preferences management."""
 
+from uuid import UUID
+
 from fastapi import APIRouter
+from sqlalchemy.ext.asyncio import AsyncSession
 
 # Runtime (not TYPE_CHECKING) import: this module has no
 # `from __future__ import annotations`, so the override's annotation is
-# evaluated at def time. Cycle-free: core.erasure.types imports no modules.
+# evaluated at def time. Cycle-free: core.erasure.types/core.integrations.types
+# import no modules.
 from app.core.erasure.types import ErasureContributor
 from app.core.events.types import EventType
+from app.core.integrations.types import IntegrationHealthStatus
 from app.core.plugins import BaseModule
 from app.core.scheduling import ScheduledJob
 
@@ -231,3 +236,10 @@ class NotificationsModule(BaseModule):
         from .erasure import NotificationsErasureContributor
 
         return [NotificationsErasureContributor()]
+
+    async def get_integration_health(
+        self, db: AsyncSession, clinic_id: UUID
+    ) -> list[IntegrationHealthStatus]:
+        from .integration_health import email_integration_health
+
+        return [await email_integration_health(db, clinic_id)]

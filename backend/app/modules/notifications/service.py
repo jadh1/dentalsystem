@@ -1,7 +1,7 @@
 """Notifications module business logic."""
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, select, text
@@ -679,6 +679,46 @@ class NotificationService:
         items = list(result.scalars().all())
 
         return items, total
+
+    #: Window B24's unified health view reports counts over. Short enough
+    #: that a stuck-days-ago failure doesn't drown recent activity, long
+    #: enough to span a quiet weekend without reading as "no activity".
+    HEALTH_WINDOW_DAYS = 7
+
+    @staticmethod
+    async def message_counts_by_status(
+        db: AsyncSession, clinic_id: UUID, channel: str
+    ) -> dict[str, int]:
+        """Status -> count for ``channel``, over the last
+        :data:`HEALTH_WINDOW_DAYS`. Shared by every module that owns a
+        channel flowing through ``communication_messages`` (this module
+        for email; ``whatsapp_kapso``/``sms_gateway``, which both already
+        depend on this one, for their own channels) — B24's unified
+        health view."""
+        since = datetime.now(UTC) - timedelta(days=NotificationService.HEALTH_WINDOW_DAYS)
+        rows = (
+            await db.execute(
+                select(CommunicationMessage.status, func.count())
+                .where(
+                    CommunicationMessage.clinic_id == clinic_id,
+                    CommunicationMessage.channel == channel,
+                    CommunicationMessage.created_at >= since,
+                )
+                .group_by(CommunicationMessage.status)
+            )
+        ).all()
+        return {status: count for status, count in rows}
+
+    @staticmethod
+    async def last_message_at(db: AsyncSession, clinic_id: UUID, channel: str) -> datetime | None:
+        """Most recent ``communication_messages`` row for ``channel``, any
+        status — same sharing rationale as :meth:`message_counts_by_status`."""
+        return await db.scalar(
+            select(func.max(CommunicationMessage.created_at)).where(
+                CommunicationMessage.clinic_id == clinic_id,
+                CommunicationMessage.channel == channel,
+            )
+        )
 
     @staticmethod
     async def resolve_manual_review(

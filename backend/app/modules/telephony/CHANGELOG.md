@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- feat: B24 unified cross-channel integration health view —
+  `get_integration_health` owns the `telephony` entry (configured flag
+  from `TelephonySettings` + a call-status breakdown from
+  `telephony_call_logs` over 7 days). No message-delivery or
+  "verified" concept applies to an inbound CTI gateway, so both stay
+  `None`/call-count-based rather than borrowing the messaging shape.
 - fix: an inbound call that "ends" without ever being answered now
   publishes `CALL_MISSED` (not `CALL_ENDED`) — the incoming event name
   and the actually-recorded status could silently disagree, hiding

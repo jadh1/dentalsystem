@@ -14,9 +14,14 @@ from app.core.settings.spec import SettingSpec
 from .manifest import Manifest
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from app.core.agents.base import BaseAgent
     from app.core.agents.tools.tool import Tool
     from app.core.erasure.types import ErasureContributor
+    from app.core.integrations.types import IntegrationHealthStatus
     from app.core.scheduling import ScheduledJob
 
     from .context import ModuleContext
@@ -144,6 +149,23 @@ class BaseModule(ABC):
         :class:`~app.core.erasure.types.ErasureCoverage` — ``gdpr`` never
         imports contributor modules, and contributors never depend on
         ``gdpr``. See ``docs/technical/creating-modules.md``.
+        """
+        return []
+
+    # --- Integration-health contract (B24) -------------------------------
+
+    async def get_integration_health(
+        self, db: AsyncSession, clinic_id: UUID
+    ) -> list[IntegrationHealthStatus]:
+        """Return this module's entries for the unified cross-channel
+        integration-health view, if it owns an external integration.
+
+        Default is an empty list — most modules have nothing to report.
+        Mirrors :meth:`get_erasure_contributors`'s loose-coupling shape:
+        the core aggregator (``app/core/integrations/router.py``) calls
+        this on every *active* module and never imports a contributing
+        module directly, so an uninstalled integration simply contributes
+        no rows rather than needing to be special-cased out.
         """
         return []
 

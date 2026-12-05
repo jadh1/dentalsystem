@@ -78,3 +78,8 @@ class TelephonyModule(BaseModule):
         # point (call.missed/call.answered) this module's own docs
         # flagged as deliberately unused until now.
         return {EventType.CALL_MISSED: on_call_missed}
+
+    async def get_integration_health(self, db, clinic_id):
+        from .integration_health import telephony_integration_health
+
+        return [await telephony_integration_health(db, clinic_id)]

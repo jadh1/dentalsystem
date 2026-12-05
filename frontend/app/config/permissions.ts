@@ -99,7 +99,9 @@ export const PERMISSIONS = {
     rolesRead: 'admin.roles.read',
     rolesWrite: 'admin.roles.write',
     departmentsRead: 'admin.departments.read',
-    departmentsWrite: 'admin.departments.write'
+    departmentsWrite: 'admin.departments.write',
+    // B24: unified cross-channel integration health view
+    integrationsRead: 'admin.integrations.read'
   },
   migrationImport: {
     jobRead: 'migration_import.job.read',

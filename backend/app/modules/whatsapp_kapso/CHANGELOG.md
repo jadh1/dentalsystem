@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- feat: B24 unified cross-channel integration health view —
+  `get_integration_health` owns the `whatsapp` entry
+  (`WhatsappKapsoSettings` configured/verified + message counts via
+  `notifications.NotificationService`, already a `depends`).
 - feat: B34's four new patient-facing notification types
   (`prescription_issued`, `payment_recorded`, `credit_note_issued`,
   `treatment_completed`) added to the template-mapping settings page's

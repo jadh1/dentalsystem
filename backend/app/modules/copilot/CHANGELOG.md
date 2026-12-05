@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- feat: B24 unified cross-channel integration health view —
+  `get_integration_health` owns the `copilot` entry (API-key-configured
+  check; `provider_usage_synced_at`/`_sync_error` read as a
+  verification signal only when `provider == "openrouter"`, since
+  those fields never populate for a direct OpenAI/Anthropic key even
+  on a healthy connection). Reads `CopilotSettings` directly — never
+  `get_or_create` — so a health check can't have the side effect of
+  creating a settings row for a clinic that never configured one.
 - fix: `A2-dep.copilot` (Phase 1 reconciliation, scope-corrected) — the
   morning digest's double-fire guard was a `SELECT` against
   `session_metadata ->> 'dedup_key'` (JSONB, no index/constraint)

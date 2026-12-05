@@ -294,6 +294,11 @@ from app.core.settings.router import router as settings_router  # noqa: E402
 
 app.include_router(settings_router, prefix="/api/v1")
 
+# Unified cross-channel integration health view (B24).
+from app.core.integrations.router import router as integrations_health_router  # noqa: E402
+
+app.include_router(integrations_health_router, prefix="/api/v1")
+
 
 @app.get("/health")
 async def health_check() -> JSONResponse:

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- feat: B24 unified cross-channel integration health view —
+  `get_integration_health` owns the `calendar` entry: a per-clinic
+  roll-up of `CalendarConnection.status` across every connected staff
+  member (there is no single clinic-wide settings row for this
+  module), plus the most recent `last_synced_at`.
 - feat: initial scaffold. One-way sync (Dentisflow → external only) of
   appointments to a staff member's personal Google Calendar or Microsoft
   Outlook (delegated Graph permissions). `CalendarConnection` (OAuth

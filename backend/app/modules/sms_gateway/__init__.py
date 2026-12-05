@@ -59,3 +59,8 @@ class SmsGatewayModule(BaseModule):
 
     async def uninstall(self, ctx) -> None:
         channel_registry.unregister("sms_gateway")
+
+    async def get_integration_health(self, db, clinic_id):
+        from .integration_health import sms_integration_health
+
+        return [await sms_integration_health(db, clinic_id)]

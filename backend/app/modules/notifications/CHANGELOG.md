@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- feat: B24 unified cross-channel integration health view —
+  `get_integration_health` owns the `email` entry (`ClinicSmtpSettings`
+  configured/verified + `communication_messages` status counts over 7
+  days); new shared `NotificationService.message_counts_by_status`/
+  `last_message_at` helpers reused by `whatsapp_kapso`/`sms_gateway`'s
+  own entries. See `app/core/integrations/` for the aggregator.
 - feat: quiet hours — one shared window across every channel
   (`clinic_notification_settings.quiet_hours`, `notif_0013`), admin-
   configurable, disabled by default. A message due during the window

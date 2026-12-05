@@ -29,6 +29,11 @@ from .models import (
 from .router import router
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.core.integrations.types import IntegrationHealthStatus
     from app.core.plugins.base import ModuleContext
 
 # Table names exercised by the round-trip uninstall test.
@@ -98,3 +103,10 @@ class WhatsappKapsoModule(BaseModule):
 
     async def uninstall(self, ctx: ModuleContext) -> None:
         channel_registry.unregister("whatsapp_kapso")
+
+    async def get_integration_health(
+        self, db: AsyncSession, clinic_id: UUID
+    ) -> list[IntegrationHealthStatus]:
+        from .integration_health import whatsapp_integration_health
+
+        return [await whatsapp_integration_health(db, clinic_id)]

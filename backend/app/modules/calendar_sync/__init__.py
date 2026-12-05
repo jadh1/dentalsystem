@@ -42,7 +42,7 @@ class CalendarSyncModule(BaseModule):
         "category": "community",
         "depends": ["agenda"],
         "installable": True,
-        "auto_install": False,
+        "auto_install": True,
         "removable": True,
         # Personal integration: every staff role can connect/manage their
         # OWN calendar (the router always scopes to `ctx.user_id`, never
@@ -86,3 +86,8 @@ class CalendarSyncModule(BaseModule):
                 name="Dispatch pending calendar_sync outbox rows (every 30s)",
             ),
         ]
+
+    async def get_integration_health(self, db, clinic_id):
+        from .integration_health import calendar_integration_health
+
+        return [await calendar_integration_health(db, clinic_id)]
