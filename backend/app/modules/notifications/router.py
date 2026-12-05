@@ -273,6 +273,7 @@ def _settings_response(
         email_daily_limit=settings.email_daily_limit,
         manual_channels=list(settings.manual_channels or []),
         settings=settings.settings,
+        quiet_hours=settings.quiet_hours,
         available_channels=available_channels,
         created_at=settings.created_at,
         updated_at=settings.updated_at,

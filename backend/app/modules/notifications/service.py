@@ -471,6 +471,11 @@ class NotificationService:
             if data.get(field) is not None:
                 setattr(settings, field, data[field])
 
+        if data.get("quiet_hours") is not None:
+            # Merge, not replace — a client omitting a sub-key (e.g.
+            # only toggling "enabled") must not silently wipe the rest.
+            settings.quiet_hours = {**(settings.quiet_hours or {}), **data["quiet_hours"]}
+
         if data.get("settings") is not None:
             # Merge settings instead of replacing
             # Create a copy to ensure SQLAlchemy detects the change

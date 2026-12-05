@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
-from app.core.utils.dates import clinic_day_bounds_for
+from app.core.utils.dates import clinic_day_bounds_for, clinic_zone_for
 
 from .channels import Channel, OutboundMessage, SendStatus, channel_registry
 from .models import CommunicationMessage
@@ -34,6 +34,20 @@ _SESSION_WINDOW = timedelta(hours=24)
 # in this codebase all fail well under a minute) — this is a crash-
 # recovery backstop, not a normal-path timeout.
 _STUCK_SENDING_AFTER = timedelta(minutes=10)
+
+# WhatsApp/SMS opt-out convention (Phase 5 "WhatsApp opt-out" repair item):
+# an inbound reply whose ENTIRE body (not a substring) is one of these
+# keywords, case/punctuation-insensitive, flips the same ``do_not_contact``
+# flag every other channel already honors as a hard send-side block
+# (``enqueue`` above) — one consent flag, not a WhatsApp-only toggle.
+# Substring matching would misfire on a legitimate message that merely
+# contains the word (e.g. "no puedo parar de toser").
+_OPT_OUT_KEYWORDS = frozenset({"stop", "parar", "baja", "cancelar", "unsubscribe"})
+
+
+def _is_opt_out_message(body: str) -> bool:
+    normalized = re.sub(r"[^\w]", "", (body or "").strip().lower())
+    return normalized in _OPT_OUT_KEYWORDS
 
 
 def _backoff_seconds(attempts: int) -> int:
@@ -54,6 +68,45 @@ def _session_window_open(prefs) -> bool:
 
 def _sanitize(context: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in context.items() if k not in ("password", "token")}
+
+
+def _quiet_hours_resume_at(quiet_hours: dict, tz, now_utc: datetime) -> datetime | None:
+    """``None`` if ``now_utc`` isn't inside the quiet-hours window (send
+    immediately, the existing behavior); otherwise the UTC instant the
+    window ends — the caller sets this as ``next_attempt_at`` so the
+    message is deferred, not dropped, and ``dispatch_outbox``'s normal
+    poll picks it up once quiet hours are over.
+
+    One shared window across every channel (not per-channel). Handles
+    an overnight window (``start > end``, e.g. "21:00"-"08:00") by
+    crossing midnight rather than rejecting it. Malformed config
+    (missing/bad "start"/"end") fails open — never blocks a send over
+    a config mistake.
+    """
+    if not quiet_hours.get("enabled"):
+        return None
+    try:
+        start_h, start_m = (int(p) for p in quiet_hours["start"].split(":"))
+        end_h, end_m = (int(p) for p in quiet_hours["end"].split(":"))
+    except (KeyError, ValueError, AttributeError):
+        return None
+
+    local_now = now_utc.astimezone(tz)
+    start_t = local_now.replace(hour=start_h, minute=start_m, second=0, microsecond=0)
+    end_t = local_now.replace(hour=end_h, minute=end_m, second=0, microsecond=0)
+
+    if start_t <= end_t:
+        # Same-day window, e.g. "13:00"-"15:00".
+        if not (start_t <= local_now < end_t):
+            return None
+        resume_local = end_t
+    else:
+        # Overnight window, e.g. "21:00"-"08:00".
+        if not (local_now >= start_t or local_now < end_t):
+            return None
+        resume_local = end_t if local_now < end_t else end_t + timedelta(days=1)
+
+    return resume_local.astimezone(UTC)
 
 
 class NotificationGateway:
@@ -274,6 +327,21 @@ class NotificationGateway:
             )
             resolved_subject = template.subject if template else None
 
+        # Quiet hours: a message due now, during the clinic's configured
+        # window, is deferred (next_attempt_at pushed to when the window
+        # ends) rather than sent immediately or dropped — one shared
+        # window across every channel, admin-configured, disabled by
+        # default. `_clinic_channels` above loads the same settings row
+        # but only returns the channel list, so this needs its own fetch.
+        now = datetime.now(UTC)
+        next_attempt_at = now
+        clinic_settings = await NotificationService.get_clinic_settings(db, clinic_id)
+        if clinic_settings is not None and clinic_settings.quiet_hours.get("enabled"):
+            tz = await clinic_zone_for(db, clinic_id)
+            resume_at = _quiet_hours_resume_at(clinic_settings.quiet_hours, tz, now)
+            if resume_at is not None:
+                next_attempt_at = resume_at
+
         msg = CommunicationMessage(
             clinic_id=clinic_id,
             channel=channel.value,
@@ -290,7 +358,7 @@ class NotificationGateway:
             triggered_by_event=triggered_by_event,
             triggered_by_user_id=triggered_by_user_id,
             dedup_key=dedup_key,
-            next_attempt_at=datetime.now(UTC),
+            next_attempt_at=next_attempt_at,
         )
         db.add(msg)
         # Flush, don't commit: whoever owns the session decides when the
@@ -790,6 +858,26 @@ class NotificationGateway:
             # caller's own SAVEPOINT, which is what actually owns this
             # transaction.
             raise
+
+        # Opt-out keyword check, before the session window is opened: a
+        # patient texting "STOP" doesn't need a reply window held open for
+        # them. ``do_not_contact`` is the same flag ``enqueue`` already
+        # treats as a hard block on every channel (including under
+        # ``force_send``) — so this one flip closes the loop without any
+        # channel-specific state. No confirmation reply is sent back: the
+        # consent flag is deliberately a hard block even under force_send,
+        # so sending one more message after setting it would contradict the
+        # rule this very code enforces for every other caller.
+        if patient_id and _is_opt_out_message(body):
+            patient = await NotificationGateway._load_patient(db, clinic_id, patient_id)
+            if patient is not None and not patient.do_not_contact:
+                patient.do_not_contact = True
+                logger.info(
+                    "patient %s opted out via inbound %r keyword on channel %s",
+                    patient_id,
+                    body.strip(),
+                    channel,
+                )
 
         # Open the 24h free-form window so staff can reply.
         if patient_id:

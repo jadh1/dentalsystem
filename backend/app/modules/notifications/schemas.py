@@ -1,5 +1,6 @@
 """Notifications module Pydantic schemas."""
 
+import re
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -163,6 +164,25 @@ class ClinicNotificationSettingsBase(BaseModel):
             "treatment_completed": {"auto_send": True, "enabled": True},
         }
     )
+    # Phase 5 "Quiet hours" — one shared window across every channel.
+    # "HH:MM" in the clinic's own timezone; start > end is a normal
+    # overnight window (e.g. "21:00"/"08:00"), not an error.
+    quiet_hours: dict = Field(
+        default_factory=lambda: {"enabled": False, "start": "21:00", "end": "08:00"}
+    )
+
+
+def _validate_quiet_hours(value: dict | None) -> dict | None:
+    if value is None:
+        return value
+    if not isinstance(value, dict) or "enabled" not in value:
+        raise ValueError('quiet_hours must include "enabled"')
+    if value["enabled"]:
+        for key in ("start", "end"):
+            raw = value.get(key)
+            if not isinstance(raw, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", raw):
+                raise ValueError(f'quiet_hours.{key} must be "HH:MM" (00:00-23:59)')
+    return value
 
 
 class ClinicNotificationSettingsUpdate(BaseModel):
@@ -174,8 +194,10 @@ class ClinicNotificationSettingsUpdate(BaseModel):
     sms_daily_limit: int | None = Field(default=None, ge=0)
     email_daily_limit: int | None = Field(default=None, ge=0)
     manual_channels: list[str] | None = None
+    quiet_hours: dict | None = None
 
     _check_manual_channels = field_validator("manual_channels")(_validate_manual_channels)
+    _check_quiet_hours = field_validator("quiet_hours")(_validate_quiet_hours)
 
 
 class ClinicNotificationSettingsResponse(ClinicNotificationSettingsBase):

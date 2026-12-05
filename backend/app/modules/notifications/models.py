@@ -60,6 +60,8 @@ NotificationType = Literal[
     "staff_task_created",
     "lab_order_status_changed",
     "copilot_morning_digest",
+    "verifactu_record_rejected",
+    "verifactu_cert_expiry",
 ]
 NOTIFICATION_TYPES: tuple[str, ...] = get_args(NotificationType)
 
@@ -78,6 +80,11 @@ STAFF_NOTIFICATION_TYPES: tuple[str, ...] = (
     "copilot_morning_digest",
     "staff_task_created",
     "lab_order_status_changed",
+    # SUB-H: the two verifactu alert call sites (rejected record, cert
+    # expiry) address clinic admins directly by email, same shape as the
+    # three above — never a patient.
+    "verifactu_record_rejected",
+    "verifactu_cert_expiry",
 )
 
 PATIENT_NOTIFICATION_TYPES: tuple[str, ...] = tuple(
@@ -256,6 +263,21 @@ class ClinicNotificationSettings(Base, TimestampMixin):
     manual_channels: Mapped[list] = mapped_column(
         JSONB, default=lambda: ["email"], server_default=text("'[\"email\"]'::jsonb")
     )  # subset of installed channels
+
+    # Phase 5 "Quiet hours" — one shared window across every channel
+    # (not a distinct window per channel): the point is "don't disturb
+    # patients at night", which doesn't change by wire. ``start``/``end``
+    # are "HH:MM" in the clinic's own timezone (``Clinic.timezone``, not
+    # a second timezone field here); ``start > end`` is a normal overnight
+    # window (e.g. "21:00"-"08:00"), handled by crossing midnight rather
+    # than rejected. Disabled by default — existing clinics are
+    # unaffected until an admin turns it on, same posture as every other
+    # column on this table.
+    quiet_hours: Mapped[dict] = mapped_column(
+        JSONB,
+        default=lambda: {"enabled": False, "start": "21:00", "end": "08:00"},
+        server_default=text('\'{"enabled": false, "start": "21:00", "end": "08:00"}\'::jsonb'),
+    )
 
     settings: Mapped[dict] = mapped_column(
         JSONB,

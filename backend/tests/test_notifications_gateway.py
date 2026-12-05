@@ -432,6 +432,41 @@ async def test_record_inbound_reply_opens_window_and_dedups(db_session, test_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("keyword", ["STOP", "parar", "  Baja  ", "CANCELAR", "unsubscribe"])
+async def test_inbound_opt_out_keyword_sets_do_not_contact(db_session, test_patient, keyword):
+    assert test_patient.do_not_contact is False
+
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_patient.clinic_id,
+        channel="whatsapp",
+        from_address=test_patient.phone,
+        body=keyword,
+        patient_id=test_patient.id,
+        provider_message_id=f"wamid.optout.{keyword.strip().lower()}",
+    )
+    assert msg is not None
+
+    await db_session.refresh(test_patient)
+    assert test_patient.do_not_contact is True
+
+
+@pytest.mark.asyncio
+async def test_inbound_message_merely_containing_keyword_does_not_opt_out(db_session, test_patient):
+    await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_patient.clinic_id,
+        channel="whatsapp",
+        from_address=test_patient.phone,
+        body="no puedo parar de toser, ayuda",
+        patient_id=test_patient.id,
+        provider_message_id="wamid.notoptout.1",
+    )
+    await db_session.refresh(test_patient)
+    assert test_patient.do_not_contact is False
+
+
+@pytest.mark.asyncio
 async def test_reply_within_window_enqueues_session(db_session, test_patient, whatsapp_adapter):
     # open the window
     await NotificationGateway.record_inbound_reply(

@@ -45,6 +45,13 @@ const channelForm = reactive<{
   sms_daily_limit: 100
 })
 
+// Quiet hours (Phase 5): one shared window across every channel.
+const quietHoursForm = reactive<{ enabled: boolean, start: string, end: string }>({
+  enabled: false,
+  start: '21:00',
+  end: '08:00'
+})
+
 const availableChannels = computed<readonly string[]>(() => settings.value?.available_channels ?? ['email'])
 const whatsappAvailable = computed(() => availableChannels.value.includes('whatsapp'))
 const smsAvailable = computed(() => availableChannels.value.includes('sms'))
@@ -109,6 +116,9 @@ watch(settings, (newSettings) => {
     channelForm.fallback_enabled = newSettings.fallback_enabled ?? true
     channelForm.manual_channels = [...(newSettings.manual_channels ?? ['email'])]
     channelForm.sms_daily_limit = newSettings.sms_daily_limit ?? 100
+    quietHoursForm.enabled = newSettings.quiet_hours?.enabled ?? false
+    quietHoursForm.start = newSettings.quiet_hours?.start ?? '21:00'
+    quietHoursForm.end = newSettings.quiet_hours?.end ?? '08:00'
   }
 }, { immediate: true })
 
@@ -174,7 +184,8 @@ async function saveSettings() {
     fallback_enabled: channelForm.fallback_enabled,
     manual_channels: channelForm.manual_channels,
     sms_daily_limit: channelForm.sms_daily_limit,
-    settings: localSettings.value
+    settings: localSettings.value,
+    quiet_hours: { ...quietHoursForm }
   })
   if (success) {
     hasChanges.value = false
@@ -461,6 +472,62 @@ if (!isAdmin.value) {
                 {{ t('notifications.channels.smsConnect') }}
               </NuxtLink>
             </p>
+          </div>
+        </div>
+      </UCard>
+
+      <!-- Quiet hours (Phase 5) -->
+      <UCard>
+        <template #header>
+          <div class="flex items-center gap-2">
+            <UIcon
+              name="i-lucide-moon"
+              class="w-5 h-5 text-primary-accent"
+            />
+            <h2 class="font-semibold text-default">
+              {{ t('notifications.quietHours.cardTitle') }}
+            </h2>
+          </div>
+        </template>
+
+        <p class="text-caption text-subtle mb-6">
+          {{ t('notifications.quietHours.cardDescription') }}
+        </p>
+
+        <div class="space-y-4">
+          <div class="flex items-start gap-3">
+            <USwitch
+              v-model="quietHoursForm.enabled"
+              @update:model-value="onSettingChange"
+            />
+            <div>
+              <p class="text-sm font-medium text-default">
+                {{ t('notifications.quietHours.enableLabel') }}
+              </p>
+              <p class="text-caption text-subtle">
+                {{ t('notifications.quietHours.enableHelp') }}
+              </p>
+            </div>
+          </div>
+
+          <div
+            v-if="quietHoursForm.enabled"
+            class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:w-96"
+          >
+            <UFormField :label="t('notifications.quietHours.start')">
+              <UInput
+                v-model="quietHoursForm.start"
+                type="time"
+                @update:model-value="onSettingChange"
+              />
+            </UFormField>
+            <UFormField :label="t('notifications.quietHours.end')">
+              <UInput
+                v-model="quietHoursForm.end"
+                type="time"
+                @update:model-value="onSettingChange"
+              />
+            </UFormField>
           </div>
         </div>
       </UCard>
