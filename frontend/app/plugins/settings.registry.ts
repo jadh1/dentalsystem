@@ -96,6 +96,24 @@ export default defineNuxtPlugin(() => {
     order: 40
   })
 
+  // B12 — frontend for the existing core/agents approval queue
+  // (agents.supervise). Grouped with copilot's own settings entry
+  // (category 'integrations') since it's the human-review side of the
+  // same AI-agent surface, even though it's core infrastructure, not a
+  // toggleable module, which is why it registers here rather than from
+  // a module-local plugin.
+  registerSettingsPage({
+    path: 'agent-approvals',
+    category: 'integrations',
+    labelKey: 'settings.agentApprovals.title',
+    descriptionKey: 'settings.agentApprovals.description',
+    icon: 'i-lucide-shield-check',
+    component: () => import('~/components/settings/pages/AgentApprovalsPage.vue'),
+    permission: PERMISSIONS.agents.supervise,
+    searchKeywords: ['agent', 'approval', 'supervise', 'ai', 'copilot', 'review'],
+    order: 45
+  })
+
   // ---- Clinical (stub) ----------------------------------------------
   registerSettingsPage({
     path: 'catalog',
