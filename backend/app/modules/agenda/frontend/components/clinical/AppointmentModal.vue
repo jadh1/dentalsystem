@@ -10,6 +10,7 @@ import type {
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { formatLocalDate, isoPartsToDateKey, parseIsoParts } from '../../utils/date'
 import { errorMessage } from '~~/app/utils/error'
+import { clinicNow } from '~~/app/utils/wallClock'
 
 const props = defineProps<{
   open: boolean
@@ -45,6 +46,7 @@ const { fetchSettings, getAutoSendStatus } = useNotificationSettings()
 const { buttonsForPatient, preferredChannel } = useClinicNotificationChannels()
 const { sendConfirmation, sendReminder, sendCancellation, isSending: isSendingNotification } = useNotificationSend()
 const scheduleAvailability = useScheduleAvailability()
+const { confirm } = useConfirm()
 
 // Sentinel value for the "assign later" cabinet option. Reka UI's
 // SelectItem rejects empty strings (it reserves them for the
@@ -62,7 +64,7 @@ const confirmationChannel = ref<NotificationChannel | null>(null)
 const selectedTreatments = ref<PlannedTreatmentItem[]>([])
 const formData = reactive({
   date: '',
-  startTime: '09:00',
+  startTime: nextSlotTime(clinicNow(undefined), 15),
   duration: 30,
   cabinet: UNASSIGNED_CABINET
 })
@@ -85,6 +87,22 @@ const durationOptions = [
   { value: 120, label: '120 min' }
 ]
 const validDurations = durationOptions.map(d => d.value)
+
+// Default start time for a brand-new appointment with no selected slot:
+// the clinic's current wall-clock time, rounded forward to the smallest
+// scheduling interval (15 min) — not a hardcoded '09:00' regardless of
+// when "now" actually is.
+function nextSlotTime(date: Date, intervalMinutes: number): string {
+  const totalMinutes = date.getHours() * 60 + date.getMinutes()
+  const roundedUp = Math.ceil(totalMinutes / intervalMinutes) * intervalMinutes
+  const hours = Math.floor(roundedUp / 60) % 24
+  const minutes = roundedUp % 60
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+}
+
+function defaultClinicNow(): Date {
+  return clinicNow(clinic.currentClinic.value?.timezone)
+}
 
 // Edit mode check
 const isEditMode = computed(() => !!props.appointment)
@@ -418,13 +436,13 @@ watch(() => props.open, async (isOpen) => {
     if (props.initialDate) {
       formData.date = formatLocalDate(props.initialDate)
     } else {
-      formData.date = formatLocalDate(new Date())
+      formData.date = formatLocalDate(defaultClinicNow())
     }
 
     if (props.initialTime) {
       formData.startTime = props.initialTime
     } else {
-      formData.startTime = '09:00'
+      formData.startTime = nextSlotTime(defaultClinicNow(), 15)
     }
 
     // Set professional - use initialProfessionalId, current user if professional, or first available
@@ -520,6 +538,8 @@ async function handleSave() {
   // self-overlap with formData before the modal closes.
   initialDataLoaded.value = false
 
+  let outsideHoursOverride = false
+
   try {
     // Build start_time ISO string
     const startTime = `${formData.date}T${formData.startTime}:00`
@@ -558,11 +578,20 @@ async function handleSave() {
         return rStart < formEnd && rEnd > formStart
       })
       if (conflict) {
-        const confirmed = window.confirm(t('schedules.availability.confirmOutside'))
+        const confirmed = await confirm({
+          title: t('schedules.availability.confirmOutsideTitle', 'Outside working hours'),
+          message: t('schedules.availability.confirmOutside'),
+          confirmColor: 'warning',
+          icon: 'i-lucide-alert-triangle'
+        })
         if (!confirmed) {
           isSubmitting.value = false
           return
         }
+        // Audit trail: activity_journal's generic handler stores the
+        // full appointment.scheduled payload, so this is searchable
+        // there with no activity_journal changes needed.
+        outsideHoursOverride = true
       }
     }
 
@@ -583,7 +612,8 @@ async function handleSave() {
       // the last linked item on edit, [] has to be sent to unlink it (#743).
       planned_item_ids: selectedTreatments.value.length > 0 || props.appointment?.treatments?.length
         ? selectedTreatments.value.map(t => t.id)
-        : undefined
+        : undefined,
+      outside_hours_override: outsideHoursOverride || undefined
     }
 
     let savedAppointment: Appointment
@@ -684,13 +714,14 @@ function openPatientFile() {
   <UModal
     :open="open"
     :fullscreen="isMobile"
+    :ui="{ content: isMobile ? '' : 'max-h-[85vh] flex flex-col sm:max-w-2xl' }"
     @update:open="$emit('update:open', $event)"
   >
     <template #content>
       <UCard
         :ui="{
-          root: isMobile ? 'h-full flex flex-col' : 'sm:max-w-2xl',
-          body: isMobile ? 'flex-1 min-h-0 overflow-hidden p-0' : ''
+          root: isMobile ? 'h-full flex flex-col' : 'flex flex-col min-h-0',
+          body: isMobile ? 'flex-1 min-h-0 overflow-hidden p-0' : 'overflow-y-auto min-h-0'
         }"
       >
         <template #header>
@@ -734,7 +765,7 @@ function openPatientFile() {
         <div
           :class="isMobile
             ? 'h-full overflow-y-auto px-4 py-4'
-            : 'max-h-[65vh] overflow-y-auto pe-1'"
+            : ''"
         >
           <form
             class="space-y-6"
@@ -789,7 +820,6 @@ function openPatientFile() {
                     v-model="formData.startTime"
                     type="time"
                     :size="isMobile ? 'lg' : 'md'"
-                    icon="i-lucide-clock"
                     required
                   />
                 </UFormField>

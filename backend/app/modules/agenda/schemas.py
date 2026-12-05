@@ -168,6 +168,16 @@ class AppointmentCreate(BaseModel):
     treatment_type: str | None = Field(default=None, max_length=100)  # Legacy field
     planned_item_ids: list[UUID] | None = None
     color: str | None = Field(default=None, max_length=7)
+    # Set only when the caller already confirmed the
+    # "outside working hours" frontend warning (AppointmentModal.vue) —
+    # never a server-side gate (working hours stay advisory, see
+    # agenda/service.py:reject_if_start_in_past's own docstring for why
+    # agenda can't hard-check schedules' hours itself). Carried into the
+    # appointment.scheduled event payload purely for audit visibility:
+    # activity_journal's generic handler stores the full payload, so this
+    # becomes searchable there with no activity_journal changes needed.
+    outside_hours_override: bool = False
+    override_reason: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _validate_time_range(self) -> "AppointmentCreate":
@@ -192,6 +202,10 @@ class AppointmentUpdate(BaseModel):
     planned_item_ids: list[UUID] | None = None
     status: str | None = Field(default=None, max_length=20)
     color: str | None = Field(default=None, max_length=7)
+    # Same audit-only shape as AppointmentCreate — a reschedule outside
+    # working hours gets the same confirm()-then-flag treatment.
+    outside_hours_override: bool = False
+    override_reason: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _validate_time_range(self) -> "AppointmentUpdate":

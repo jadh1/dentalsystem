@@ -417,6 +417,31 @@ class AppointmentService:
             data["cabinet"] = None
 
     @staticmethod
+    async def reject_if_start_in_past(db: AsyncSession, clinic_id: UUID, start_time: datetime) -> None:
+        """Hard-fail ordinary scheduling of a start time already in the past.
+
+        Called from the router (not from ``create_appointment``/
+        ``update_appointment`` themselves) so it only ever gates the
+        ordinary staff-facing API path. ``migration_import`` builds its
+        ``AppointmentCreate``-shaped dict by hand and calls
+        ``AppointmentService.create_appointment`` directly, bypassing
+        this check entirely — intentional, since backfilling historical
+        appointments from another system is exactly the case this must
+        not block.
+
+        Compares in the clinic's own timezone, not server UTC naively:
+        a naive ``start_time`` here is clinic-local wall-clock (issue
+        #161's convention, same as ``_normalize_times``), so it must be
+        resolved through the clinic's own zone before comparing against
+        "now" — comparing against ``datetime.now(UTC)`` directly would
+        be wrong by the server/clinic UTC-offset gap.
+        """
+        tz = await get_clinic_tz(db, clinic_id)
+        start_utc = as_utc(start_time, tz)
+        if start_utc < datetime.now(UTC):
+            raise ValueError("Cannot schedule an appointment in the past")
+
+    @staticmethod
     async def _normalize_times(db: AsyncSession, clinic_id: UUID, data: dict) -> None:
         """Normalize ``start_time``/``end_time`` in ``data`` to UTC instants.
 
@@ -445,6 +470,10 @@ class AppointmentService:
         the history being complete from first principles.
         """
         planned_item_ids = data.pop("planned_item_ids", None)
+        # Not Appointment columns — audit-only, folded into the
+        # appointment.scheduled payload below.
+        outside_hours_override = data.pop("outside_hours_override", False)
+        override_reason = data.pop("override_reason", None)
 
         await AppointmentService._normalize_times(db, clinic_id, data)
 
@@ -516,6 +545,8 @@ class AppointmentService:
                 "end_time": appointment.end_time.isoformat(),
                 "treatment_type": appointment.treatment_type,
                 "cabinet": appointment.cabinet,
+                "outside_hours_override": outside_hours_override,
+                "override_reason": override_reason,
             },
             db=db,
         )
@@ -548,6 +579,13 @@ class AppointmentService:
         old_start_time = appointment.start_time
 
         planned_item_ids = data.pop("planned_item_ids", None)
+        # Not Appointment columns — audit-only. Note: appointment.updated
+        # (below) is published own-session (no db=), so activity_journal's
+        # transactional-only subscription set does not capture it the way
+        # appointment.scheduled's create-path flag is captured — carried
+        # through anyway for any other current/future subscriber.
+        outside_hours_override = data.pop("outside_hours_override", False)
+        override_reason = data.pop("override_reason", None)
 
         await AppointmentService._normalize_times(db, appointment.clinic_id, data)
 
@@ -634,6 +672,9 @@ class AppointmentService:
                 payload["rescheduled"] = True
                 payload["old_start_time"] = old_start_time.isoformat()
                 payload["new_start_time"] = appointment.start_time.isoformat()
+                if outside_hours_override:
+                    payload["outside_hours_override"] = True
+                    payload["override_reason"] = override_reason
             await event_bus.publish(EventType.APPOINTMENT_UPDATED, payload)
 
         return appointment

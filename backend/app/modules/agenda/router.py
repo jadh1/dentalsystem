@@ -169,6 +169,11 @@ async def create_appointment(
         )
 
     try:
+        await AppointmentService.reject_if_start_in_past(db, ctx.clinic_id, data.start_time)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+    try:
         appointment = await AppointmentService.create_appointment(
             db,
             ctx.clinic_id,
@@ -275,6 +280,16 @@ async def update_appointment(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid professional: must be a dentist or hygienist in this clinic",
             )
+
+    if data.start_time is not None:
+        # Only gates an explicit reschedule (this field present in the
+        # request) — a status-only update on an already-past
+        # appointment (e.g. marking it completed/no-show) never touches
+        # start_time, so it's unaffected.
+        try:
+            await AppointmentService.reject_if_start_in_past(db, ctx.clinic_id, data.start_time)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
     try:
         appointment = await AppointmentService.update_appointment(
