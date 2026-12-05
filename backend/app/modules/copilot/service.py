@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
@@ -40,7 +41,19 @@ class CopilotSettingsService:
             period_start=datetime.now(UTC).date().replace(day=1),
         )
         db.add(row)
-        await db.flush()
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Lost a create race: a second request for this clinic's
+            # first-ever /settings or /providers call (the settings page
+            # fires both in parallel) tried to insert the same
+            # clinic_id-keyed row at the same time. The other request's
+            # row already won — fetch it instead of failing this one.
+            await db.rollback()
+            row = await db.get(CopilotSettings, clinic_id)
+            if row is None:
+                raise
+            return CopilotSettingsService._roll_period(row)
         return row
 
     @staticmethod

@@ -85,6 +85,47 @@ async def test_check_sees_usage_committed_by_a_concurrent_request(db_session, te
     assert await guard.check() is False
 
 
+@pytest.mark.asyncio
+async def test_get_or_create_survives_a_concurrent_first_create(test_clinic) -> None:
+    """A brand-new clinic's first-ever ``/copilot/settings`` visit fires
+    ``/settings`` and ``/providers`` in parallel — both call
+    ``get_or_create`` for a clinic_id with no row yet. Both see no row,
+    both try to INSERT; Postgres serializes the two inserts and the
+    loser gets ``UniqueViolationError`` on ``clinic_id`` (the primary
+    key) once the winner commits. Reproduced here with two genuinely
+    separate connections (not just two calls on one session, which
+    would never collide) — both must complete without raising, and
+    both must return a row for this clinic.
+    """
+    import asyncio
+
+    engine_a = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    engine_b = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+
+    async def _get_or_create_and_commit(engine):
+        # expire_on_commit=False: the returned row is read after this
+        # function's own session closes — the default would expire its
+        # attributes on commit() and then raise DetachedInstanceError on
+        # the assertions below.
+        sessionmaker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with sessionmaker() as db:
+            row = await CopilotSettingsService.get_or_create(db, test_clinic.id)
+            await db.commit()
+            return row
+
+    try:
+        row_a, row_b = await asyncio.gather(
+            _get_or_create_and_commit(engine_a),
+            _get_or_create_and_commit(engine_b),
+        )
+    finally:
+        await engine_a.dispose()
+        await engine_b.dispose()
+
+    assert row_a.clinic_id == row_b.clinic_id == test_clinic.id
+    assert row_a.provider == row_b.provider
+
+
 @pytest.mark.parametrize("field", ["monthly_token_limit", "monthly_cost_limit_cents"])
 def test_negative_limit_is_refused(field):
     with pytest.raises(ValidationError):
