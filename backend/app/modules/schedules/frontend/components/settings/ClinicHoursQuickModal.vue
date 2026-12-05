@@ -70,10 +70,10 @@ async function save() {
 <template>
   <UModal
     v-model:open="isOpen"
-    :ui="{ content: 'max-w-2xl' }"
+    :ui="{ content: 'max-h-[85vh] flex flex-col max-w-2xl' }"
   >
     <template #content>
-      <UCard>
+      <UCard :ui="{ root: 'flex flex-col min-h-0', body: 'overflow-y-auto min-h-0' }">
         <template #header>
           <div class="flex items-center gap-2">
             <UIcon
@@ -113,18 +113,18 @@ async function save() {
             </UButton>
           </div>
 
-          <div class="max-h-[60vh] overflow-y-auto">
-            <USkeleton
-              v-if="isLoading"
-              class="h-40 w-full"
-            />
-            <WeeklyShiftGrid
-              v-else
-              v-model="days"
-            />
-          </div>
+          <USkeleton
+            v-if="isLoading"
+            class="h-40 w-full"
+          />
+          <WeeklyShiftGrid
+            v-else
+            v-model="days"
+          />
+        </div>
 
-          <div class="flex justify-end gap-2 pt-2">
+        <template #footer>
+          <div class="flex justify-end gap-2">
             <UButton
               variant="ghost"
               @click="isOpen = false"
@@ -138,7 +138,7 @@ async function save() {
               {{ t('schedules.clinicHours.save') }}
             </UButton>
           </div>
-        </div>
+        </template>
       </UCard>
     </template>
   </UModal>

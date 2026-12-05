@@ -166,10 +166,11 @@ watch(() => props.open, async (isOpen) => {
 <template>
   <UModal
     :open="open"
+    :ui="{ content: 'max-h-[85vh] flex flex-col w-full max-w-lg' }"
     @update:open="emit('update:open', $event)"
   >
     <template #content>
-      <UCard class="w-full max-w-lg">
+      <UCard :ui="{ root: 'flex flex-col min-h-0', body: 'overflow-y-auto min-h-0' }">
         <template #header>
           <div class="flex items-center justify-between">
             <h2 class="text-h1 text-default">
@@ -185,11 +186,10 @@ watch(() => props.open, async (isOpen) => {
           </div>
         </template>
 
-        <div class="max-h-[60vh] overflow-y-auto pe-1">
-          <form
-            class="space-y-4"
-            @submit.prevent="handleSubmit"
-          >
+        <form
+          class="space-y-4"
+          @submit.prevent="handleSubmit"
+        >
             <!-- Treatment selector -->
             <UFormField
               :label="t('invoice.selectTreatment')"
@@ -276,6 +276,7 @@ watch(() => props.open, async (isOpen) => {
                     { label: t('budget.absolute'), value: 'absolute' }
                   ]"
                   value-key="value"
+                  class="w-full"
                 />
               </UFormField>
               <UFormField
@@ -303,7 +304,6 @@ watch(() => props.open, async (isOpen) => {
               </span>
             </div>
           </form>
-        </div>
 
         <template #footer>
           <div class="flex justify-end gap-3">

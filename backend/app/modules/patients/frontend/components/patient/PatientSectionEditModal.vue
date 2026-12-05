@@ -9,6 +9,7 @@ import type {
   PatientBillingAddress
 } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
+import { toISODate } from '~~/app/utils/wallClock'
 
 type SectionType = 'demographics' | 'emergency' | 'guardian' | 'billing' | 'medical'
 
@@ -251,10 +252,11 @@ const canSave = computed(() => {
 <template>
   <UModal
     :open="open"
+    :ui="{ content: 'max-h-[85vh] flex flex-col w-full max-w-2xl' }"
     @update:open="emit('update:open', $event)"
   >
     <template #content>
-      <UCard :ui="{ root: 'w-full max-w-2xl', body: 'overflow-visible' }">
+      <UCard :ui="{ root: 'flex flex-col min-h-0', body: 'overflow-y-auto min-h-0' }">
         <template #header>
           <div class="flex items-center justify-between">
             <h2 class="text-h1 text-default">
@@ -274,7 +276,7 @@ const canSave = computed(() => {
         <!-- Demographics Form -->
         <div
           v-if="section === 'demographics'"
-          class="space-y-4 max-h-[65vh] overflow-y-auto pe-1"
+          class="space-y-4"
         >
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <UFormField
@@ -305,7 +307,10 @@ const canSave = computed(() => {
               />
             </UFormField>
             <UFormField :label="t('patients.dateOfBirth')">
-              <DatePicker v-model="dateOfBirthModel" />
+              <DatePicker
+                v-model="dateOfBirthModel"
+                :max-date="toISODate(new Date())"
+              />
             </UFormField>
             <UFormField :label="t('patients.gender.label')">
               <USelect
@@ -351,7 +356,7 @@ const canSave = computed(() => {
         <!-- Emergency Contact Form -->
         <div
           v-else-if="section === 'emergency'"
-          class="space-y-4 max-h-[65vh] overflow-y-auto pe-1"
+          class="space-y-4"
         >
           <EmergencyContactForm v-model="emergencyForm" />
         </div>
@@ -359,7 +364,7 @@ const canSave = computed(() => {
         <!-- Legal Guardian Form -->
         <div
           v-else-if="section === 'guardian'"
-          class="space-y-4 max-h-[65vh] overflow-y-auto pe-1"
+          class="space-y-4"
         >
           <LegalGuardianForm v-model="guardianForm" />
         </div>
@@ -367,7 +372,7 @@ const canSave = computed(() => {
         <!-- Billing Form -->
         <div
           v-else-if="section === 'billing'"
-          class="space-y-4 max-h-[65vh] overflow-y-auto pe-1"
+          class="space-y-4"
         >
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <UFormField :label="t('patients.billingName')">
@@ -416,10 +421,7 @@ const canSave = computed(() => {
         </div>
 
         <!-- Medical History Form -->
-        <div
-          v-else-if="section === 'medical'"
-          class="max-h-[65vh] overflow-y-auto pe-1"
-        >
+        <div v-else-if="section === 'medical'">
           <MedicalHistoryForm
             v-if="medicalHistory"
             :model-value="medicalHistory"
