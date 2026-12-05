@@ -7,7 +7,7 @@ Le certificat numérique de la clinique "{{ clinic_name }}" utilisé pour signer
 {%- endif %}
 
 Titulaire : {{ subject_cn or '—' }}
-Expiration : {{ valid_until.strftime('%d/%m/%Y') }}
+Expiration : {{ valid_until }}
 
 Étapes :
 1. Demandez un nouveau certificat auprès de la FNMT.

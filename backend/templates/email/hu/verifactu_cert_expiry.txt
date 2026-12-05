@@ -7,7 +7,7 @@ A(z) "{{ clinic_name }}" rendelőnek az AEAT felé történő beküldések (Veri
 {%- endif %}
 
 Tulajdonos: {{ subject_cn or '—' }}
-Lejárat: {{ valid_until.strftime('%d/%m/%Y') }}
+Lejárat: {{ valid_until }}
 
 Lépések:
 1. Igényeljen új tanúsítványt az FNMT-nél.

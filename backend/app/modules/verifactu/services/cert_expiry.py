@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.auth.models import Clinic, ClinicMembership, User
-from app.core.email import email_service
+from app.modules.notifications.gateway import NotificationGateway
 
 from ..models import VerifactuCertificate
 
@@ -111,13 +111,29 @@ async def check_expiring_certs(
             admins = await _admins_for(db, cert.clinic_id)
             clinic_name = await _clinic_name(db, cert.clinic_id)
 
+            # "sent_to" means "alert queued for", not "confirmed delivered":
+            # enqueue() only persists an outbox row and returns — delivery
+            # happens later via dispatch_outbox, same as every other
+            # notification in this codebase (no outbound network call
+            # inside a request/job tick).
             sent_to: list[str] = []
             for admin in admins:
+                if not admin.email:
+                    continue
                 ctx = {
                     "admin_name": admin.full_name,
                     "clinic_name": clinic_name,
                     "subject_cn": cert.subject_cn or "",
-                    "valid_until": cert.valid_until,
+                    # Pre-formatted string, not a raw datetime: context_data
+                    # is JSONB (not JSON-serializable as a datetime), and
+                    # once queued the template is re-rendered later by
+                    # dispatch_outbox from the stored JSON — a `.strftime()`
+                    # call in the template would then fail on a plain
+                    # string. Every template locale prints this value as-is
+                    # (fixed alongside this change — see SUB-H).
+                    "valid_until": (
+                        cert.valid_until.strftime("%d/%m/%Y") if cert.valid_until else None
+                    ),
                     "days_left": days_left,
                     "is_expired": days_left < 0,
                 }
@@ -127,21 +143,23 @@ async def check_expiring_certs(
                     else "Tu certificado Verifactu caduca pronto"
                 )
                 try:
-                    res = await email_service.send_templated(
-                        to_email=admin.email,
-                        to_name=admin.full_name,
-                        template_key="verifactu_cert_expiry",
-                        context=ctx,
-                        subject=subject,
-                        locale="es",
+                    msg = await NotificationGateway.enqueue(
                         db=db,
                         clinic_id=cert.clinic_id,
+                        notification_type="verifactu_cert_expiry",
+                        context=ctx,
+                        to_address=admin.email,
+                        channels=["email"],
+                        force_send=True,
+                        subject=subject,
+                        triggered_by_event="verifactu.cert.expiring",
+                        dedup_key=f"verifactu_cert_expiry:{cert.id}:{admin.id}:{now.date().isoformat()}",
                     )
-                    if res.is_success:
+                    if msg is not None:
                         sent_to.append(admin.email)
                 except Exception:  # noqa: BLE001 — don't let one admin's failure block others
                     logger.exception(
-                        "verifactu cert-expiry: failed to email admin %s for clinic %s",
+                        "verifactu cert-expiry: failed to enqueue alert for admin %s clinic %s",
                         admin.id,
                         cert.clinic_id,
                     )

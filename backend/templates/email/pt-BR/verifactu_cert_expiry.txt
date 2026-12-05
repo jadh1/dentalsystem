@@ -7,7 +7,7 @@ O certificado digital da clínica "{{ clinic_name }}" usado para assinar os envi
 {%- endif %}
 
 Titular: {{ subject_cn or '—' }}
-Expiração: {{ valid_until.strftime('%d/%m/%Y') }}
+Expiração: {{ valid_until }}
 
 Passos:
 1. Solicite um novo certificado à FNMT.

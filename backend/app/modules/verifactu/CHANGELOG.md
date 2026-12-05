@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(SUB-H): the two admin-alert call sites (`tasks._notify_rejected`,
+  `services.cert_expiry.check_expiring_certs`) now route through
+  `NotificationGateway.enqueue` instead of calling `email_service`
+  directly — they get the outbox's audit trail, retry/backoff, and
+  per-clinic rate limiting every other clinic email already has. New
+  staff-recipient notification types `verifactu_record_rejected` /
+  `verifactu_cert_expiry`. Adds `notifications` to `manifest.depends`
+  (plain service import, no FK). Fixed two bugs this surfaced:
+  `_notify_rejected` only committed when a `VerifactuSettings` row
+  already existed, silently dropping every enqueued alert otherwise
+  (now commits unconditionally); `verifactu_cert_expiry`'s `valid_until`
+  was a raw `datetime` in `context_data` (JSONB, not datetime-serializable)
+  — now pre-formatted as a string, with all 19 locale template files
+  (`.html`/`.txt`) updated to print it directly instead of calling
+  `.strftime()` on a value that dispatch_outbox re-renders from stored
+  JSON later.
+
 - fix(#838): the certificate upload form declares `method="post"`, so a submit before the page has hydrated can't put the certificate password in the URL.
 - fix(#768): the row locks in the settings (chain head) now re-read the locked row (`populate_existing`). A `SELECT … FOR UPDATE` on a row already in the session returned the cached instance with its pre-lock values: `validate_before_issue` loads the settings first, so two issues on different series could chain two records off the same `huella`.
 

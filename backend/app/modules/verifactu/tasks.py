@@ -29,9 +29,9 @@ from uuid import UUID
 from sqlalchemy import select
 
 from app.core.auth.models import Clinic, ClinicMembership, User
-from app.core.email import email_service
 from app.core.scheduling import ScheduledJob
 from app.database import async_session_maker
+from app.modules.notifications.gateway import NotificationGateway
 
 from .models import VerifactuSettings
 from .services.submission_queue import process_all, reap_stuck_sending
@@ -160,29 +160,42 @@ async def _notify_rejected(payload: dict) -> None:
             "queue_url": None,  # filled at deploy time via env if needed
         }
 
+        record_id = payload.get("record_id")
         for admin in admins:
+            if not admin.email:
+                continue
             ctx = dict(ctx_base, admin_name=admin.full_name)
             try:
-                await email_service.send_templated(
-                    to_email=admin.email,
-                    to_name=admin.full_name,
-                    template_key="verifactu_record_rejected",
-                    context=ctx,
-                    subject="Factura rechazada por AEAT — acción requerida",
-                    locale="es",
+                await NotificationGateway.enqueue(
                     db=db,
                     clinic_id=clinic_id,
+                    notification_type="verifactu_record_rejected",
+                    context=ctx,
+                    to_address=admin.email,
+                    channels=["email"],
+                    force_send=True,
+                    subject="Factura rechazada por AEAT — acción requerida",
+                    triggered_by_event="verifactu.record.rejected",
+                    dedup_key=(
+                        f"verifactu_record_rejected:{record_id}:{admin.id}" if record_id else None
+                    ),
                 )
             except Exception:  # noqa: BLE001 — one admin failing must not block others
                 logger.exception(
-                    "verifactu rejected-alert: failed for admin %s clinic %s",
+                    "verifactu rejected-alert: failed to enqueue for admin %s clinic %s",
                     admin.id,
                     clinic_id,
                 )
 
         if settings is not None:
             settings.last_rejected_alert_at = now
-            await db.commit()
+        # Unconditional: NotificationGateway.enqueue() above only flushes —
+        # "whoever owns the session decides when to commit" is this
+        # function. Before SUB-H this commit only mattered for the
+        # throttle timestamp (the email itself had already gone out
+        # synchronously); now it is also what makes every enqueued alert
+        # durable, so it must run even when `settings` is None.
+        await db.commit()
 
 
 def on_rejected_event(payload: dict) -> None:

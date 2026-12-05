@@ -7,7 +7,7 @@ das digitale Zertifikat der Praxis "{{ clinic_name }}", mit dem die Übermittlun
 {%- endif %}
 
 Inhaber: {{ subject_cn or '—' }}
-Ablaufdatum: {{ valid_until.strftime('%d/%m/%Y') }}
+Ablaufdatum: {{ valid_until }}
 
 Schritte:
 1. Beantragen Sie ein neues Zertifikat bei der FNMT.

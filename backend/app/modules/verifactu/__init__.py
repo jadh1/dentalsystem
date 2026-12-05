@@ -31,7 +31,12 @@ class VerifactuModule(BaseModule):
         "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "official",
-        "depends": ["billing", "catalog"],
+        # "notifications" added for SUB-H: admin alerts (rejected record,
+        # cert expiry) now route through NotificationGateway.enqueue
+        # instead of calling email_service directly, so they get the same
+        # outbox audit/retry/rate-limit coverage every other clinic email
+        # gets. No FK, no migration dependency — a plain service import.
+        "depends": ["billing", "catalog", "notifications"],
         "installable": True,
         "auto_install": False,
         "removable": True,

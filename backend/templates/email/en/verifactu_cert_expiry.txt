@@ -7,7 +7,7 @@ The digital certificate for the clinic "{{ clinic_name }}" used to sign submissi
 {%- endif %}
 
 Holder: {{ subject_cn or '—' }}
-Expiry date: {{ valid_until.strftime('%d/%m/%Y') }}
+Expiry date: {{ valid_until }}
 
 Steps:
 1. Request a new certificate from the FNMT.

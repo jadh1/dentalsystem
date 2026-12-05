@@ -7,7 +7,7 @@ Il certificato digitale dello studio "{{ clinic_name }}" utilizzato per firmare 
 {%- endif %}
 
 Intestatario: {{ subject_cn or '—' }}
-Scadenza: {{ valid_until.strftime('%d/%m/%Y') }}
+Scadenza: {{ valid_until }}
 
 Passaggi:
 1. Richieda un nuovo certificato alla FNMT.

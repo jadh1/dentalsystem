@@ -7,7 +7,7 @@ El certificado digital de la clínica "{{ clinic_name }}" usado para firmar los 
 {%- endif %}
 
 Titular: {{ subject_cn or '—' }}
-Caducidad: {{ valid_until.strftime('%d/%m/%Y') }}
+Caducidad: {{ valid_until }}
 
 Pasos:
 1. Solicita un nuevo certificado a la FNMT.

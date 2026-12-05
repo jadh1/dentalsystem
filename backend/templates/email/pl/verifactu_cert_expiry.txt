@@ -7,7 +7,7 @@ Certyfikat cyfrowy gabinetu "{{ clinic_name }}" używany do podpisywania wysyłe
 {%- endif %}
 
 Właściciel: {{ subject_cn or '—' }}
-Data wygaśnięcia: {{ valid_until.strftime('%d/%m/%Y') }}
+Data wygaśnięcia: {{ valid_until }}
 
 Kroki:
 1. Złóż wniosek o nowy certyfikat w FNMT.
