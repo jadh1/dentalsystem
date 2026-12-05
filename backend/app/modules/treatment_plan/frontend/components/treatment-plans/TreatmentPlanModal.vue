@@ -218,6 +218,7 @@ function closeModal() {
                   :placeholder="t('treatmentPlans.fields.selectProfessional')"
                   value-key="value"
                   size="lg"
+                  class="w-full"
                 />
               </UFormField>
             </div>

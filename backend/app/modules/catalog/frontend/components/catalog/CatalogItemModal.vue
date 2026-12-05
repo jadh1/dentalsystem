@@ -463,6 +463,7 @@ function handleClose() {
                     value-key="value"
                     label-key="label"
                     :placeholder="t('catalog.selectCategory')"
+                    class="w-full"
                     :disabled="isSystem"
                   />
                 </UFormField>
@@ -535,6 +536,7 @@ function handleClose() {
                     value-key="value"
                     label-key="label"
                     :placeholder="t('catalog.selectVatType')"
+                    class="w-full"
                   />
                 </UFormField>
               </div>
@@ -841,6 +843,7 @@ function handleClose() {
                         value-key="value"
                         label-key="label"
                         :placeholder="t('catalog.selectOdontogramType')"
+                        class="w-full"
                       />
                     </UFormField>
                     <UFormField :label="t('catalog.clinicalCategory')">
@@ -850,6 +853,7 @@ function handleClose() {
                         value-key="value"
                         label-key="label"
                         :placeholder="t('catalog.selectClinicalCategory')"
+                        class="w-full"
                         :disabled="!odontogramType"
                       />
                     </UFormField>

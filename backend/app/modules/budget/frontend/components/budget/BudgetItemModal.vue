@@ -219,6 +219,7 @@ watch(() => props.open, (isOpen) => {
                   { label: t('budget.absolute'), value: 'absolute' }
                 ]"
                 value-key="value"
+                class="w-full"
               />
             </UFormField>
             <UFormField

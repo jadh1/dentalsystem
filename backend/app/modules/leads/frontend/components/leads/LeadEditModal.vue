@@ -327,6 +327,7 @@ async function quickStatus(status: LeadStatus) {
             <USelect
               v-model="form.status"
               :items="STATUSES.map(value => ({ value, label: t(`leads.status.${value}`) }))"
+              class="w-full"
             />
           </UFormField>
         </form>

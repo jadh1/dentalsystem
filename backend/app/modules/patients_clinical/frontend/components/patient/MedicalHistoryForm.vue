@@ -271,12 +271,14 @@ function handleSave() {
               value-key="value"
               label-key="label"
               :placeholder="t('patients.medicalHistory.type')"
+              class="w-full"
             />
             <USelect
               v-model="newAllergy.severity"
               :items="severityOptions"
               value-key="value"
               label-key="label"
+              class="w-full"
             />
             <UButton
               icon="i-lucide-plus"
@@ -413,6 +415,7 @@ function handleSave() {
               value-key="value"
               label-key="label"
               :placeholder="t('patients.medicalHistory.type')"
+              class="w-full"
             />
             <div class="flex gap-2 items-center">
               <UCheckbox
