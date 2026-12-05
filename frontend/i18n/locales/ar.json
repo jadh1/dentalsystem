@@ -75,7 +75,17 @@
     "resetPasswordSubmit": "إعادة تعيين كلمة المرور",
     "resetPasswordSuccess": "تم تغيير كلمة مرورك. يرجى تسجيل الدخول مرة أخرى.",
     "resetPasswordInvalidToken": "هذا الرابط غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً.",
-    "resetPasswordError": "تعذرت إعادة تعيين كلمة مرورك. يرجى المحاولة مرة أخرى."
+    "resetPasswordError": "تعذرت إعادة تعيين كلمة مرورك. يرجى المحاولة مرة أخرى.",
+    "verifyEmailTitle": "تأكيد بريدك الإلكتروني",
+    "verifyEmailVerifying": "جارٍ تأكيد بريدك الإلكتروني...",
+    "verifyEmailSuccess": "تم تأكيد عنوان بريدك الإلكتروني.",
+    "verifyEmailInvalidToken": "هذا الرابط غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من إعدادات حسابك.",
+    "verifyEmailError": "تعذر تأكيد بريدك الإلكتروني. يرجى المحاولة مرة أخرى.",
+    "verifyEmailBannerText": "يرجى تأكيد عنوان بريدك الإلكتروني لتأمين حسابك.",
+    "verifyEmailResend": "إعادة إرسال بريد التأكيد",
+    "verifyEmailResendSuccess": "تم إرسال بريد التأكيد. تحقق من بريدك الوارد.",
+    "verifyEmailResendError": "تعذر إرسال بريد التأكيد. يرجى المحاولة مرة أخرى.",
+    "verifyEmailGoToApp": "الانتقال إلى التطبيق"
   },
   "setup": {
     "title": "الإعداد الأول",
@@ -512,7 +522,8 @@
       "notesPlaceholder": "ملاحظات إضافية...",
       "remove": "إزالة الولي"
     },
-    "editLegalGuardian": "تعديل الولي الشرعي"
+    "editLegalGuardian": "تعديل الولي الشرعي",
+    "nationalIdMovedHint": "يمكن إضافة رقم الهوية الوطنية لاحقًا من الملف الكامل للمريض."
   },
   "patientDetail": {
     "tabs": {
@@ -1531,6 +1542,22 @@
         "approveFailed": "تعذّرت الموافقة على الطلب",
         "rejectFailed": "تعذّر رفض الطلب"
       }
+    },
+    "integrationHealth": {
+      "title": "صحة التكاملات",
+      "description": "مكان واحد للتحقق من أن البريد الإلكتروني وواتساب والرسائل النصية والهاتف ومزامنة التقويم والمساعد الذكي تعمل بالفعل — لا البريد الإلكتروني فقط.",
+      "empty": "لا توجد تكاملات لعرضها حتى الآن.",
+      "never": "أبداً",
+      "lastActivity": "آخر نشاط",
+      "state": {
+        "ok": "جيد",
+        "degraded": "يحتاج إلى مراجعة",
+        "not_configured": "غير مُهيَّأ",
+        "error": "خطأ"
+      },
+      "errors": {
+        "fetchFailed": "تعذّر تحميل حالة التكاملات"
+      }
     }
   },
   "selector": {
@@ -1656,7 +1683,8 @@
     "copyFailed": "تعذر النسخ",
     "default": "افتراضي",
     "download": "تنزيل",
-    "remove": "إزالة"
+    "remove": "إزالة",
+    "discardChanges": "هل تريد تجاهل مسودة الفاتورة هذه؟"
   },
   "cabinet": {
     "toast": {

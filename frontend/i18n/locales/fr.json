@@ -75,7 +75,17 @@
     "resetPasswordSubmit": "Réinitialiser le mot de passe",
     "resetPasswordSuccess": "Votre mot de passe a été modifié. Veuillez vous reconnecter.",
     "resetPasswordInvalidToken": "Ce lien est invalide ou a expiré. Demandez-en un nouveau.",
-    "resetPasswordError": "Impossible de réinitialiser votre mot de passe. Veuillez réessayer."
+    "resetPasswordError": "Impossible de réinitialiser votre mot de passe. Veuillez réessayer.",
+    "verifyEmailTitle": "Confirmez votre e-mail",
+    "verifyEmailVerifying": "Confirmation de votre e-mail...",
+    "verifyEmailSuccess": "Votre adresse e-mail a été confirmée.",
+    "verifyEmailInvalidToken": "Ce lien est invalide ou a expiré. Demandez-en un nouveau depuis les paramètres de votre compte.",
+    "verifyEmailError": "Impossible de confirmer votre e-mail. Veuillez réessayer.",
+    "verifyEmailBannerText": "Veuillez confirmer votre adresse e-mail pour sécuriser votre compte.",
+    "verifyEmailResend": "Renvoyer l'e-mail de confirmation",
+    "verifyEmailResendSuccess": "E-mail de confirmation envoyé. Vérifiez votre boîte de réception.",
+    "verifyEmailResendError": "Impossible d'envoyer l'e-mail de confirmation. Veuillez réessayer.",
+    "verifyEmailGoToApp": "Accéder à l'application"
   },
   "setup": {
     "title": "Configuration initiale",
@@ -512,7 +522,8 @@
       "notes": "Notes",
       "notesPlaceholder": "Remarques supplémentaires...",
       "remove": "Supprimer le tuteur"
-    }
+    },
+    "nationalIdMovedHint": "Le numéro d'identité national peut être ajouté plus tard depuis le profil complet du patient."
   },
   "patientDetail": {
     "tabs": {
@@ -1531,6 +1542,22 @@
         "approveFailed": "Impossible d'approuver la demande",
         "rejectFailed": "Impossible de rejeter la demande"
       }
+    },
+    "integrationHealth": {
+      "title": "Santé des intégrations",
+      "description": "Un seul endroit pour vérifier si l'e-mail, WhatsApp, le SMS, la téléphonie, la synchronisation du calendrier et le copilote IA fonctionnent réellement — pas seulement l'e-mail.",
+      "empty": "Aucune intégration à signaler pour le moment.",
+      "never": "Jamais",
+      "lastActivity": "Dernière activité",
+      "state": {
+        "ok": "OK",
+        "degraded": "À surveiller",
+        "not_configured": "Non configuré",
+        "error": "Erreur"
+      },
+      "errors": {
+        "fetchFailed": "Impossible de charger l'état des intégrations"
+      }
     }
   },
   "selector": {
@@ -1656,7 +1683,8 @@
     "copyFailed": "Impossible de copier",
     "download": "Télécharger",
     "remove": "Retirer",
-    "default": "Par défaut"
+    "default": "Par défaut",
+    "discardChanges": "Abandonner ce brouillon de facture ?"
   },
   "cabinet": {
     "toast": {

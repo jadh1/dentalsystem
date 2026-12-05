@@ -75,7 +75,17 @@
     "resetPasswordSubmit": "Reset password",
     "resetPasswordSuccess": "Your password has been changed. Please sign in again.",
     "resetPasswordInvalidToken": "This link is invalid or has expired. Request a new one.",
-    "resetPasswordError": "Could not reset your password. Please try again."
+    "resetPasswordError": "Could not reset your password. Please try again.",
+    "verifyEmailTitle": "Confirm your email",
+    "verifyEmailVerifying": "Confirming your email...",
+    "verifyEmailSuccess": "Your email address has been confirmed.",
+    "verifyEmailInvalidToken": "This link is invalid or has expired. Request a new one from your account settings.",
+    "verifyEmailError": "Could not confirm your email. Please try again.",
+    "verifyEmailBannerText": "Please confirm your email address to secure your account.",
+    "verifyEmailResend": "Resend verification email",
+    "verifyEmailResendSuccess": "Verification email sent. Check your inbox.",
+    "verifyEmailResendError": "Could not send the verification email. Please try again.",
+    "verifyEmailGoToApp": "Go to the app"
   },
   "setup": {
     "title": "First-time setup",
@@ -512,7 +522,8 @@
       "notes": "Notes",
       "notesPlaceholder": "Additional remarks...",
       "remove": "Remove guardian"
-    }
+    },
+    "nationalIdMovedHint": "National ID can be added later from the patient's full profile."
   },
   "patientDetail": {
     "tabs": {
@@ -1548,6 +1559,22 @@
         "approveFailed": "Could not approve the request",
         "rejectFailed": "Could not reject the request"
       }
+    },
+    "integrationHealth": {
+      "title": "Integration health",
+      "description": "One place to check whether email, WhatsApp, SMS, telephony, calendar sync and the AI copilot are actually working — not email alone.",
+      "empty": "No integrations to report on yet.",
+      "never": "Never",
+      "lastActivity": "Last activity",
+      "state": {
+        "ok": "OK",
+        "degraded": "Needs attention",
+        "not_configured": "Not configured",
+        "error": "Error"
+      },
+      "errors": {
+        "fetchFailed": "Could not load integration health"
+      }
     }
   },
   "selector": {
@@ -1673,7 +1700,8 @@
     "copyFailed": "Could not copy",
     "download": "Download",
     "remove": "Remove",
-    "default": "Default"
+    "default": "Default",
+    "discardChanges": "Discard this draft invoice?"
   },
   "cabinet": {
     "toast": {
