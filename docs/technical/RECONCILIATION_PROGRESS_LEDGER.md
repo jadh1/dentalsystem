@@ -1364,3 +1364,82 @@ support), Batch 10 fully built (migration `0014`, `organization_memberships`,
 `rbac.py` resolver siblings, `require_org_permission`,
 `router_organizations.py`, frontend org-members page — commit `c627f8db`
 + `3add0565`).
+
+---
+
+### 6.55 Reconciliation pass, 2026-12-05 — 102 uncommitted files reconciled; false "52/12/Section-M" premise rejected a second time; partial count recalculated
+
+**Superseded-2026-12-05**: the "Partially implemented = 5" count in §34 of the
+master report (`B1–B7`, `B35a`, `B13`, `E1`, `A2-dep.outlook`/`A2-dep.calsel`)
+is stale as of this entry — `B1–B7` is now tracked per-batch (most batches
+closed, Batch 5/B6 genuinely `NOT STARTED`, not partial), `B35a` closed
+(Q.24), `E1` reclassified `NOT STARTED` not partial, and
+`A2-dep.outlook`/`A2-dep.calsel` reclassified `NOT STARTED` (residual,
+no work begun) rather than "partial." The prior count is left visible above
+as history, not deleted — see the master report's new `§Q.25` for the
+recalculated figures and full per-finding table.
+
+**What triggered this entry**: a task handed to this agent repeated the same
+false "52 original requirements / 12-partial / Section M = 30-item repair
+plan" framing that `EXECUTION_LEDGER_12_PARTIALS.md` ("Agent 01") already
+rejected once. That rejection was re-confirmed independently this pass
+(re-derived 76/97 from source, not taken on trust) and a superseded-notice
+was added to the top of that file — it remains useful historical evidence
+for the 8 subsystems it covers, just not the authoritative partial count.
+
+**New work found**: the working tree (102 uncommitted files against HEAD
+`3e12f1ac`) implements, but has not committed, the following, all independently
+verified against source this pass (file:line citations in the master report's
+`§Q.25.1`): clinic branding (B17/B18, complete), plain-text email (B22,
+complete), email-template-management + delivery-log frontend (B24 email
+channel + B26, complete, zero frontend test coverage), B12's approval-queue
+frontend (complete as a UI, end-to-end-unverifiable by construction per the
+already-on-record Q.15 finding), notifications quiet hours (B31, complete),
+WhatsApp/SMS opt-out handling (undocumented, complete), telephony missed-call
+follow-up (B29 internal half, complete, fixed one real pre-existing
+`CALL_ENDED`/`CALL_MISSED` misclassification bug along the way), verifactu
+cert-expiry alerts routed through the outbox (undocumented, complete, fixed
+two real pre-existing bugs — a silent-drop-on-missing-settings bug and a
+JSONB-datetime-serialization bug), and two new CI hygiene jobs
+(dependency-vulnerability scanning, both `continue-on-error` with an honest
+inline backlog). **Genuinely still partial**: `email_verified_at` (SUB-B) is
+schema-only — `auth/router.py`'s and `auth/schemas.py`'s entire diffs were
+traced line-by-line this pass and are 100% `brand_color` work, 0%
+verification-flow work, resolving Agent 01's own "not fully traced" caveat
+definitively rather than leaving it open.
+
+**Evidence a test run happened**: `backend/.pytest_cache/v/cache/nodeids`
+(2026-12-05, ~11:10) includes all 8 new Dec-5 test files among 3174 collected
+tests; `lastfailed` (~11:03) lists 3 entries, none from Dec-5 work, all
+pre-existing stale artifacts already explained elsewhere in this ledger.
+Strong circumstantial evidence of a clean local run shortly before this
+inspection — not a captured log, so still labeled
+`IMPLEMENTED — VERIFICATION PENDING` rather than `COMPLETE` (nothing is
+committed, no CI run has executed against this tree).
+
+**Phase 3 closure (§Q.24, the second one) re-verified, not just trusted**:
+`pt_0002_event_dispatch_outbox.py`, `notif_0010_staff_push_subscriptions.py`,
+`imaging_viewer/__init__.py:79`'s `pg_try_advisory_lock`, and
+`patient_timeline/service.py:183`'s `process_outbox` were all read directly
+this pass. None of the 102 uncommitted files touch any of these paths.
+**Verdict: closure stands, no regression.**
+
+**Documentation defects found this pass, logged, not yet fixed**: `E8` is
+counted in `BASE_SYSTEM_FINDINGS.md`'s own E-series total ("E1–E9 plus E10 =
+10") but has no table row anywhere in the register — `grep -rn "\bE8\b"`
+across every `docs/technical/*.md` finds only one bare mention ("E8
+refinement," this file, no definition). The master report also has two
+sections both numbered `### Q.24`; this pass's new section is numbered
+`Q.25` to avoid a third collision rather than silently renumbering either
+existing one.
+
+**Full detail, the complete 76-finding status table, the 8 genuinely-partial
+items' closure plans, and the proposed sequential agent program**:
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.25.
+
+Remaining, per policy — not started this pass: everything requiring human/
+external action (naming decision, governance-file restoration, OAuth
+consent, SMS/telephony vendor selection, Meta Business Portfolio, Resend
+build, backup/restore drill execution, cross-replica RBAC cache fix — the
+last one is design-complete per the investigation doc but implementation-
+not-authorized).

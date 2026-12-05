@@ -1,5 +1,16 @@
 # Base System Failure Register
 
+**Note added 2026-12-05, nothing below changed**: this register's own scope
+(Phase 1's 70-item regression-failure classification, Groups A/B/C) is
+unaffected by the 2026-12-05 reconciliation pass — none of that day's 102
+uncommitted working-tree files touch any test or code path this register
+covers, and no new regression against any item below was found. See
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.25 for that pass's
+full scope (uncommitted-work reconciliation + a recalculated partial count
+across the separate `BASE_SYSTEM_FINDINGS.md` 76-item register, which this
+file does not duplicate). This register remains fully closed, as stated
+below.
+
 Status: **authoritative, standalone register.** Built from the final,
 uncontaminated full-suite run (`60 failed, 2848 passed, 2 skipped, 61
 deselected, 7 errors`, real `EXIT=1`) plus direct re-investigation of
