@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- feat: render `clinic.logo` in the invoice PDF header (Phase 7
+  "Logo-in-PDF"), via the new shared `app.core.pdf_branding.logo_html`
+  helper.
+
 - feat: B34 (Phase 1 reconciliation D.2/D.4) — `issue_invoice` now
   publishes `credit_note.issued` (transactional, `db=db`) when the
   issued invoice is a credit note (`credit_note_for_id` set). The event

@@ -35,6 +35,7 @@ const form = ref({
   phone: '',
   email: '',
   logo: '',
+  brand_color: '',
   timezone: 'Europe/Madrid',
   currency: 'EUR'
 })
@@ -52,6 +53,7 @@ function loadForm() {
     phone: c?.phone || '',
     email: c?.email || '',
     logo: c?.logo || '',
+    brand_color: c?.brand_color || '',
     timezone: c?.timezone || 'Europe/Madrid',
     currency: c?.currency || 'EUR'
   }
@@ -95,6 +97,7 @@ async function save() {
     phone: form.value.phone || undefined,
     email: form.value.email || undefined,
     logo: form.value.logo,
+    brand_color: form.value.brand_color,
     timezone: form.value.timezone || undefined,
     currency: form.value.currency || undefined
   }
@@ -172,6 +175,19 @@ function formatAddress(address?: Record<string, string>): string {
         >
         <span v-else>—</span>
       </DataField>
+      <DataField :label="t('settings.brandColor')">
+        <div
+          v-if="clinic.currentClinic.value.brand_color"
+          class="flex items-center gap-2"
+        >
+          <span
+            class="h-4 w-4 rounded-full border border-default shrink-0"
+            :style="{ backgroundColor: clinic.currentClinic.value.brand_color }"
+          />
+          <span dir="ltr">{{ clinic.currentClinic.value.brand_color }}</span>
+        </div>
+        <span v-else>—</span>
+      </DataField>
       <DataField :label="t('settings.street')">
         {{ formatAddress(clinic.currentClinic.value.address) }}
       </DataField>
@@ -222,6 +238,35 @@ function formatAddress(address?: Record<string, string>): string {
         :help="t('settings.logoHelp')"
       >
         <LogoUpload v-model="form.logo" />
+      </UFormField>
+
+      <UFormField
+        :label="t('settings.brandColor')"
+        :help="t('settings.brandColorHelp')"
+      >
+        <div class="flex items-center gap-2">
+          <input
+            v-model="form.brand_color"
+            type="color"
+            class="h-9 w-9 rounded border border-default cursor-pointer bg-transparent p-0.5"
+          >
+          <UInput
+            v-model="form.brand_color"
+            dir="ltr"
+            placeholder="#2563eb"
+            class="w-32"
+          />
+          <UButton
+            v-if="form.brand_color"
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            icon="i-lucide-x"
+            @click="form.brand_color = ''"
+          >
+            {{ t('common.clear') }}
+          </UButton>
+        </div>
       </UFormField>
 
       <UFormField :label="t('settings.street')">

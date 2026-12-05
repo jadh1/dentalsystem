@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- feat: render `clinic.logo` in the PDF header (Phase 7 "Logo-in-PDF"),
+  via the new shared `app.core.pdf_branding.logo_html` helper.
+
 - fix: Email Integration Program, SUB-C — `accept_public_budget` and
   `reject_public_budget` were missing the `valid_until` expiry check
   the sibling detail endpoint (`get_public_budget`) already has, so a

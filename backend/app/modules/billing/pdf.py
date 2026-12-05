@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from babel.numbers import format_decimal as _babel_format_decimal
 
 from app.config import settings
+from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
 
@@ -345,6 +346,8 @@ class InvoicePDFService:
                 .clinic-info {{
                     max-width: 60%;
                 }}
+                .clinic-logo {{ margin-bottom: 8px; }}
+                .clinic-logo img {{ max-height: 20mm; max-width: 50mm; }}
                 .clinic-name {{
                     font-size: 18pt;
                     font-weight: bold;
@@ -629,6 +632,7 @@ class InvoicePDFService:
 
             <div class="header">
                 <div class="clinic-info">
+                    {_shared_logo_html(getattr(clinic, "logo", None))}
                     <div class="clinic-name">{clinic.name if clinic else "Dental Clinic"}</div>
                     <div class="clinic-details">
                         {

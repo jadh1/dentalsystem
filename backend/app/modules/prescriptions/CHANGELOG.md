@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- feat: render `clinic.logo` in the prescription PDF header (Phase 7
+  "Logo-in-PDF"), via the new shared `app.core.pdf_branding.logo_html`
+  helper. New `logo` key in the router's `build_pdf_data` clinic dict.
+
 - fix(#774): issue and cancel lock the prescription row and re-read it before checking its status. Two issues at once both passed the draft check, ran the country hook twice and published `prescription.issued` twice; the second now answers 422 (409 for cancel).
 
 - fix: date-only fields (`YYYY-MM-DD`) are parsed as local midnight

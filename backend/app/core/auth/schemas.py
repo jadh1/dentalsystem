@@ -1,5 +1,6 @@
 """Pydantic schemas for authentication."""
 
+import re
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -98,11 +99,22 @@ class ClinicMetadataUpdate(BaseModel):
     # Base64 data URL, or "" to clear. Same convention as the documents
     # module's per-document letterhead `logo` field.
     logo: str | None = None
+    # Hex color ("#rrggbb"), or "" to clear. B18 centralized branding.
+    brand_color: str | None = Field(default=None, max_length=7)
 
     @field_validator("timezone")
     @classmethod
     def validate_timezone(cls, value: str | None) -> str | None:
         return _validate_iana_timezone(value)
+
+    @field_validator("brand_color")
+    @classmethod
+    def validate_brand_color(cls, value: str | None) -> str | None:
+        if not value:
+            return value
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ValueError('brand_color must be a hex color like "#2563eb"')
+        return value.lower()
 
 
 class _ClinicCabinetBrief(BaseModel):
@@ -132,6 +144,7 @@ class ClinicMetadataResponse(BaseModel):
     phone: str | None
     email: str | None
     logo: str | None = None
+    brand_color: str | None = None
     timezone: str
     currency: str
     settings: dict

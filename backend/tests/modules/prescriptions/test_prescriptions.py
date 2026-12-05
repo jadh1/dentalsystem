@@ -307,6 +307,22 @@ def test_pdf_labels_follow_locale_and_marks_non_issued():
     html = render_html(data)
     assert "BORRADOR" in html
     assert "Fecha:" in html
+
+
+def test_pdf_renders_clinic_logo_when_set():
+    from types import SimpleNamespace
+
+    from app.modules.prescriptions.pdf import build_pdf_data, render_html
+
+    clinic = {"name": "Clinica", "logo": "https://cdn.example.com/logo.png"}
+    rx = SimpleNamespace(
+        status="issued", issued_at=None, prescriber_name="Doc", license_number="123", notes=None
+    )
+    html = render_html(build_pdf_data(rx, [], "Pac", clinic, locale="es"))
+    assert 'src="https://cdn.example.com/logo.png"' in html
+
+    no_logo_html = render_html(build_pdf_data(rx, [], "Pac", {"name": "Clinica"}, locale="es"))
+    assert "<img" not in no_logo_html
     assert "Receta médica" in html
     assert "Firma:" in html
     assert "Notas:" not in html  # empty notes leave no row

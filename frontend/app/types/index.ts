@@ -57,6 +57,7 @@ export interface ClinicUpdate {
   phone?: string
   email?: string
   logo?: string | null
+  brand_color?: string | null
   timezone?: string
   currency?: string
 }
@@ -76,6 +77,7 @@ export interface Clinic {
   phone?: string
   email?: string
   logo?: string | null
+  brand_color?: string | null
   timezone: string
   currency: string
   settings: {
@@ -1201,8 +1203,16 @@ export interface ClinicNotificationSettings {
   /** Computed server-side: channels whose adapter supports this clinic. */
   available_channels: string[]
   settings: Record<string, NotificationTypeSettings>
+  /** One shared window across every channel — "HH:MM" in the clinic's own timezone. */
+  quiet_hours: QuietHours
   created_at: string
   updated_at: string
+}
+
+export interface QuietHours {
+  enabled: boolean
+  start: string
+  end: string
 }
 
 export interface ClinicNotificationSettingsUpdate {
@@ -1211,6 +1221,7 @@ export interface ClinicNotificationSettingsUpdate {
   manual_channels?: string[]
   sms_daily_limit?: number
   settings?: Record<string, Partial<NotificationTypeSettings>>
+  quiet_hours?: QuietHours
 }
 
 export interface EmailLog {

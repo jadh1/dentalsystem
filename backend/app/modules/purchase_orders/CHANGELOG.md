@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- feat: render `clinic.logo` in the PO PDF header (Phase 7
+  "Logo-in-PDF"), via the new shared `app.core.pdf_branding.logo_html`
+  helper.
+
 - fix(ui): the create-order modal's expected-date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#723): the paginated list query now ends its `order_by` on the primary key. Rows that tied on the sort column (same date, name or timestamp) were cut from different orderings on each page, so some appeared twice and others on no page.

@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.core.pdf_branding import logo_html as _shared_logo_html
+
 
 def _e(value: Any) -> str:
     return html.escape("" if value is None else str(value))
@@ -303,6 +305,7 @@ def build_pdf_data(
     return {
         "clinic_name": _e(clinic.get("name")),
         "clinic_address": _format_address(clinic.get("address")),
+        "clinic_logo_html": _shared_logo_html(clinic.get("logo")),
         "locale": locale,
         "labels": {key: _e(value) for key, value in labels.items()},
         "status": status,
@@ -366,7 +369,9 @@ td, th {{ border: 1px solid #999; padding: 6px; font-size: 12px; text-align: sta
 .notice {{ font-size: 11px; color: #444; }}
 .mark {{ font-size: 18px; font-weight: bold; border: 2px solid #000; padding: 6px; text-align: center; }}
 .signature {{ margin-top: 3em; }}
+.clinic-logo img {{ max-height: 20mm; }}
 </style></head><body>
+{data["clinic_logo_html"]}
 <h1>{data["clinic_name"]}</h1>
 <p>{data["clinic_address"]}</p>
 <h2>{labels["title"]}</h2>

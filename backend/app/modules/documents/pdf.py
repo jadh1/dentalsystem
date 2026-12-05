@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from app.config import settings
+from app.core.pdf_branding import logo_html as _shared_logo_html
 
 if TYPE_CHECKING:
     from app.core.auth.models import Clinic
@@ -507,13 +508,7 @@ class DocumentPDFService:
             patient_id = str(patient.id)
 
         content = document.content or {}
-        logo_html = ""
-        if header.get("logo"):
-            logo_html = (
-                '<div class="clinic-logo">'
-                f'<img src="{escape(str(header["logo"]))}" alt="logo" />'
-                "</div>"
-            )
+        logo_html = _shared_logo_html(header.get("logo"), max_height="24mm")
 
         clinic_lines = [
             escape(header["address"]),

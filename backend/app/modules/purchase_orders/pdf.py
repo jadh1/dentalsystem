@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from app.config import settings
+from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
 
@@ -391,6 +392,8 @@ class PurchaseOrderPDFService:
                 margin-bottom: 30px; padding-bottom: 20px;
                 border-bottom: 2px solid #2563eb;
             }}
+            .clinic-logo {{ margin-bottom: 8px; }}
+            .clinic-logo img {{ max-height: 20mm; max-width: 50mm; }}
             .clinic-name {{ font-size: 18pt; font-weight: bold; color: #1e40af; margin-bottom: 5px; }}
             .clinic-details {{ font-size: 9pt; color: #666; }}
             .po-info {{ text-align: end; }}
@@ -442,6 +445,7 @@ class PurchaseOrderPDFService:
             {watermark}
             <div class="header">
                 <div class="clinic-info">
+                    {_shared_logo_html(getattr(clinic, "logo", None))}
                     <div class="clinic-name">{escape(clinic.name) if clinic else "Dental Clinic"}</div>
                     <div class="clinic-details">{escape(clinic.phone or "")}</div>
                 </div>

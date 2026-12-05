@@ -400,6 +400,30 @@ class EmailService:
         # with this key today, but caller values still win if it ever does.
         context = {"product_name": settings.DENTISFLOW_PRODUCT_NAME, **context}
 
+        # SUB-F: clinic_logo/brand_color injected here, once, instead of
+        # threading them through every one of handlers.py's ~13 call
+        # sites the way clinic_name is today — same "single authoritative
+        # source" reasoning as product_name above. Caller-supplied values
+        # still win (identical precedence rule).
+        if (
+            db is not None
+            and clinic_id is not None
+            and ("clinic_logo" not in context or "brand_color" not in context)
+        ):
+            from sqlalchemy import select as _select
+
+            from app.core.auth.models import Clinic as _Clinic
+
+            clinic_branding = (
+                await db.execute(
+                    _select(_Clinic.logo, _Clinic.brand_color).where(_Clinic.id == clinic_id)
+                )
+            ).first()
+            if clinic_branding is not None:
+                logo_value, brand_color_value = clinic_branding
+                context.setdefault("clinic_logo", logo_value)
+                context.setdefault("brand_color", brand_color_value)
+
         # Render HTML template
         body_html = self._render_template(
             template_key=template_key,
@@ -425,6 +449,13 @@ class EmailService:
             extension="txt",
             custom_template=template_text,
         )
+        if not body_text:
+            # SUB-F: no hand-written .txt for this template/locale — derive
+            # one from the HTML body that just rendered correctly, instead
+            # of shipping an email with no plain-text part at all.
+            from app.core.email.html_to_text import html_to_plain_text
+
+            body_text = html_to_plain_text(body_html) or None
 
         # Render subject if it contains template syntax
         rendered_subject = subject

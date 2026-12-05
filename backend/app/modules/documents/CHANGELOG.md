@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- refactor: logo-rendering extracted to the new shared
+  `app.core.pdf_branding.logo_html` (Phase 7 "Logo-in-PDF") — now also
+  used by prescriptions/budget/billing/purchase_orders. No behavior
+  change here (same CSS class, same 24mm max-height).
+
 - fix(#828): "Download PDF" saved generated documents as `….pdf_` on Windows. The filename regex kept the closing quote of `filename="….pdf"`, and the browser replaced the `"` with `_`.
 
 - Wrap patient metadata on generated PDFs so details stay within the page in LTR and RTL layouts.

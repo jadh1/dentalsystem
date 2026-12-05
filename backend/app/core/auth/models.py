@@ -111,6 +111,11 @@ class Clinic(Base, TimestampMixin):
     # as the documents module's per-document letterhead override — no
     # bytes ever touch disk/S3 for this.
     logo: Mapped[str | None] = mapped_column(Text, default=None)
+    # Hex color (e.g. "#2563eb"), validated at the schema layer. Phase 7
+    # B18 "centralized branding config" — the one source of truth any
+    # module can read for an accent color, instead of each email
+    # template/PDF generator hardcoding its own blue.
+    brand_color: Mapped[str | None] = mapped_column(String(7), default=None)
     # IANA timezone id (e.g. "Europe/Madrid"). Single source of truth
     # for any module that needs local-time semantics — schedules,
     # reports, future billing date-windows, etc.
@@ -149,6 +154,15 @@ class User(Base, TimestampMixin):
     professional_id: Mapped[str | None] = mapped_column(String(50))  # Colegiado number
     is_active: Mapped[bool] = mapped_column(default=True)
     token_version: Mapped[int] = mapped_column(default=0)  # For token revocation
+    # SUB-B: NULL until the user clicks a verification link for their
+    # *current* email — reset to NULL whenever the email changes (an
+    # admin-driven edit or the setup wizard's self-typed address are the
+    # only two places it's ever set). Not an access gate by itself —
+    # existing sessions/logins are unaffected; this is a trust signal
+    # for notification-sending callers, not an auth requirement.
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
     # Relationships
     memberships: Mapped[list["ClinicMembership"]] = relationship(
