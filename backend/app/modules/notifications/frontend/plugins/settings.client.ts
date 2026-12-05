@@ -18,6 +18,32 @@ const useSmtpOnboardingState = () =>
   useState<SmtpOnboardingState>('notifications:onboarding-smtp', () => ({ loaded: false, configured: true }))
 
 export default defineNuxtPlugin(() => {
+  // SUB-G — frontend for the existing, backend-complete template-CRUD
+  // and delivery-log endpoints.
+  registerSettingsPage({
+    path: 'email-templates',
+    category: 'communications',
+    labelKey: 'notifications.templatesPage.title',
+    descriptionKey: 'notifications.templatesPage.description',
+    icon: 'i-lucide-file-text',
+    permission: PERMISSIONS.notifications.templatesRead,
+    component: () => import('../components/settings/EmailTemplatesPage.vue'),
+    searchKeywords: ['plantillas', 'templates', 'email', 'correo'],
+    order: 20
+  })
+
+  registerSettingsPage({
+    path: 'email-logs',
+    category: 'communications',
+    labelKey: 'notifications.logsPage.title',
+    descriptionKey: 'notifications.logsPage.description',
+    icon: 'i-lucide-mail-search',
+    permission: PERMISSIONS.notifications.logsRead,
+    component: () => import('../components/settings/DeliveryLogPage.vue'),
+    searchKeywords: ['registro', 'log', 'entregas', 'delivery', 'email'],
+    order: 30
+  })
+
   registerSettingsPage({
     path: 'language',
     category: 'communications',

@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- feat: quiet hours — one shared window across every channel
+  (`clinic_notification_settings.quiet_hours`, `notif_0013`), admin-
+  configurable, disabled by default. A message due during the window
+  is deferred (`next_attempt_at` pushed to when the window ends) rather
+  than sent immediately or dropped — reuses `dispatch_outbox`'s
+  existing poll, no new status/state machine. Overnight windows
+  (`start > end`, e.g. "21:00"-"08:00") cross midnight correctly.
+  Settings UI card on the existing notifications settings page.
+- feat(SUB-G): frontend for the existing, backend-complete template-CRUD
+  (`/templates`) and delivery-log (`/logs`) endpoints — two new settings
+  pages (`EmailTemplatesPage.vue`, `DeliveryLogPage.vue`), registered
+  under Settings → Communications. Editing a system template creates a
+  clinic-specific override rather than mutating the shared default
+  (matches the backend's own precedence at send time); the delivery log
+  includes resolving a `needs_manual_review` row (bug A2 closure).
+- feat(SUB-F): email header now renders `clinic_logo` as a real `<img>`
+  (falling back to the existing text wordmark) and applies `brand_color`
+  as an inline background override — both injected centrally in
+  `EmailService.send_templated` from the clinic row (same "single
+  authoritative source" shape as the existing `product_name`
+  injection), not threaded through every handler call site. Templates
+  with no hand-written `.txt` counterpart (12 in `es/` alone) now get a
+  plain-text part derived from the HTML via a new stdlib-only
+  `app.core.email.html_to_text` helper, instead of shipping with none.
+- feat(SUB-H): two new staff-recipient `NotificationType` values,
+  `verifactu_record_rejected` / `verifactu_cert_expiry` (added to
+  `STAFF_NOTIFICATION_TYPES`) — verifactu's two admin-alert call sites
+  now enqueue through the gateway instead of calling `email_service`
+  directly.
+- feat: inbound opt-out keywords (STOP/PARAR/BAJA/CANCELAR/UNSUBSCRIBE,
+  whole-message match, case/punctuation-insensitive) now flip the same
+  `do_not_contact` flag `enqueue` already treats as a hard block on every
+  channel, from `NotificationGateway.record_inbound_reply` — not a
+  WhatsApp-only toggle, since the check lives at the shared inbound
+  chokepoint every channel's reply already passes through. No
+  confirmation reply is sent back: `do_not_contact` is a hard block even
+  under `force_send`, so sending one more message after setting it would
+  contradict the rule this same code enforces for every other caller.
+
 - fix: Email Integration Program, SUB-C — six confirmed email-system
   defects repaired. CRLF/header-injection protection centralized in
   `EmailMessage.__post_init__` (every caller, transparently).
