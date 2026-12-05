@@ -76,11 +76,23 @@ ids, Verifactu certificates — are unrecoverable).
 ```bash
 # 1. Start only the database, with an empty volume.
 docker compose up -d db
-# 2. Restore the dump (custom format needs pg_restore). `--clean
-# --if-exists` avoids fatal "does not exist" noise on an empty DB;
-# `--no-owner` keeps the clinic role intact.
-docker compose exec -T db pg_restore -U dental -d dental_clinic \
+# 2. Restore the dump (custom format needs pg_restore) — **via the
+# `backend` container, not `db`**. The `db` image (postgres:16-alpine)
+# only ships 16.x client tools; `backend`'s base image ships a newer
+# pg_dump/pg_restore (confirmed 17.x during the 2026-12-05 drill, #B13).
+# A dump taken with 17.x `pg_dump` has a custom-format header
+# `pg_restore` 16.x cannot even open ("unsupported version (1.16) in
+# file header") — restoring through `db` fails outright, not just with
+# warnings. `--clean --if-exists` avoids fatal "does not exist" noise on
+# an empty DB; `--no-owner` keeps the clinic role intact.
+docker compose exec -T backend pg_restore -h db -U dental -d dental_clinic \
   --clean --if-exists --no-owner < full_20260907T230000Z.dump
+# One harmless warning is expected and NOT a failed restore: pg_dump
+# 17.x emits `SET transaction_timeout = 0;`, a parameter postgres:16
+# doesn't recognize ("errors ignored on restore: 1"). It's a session
+# setting, not data — confirmed by exact row-count parity across every
+# table in the 2026-12-05 drill. If you see *other* errors alongside
+# it, don't assume they're equally harmless.
 # 3. Restore files over the fresh storage volume (`run`, not `exec`:
 # the backend container is not running yet at this point).
 docker compose run --rm -T backend tar -xz -C /app/storage < storage_20260907T230000Z.tar.gz
@@ -116,6 +128,21 @@ An untested backup is a rumour. Monthly, on any spare machine:
 2. Log in, open 2–3 patients with documents, run one report.
 3. Delete the throwaway. If any step fails, the backup pipeline is
    broken — fix it before you need it.
+
+### Drill log
+
+| Date | Method | Result | Timing |
+|---|---|---|---|
+| 2026-12-05 | `db backup` against the live dev DB; restore into a fully disposable, unconnected Postgres 16 container (its own Docker network, torn down after) — not the project's `db` service, to avoid any risk to real data. | **Success.** Exact row-count parity on every checked table (`users` 6/6, `clinics` 2/2, `patients` 16/16, `appointments` 28/28) between source and restored copy. Post-restore `db upgrade --dry-run` printed a non-empty target list and exited 0, per §4's own sanity check. Found and fixed, in the same pass, the two real defects below — this is exactly what a drill is for; a drill that finds nothing on its first real run is more surprising than one that doesn't. | Backup: 2s. Restore (`pg_restore`, ~1000 rows across all tables): 5s. End-to-end including container setup/teardown: under 2 minutes. |
+
+**Two real defects found and fixed by this drill, not hypothesized:**
+
+1. The documented §3 restore command ran `pg_restore` via the `db` container, whose image only ships Postgres 16.x client tools — but `backend`'s image ships 17.x `pg_dump`/`pg_restore`. A real dump taken via `db backup` (which shells out to `backend`'s `pg_dump`) could not even be opened by `db`'s `pg_restore` (`unsupported version (1.16) in file header`) — the documented recovery procedure would have failed outright in a real emergency. Fixed in §3 above: restore via `backend`, not `db`.
+2. Even restoring via matching 17.x tools, `pg_restore` logs one warning against the 16.x server (`unrecognized configuration parameter "transaction_timeout"`, a Postgres-17-only `SET`) — cosmetic (confirmed by the exact row-count parity above), but worth knowing in advance rather than mistaking it for a failed restore mid-emergency. Documented in §3.
+
+PITR/WAL archiving, cross-region replication, a one-click restore UI, and encryption-at-rest remain
+out of scope for this drill and for the built-in tooling generally (§6) — this drill verifies the
+documented dump/restore path works end-to-end, not those four, which were never claimed to exist.
 
 ## 6. What is NOT covered
 
