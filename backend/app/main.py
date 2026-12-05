@@ -134,12 +134,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 app = FastAPI(
     title=f"{settings.DENTISFLOW_PRODUCT_NAME} API",
-    description="Open source dental clinic management software",
+    description="Dental clinic management software",
     version="2.0.0",
     lifespan=lifespan,
     redirect_slashes=False,
     docs_url="/docs" if settings.ENVIRONMENT == "development" else None,
     redoc_url="/redoc" if settings.ENVIRONMENT == "development" else None,
+    openapi_url="/openapi.json" if settings.ENVIRONMENT == "development" else None,
 )
 
 # Configure rate limiter
