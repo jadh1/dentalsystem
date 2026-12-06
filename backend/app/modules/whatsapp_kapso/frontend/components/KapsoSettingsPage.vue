@@ -255,11 +255,13 @@ function copyWebhook() {
               value-key="value"
               label-key="label"
               :placeholder="t('whatsapp_kapso.notificationType')"
+              class="w-full"
             />
             <USelect
               v-model="mapping.template_name"
               :items="approvedTemplates.map(tpl => ({ label: `${tpl.name} (${tpl.language})`, value: tpl.name }))"
               :placeholder="t('whatsapp_kapso.template')"
+              class="w-full"
             />
             <UButton
               icon="i-lucide-link"
@@ -286,6 +288,7 @@ function copyWebhook() {
             v-model="test.template_name"
             :items="approvedTemplates.map(tpl => ({ label: tpl.name, value: tpl.name }))"
             :placeholder="t('whatsapp_kapso.template')"
+            class="w-full"
           />
           <UButton
             icon="i-lucide-send"

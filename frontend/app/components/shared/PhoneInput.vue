@@ -61,6 +61,23 @@ const rawInput = ref('')
 const touched = ref(false)
 let syncingFromModel = false
 
+// Nuxt UI's UInput only writes its native <input>'s DOM `.value` when the
+// bound `modelValue` prop differs from its previous render. Rejecting every
+// character of an invalid sequence (e.g. typing "jkjs") recomputes `rawInput`
+// back to the same string each keystroke ("" -> "" -> ...), so Vue sees "no
+// change" and never corrects the real element — which already shows the raw,
+// unfiltered keystroke, since a native `type="tel"` input has no built-in
+// character filtering. Force the DOM to match whenever we set rawInput from
+// code, regardless of whether Vue's own diffing thinks it changed.
+const phoneInputRef = useTemplateRef<{ inputRef?: HTMLInputElement }>('phoneInputRef')
+function setRawInput(value: string) {
+  rawInput.value = value
+  nextTick(() => {
+    const el = phoneInputRef.value?.inputRef
+    if (el && el.value !== value) el.value = value
+  })
+}
+
 // The clinic (or, for callers that pass defaultCountry from a live form
 // field — e.g. the clinic settings page's own country picker) can change
 // after this component mounts; adopt it, but only while the field is
@@ -80,19 +97,19 @@ watch(() => props.defaultCountry, (c) => {
 function syncFromModel(value: string) {
   syncingFromModel = true
   if (!value) {
-    rawInput.value = ''
+    setRawInput('')
   } else if (value.startsWith('+')) {
     const parsed = parsePhoneNumberFromString(value)
     if (parsed?.country) {
       country.value = parsed.country
-      rawInput.value = parsed.formatNational()
+      setRawInput(parsed.formatNational())
     } else {
-      rawInput.value = value
+      setRawInput(value)
     }
   } else {
     // Legacy / non-E.164 value already on the record — show as stored,
     // keep whatever country is already selected.
-    rawInput.value = value
+    setRawInput(value)
   }
   syncingFromModel = false
 }
@@ -110,13 +127,29 @@ function emitFromRaw() {
 }
 
 function onInput(value: string | number) {
-  rawInput.value = new AsYouType(country.value).input(String(value))
+  setRawInput(new AsYouType(country.value).input(String(value)))
   emitFromRaw()
 }
 
 function onBlur(event: FocusEvent) {
   touched.value = true
   emit('blur', event)
+}
+
+// Block disallowed characters at the keystroke itself, before they ever
+// land in the DOM — a phone field should refuse letters outright, not
+// accept them and silently correct a moment later. `beforeinput` fires
+// pre-insertion with the text about to be inserted (`event.data`); typing
+// is one character, paste/autocomplete/IME can be several. Deletions and
+// other non-text input types carry no `data` and are always allowed.
+// This is the primary defense; setRawInput's AsYouType correction above
+// stays as a second layer for paths that bypass input events entirely
+// (e.g. a browser extension or autofill setting .value directly).
+const ALLOWED_PHONE_CHARS_RE = /^[0-9+\-() ]*$/
+function onBeforeInput(event: InputEvent) {
+  if (event.data != null && !ALLOWED_PHONE_CHARS_RE.test(event.data)) {
+    event.preventDefault()
+  }
 }
 
 // --- Country picker -----------------------------------------------------
@@ -153,7 +186,7 @@ function selectCountry(iso: string) {
   countrySearch.value = ''
   // Reformat whatever digits are already typed under the newly picked country.
   const digits = rawInput.value.replace(/\D/g, '')
-  rawInput.value = digits ? new AsYouType(country.value).input(digits) : ''
+  setRawInput(digits ? new AsYouType(country.value).input(digits) : '')
   emitFromRaw()
 }
 
@@ -166,6 +199,7 @@ const placeholderText = computed(() => props.placeholder ?? t('shared.phoneInput
 
 <template>
   <UInput
+    ref="phoneInputRef"
     :model-value="rawInput"
     type="tel"
     inputmode="tel"
@@ -179,6 +213,7 @@ const placeholderText = computed(() => props.placeholder ?? t('shared.phoneInput
     class="w-full"
     :ui="{ base: 'ps-24' }"
     @update:model-value="onInput"
+    @beforeinput="onBeforeInput"
     @blur="onBlur"
   >
     <template #leading>

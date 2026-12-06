@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `AppointmentModal.vue`'s cabinet `USelect` was missing `class="w-full"` — the one genuinely-remaining site from the dropdown-width defect family (see root `CLAUDE.md`'s "Form dropdown width convention").
+
 - feat: `update_appointment` now diffs `start_time` before and after a
   plain field edit. When it actually changed, `appointment.updated`'s
   payload carries `rescheduled: true` plus `old_start_time`/

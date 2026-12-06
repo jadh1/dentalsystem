@@ -365,6 +365,7 @@ async function onClearCertificate() {
                 :items="tipoOptions"
                 value-key="value"
                 label-key="label"
+                class="w-full"
               />
             </UFormField>
             <UFormField

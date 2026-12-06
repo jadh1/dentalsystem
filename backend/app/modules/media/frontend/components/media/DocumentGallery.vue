@@ -328,6 +328,7 @@ const totalPages = computed(() => Math.ceil(total.value / pageSize))
                 v-model="editDocumentType"
                 :items="editTypeOptions"
                 value-key="value"
+                class="w-full"
               />
             </UFormField>
 

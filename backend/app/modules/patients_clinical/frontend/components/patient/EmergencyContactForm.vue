@@ -107,6 +107,7 @@ function clearContact() {
             label-key="label"
             :placeholder="t('patients.emergencyContact.relationshipPlaceholder')"
             :disabled="readonly"
+            class="w-full"
           />
         </UFormField>
       </div>

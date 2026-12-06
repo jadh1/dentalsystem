@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `KapsoSettingsPage.vue`'s notification-type/template-mapping/test-template `USelect`s (inside a 3-col grid) were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
+
 - feat: B24 unified cross-channel integration health view —
   `get_integration_health` owns the `whatsapp` entry
   (`WhatsappKapsoSettings` configured/verified + message counts via

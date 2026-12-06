@@ -2,6 +2,8 @@
 
 ## Unreleased — phase 2
 
+- fix: `SistemaTsSettingsPage.vue`'s default-tipo-spesa `USelect` (inside a 3-col grid) was missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
+
 - fix(ui): the settings page's sync-from date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#779): the settings year counts and the opposition date use the clinic's day, not the server's UTC day.

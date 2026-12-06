@@ -208,6 +208,46 @@ UI: Nuxt UI (`UButton`, `UInput`, `UCard`, `UModal`, `USelect`, `UFormField`, `U
 
 TS aliases inside a layer: `~` = layer root, `~~` = host frontend root (use for shared types: `import type { Patient } from '~~/app/types'`).
 
+### Form dropdown width convention (`USelect`/`USelectMenu`)
+
+Nuxt UI v3/v4's generated theme for `USelect`/`USelectMenu` is `inline-flex`
+(content-width) by default — the same category as `UButton`, unlike
+`UInput`/`UTextarea`, which bake `w-full` into their own default theme. Left
+alone, a select's trigger sizes to its *currently selected label*, so it
+visibly resizes the moment a value is picked and looks narrower than its
+sibling `UInput`s in a form grid.
+
+- **Every `USelect`/`USelectMenu` inside a form grid, a stacked
+  single-column form, or any other row where it should match a sibling
+  field's width needs an explicit `class="w-full"` on the component
+  itself.** This is a per-consumer fix, not a global one — see below.
+- **Toolbar/filter-bar selects stay content-width on purpose** (status
+  filters beside a search box or action buttons, e.g.
+  `reports/*.vue`, `telephony/calls/index.vue`,
+  `staff_tasks/tasks/index.vue`, `verifactu/vat-mapping.vue`). Don't add
+  `w-full` there — it would stretch a compact filter across a flex
+  toolbar it's meant to sit inline in. Judge by layout context (a
+  `UFormField`/grid cell/stacked form vs. a `flex` toolbar row), not by
+  file name alone.
+- **Why this isn't a global `app.config.ts` override**: unlike the
+  dropdown *panel* width (`select.slots.content`, already overridden
+  globally in `frontend/app/app.config.ts` — safe because every
+  consumer benefits), the trigger's width is legitimately different
+  between the two contexts above, so forcing it globally would regress
+  every correctly-compact toolbar filter. Fix the consumer, not the
+  theme.
+- **Regression guard**: `frontend/tests/dropdown-width-convention.test.ts`
+  is a static, explicit allowlist of every form-row consumer found by the
+  2026-12-06 codebase-wide audit — it fails if `w-full` is ever stripped
+  from one of them. `frontend/tests/e2e/dropdown-width.spec.ts` is the
+  matching live-browser check (real rendered width, before/after
+  selecting a value). Adding a new form-row `USelect`/`USelectMenu`?
+  Add `class="w-full"` at the call site and a line to both tests —
+  don't extend the global override.
+- Full root-cause writeup:
+  `docs/technical/2026-12-05-select-dropdown-and-clinic-settings-investigation.md`
+  §SPEC C.
+
 ---
 
 ## Backend patterns

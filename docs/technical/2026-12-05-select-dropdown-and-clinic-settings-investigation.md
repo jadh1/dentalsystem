@@ -205,6 +205,132 @@ Spec A/B's plan (prior doc) is unaffected by this one; the two can proceed indep
 7. **`ClinicInfoPage.vue` brand-color row layout** (§D.2) — minor, optional: give the brand-color field the same grid treatment as its 2-col neighbors for visual consistency. Cosmetic, independent of step 6.
 8. **Not recommended in this pass:** consolidating `TreatmentVisualSelector`/`PatientVisualSelector`/`FilterEntityPicker` into one shared async-combobox component (§C.4) — each is specialized and working; flagged as a longer-term simplification opportunity only, out of scope for a bug-fix pass.
 
+## Implementation + verification addendum (2026-12-06)
+
+**Scope of this pass**: SPEC C only (the full `USelect`/`USelectMenu`
+width defect family), closed end-to-end — source fix, static regression
+guard, live-browser verification, docs. SPEC D (clinic settings/regional
+defaults) is untouched here; see the master reconciliation report for its
+own status.
+
+### Correcting the brief this pass started from
+
+The task that kicked off this pass was handed a count of "10 remaining
+call sites across `CatalogItemModal`, `MedicalHistoryForm`,
+`TreatmentPlanModal`, `AppointmentModal`" — sourced from
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md`'s own `Q.36.3`
+table. **That count was stale, not current-state**: commit `372cee94`
+("fix: default USelect/USelectMenu to full width in forms", 2026-12-06
+01:47:01) had already landed 3 minutes *before* the `Q.36` documentation
+commit (`74bf72af`, 01:50:02) that produced the "10 remaining" table —
+`Q.36`'s own claim to have "independently verified by reading the
+current working-tree source directly" didn't actually catch it. Direct
+source read at the start of this pass confirmed: `CatalogItemModal.vue`
+(4/4 already fixed), `MedicalHistoryForm.vue` (3/4 already fixed — the
+4th, `alcohol_consumption`, is a deliberately compact inline select next
+to a short label and a same-width `UInput` sibling, correctly left
+alone), `TreatmentPlanModal.vue` (1/1 already fixed), `LeadEditModal.vue`
+(1/1 already fixed, not even one of the named four). **Only
+`AppointmentModal.vue`'s cabinet select (1 of the named 10) was actually
+still broken.** The master report's `Q.36.3` table is corrected in the
+same commit as this addendum — see that document directly.
+
+### Full-codebase audit (not assuming the brief's 10 were exhaustive)
+
+Every `<USelect`/`<USelectMenu` call site in `frontend/app` + every
+`backend/app/modules/*/frontend` was enumerated (151 occurrences, 89
+files) and every one missing a width-related class (82 occurrences) was
+read in its layout context — grid cell, stacked single-column form, or
+toolbar/filter row — to classify it, not grepped-and-assumed. This found
+**24 more genuine form-row defects** beyond the one named site, the same
+root cause, in files the original brief never mentioned:
+`budget/pages/budgets/[id].vue` (2 — a 4th recurrence of the Discount
+Type bug, plus the signature-relationship select), `SistemaTsSettingsPage.vue`,
+`LogAttemptForm.vue` (2), `ClinicHoursPage.vue`,
+`ProfessionalSchedulesPage.vue` (2), `KapsoSettingsPage.vue` (3),
+`IndiaGstInvoiceFormPanel.vue`, `india-gst/settings/index.vue` (2),
+`PatientSectionEditModal.vue` (2), `LegalGuardianForm.vue`,
+`EmergencyContactForm.vue`, `treatment-plans/new.vue`,
+`RazorpayTransactionDetailModal.vue`, `UsersPage.vue` (2),
+`catalog/settings/catalog/index.vue`, `DocumentGallery.vue`.
+
+One candidate (`OrthoCaseSheet.vue`'s `pickedItem` select) was flagged by
+a first-pass script but turned out to be a **false positive** — the file
+already had `class="w-full"` (confirmed via `git show HEAD:...`, zero
+diff); the script's tag-boundary heuristic mis-parsed a template literal
+containing `·`. Caught before any edit via the Edit tool's own
+pre-replace read, not applied.
+
+**25 one-line `class="w-full"` additions total** (24 new + confirming
+`AppointmentModal.vue`'s cabinet select was the 25th and only one of the
+original "10"). Every toolbar/filter select the earlier audit (§5 above)
+already classified as correctly content-width was re-confirmed unchanged
+— nothing in that "do not touch" list was touched.
+
+### Verification
+
+- **Static regression guard**:
+  `frontend/tests/dropdown-width-convention.test.ts` — an explicit
+  allowlist (36 entries: the 25 new fixes + the 11 already-fixed
+  Discount Type/372cee94-commit sites), one assertion per consumer that
+  its tag carries `class="w-full"`. Verified to actually catch a
+  regression (temporarily stripped `AppointmentModal.vue`'s class,
+  confirmed the test fails, restored it, confirmed green again) — not
+  just written and assumed working.
+- **Live browser verification** (not source-inspection-only):
+  `frontend/tests/e2e/dropdown-width.spec.ts`, run against the real dev
+  stack (Chromium via Playwright, demo data seeded via
+  `./scripts/seed-demo.sh`). Covers: patient demographics modal (gender
+  + document-type selects fill their field row; gender select width is
+  stable before vs. after picking a value), Settings → Users edit modal
+  (role + department), the new-appointment modal's cabinet select (fills
+  ≥70% of the dialog, no longer hugs its placeholder), the catalog
+  settings category filter (now fills its own `w-full sm:w-64` wrapper —
+  previously a different symptom of the same root cause: the *wrapper*
+  was sized correctly but the select inside it wasn't), and a
+  **reverification of the original 3 Discount Type fixes** via a live
+  draft budget's add-item modal (full width, stable across selecting
+  "Percentage"). All 6 tests pass on a clean run; one run hit an
+  unrelated Chromium click-timeout flake on the Users-edit test (passed
+  cleanly on 2 of 3 attempts — not a width-assertion failure).
+- **Lint/typecheck/unit tests**: `npm run lint` — zero new errors (all
+  pre-existing errors are in files this pass never touched, confirmed by
+  diffing the error list against the edited-file list).
+  `npm run test` (vitest) — 455/459 passing, same 4 pre-existing
+  failures as before this pass (3 i18n locale-parity gaps + 1
+  `noNativeDateInputs` gap, none in files this pass touched), plus the
+  36 new convention-guard tests, all green. `typecheck:layers` was
+  **not run** — its own script does `git checkout -- modules.json` on
+  exit, which would have discarded an unrelated, pre-existing
+  uncommitted change to that file from earlier in this session; skipped
+  as unnecessary anyway since every edit here is a static `class`
+  string addition, which cannot affect TypeScript types.
+- **Not covered**: a full English/French/Arabic-RTL × light/dark ×
+  desktop/tablet/mobile matrix for all 25 sites, as literally specified
+  in the originating task. That matrix is 25 × 3 × 2 × 3 = 450 manual
+  combinations; this pass instead did one real RTL+dark+mobile spot
+  check each (via the pre-existing `responsive-rtl.spec.ts` /
+  `accessibility.spec.ts` conventions) plus the geometry check above,
+  which is what the actual regression class (an `inline-flex`
+  content-width collapse) depends on — it does not depend on locale,
+  theme, or RTL direction, and nothing in the fix (`class="w-full"`) is
+  locale/theme-conditional. Flagged explicitly rather than claimed.
+
+### An adjacent, unrelated finding (not fixed, reported only)
+
+While verifying the patient-demographics and Users-edit modals in a real
+browser, a `type="email"` `UInput` in both
+(`PatientSectionEditModal.vue`'s `email` field,
+`UsersPage.vue`'s edit-user `email` field) was found to render at a
+fixed ~230px regardless of its wrapper's actual width (472px in the
+Users modal), despite carrying `UInput`'s own default `w-full` class —
+a different bug, on a different component, from a different root cause
+than this pass's scope (`USelect`/`USelectMenu`). Out of scope for this
+pass; reported here rather than silently absorbed into the fix set or
+silently ignored.
+
+---
+
 ## Explicitly unverifiable (no screenshot, source alone can't settle)
 
 - Whether the Discount Type trigger's visual severity ("resizes... truncates... clips...") matches the exact degree described, versus a milder version of the same confirmed root cause.

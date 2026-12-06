@@ -284,6 +284,7 @@ const categoryOptions = computed(() => [
             value-key="value"
             label-key="label"
             :placeholder="t('catalog.selectCategory')"
+            class="w-full"
           />
         </div>
       </div>

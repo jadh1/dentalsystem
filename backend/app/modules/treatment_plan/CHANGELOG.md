@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: the full-page `treatment-plans/new.vue`'s assigned-professional `USelect` was missing `class="w-full"` (already present on the equivalent field in `TreatmentPlanModal.vue`) — dropdown-width defect family, see root `CLAUDE.md`.
+
 - fix(#867): editing, adding or deleting a session is refused (409) while the plan is locked by a `sent`/`accepted` budget, like item edits. Sessions are repriced to the accepted line and payments books their amounts, so changing them afterwards booked a different total than the patient accepted.
 - fix(#868): adding a manual session (`POST .../items/{item_id}/sessions`) was always a 500. The new session had no `id` until flush. `add_session_manual` now flushes.
 

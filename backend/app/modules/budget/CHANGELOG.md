@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `budgets/[id].vue`'s edit-mode discount-type select (a 4th recurrence of the Discount Type dropdown-width bug) and the signature-relationship select were both missing `class="w-full"` — see root `CLAUDE.md`'s "Form dropdown width convention".
+
 - feat: render `clinic.logo` in the PDF header (Phase 7 "Logo-in-PDF"),
   via the new shared `app.core.pdf_branding.logo_html` helper.
 

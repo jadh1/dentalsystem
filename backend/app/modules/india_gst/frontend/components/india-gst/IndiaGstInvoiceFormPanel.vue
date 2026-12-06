@@ -117,6 +117,7 @@ async function save() {
           :items="stateOptions"
           value-key="value"
           :placeholder="t('indiaGst.form.selectState')"
+          class="w-full"
         />
       </UFormField>
 

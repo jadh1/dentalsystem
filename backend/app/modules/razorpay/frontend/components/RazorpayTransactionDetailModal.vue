@@ -211,6 +211,7 @@ async function submitRefund() {
                 v-model="refundForm.reason_code"
                 :items="REASON_CODES.map(c => ({ label: t(`payments.refund.reasonCodes.${c}`), value: c }))"
                 value-key="value"
+                class="w-full"
               />
             </UFormField>
             <UFormField :label="t('payments.refund.note')">

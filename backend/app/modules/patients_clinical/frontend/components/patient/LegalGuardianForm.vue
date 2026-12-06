@@ -123,6 +123,7 @@ function clearGuardian() {
               value-key="value"
               label-key="label"
               :placeholder="t('patients.legalGuardian.relationshipPlaceholder')"
+              class="w-full"
             />
           </template>
         </UFormField>

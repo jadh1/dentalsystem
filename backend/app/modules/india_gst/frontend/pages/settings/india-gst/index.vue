@@ -191,12 +191,14 @@ async function saveSac(catalogItemId: string) {
               v-model="form.registration_type"
               :items="registrationOptions"
               value-key="value"
+              class="w-full"
             />
           </UFormField>
           <UFormField :label="t('indiaGst.settings.clinicState')">
             <USelectMenu
               v-model="form.clinic_state"
               :items="stateOptions"
+              class="w-full"
               value-key="value"
               :placeholder="t('indiaGst.form.selectState')"
             />

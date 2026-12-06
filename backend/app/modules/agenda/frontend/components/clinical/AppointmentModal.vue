@@ -864,6 +864,7 @@ function openPatientFile() {
                   :size="isMobile ? 'lg' : 'md'"
                   :placeholder="t('appointments.cabinet')"
                   icon="i-lucide-door-open"
+                  class="w-full"
                 />
               </UFormField>
 

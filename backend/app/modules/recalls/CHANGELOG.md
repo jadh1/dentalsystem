@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `LogAttemptForm.vue`'s channel + outcome `USelectMenu`s were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
+
 - fix(ui): the "Set recall" modal's precise-date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#852): a linked appointment must belong to the clinic and to the recall's patient (`link-appointment`, contact attempts, `log_contact_attempt` tool), and an assigned professional must be a professional of the clinic (create, update, `create_recall` tool). Unknown ids were a 500; another patient's appointment was stored, and completing that visit closed this patient's recall. Both now answer 400.

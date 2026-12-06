@@ -486,6 +486,7 @@ async function handleDelete() {
                 value-key="value"
                 label-key="label"
                 :placeholder="t('placeholders.selectRole')"
+                class="w-full"
               />
             </UFormField>
 
@@ -502,6 +503,7 @@ async function handleDelete() {
                 :items="departmentOptions"
                 value-key="value"
                 label-key="label"
+                class="w-full"
               />
             </UFormField>
 

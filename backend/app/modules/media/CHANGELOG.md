@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `DocumentGallery.vue`'s edit-document-type `USelectMenu` was missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
+
 - fix(ui): the photo upload form's "captured at" date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#834): the S3 backend's `retrieve` read the object body (`StreamingBody.read()`, the actual download) on the event loop; only `get_object` ran in the worker thread. A large file stalled every other request for the length of the download. Both now run in the thread.

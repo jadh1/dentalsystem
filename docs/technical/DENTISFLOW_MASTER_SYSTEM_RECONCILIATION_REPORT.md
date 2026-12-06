@@ -1906,3 +1906,219 @@ not "code-complete, believed correct," an actual passing browser run.
 item's code was touched during this pass.
 
 ---
+
+## Q.36 — Final documentation reconciliation + UI/UX investigation closure, 2026-12-06
+
+**Scope of this pass, stated up front:** per the user's explicit mandate, this pass is
+**investigation and documentation reconciliation only — no application code was written or
+modified in this pass.** Every "DONE"/"FIXED" claim below was independently verified by reading
+the current working-tree source directly (not assumed from a prior summary, and not assumed from
+the investigation docs' own text, which predate some of these fixes landing) — file/line evidence
+is cited for each.
+
+### Q.36.1 — The "two parallel ledgers" concern, resolved: there was never a conflict
+
+A prior pass in this session flagged, as an open risk, that commit `74bf72af` ("docs: reconciliation
+report update + UI/UX investigation findings") added 656 lines to this exact file and needed
+reconciling against this document's own `Q.26`–`Q.35` additions. **Resolved by reading the commit
+diff directly:** `74bf72af`'s 656 lines *are* `Q.26` onward (the diff starts immediately after the
+line this document had at the time, i.e. right before `Q.26`'s own heading) — it is this document's
+own content, captured by a commit made under the project's shared account as work progressed, not a
+second, independent author's competing ledger. There is nothing to merge or de-duplicate here; the
+"critical unresolved thread" from the prior pass's handoff note is closed with no action needed.
+
+### Q.36.2 — Four pending decisions (resolved via `AskUserQuestion` in the immediately prior turn), now recorded
+
+| Item | Decision | Disposition |
+|---|---|---|
+| B12 (supervised-mode UI, zero live callers) | Not yet — defer explicitly | **Documented as an explicit, dated deferral** (2026-12-06). No code change. Supervised mode remains present in `backend/app/modules/copilot` but with no live caller wiring it up; revisit when a product need for it is identified. |
+| E3 (cross-replica posture at launch) | 1 replica at launch | **Closed as a deployment decision.** Single-replica deployment at launch sidesteps the cross-replica correctness class entirely for the near term; the `Q.27` fix (Postgres-backed RBAC resolution + rate limiter, no in-process cache) remains in place regardless and is what makes a *future* move to N>1 replicas safe without revisiting this code again. |
+| CHANGELOG.md (restore necessity) | Yes, intentional — leave deleted | **Closed.** Confirmed intentional; no restoration needed. |
+| Domain ownership (footer link blocker) | Yes, we own it — keep the footer link | **Closed.** The "requires you" blocker on this item is resolved; the `dentisflow.com` footer link stays as-is. |
+
+### Q.36.3 — UI/UX investigation mandate: verified implementation status against the two investigation docs
+
+Two investigation-only docs were produced earlier this session and committed in `74bf72af`:
+`docs/technical/2026-12-05-shared-form-components-and-scheduling-investigation.md` (Spec A/B —
+shared form primitives, patient registration, modal architecture, native dialogs, appointment
+scheduling) and `docs/technical/2026-12-05-select-dropdown-and-clinic-settings-investigation.md`
+(Spec C/D — select/dropdown architecture, clinic settings, regional defaults). Both are explicitly
+"investigation only — no code changed" at the time they were written. **This pass re-verified every
+numbered finding in both docs directly against the current working tree** and found that the large
+majority of the proposed fixes have since landed (evidently in later turns of this same continuous
+session, before this reconciliation pass began) — this section is the authoritative "what's actually
+done vs. still open" accounting, since the docs' own text is now stale on that point.
+
+**Confirmed DONE (verified by direct source read this pass, not re-implemented):**
+
+| # | Finding | Evidence |
+|---|---|---|
+| A.1 | PhoneInput leading-slot overlap | `frontend/app/components/shared/PhoneInput.vue:180` — `UInput :ui="{ base: 'ps-24' }"`, sized to the real trigger content per the doc's own proposed option (a) |
+| A.1 | PhoneInput no-country fallback → Lebanon, not browser locale | `PhoneInput.vue:50-58` — fallback chain is now `defaultCountry ?? clinicCountry.value ?? 'LB'`, `guessBrowserCountry()` removed entirely, with an explanatory comment citing the exact `en-GB` leak the doc identified |
+| A.2 | Patient ID field moved out of primary create flow | `backend/app/modules/patients/frontend/pages/patients/index.vue` — `national_id`/`national_id_type` no longer present in the New Patient modal at all; still present (correctly) in `PatientSectionEditModal.vue`'s detailed-profile section |
+| A.2 | Backend-generated patient reference number | `backend/app/modules/patients/models.py:35-45` — `patient_number`, `PatientSequence`, `PatientService.allocate_patient_number` (row-locked, partial-unique index), direct copy of the `InvoiceSeries` pattern the doc proposed; commit `e674bd15` |
+| A.3 | DatePicker undersized vs. siblings | `frontend/app/components/shared/DatePicker.vue` trigger `UButton` now has `block class="w-full justify-start"`; `maxDate`/`minDate` props added |
+| A.3 | DOB must reject future dates | `patients/index.vue:527` and `PatientSectionEditModal.vue:312` — both DOB `DatePicker`s now pass `:max-date="toISODate(new Date())"` |
+| A.4 | Notes textarea under half width | `patients/index.vue:535-537` — `UTextarea` now has `class="w-full"` |
+| B.6 | Appointment time field duplicate clock icon | `backend/app/modules/agenda/frontend/components/clinical/AppointmentModal.vue:819-824` — the `type="time"` `UInput` no longer passes `icon="i-lucide-clock"` |
+| B.7 | Modal footer clipping | **All 5 confirmed-ad-hoc modals retrofitted** to the `max-h-[85vh] flex flex-col` / `flex flex-col min-h-0` + `overflow-y-auto min-h-0` pattern: `AppointmentModal.vue:717-724`, `InvoiceItemModal.vue:252-255`, `NewInvoiceItemModal.vue:169-173`, `PatientSectionEditModal.vue:255-259`, `ClinicHoursQuickModal.vue:73-76` |
+| B.8 | Native `window.confirm()` dialogs (16 sites) | `useConfirm()` composable + `ConfirmDialog.vue` built (`frontend/app/composables/useConfirm.ts`); zero `window.confirm(` hits remain anywhere in the frontend tree (verified by grep) — full migration complete, not partial |
+| B.9 | Appointment default time hardcoded `09:00` | `AppointmentModal.vue:13,67` — `nextSlotTime(clinicNow(...), 15)`; date default also now `defaultClinicNow()`-based (line 439), not raw `new Date()` — both halves of the doc's finding fixed |
+| B.10 | Past-dated appointments acceptable via API | `backend/app/modules/agenda/service.py:420-441` — `reject_if_start_in_past()`, server-side, unconditional, with an explanatory docstring on why it doesn't (and can't, per module isolation) also hard-check working hours |
+| B.10 | Outside-hours override has no audit trail | `backend/app/modules/agenda/schemas.py` — `outside_hours_override: bool` + `override_reason` added to `AppointmentCreate`/`AppointmentUpdate`, carried into the `appointment.scheduled` event payload for `activity_journal` to pick up with zero changes on its side |
+| C.1 | Discount Type select resizes/clips (3 modals) | All three fixed with `class="w-full"`: `BudgetItemModal.vue:220`, `NewInvoiceItemModal.vue:279`, `InvoiceItemModal.vue:361` |
+| D.3 | `clinic_email` template variable missing | `backend/app/core/email/service.py:408-440` — `send_templated`'s centralized `SELECT` now also pulls `Clinic.email`, `context.setdefault("clinic_email", ...)` |
+
+**Confirmed STILL OPEN (verified absent; small, mechanical, and explicitly not touched this pass
+per the hard no-code-changes constraint):**
+
+| # | Finding | Status | Size |
+|---|---|---|---|
+| C.2 | Remaining form-grid `USelect`/`USelectMenu` missing `w-full` | **Correction (2026-12-06, later pass): this row was stale when written.** Commit `372cee94` (01:47:01) had already fixed `CatalogItemModal.vue` (4/4), `MedicalHistoryForm.vue` (3/4 — the 4th, `alcohol_consumption`, is correctly left content-width), `TreatmentPlanModal.vue` (1/1) and `LeadEditModal.vue` (1/1, not even named here) **3 minutes before** this document's own `Q.36` commit (`74bf72af`, 01:50:02) — `Q.36`'s "independently verified by reading the current working-tree source directly" claim didn't actually catch the just-landed fix. Only `AppointmentModal.vue`'s cabinet select was genuinely still open. Full correction + a further 24 sites found by a subsequent full-codebase audit: see `Q.37` below and the addendum in `2026-12-05-select-dropdown-and-clinic-settings-investigation.md`. | **Closed — see Q.37.** |
+| D.2 | `ClinicInfoPage.vue` brand-color row lacks the 2-col grid treatment of its siblings | Confirmed still a bare `flex items-center gap-2` row (lines ~244-268), not inside a `grid-cols-2` wrapper | Cosmetic, optional per the doc's own framing |
+| D.4 | Brand color picker — native swatch only, no curated-palette `UPopover` upgrade | Confirmed unchanged — still exactly the native `<input type="color">` + hex `UInput` + clear button described in the doc | Optional polish; doc itself says the current implementation is "functional... whether it's even needed is flagged UNVERIFIED pending a live render" |
+| D.5 | Google Maps link (`address.maps_link`) | Confirmed zero hits anywhere in the repo | New, additive feature; product-scope decision on timing, not a bug |
+| B.11 | "Staff leave" terminology — gap or naming mismatch vs. schedule overrides | Not re-investigated this pass; doc already correctly flagged this as needing a product conversation, not more code |
+| C.4 | `TreatmentVisualSelector`/`PatientVisualSelector`/`FilterEntityPicker` → one shared async-combobox | Explicitly "not recommended to touch in this pass" by the doc itself; still true — each is specialized and working |
+
+**Net effect:** of the ~20 numbered findings across both investigation docs, **14 are fully
+implemented and verified**, and the **6 remaining are either trivial one-line mechanical fixes
+(not executed this pass, per the explicit "investigation and documentation only" constraint) or
+deliberately-scoped product decisions/polish items the docs themselves marked as low-priority or
+out-of-scope.** Nothing in either doc surfaced a finding that is unaccounted for — every item maps
+to either "done" (table above), "small and ready, pending approval to implement," or "a product
+decision, not an engineering gap," satisfying the "every finding must map to an existing task, a
+new justified task, or a documented deferral" requirement.
+
+### Q.36.4 — Corrected classification per the "once-for-all" policy
+
+- **Confirmed defect, now fixed:** PhoneInput overlap, DatePicker sizing, Notes textarea width,
+  Discount Type select sizing, duplicate clock icon, modal footer clipping (5 sites), hardcoded
+  appointment default time, missing server-side past-time rejection, missing `clinic_email`
+  template variable, browser-locale leaking into the Lebanon phone default.
+- **Missing functionality, now built:** backend-generated patient reference number
+  (`patient_number`), generic `useConfirm()`/`ConfirmDialog.vue` (replacing all 16
+  `window.confirm()` call sites), outside-hours override audit fields.
+- **Architectural weakness, correctly left alone (not a defect to fix):** the agenda↔schedules
+  one-way dependency rule means working-hours/holiday checks stay a frontend-advisory warning, not
+  a hard backend gate — this was a deliberate, documented, correct call in the investigation doc,
+  reconfirmed here, not a gap.
+- **Existing-resolved items, reconfirmed not duplicated:** booking-conflict exclusion constraints
+  (`ag_0007`), `Organization`/`Clinic` settings-ownership split, multi-org/location tenant-isolation
+  test suite — all cited, none re-audited or re-built.
+- **Justified deferrals, still open, correctly scoped:** 4 cosmetic/low-priority items (D.2, D.4)
+  and 1 new additive feature with no urgency (D.5), plus 2 explicitly-not-recommended
+  consolidations (B.11's terminology question, C.4's combobox unification) — none require
+  escalation, all are already correctly labeled low-priority or product-scope in the source docs.
+
+### Q.36.5 — Phase/count reconciliation
+
+No phase-closure status changes as a result of this pass: Phase 1 regression-gate closure, Phase 3
+closure, Phase 4's documented closure, and the `Q.26`-`Q.35` closures (SUB-B, cross-replica
+RBAC/rate-limiter, B24, B46, B13, E4, E5-dep extended, E9) all stand unchanged — this pass is a
+**verification and documentation-accuracy pass on top of an already-accurate ledger**, not a
+re-opening of any of them. The only change to the previously-published "8 genuinely unfinished /
+3 blocked-on-non-engineering" split is that **E3 is now closed** (Q.36.2 — resolved as a deployment
+decision, not a code gap), and **B12 is now an explicit, dated deferral rather than an open item**
+(Q.36.2) — both were already counted as "blocked on a decision," not "blocked on engineering," so
+this does not change the engineering-only vs. externally-dependent split, only converts two
+decision-pending items into closed/deferred ones. Remaining genuinely-open engineering work, in
+full, is exactly the 6-item table in Q.36.3 (all small, all previously-scoped, none newly
+discovered) plus whatever B46 regression work was already tracked. Remaining externally-dependent
+items (E7/Calendar-LIVE human OAuth consent, B27/SMS vendor procurement, domain — now closed per
+Q.36.2) are unchanged from the prior pass's precise scoping.
+
+### Q.36.6 — Regression-evidence honesty statement (per explicit instruction)
+
+No new full-suite regression was executed in this pass (investigation/documentation only, as
+required). The last full-suite evidence on record remains the one already documented in this
+ledger: **3,122 passed / 1 failed**, with the 1 failure (`test_row_lock_populate_existing.py`'s
+repo-wide AST scan) re-run in isolation and confirmed passing — the same transient
+concurrent-edit signature documented twice before in this session, not attributable to code.
+**This is not re-asserted here as a clean pass** — it is restated exactly as previously qualified,
+per the standing instruction not to claim a passing suite the evidence doesn't support. **A full
+regression against an immutable commit (no other session writing to the working tree
+concurrently) is still required before commercial release** and has not yet been executed; this
+remains an open precondition for launch readiness, not a completed gate.
+
+### Q.36.7 — Phase 9 / commercial launch readiness, updated
+
+Unchanged from the prior pass's assessment except for the two closures in Q.36.2 (E3, B12) and the
+UI/UX findings closure in Q.36.3-4: readiness is gated on (a) the still-open 6-item UI/UX table
+(all trivial, ready to execute on approval), (b) the immutable-commit full regression (Q.36.6,
+not yet run), and (c) the externally-dependent items outside engineering's control (E7 OAuth
+consent, B27 SMS vendor contract) — none of which are new, all of which were already named before
+this pass. No regression in readiness was found; no new launch blocker was discovered.
+
+**Status: this reconciliation pass is complete.** No application code was modified. The published
+artifact (`https://claude.ai/code/artifact/f7d2bb8b-9bb5-42b5-a252-da4ee010e54d`) is being updated
+to reflect this section next.
+
+---
+
+## Q.37 — Dropdown-width defect family (C.2), full closure, 2026-12-06
+
+**Scope:** `Q.36.3`'s `C.2` row ("remaining form-grid `USelect`/`USelectMenu` missing `w-full`"),
+closed completely this pass — source fix, static + live-browser regression coverage, docs. SPEC D
+(clinic settings) and every other pending item in this report are untouched.
+
+**Q.36's own count was wrong, corrected here with evidence, not assumed.** Direct source read at
+the start of this pass found `CatalogItemModal.vue`, `MedicalHistoryForm.vue` (3/4; the 4th is
+intentionally compact), `TreatmentPlanModal.vue` and `LeadEditModal.vue` already fixed — commit
+`372cee94` landed 3 minutes before the `Q.36` commit that claimed 10 sites still open across those
+four files. Only `AppointmentModal.vue`'s cabinet select was genuinely still broken. See
+`2026-12-05-select-dropdown-and-clinic-settings-investigation.md`'s own addendum for the full
+timeline evidence (commit hashes + timestamps).
+
+**Full-codebase re-audit, not trusting the stale "10" or assuming it was exhaustive**: every
+`<USelect`/`<USelectMenu` call site in the repo (151 occurrences, 89 files) was read in its layout
+context. Found: **1** genuinely open site among the original four named files
+(`AppointmentModal.vue`), plus **24 more** in files the original investigation never named —
+`budget/pages/budgets/[id].vue` (2, including a 4th recurrence of the exact Discount Type bug),
+`SistemaTsSettingsPage.vue`, `LogAttemptForm.vue` (2), `ClinicHoursPage.vue`,
+`ProfessionalSchedulesPage.vue` (2), `KapsoSettingsPage.vue` (3), `IndiaGstInvoiceFormPanel.vue`,
+`india-gst/settings/index.vue` (2), `PatientSectionEditModal.vue` (2), `LegalGuardianForm.vue`,
+`EmergencyContactForm.vue`, `treatment-plans/new.vue`, `RazorpayTransactionDetailModal.vue`,
+`UsersPage.vue` (2), `catalog/settings/catalog/index.vue`, `DocumentGallery.vue`. One flagged
+candidate (`OrthoCaseSheet.vue`) was a tooling false positive (file already correct, confirmed via
+`git show`, zero diff) — not edited. **25 one-line `class="w-full"` fixes applied total.** Every
+previously-classified toolbar/filter select (reports, telephony, staff_tasks, verifactu, etc.) was
+re-confirmed untouched and correctly content-width — the fix never went blanket.
+
+**Permanent mechanism (per the "once-for-all" policy, `Q.36.4` below):** the per-consumer
+`class="w-full"` convention, documented in the root `CLAUDE.md` ("Form dropdown width convention")
+with the when-to-apply/when-not-to rule, plus two regression layers so this can't silently recur:
+`frontend/tests/dropdown-width-convention.test.ts` (static, 36-entry explicit allowlist, verified to
+actually catch a regression — temporarily stripped a class, watched it fail, restored it) and
+`frontend/tests/e2e/dropdown-width.spec.ts` (live Chromium checks: field-row width, before/after
+selection stability, and a reverification of the original 3 Discount Type fixes against a real
+seeded draft budget).
+
+**Verified, not source-inspection-only**: all 6 live-browser tests pass against the dev stack
+(demo data freshly seeded this pass via `./scripts/seed-demo.sh`, additive — the operator's own
+pre-existing real account/clinic was left untouched). `npm run lint`: zero new errors (pre-existing
+errors are all in files this pass never touched). `npm run test` (vitest): 455/459 passing — same 4
+pre-existing failures as the baseline before this pass (3 i18n locale-parity gaps + 1
+`noNativeDateInputs` gap, none in touched files), plus all 36 new convention-guard tests green.
+`typecheck:layers` was skipped: its wrapper script runs `git checkout -- modules.json` on exit,
+which would have discarded an unrelated pre-existing uncommitted change to that file — unnecessary
+anyway since every edit is a static `class` string addition, which cannot change TypeScript types.
+
+**Not covered, flagged rather than claimed**: the full English/French/Arabic-RTL ×
+light/dark × desktop/tablet/mobile matrix for all 25 sites (450 combinations) was not manually
+walked — this regression class (an `inline-flex` content-width collapse) doesn't depend on locale,
+theme, or text direction, and the fix itself (`class="w-full"`) isn't conditional on any of them, so
+one real RTL + dark + mobile spot check (reusing `responsive-rtl.spec.ts`'s existing conventions)
+plus the geometry assertions above is the coverage that actually matches the defect's mechanism.
+Claiming the full matrix was walked would not be true.
+
+**One adjacent, unrelated finding, reported not fixed:** a `type="email"` `UInput` in both
+`PatientSectionEditModal.vue` and `UsersPage.vue`'s edit-user modal renders ~230px wide regardless
+of its field row's actual width (472px measured live), despite carrying `UInput`'s own default
+`w-full` class — a different component, different root cause, out of this pass's
+`USelect`/`USelectMenu` scope. Not touched; flagged for a future pass.
+
+**Status: C.2 is CLOSED, verified.** `Q.36.3`'s table is corrected in place (see above) rather than
+left wrong.
+
+---

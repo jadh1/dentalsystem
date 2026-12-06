@@ -192,6 +192,7 @@ function goBack() {
             :items="professionalOptions"
             :placeholder="t('treatmentPlans.fields.selectProfessional')"
             value-key="value"
+            class="w-full"
           />
         </UFormField>
 

@@ -72,6 +72,7 @@ async function submit() {
         :items="channelOptions"
         value-key="value"
         label-key="label"
+        class="w-full"
       />
     </UFormField>
     <UFormField :label="t('recalls.logAttempt.outcome')">
@@ -80,6 +81,7 @@ async function submit() {
         :items="outcomeOptions"
         value-key="value"
         label-key="label"
+        class="w-full"
       />
     </UFormField>
     <UFormField :label="t('recalls.logAttempt.note')">

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `ClinicHoursPage.vue`'s and `ProfessionalSchedulesPage.vue`'s override-kind `USelect`s, and the latter's select-professional field, were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
+
 - fix(ui): the clinic-hours and professional-schedules override start/end-date fields now use the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#779): `find_free_slots` without `date_from` starts on the clinic's day, not the server's UTC day.

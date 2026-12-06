@@ -209,6 +209,7 @@ onMounted(async () => {
           v-model="selectedProfessional"
           :items="professionalOptions"
           :placeholder="t('schedules.professionalHours.selectProfessional')"
+          class="w-full"
         />
       </UFormField>
     </UCard>
@@ -274,6 +275,7 @@ onMounted(async () => {
                 { label: t('schedules.overrides.unavailable'), value: 'unavailable' },
                 { label: t('schedules.overrides.customHours'), value: 'custom_hours' }
               ]"
+              class="w-full"
             />
           </UFormField>
 

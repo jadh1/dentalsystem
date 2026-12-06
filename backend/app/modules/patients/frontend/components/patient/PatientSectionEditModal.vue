@@ -319,6 +319,7 @@ const canSave = computed(() => {
                 value-key="value"
                 label-key="label"
                 :placeholder="t('patients.gender.select')"
+                class="w-full"
               />
             </UFormField>
             <UFormField :label="t('patients.nationalIdType')">
@@ -327,6 +328,7 @@ const canSave = computed(() => {
                 :items="nationalIdTypeOptions"
                 value-key="value"
                 label-key="label"
+                class="w-full"
               />
             </UFormField>
             <UFormField :label="t('patients.nationalId')">

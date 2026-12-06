@@ -228,6 +228,7 @@ onMounted(load)
                 { label: t('schedules.overrides.closed'), value: 'closed' },
                 { label: t('schedules.overrides.customHours'), value: 'custom_hours' }
               ]"
+              class="w-full"
             />
           </UFormField>
 

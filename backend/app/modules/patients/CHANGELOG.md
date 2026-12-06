@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `PatientSectionEditModal.vue`'s gender + document-type `USelect`s were missing `class="w-full"` (narrower than the stacked form's other fields) — dropdown-width defect family, see root `CLAUDE.md`.
+
 - feat: Phase 4 Batch 3 (`BASE_SYSTEM_PHASE2_FOUNDATION.md`) — the
   `PatientLocationAccess` grant table, the only new authorization
   primitive for controlled cross-location patient sharing. `pat_0004`

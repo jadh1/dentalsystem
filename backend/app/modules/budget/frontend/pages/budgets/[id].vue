@@ -766,6 +766,7 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
                       { label: t('budget.percentage'), value: 'percentage' },
                       { label: t('budget.absolute'), value: 'absolute' }
                     ]"
+                    class="w-full"
                   />
                 </UFormField>
                 <UFormField :label="t('budget.discountValue')">
@@ -1102,6 +1103,7 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
                   { label: t('budget.signature.guardian'), value: 'guardian' },
                   { label: t('budget.signature.representative'), value: 'representative' }
                 ]"
+                class="w-full"
               />
             </UFormField>
           </form>
