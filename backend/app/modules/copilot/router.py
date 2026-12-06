@@ -411,10 +411,16 @@ async def test_settings_connection(
 
 def _provider_usage_response(row: CopilotSettings) -> ProviderUsageResponse:
     applicable = row.provider == "openrouter"
-    has_key = applicable and bool(
-        CopilotSettingsService.decrypted_api_key(row)
-        or get_configured_api_key(get_provider_spec("openrouter"))
-    )
+    # Deliberately the clinic's OWN key only, never the deployment-wide
+    # fallback: that shared key's "/key" balance is platform-aggregate
+    # (every clinic funded off it contributes to that one number), so
+    # reporting it as "this clinic's usage" would leak the platform's own
+    # account-level financial data to any clinic relying on
+    # Dentisflow-managed AI (every clinic by default, Stage 1). Falling
+    # back to the shared key is still correct for actually *running*
+    # inference (``get_provider()`` in bridge.py/test-connection) — only
+    # this usage-reporting surface must stay clinic-owned-key-only.
+    has_key = applicable and bool(CopilotSettingsService.decrypted_api_key(row))
     return ProviderUsageResponse(
         provider=row.provider,
         applicable=applicable,

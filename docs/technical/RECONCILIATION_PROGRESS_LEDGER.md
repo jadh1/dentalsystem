@@ -1443,3 +1443,71 @@ consent, SMS/telephony vendor selection, Meta Business Portfolio, Resend
 build, backup/restore drill execution, cross-replica RBAC cache fix — the
 last one is design-complete per the investigation doc but implementation-
 not-authorized).
+
+### 6.56 AI/OpenRouter investigation + Stage 1 permanent repair (2026-12-06)
+
+Full investigation, then an explicitly-scoped Stage 1 implementation pass,
+both documented in full in the new
+`AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`. Summary, not a
+restatement — see that document for complete evidence.
+
+**Root cause of "AI doesn't work" found and fixed**: `COPILOT_PROVIDER_DEFAULT`
+named `openai` with no `OPENAI_API_KEY` configured anywhere in this
+deployment, while `OPENROUTER_API_KEY` — the only credential actually
+forwarded — sat unused. Every brand-new clinic's first Copilot interaction
+lazy-created a settings row against the broken default and failed on the
+spot. Fixed by changing the default to `openrouter` (reusing the existing
+setting, no new env var), closing the compose/template forwarding gaps
+that would have undermined it (`docker-compose.yml`/`docker-compose.prod.yml`
+never forwarded the var at all; `docker-compose.coolify.yml` forwarded the
+stale value), and a new Alembic migration (`cop_0008`) repairing any
+already-orphaned clinic without disturbing a deployment where `openai`
+genuinely has its own working key.
+
+**A second, previously-undocumented defect found while verifying the
+first**: once `openrouter` becomes the default, every clinic without its
+own key relies on the deployment-wide shared key — and the existing
+`provider-usage`/`provider-usage/refresh` endpoints would have reported
+*that shared key's own* OpenRouter balance (platform-aggregate across
+every clinic funded off it) as if it were each individual clinic's
+personal usage. Fixed before this pass closed; the earlier
+`E9`/`Q.33` "OpenRouter CLOSED" verification in the master report tested
+only the balance-check endpoint, never a real completion call, and did not
+anticipate this interaction with the default-provider fix — recorded as a
+correction, not a retraction of that earlier narrow finding.
+
+**Corrects two stale claims this pass newly discovered are stale** (master
+report `K-5`/`L-6`, now superseded by `K-6`/`L-7`): the Copilot budget
+race condition (`A2-dep.copilot-budget`) was already fixed in current
+source (`SELECT ... FOR UPDATE` present, with its own docstring citing the
+fix) — `K-5`'s "CONFIRMED CONCURRENCY-UNSAFE" was accurate against an
+older source read, not current HEAD. `L-6`'s claim that
+`monthly_cost_limit_cents` is enforced is simply wrong — grepped zero
+enforcement call sites; only `monthly_token_limit` is ever read by
+`ClinicBudgetGuard`.
+
+**Evidence, not narration**: full backend suite after every change —
+**3148 passed, 2 skipped (pre-existing), 0 failed.** Real (non-mocked)
+OpenRouter inference verified twice: once at the provider layer during
+investigation (synthetic "PONG" round trip), once through the complete
+authenticated HTTP+SSE stack during Stage 1
+(`tests/test_copilot_live_openrouter_e2e.py`, skipped automatically with no
+key configured) — session creation, real low-cost completion, SSE frames,
+`CopilotConversation`/`CopilotMessage` persistence with real non-zero
+token counts, tenant isolation (a different clinic gets 404 on the same
+conversation id). New regression coverage for the compose/template
+consistency (`test_copilot_provider_default_config.py`), the migration
+logic against real Postgres (`test_provider_default_repair_migration.py`),
+and the leak fix (new + rewritten cases in
+`test_copilot_provider_usage.py`/`test_copilot_provider_usage_router.py`).
+
+**Outstanding, by explicit instruction — not done this pass**: credential
+rotation for the OpenRouter key that was briefly echoed to terminal during
+the original investigation (no code dependency, can happen independently
+at any time); the $10/month allowance ledger, AI enable/disable, managed/
+own-key UI modes, platform-wide spend ceiling, automatic usage monitoring
+(`B30`), SaaS-dashboard integration, and commercial-use confirmation — all
+Stage 2+, documented as a plan in the investigation doc, not approved for
+implementation in this pass. **This repair makes Copilot reachable, not
+commercially safe to run unmetered** — no dollar-denominated spending
+limit exists yet for any organization.

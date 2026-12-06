@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- fix: Stage 1 of the AI/OpenRouter permanent repair
+  (`AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`) —
+  `COPILOT_PROVIDER_DEFAULT` named `openai` while the only credential
+  this platform centrally funds is `OPENROUTER_API_KEY`, so every
+  brand-new clinic's first chat turn raised `LLMConfigError` with no
+  recovery short of a manual DB edit. Changed the default to
+  `openrouter`; forwarded it in `docker-compose.yml`/`docker-compose.prod.yml`
+  (previously missing from both — only `docker-compose.coolify.yml` had
+  it, and with the old value) and documented it in `.env.example`/
+  `.env.prod.example`. `cop_0008` repairs clinics already orphaned on
+  the old default (provider `openai`, no clinic-owned key) — skipped
+  entirely on a deployment that actually configured `OPENAI_API_KEY`,
+  so a genuinely-working "openai" clinic is never touched.
+- fix: same pass — `GET/POST /provider-usage*` fell back to the
+  deployment-wide key to answer "does this clinic have a key" and then
+  reported that *shared* key's own OpenRouter balance as if it were the
+  clinic's personal usage. Once `openrouter` became the default, this
+  would have shown the platform's own aggregate account balance to
+  every clinic's settings page. Usage reporting (not inference — that
+  still correctly falls back to the deployment key) is now
+  clinic-owned-key-only; a managed-AI clinic with no own key gets a
+  clear "not available" message instead of a real number.
 - feat: B24 unified cross-channel integration health view —
   `get_integration_health` owns the `copilot` entry (API-key-configured
   check; `provider_usage_synced_at`/`_sync_error` read as a

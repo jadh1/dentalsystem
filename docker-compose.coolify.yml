@@ -93,8 +93,11 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
-      # Which provider a clinic gets before it picks one in settings.
-      COPILOT_PROVIDER_DEFAULT: ${COPILOT_PROVIDER_DEFAULT:-openai}
+      # Which provider a clinic gets before it picks one in settings —
+      # must name a provider this deployment actually forwards a
+      # credential for (Dentisflow centrally funds OpenRouter; see
+      # AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md Stage 1).
+      COPILOT_PROVIDER_DEFAULT: ${COPILOT_PROVIDER_DEFAULT:-openrouter}
       # Output ceiling per assistant turn. Forwarded for the same reason
       # as the keys: the backend enumerates its environment, so a value
       # set in Coolify never reaches the container otherwise. The bridge

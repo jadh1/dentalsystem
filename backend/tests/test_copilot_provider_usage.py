@@ -176,23 +176,30 @@ async def test_non_openrouter_provider_is_a_silent_noop(db_session, test_clinic,
 
 
 @pytest.mark.asyncio
-async def test_no_key_anywhere_sets_error_without_calling_openrouter(
+async def test_no_clinic_owned_key_sets_an_actionable_error_without_calling_openrouter(
     db_session, test_clinic, monkeypatch
 ):
     # Selecting openrouter at all requires a resolvable key at that
-    # moment (service.update's own validation) — so select it while one
-    # exists, then simulate it going missing by refresh time (e.g. an
-    # operator unset the deployment-wide var after the clinic switched).
+    # moment (service.update's own validation) — so select it while the
+    # deployment-wide var exists, then remove it. The row still has no
+    # clinic-owned key either way: refresh must never fall back to that
+    # deployment-wide var to decide "has a key" for reporting purposes
+    # (that fallback is exactly the shared-platform-balance leak this
+    # module's Stage 1 fix closes — see
+    # test_deployment_key_is_never_used_for_live_usage_reporting below).
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "sk-or-temporarily-present")
     await CopilotSettingsService.update(db_session, test_clinic.id, {"provider": "openrouter"})
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "")
 
     def fail_if_called(*_a, **_k):
-        raise AssertionError("fetch_key_info must not be called with no resolvable key")
+        raise AssertionError("fetch_key_info must not be called with no clinic-owned key")
 
     monkeypatch.setattr("app.modules.copilot.service.fetch_key_info", fail_if_called)
     row = await CopilotSettingsService.refresh_provider_usage(db_session, test_clinic.id)
-    assert row.provider_usage_sync_error == "No OpenRouter API key is configured for this clinic."
+    assert row.provider_usage_sync_error == (
+        "This clinic is using Dentisflow-managed AI — live balance is only "
+        "available for a clinic's own OpenRouter key. Configure one below to see it."
+    )
     assert row.provider_usage_synced_at is None
 
 
@@ -272,21 +279,28 @@ async def test_failed_refresh_preserves_last_known_numbers(db_session, test_clin
 
 
 @pytest.mark.asyncio
-async def test_deployment_key_is_used_when_clinic_has_none(db_session, test_clinic, monkeypatch):
+async def test_deployment_key_is_never_used_for_live_usage_reporting(
+    db_session, test_clinic, monkeypatch
+):
+    """The deployment-wide key funds actual inference (bridge.py's
+    ``get_provider()`` still falls back to it, by design — Architecture A).
+    This usage-REPORTING path must not: its "/key" balance is the shared
+    account's aggregate figure across every clinic funded off it, not this
+    one clinic's own number, so showing it here would leak platform-level
+    financial data to an ordinary clinic admin (AI_OPENROUTER_CONFIGURATION_
+    AND_BUDGET_INVESTIGATION.md §3/§10)."""
     monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "sk-or-deployment-fallback")
     await CopilotSettingsService.update(db_session, test_clinic.id, {"provider": "openrouter"})
 
-    seen = {}
-
-    async def fake_fetch(api_key: str) -> pu.OpenRouterKeyInfo:
-        seen["api_key"] = api_key
-        return pu.OpenRouterKeyInfo(
-            usage_usd=0.0, limit_usd=None, limit_remaining_usd=None, is_unlimited=True
+    def fail_if_called(*_a, **_k):
+        raise AssertionError(
+            "must never call OpenRouter's /key endpoint with the shared deployment key"
         )
 
-    monkeypatch.setattr("app.modules.copilot.service.fetch_key_info", fake_fetch)
-    await CopilotSettingsService.refresh_provider_usage(db_session, test_clinic.id)
-    assert seen["api_key"] == "sk-or-deployment-fallback"
+    monkeypatch.setattr("app.modules.copilot.service.fetch_key_info", fail_if_called)
+    row = await CopilotSettingsService.refresh_provider_usage(db_session, test_clinic.id)
+    assert row.provider_usage_sync_error is not None
+    assert row.provider_usage_usd is None
 
 
 @pytest.mark.asyncio

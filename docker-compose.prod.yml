@@ -87,6 +87,12 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      # Which provider a clinic's settings lazy-create with before it
+      # picks one of its own — must name a provider this deployment
+      # actually forwards a credential for (Dentisflow centrally funds
+      # OpenRouter; see AI_OPENROUTER_CONFIGURATION_AND_BUDGET_
+      # INVESTIGATION.md Stage 1).
+      COPILOT_PROVIDER_DEFAULT: ${COPILOT_PROVIDER_DEFAULT:-openrouter}
       # Output ceiling per assistant turn (tokens); forwarded so the
       # value in .env reaches the container instead of the 4096 default.
       COPILOT_MAX_TOKENS: ${COPILOT_MAX_TOKENS:-4096}

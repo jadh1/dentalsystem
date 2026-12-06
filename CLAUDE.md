@@ -373,6 +373,38 @@ TESTING=false
 DEMO_MODE=false           # public demo: blocks user edits/removal + module lifecycle (see block_in_demo)
 ```
 
+### AI / Copilot provider configuration
+
+`COPILOT_PROVIDER_DEFAULT` (default `openrouter`) is the provider a
+clinic's `copilot_settings` row lazy-creates with before an admin ever
+touches `/settings/integrations/copilot`. **It must always name a
+provider this deployment actually forwards a credential for** — Dentisflow
+centrally funds one OpenRouter account (Architecture A), so OpenRouter is
+the only provider every deployment can assume works out of the box.
+Changing this setting without also configuring and forwarding the
+matching `*_API_KEY` reproduces the Stage 1 defect (every brand-new
+clinic's first chat turn raises `LLMConfigError`) — see
+`docs/technical/AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`
+for the root cause, and `tests/test_copilot_provider_default_config.py` /
+`tests/test_copilot_compose_wiring.py` for the regression guards that
+check every `*_API_KEY` and `COPILOT_PROVIDER_DEFAULT` actually reaches
+the container in every compose stack.
+
+A clinic's own key (`copilot_settings.api_key_encrypted`, encrypted)
+always wins when set; otherwise the deployment-wide key funds that
+clinic's inference. **That deployment-wide/shared key's own OpenRouter
+balance must never be reported back to a clinic as "its usage"** — that
+number is the platform's aggregate across every clinic sharing it, not
+one organization's own spend. `GET/POST /api/v1/copilot/provider-usage*`
+only ever reports real numbers for a clinic that configured its *own*
+key (`_provider_usage_response` in `router.py`, `refresh_provider_usage`
+in `service.py`); a managed-AI clinic with no own key gets a clear "not
+available" message instead. No organization-level dollar allowance,
+budget-enforcement ledger, or platform-wide spend cap exists yet — only
+Stage 1 (provider-default repair + this leak fix) is implemented;
+treat the rest of `AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`'s
+proposed architecture as not yet built.
+
 ---
 
 ## Troubleshooting

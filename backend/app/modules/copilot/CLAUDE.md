@@ -72,6 +72,33 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
 
 ## Gotchas / non-obvious invariants
 
+- **`COPILOT_PROVIDER_DEFAULT` must always name a provider this
+  deployment actually forwards a credential for.** It's what
+  `CopilotSettingsService.get_or_create` uses for a clinic's very first
+  settings row — pointing it at a provider with no forwarded key makes
+  every such clinic's first chat turn fail with no recovery short of a
+  manual DB edit (Stage 1 root cause,
+  `docs/technical/AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`).
+  Dentisflow centrally funds OpenRouter, so that's the default; changing
+  it means also configuring and forwarding the matching `*_API_KEY` in
+  every compose stack (`tests/test_copilot_provider_default_config.py`
+  guards all three). `cop_0008` is a one-time data repair for clinics
+  already orphaned on the old default — it is not itself the fix and
+  does nothing on a deployment where `OPENAI_API_KEY` is genuinely
+  configured.
+- **Provider-usage *reporting* is clinic-owned-key-only — never fall
+  back to the deployment-wide key there, even though inference itself
+  correctly does.** `_provider_usage_response` (router.py) and
+  `refresh_provider_usage` (service.py) both resolve the key for
+  display purposes from `CopilotSettingsService.decrypted_api_key(row)`
+  alone. The deployment-wide key is shared by every clinic on this
+  Dentisflow-managed-AI deployment, so its own `/key` balance is a
+  platform-aggregate number — reporting it as "this clinic's usage"
+  would leak every other clinic's contribution to that same number.
+  `get_provider()` in `bridge.py`/the test-connection endpoint is the
+  one place that *should* still fall back to the deployment key —
+  that's what makes managed AI work at all; only the usage-display
+  surface stays scoped to a clinic's own key.
 - **`ClinicBudgetGuard.check()` is async and takes a row lock — don't
   make it synchronous again.** It's called once per provider round-trip
   inside `orchestrator.run_turn`'s loop (`await budget.check()`), so a

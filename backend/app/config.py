@@ -307,7 +307,17 @@ class Settings(BaseSettings):
     # bundled service, so run an Ollama service on that name or set this
     # to a reachable URL.
     OLLAMA_BASE_URL: str = "http://ollama:11434"
-    COPILOT_PROVIDER_DEFAULT: str = "openai"
+    # Dentisflow-managed AI (Architecture A, AI_OPENROUTER_CONFIGURATION_AND_
+    # BUDGET_INVESTIGATION.md): one centrally funded OpenRouter account is
+    # the credential this platform actually provisions for every
+    # deployment, so it is the only provider a brand-new clinic's
+    # lazy-created `copilot_settings` row (`CopilotSettingsService.
+    # get_or_create`) can assume has a working key. Change this only
+    # alongside whichever *_API_KEY this deployment centrally funds —
+    # never point it at a provider with no forwarded credential (#root
+    # cause of the Stage 1 defect: it named "openai" while only
+    # OPENROUTER_API_KEY was ever forwarded).
+    COPILOT_PROVIDER_DEFAULT: str = "openrouter"
     COPILOT_MODEL_CHAT_OPENAI: str = "gpt-5.4-mini"
     COPILOT_MODEL_CHAT_ANTHROPIC: str = "claude-sonnet-5"
     COPILOT_MODEL_CHAT_GEMINI: str = "gemini-3.5-flash"

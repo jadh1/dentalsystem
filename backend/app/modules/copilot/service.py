@@ -153,11 +153,19 @@ class CopilotSettingsService:
         if row.provider != "openrouter":
             return row
 
-        api_key = CopilotSettingsService.decrypted_api_key(row) or get_configured_api_key(
-            get_provider_spec("openrouter")
-        )
+        # The clinic's OWN key only — never the deployment-wide fallback.
+        # That shared key's "/key" balance is the platform's aggregate
+        # figure across every clinic funded off it, so it must never be
+        # reported as this one clinic's usage (see `_provider_usage_response`
+        # in router.py for the matching GET-path rule; this is the same
+        # rule for the live-refresh path, which is the one that would
+        # otherwise actually make the leaking network call).
+        api_key = CopilotSettingsService.decrypted_api_key(row)
         if not api_key:
-            row.provider_usage_sync_error = "No OpenRouter API key is configured for this clinic."
+            row.provider_usage_sync_error = (
+                "This clinic is using Dentisflow-managed AI — live balance is only "
+                "available for a clinic's own OpenRouter key. Configure one below to see it."
+            )
             await db.flush()
             return row
 

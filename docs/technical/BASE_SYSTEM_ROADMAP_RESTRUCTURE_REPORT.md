@@ -214,7 +214,7 @@ this phase.**
 | B22 | Plain-text (`.txt`) email alternatives | B | 5 | Not started |
 | B25 | General-purpose scheduled/future-dated delivery | B | 5 | Not started |
 | C4 | Multilingual notification template content vs. UI chrome | B | 5/6 | Not started |
-| E9 | Live integration testing (every provider) | D | 8 | **Partial** — email/Mailpit live-tested; calendar in progress (E7); WhatsApp/SMS/Telephony blocked on external activation/provider selection; Copilot/OpenRouter already live |
+| E9 | Live integration testing (every provider) | D | 8 | **Partial** — email/Mailpit live-tested; calendar in progress (E7); WhatsApp/SMS/Telephony blocked on external activation/provider selection; Copilot/OpenRouter already live. **(2026-12-06 correction, see `AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`):** "already live" here rested on a balance-check call (`/provider-usage/refresh`), never an actual completion — and the deployment's default provider (`openai`, no key) meant no clinic could actually chat at all until Stage 1's fix. Real, non-mocked inference through the full authenticated stack is now verified (`test_copilot_live_openrouter_e2e.py`); the row's substance is correct as of this date, its earlier evidence was not. |
 
 | **Reclassified back into this phase, Dec 2 2026 — see below** | | | | |
 |---|---|---|---|---|

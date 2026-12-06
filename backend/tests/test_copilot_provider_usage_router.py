@@ -160,10 +160,13 @@ async def test_cross_clinic_usage_never_leaks(
     resp = await client.get(PROVIDER_USAGE, headers=other_headers)
     body = resp.json()["data"]
     # The other clinic has never configured anything — its own, separate
-    # (empty) row, never clinic A's 99.0/100.0/1.0.
+    # (empty) row, never clinic A's 99.0/100.0/1.0. It defaults to
+    # "openrouter" (Dentisflow-managed AI), so `applicable` is True, but
+    # with no own key it must never have a real usage number at all.
     assert body["usage_usd"] is None
     assert body["limit_usd"] is None
-    assert body["applicable"] is False  # default provider is not openrouter
+    assert body["applicable"] is True
+    assert body["has_key"] is False
 
 
 @pytest.mark.asyncio
@@ -219,3 +222,69 @@ async def test_refresh_failure_is_surfaced_without_wiping_prior_data(
     body = resp.json()["data"]
     assert body["usage_usd"] == 5.0  # preserved, not wiped or fabricated
     assert body["sync_error"] is not None and "401" in body["sync_error"]
+
+
+@pytest.mark.asyncio
+async def test_managed_ai_without_own_key_never_leaks_the_shared_platform_balance(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession, test_clinic, monkeypatch
+):
+    """A clinic on Dentisflow-managed AI (no clinic-owned key — relying on
+    this deployment's shared OPENROUTER_API_KEY to actually run inference)
+    must never see that *shared* key's own balance reported as if it were
+    its personal usage. The shared key's `/key` balance is platform-
+    aggregate information — every other clinic funded off the same
+    deployment key contributes to that number — so it must never reach a
+    clinic's settings screen just because the clinic's provider happens to
+    default to "openrouter".
+    """
+    # test_clinic's row defaults to openrouter (Stage 1) with no own key —
+    # get_or_create() is triggered by the GET below, nothing to set up.
+
+    def fail_if_called(*_a, **_k):
+        raise AssertionError(
+            "must never call OpenRouter's /key endpoint with the shared "
+            "platform key on a clinic's behalf"
+        )
+
+    monkeypatch.setattr("app.modules.copilot.service.fetch_key_info", fail_if_called)
+
+    resp = await client.get(PROVIDER_USAGE, headers=auth_headers)
+    assert resp.status_code == 200
+    body = resp.json()["data"]
+    assert body["provider"] == "openrouter"
+    assert body["has_key"] is False
+    assert body["usage_usd"] is None
+
+    resp2 = await client.post(PROVIDER_USAGE_REFRESH, headers=auth_headers)
+    assert resp2.status_code == 200
+    body2 = resp2.json()["data"]
+    assert body2["has_key"] is False
+    assert body2["usage_usd"] is None
+    assert body2["sync_error"] is not None  # actionable, not silently empty
+
+
+@pytest.mark.asyncio
+async def test_own_key_still_reports_real_usage_once_configured(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession, test_clinic, monkeypatch
+):
+    """The fix must not also break the legitimate case: a clinic that
+    brought its own OpenRouter key must still see its own real balance."""
+    await _configure_openrouter(db_session, test_clinic.id, api_key="sk-or-this-clinics-key")
+
+    async def fake_fetch(api_key: str):
+        from app.modules.copilot.provider_usage import OpenRouterKeyInfo
+
+        assert api_key == "sk-or-this-clinics-key"
+        return OpenRouterKeyInfo(
+            usage_usd=3.0, limit_usd=10.0, limit_remaining_usd=7.0, is_unlimited=False
+        )
+
+    monkeypatch.setattr("app.modules.copilot.service.fetch_key_info", fake_fetch)
+
+    resp = await client.get(PROVIDER_USAGE, headers=auth_headers)
+    assert resp.json()["data"]["has_key"] is True
+
+    resp2 = await client.post(PROVIDER_USAGE_REFRESH, headers=auth_headers)
+    body2 = resp2.json()["data"]
+    assert body2["has_key"] is True
+    assert body2["usage_usd"] == 3.0
