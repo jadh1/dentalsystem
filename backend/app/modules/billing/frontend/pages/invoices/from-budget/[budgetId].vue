@@ -508,6 +508,7 @@ function goBack() {
             <UFormField :label="t('invoice.paymentTermDays')">
               <UInput
                 v-model.number="form.payment_term_days"
+                class="w-full"
                 type="number"
                 :min="0"
               />

@@ -177,6 +177,37 @@ through the notifications gateway. `patient_timeline` records replies.
 - **Kapso is a data processor** ⇒ DPA + per-clinic WABA with Meta billing.
   Minimal PII in payloads; never clinical free text.
 
+## Standing architecture note (2026-12-07): central-platform multi-org onboarding — investigated, not yet built
+
+Target architecture: one centrally-managed Dentisflow Kapso account; each clinic connects its own
+WhatsApp number without creating a Kapso account, generating an API key, or configuring webhooks
+itself. **Confirmed buildable today, Free-plan-compatible, no Meta Tech Provider verification
+needed** — via Kapso's "Kapso's Meta app" tech-provider-lite path: one Kapso **customer** per
+clinic (`external_customer_id` = clinic UUID), a per-customer hosted setup link
+(`POST /platform/v1/customers/{id}/setup_links`), completion via `success_redirect_url` and/or the
+project webhook event `whatsapp.phone_number.created`. Live-verified in this project 2026-12-07
+(Lion Tech, `+1 202-908-7551`, onboarded via this exact mechanism, running on Kapso's own Meta app
+`1087358919742996`).
+
+**Current code is per-clinic-key only, confirmed by direct grep, no fallback anywhere**:
+`adapter.py`/`service.py` decrypt `WhatsappKapsoSettings.api_key_encrypted` fresh per call;
+`client.py`'s `send_message`/`list_templates` take `api_key` as a required positional arg from that
+row. There is no platform-level key today.
+
+**Proposed additive repair (NOT implemented — requires authorization, Stage-C-shaped new
+functionality, not a bug fix)**: central `KAPSO_API_KEY` env/config; nullable
+`WhatsappKapsoSettings.kapso_customer_id` column (own branch migration); credential resolution
+clinic-key-wins-else-platform-key (preserves today's self-managed path as an option, not a
+competing second architecture); new onboarding endpoint wrapping `create_customer` +
+`create_whatsapp_number_setup_link` server-side; webhook secret likely centralizable to one
+project-level secret too, since the handler already resolves clinic strictly by `phone_number_id`
+from the payload (never a client-supplied clinic_id) — that part of the design already matches this
+model with zero changes needed. Per-org usage/quota tracking is not exposed per-customer by Kapso's
+managed billing and must stay app-side (count `communication_messages` per clinic).
+
+Full writeup: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` (WhatsApp/Kapso multi-org
+investigation, 2026-12-07 pass).
+
 ## Related ADRs
 
 - `docs/adr/0016-channel-adapter-architecture.md`

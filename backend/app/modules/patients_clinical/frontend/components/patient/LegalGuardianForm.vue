@@ -105,6 +105,7 @@ function clearGuardian() {
           <template v-else>
             <UInput
               v-model="localGuardian.name"
+              class="w-full"
               :placeholder="t('patients.legalGuardian.namePlaceholder')"
             />
           </template>
@@ -139,6 +140,7 @@ function clearGuardian() {
           <template v-else>
             <UInput
               v-model="localGuardian.dni"
+              class="w-full"
               :placeholder="t('patients.legalGuardian.dniPlaceholder')"
             />
           </template>
@@ -172,6 +174,7 @@ function clearGuardian() {
           <template v-else>
             <UInput
               v-model="localGuardian.email"
+              class="w-full"
               type="email"
               :placeholder="t('patients.legalGuardian.emailPlaceholder')"
             />
@@ -187,6 +190,7 @@ function clearGuardian() {
           <template v-else>
             <UInput
               v-model="localGuardian.address"
+              class="w-full"
               :placeholder="t('patients.legalGuardian.addressPlaceholder')"
             />
           </template>

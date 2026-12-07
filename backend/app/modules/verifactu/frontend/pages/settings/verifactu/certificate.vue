@@ -310,6 +310,7 @@ onMounted(refresh)
         >
           <UInput
             v-model="password"
+            class="w-full"
             :type="showPassword ? 'text' : 'password'"
             autocomplete="off"
             :placeholder="t('verifactu.certificate.passwordPlaceholder')"

@@ -207,6 +207,7 @@ watch(() => props.open, async (isOpen) => {
               <UFormField :label="t('invoice.itemQuantity')">
                 <UInput
                   v-model.number="form.quantity"
+                  class="w-full"
                   type="number"
                   min="1"
                   required
@@ -216,6 +217,7 @@ watch(() => props.open, async (isOpen) => {
               <UFormField :label="t('budget.items.toothNumber')">
                 <UInput
                   v-model.number="form.tooth_number"
+                  class="w-full"
                   type="number"
                   min="11"
                   max="85"
@@ -247,6 +249,7 @@ watch(() => props.open, async (isOpen) => {
             <UFormField :label="t('invoice.itemPrice')">
               <UInput
                 v-model.number="form.unit_price"
+                class="w-full"
                 type="number"
                 min="0"
                 step="0.01"
@@ -285,6 +288,7 @@ watch(() => props.open, async (isOpen) => {
               >
                 <UInput
                   v-model.number="form.discount_value"
+                  class="w-full"
                   type="number"
                   step="0.01"
                   min="0"

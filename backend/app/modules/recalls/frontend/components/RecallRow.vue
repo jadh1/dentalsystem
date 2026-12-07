@@ -282,6 +282,7 @@ async function onAttemptLogged() {
         <div class="p-4">
           <UInput
             v-model.number="snoozeMonths"
+            class="w-full"
             type="number"
             min="1"
             max="24"

@@ -130,6 +130,7 @@ async function onTest() {
           >
             <UInput
               v-model="form.tax_number"
+              class="w-full"
               placeholder="12345678"
               maxlength="11"
             />
@@ -137,6 +138,7 @@ async function onTest() {
           <UFormField :label="t('nav_online.login')">
             <UInput
               v-model="form.technical_user_login"
+              class="w-full"
               maxlength="15"
             />
           </UFormField>
@@ -146,6 +148,7 @@ async function onTest() {
           >
             <UInput
               v-model="form.technical_user_password"
+              class="w-full"
               type="password"
               autocomplete="off"
               :placeholder="settings?.has_password ? '••••••••' : ''"
@@ -157,6 +160,7 @@ async function onTest() {
           >
             <UInput
               v-model="form.signature_key"
+              class="w-full"
               type="password"
               autocomplete="off"
               :placeholder="settings?.has_signature_key ? '••••••••' : ''"
@@ -168,6 +172,7 @@ async function onTest() {
           >
             <UInput
               v-model="form.exchange_key"
+              class="w-full"
               type="password"
               autocomplete="off"
               maxlength="16"
@@ -181,12 +186,13 @@ async function onTest() {
             <UInput
               v-model="form.software_id"
               maxlength="18"
-              class="font-mono"
+              class="font-mono w-full"
             />
           </UFormField>
           <UFormField :label="t('nav_online.devContact')">
             <UInput
               v-model="form.software_dev_contact"
+              class="w-full"
               placeholder="support@example.com"
             />
           </UFormField>

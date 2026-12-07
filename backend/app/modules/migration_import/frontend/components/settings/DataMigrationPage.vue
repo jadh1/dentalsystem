@@ -286,6 +286,7 @@ onUnmounted(() => {
       <div class="space-y-4">
         <UFormField :label="t('migrationImport.upload.dropFile')">
           <UInput
+            class="w-full"
             type="file"
             accept=".dpm,.zst,.enc"
             @change="onFileChange"
@@ -297,6 +298,7 @@ onUnmounted(() => {
         >
           <UInput
             v-model="passphrase"
+            class="w-full"
             type="password"
           />
         </UFormField>

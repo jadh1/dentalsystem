@@ -253,6 +253,7 @@ async function quickStatus(status: LeadStatus) {
             >
               <UInput
                 v-model="form.full_name"
+                class="w-full"
                 :placeholder="t('leads.fields.fullName')"
                 maxlength="200"
                 @blur="touch('full_name')"
@@ -279,6 +280,7 @@ async function quickStatus(status: LeadStatus) {
             >
               <UInput
                 v-model="form.email"
+                class="w-full"
                 type="email"
                 dir="ltr"
                 :placeholder="t('leads.fields.email')"
@@ -293,6 +295,7 @@ async function quickStatus(status: LeadStatus) {
             >
               <UInput
                 v-model="form.motive"
+                class="w-full"
                 :placeholder="t('leads.fields.motive')"
                 maxlength="200"
                 @blur="touch('motive')"

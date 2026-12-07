@@ -337,3 +337,15 @@ silently ignored.
 - Whether `ClinicInfoPage.vue`'s brand-color row actually reads as "poor hierarchy" next to its 2-col neighbors, or is a non-issue in practice — the structural asymmetry is confirmed from source, its visual severity is not.
 - Whether the native `<input type="color">` swatch currently looks acceptable/"professional enough" as-is, or needs the `UPopover`-palette upgrade — purely a visual-design call that needs a live render.
 - The search-input-clipping claim's exact severity for Discount Type specifically, given the dropdown-panel-width mitigation already in `app.config.ts` — confirmed structurally present (searchable-by-default `ComboboxInput`), magnitude not confirmed without a render.
+
+---
+
+**Correction, 2026-12-06 (appended, not rewritten — original text above left intact):** §D.2's
+"not reproducible / renders correctly sized" verdict on `ClinicInfoPage.vue`'s email field was a
+source-level read and is wrong. A live Chromium render (part of the outstanding-requirements
+investigation's §5 pass) shows it does reproduce the same `UInput`-wrapper width collapse as every
+other broken email-input site. Root cause, full 12-site count, and the correction of this doc's
+own claim are in `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.41. This also corrects
+root `CLAUDE.md`'s claim (added in the later dropdown-width pass, §C) that `UInput`/`UTextarea`
+"bake `w-full` into their own default theme" — true only for the inner slot, not the rendered
+wrapper; `CLAUDE.md` has been corrected in place.

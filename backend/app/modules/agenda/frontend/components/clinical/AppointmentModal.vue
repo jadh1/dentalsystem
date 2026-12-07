@@ -818,6 +818,7 @@ function openPatientFile() {
                 >
                   <UInput
                     v-model="formData.startTime"
+                    class="w-full"
                     type="time"
                     :size="isMobile ? 'lg' : 'md'"
                     required

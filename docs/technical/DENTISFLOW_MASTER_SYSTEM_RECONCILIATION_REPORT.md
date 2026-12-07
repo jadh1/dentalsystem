@@ -2122,3 +2122,849 @@ of its field row's actual width (472px measured live), despite carrying `UInput`
 left wrong.
 
 ---
+
+## Q.38 — OpenRouter/AI budget-governance investigation, 2026-12-06
+
+**Scope:** mandate §2 of the "Outstanding Requirements Investigation" program — investigation only,
+no code changed. Reconciles `AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`'s baseline
+against the current working tree (one commit, `9368dff6`, had landed since that doc was written —
+an unrelated UI fix followed it, `856ea2ec` — so nothing in the OpenRouter/Copilot/budget code
+itself has moved; every claim below is independently re-verified from source, not re-asserted from
+the baseline doc).
+
+**Confirmed COMPLETE / IMPLEMENTED (preserve, do not rebuild):**
+
+| Item | Status | Evidence |
+|---|---|---|
+| Default-provider config | COMPLETE | `config.py:320` `COPILOT_PROVIDER_DEFAULT = "openrouter"`; live container confirms `OPENROUTER_API_KEY` set, `OPENAI_API_KEY` unset. Commit `9368dff6` verified real. |
+| Copilot end-to-end functionality | IMPLEMENTED, live-verified | `test_real_chat_turn_through_the_full_authenticated_stack` **passed** this pass, a genuine non-mocked SSE round-trip to the real OpenRouter API. 41/41 copilot-provider tests passed. |
+| Shared platform API key resolution | COMPLETE | `bridge.py:178-180,230-232` → `CopilotSettingsService.decrypted_api_key()` → falls back to the deployment-wide env key via `core/llm/factory.py` if the clinic has none. |
+| Organization-owned API keys | COMPLETE | `copilot_settings.api_key_encrypted`, Fernet-encrypted (same scheme as whatsapp_kapso/sms_gateway); write-only over the API — `SettingsResponse` exposes only `has_api_key: bool`, never the key. |
+| Token-level concurrency guard | COMPLETE | `ClinicBudgetGuard.check()` (`service.py:624-637`) takes `SELECT ... FOR UPDATE` on the clinic's settings row before comparing/incrementing — the read-then-write race is closed for tokens (not dollars — see below). |
+| Token-period rollover | IMPLEMENTED | `_roll_period()` (`service.py:59-68`) lazily resets `period_input_tokens`/`period_output_tokens`/`period_cost_cents` on first read after month-rollover — not a scheduled job, a read-path reset, but functionally correct. |
+| Professional AI settings UI | IMPLEMENTED, narrow scope | `CopilotSettingsPanel.vue` at `/settings/integrations/copilot` — provider/model/own-key/redaction/digest config, Test Connection, token-budget + OpenRouter balance display. No allowance/enable-disable/mode-switch controls (those features don't exist — see below). |
+| Cross-tenant usage-leak bug (baseline doc §3/§10.1) | FIXED | `test_managed_ai_without_own_key_never_leaks_the_shared_platform_balance` passes; `refresh_provider_usage`/`_provider_usage_response` source confirms the fix. |
+| Real API-key-in-git exposure | NOT A CODE DEFECT | `git log -S "sk-or-v1-" --all` finds exactly one hit — the **redacted placeholder** inside the investigation doc itself. The real key was never committed; `.env` is gitignored and never tracked. The originally-exposed key's **rotation is still an outstanding operator action** (no code dependency) — tracked as BLOCKED, not a code gap. |
+| Shared-key architecture / existing concurrency protections / `imaging_ai` independence / B12 deferral | ALL PRESERVED, confirmed unrelated or intact | `imaging_ai` has zero references to `core.llm`/OpenRouter anywhere and is currently uninstalled in the dev DB; B12 is the unrelated agent-approval queue (zero live callers, dated deferral), not conflated with AI spend. |
+
+**Confirmed NOT STARTED — genuinely new mandatory requirements, zero code today, not previously
+tracked as their own items anywhere in this report (they were implicitly bundled under the single
+"B30" line before this pass):**
+
+| Item | Status | Finding |
+|---|---|---|
+| Org-level AI enable/disable toggle | NOT STARTED | Zero hits for `ai_enabled` anywhere in `app/`. No field, no UI. |
+| "Managed AI" vs "own-key" mode concept | NOT STARTED | Zero hits for `ai_mode`/`platform_managed`. Both paths work mechanically (own key wins if set), but there is no explicit mode field or UI messaging distinguishing them for an admin. |
+| Mandatory $10/month allowance per organization | NOT STARTED | Zero hits for any allowance constant/field anywhere in backend or docs. Pure product requirement, no code at all. |
+| Platform-wide (all-orgs) spending cap | NOT STARTED | No aggregate ceiling exists — every clinic on the shared deployment key draws from one unprotected pool. |
+| B30 — automatic OpenRouter usage monitoring | NOT STARTED, cross-confirmed | `BASE_SYSTEM_FINDINGS.md:157` and `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md:210` both already tag this `B30`/"Not started." The only usage-check code (`refresh_provider_usage`) is manually triggered (`POST /provider-usage/refresh`), never scheduled. |
+
+**Confirmed PARTIAL:**
+
+| Item | Status | Finding |
+|---|---|---|
+| Monetary usage accounting | PARTIAL | `cost_cents`/`period_cost_cents` are hardcoded to `0` everywhere — no token→dollar pricing table exists. The only real dollar figure (`provider_usage_usd`) is OpenRouter's own cached platform-aggregate `/key` balance, not a per-request Dentisflow spend ledger. |
+| Atomic reservation/reconciliation | PARTIAL | Exists for **tokens** (the row-lock above). Does not and cannot yet exist for **dollars** — there is no dollar ledger to reserve against. This is net-new design work, not a bug in something built. |
+| Financial allowance enforcement | PARTIAL → effectively NOT STARTED for dollars | `monthly_cost_limit_cents` is settable and stored (`PATCH /settings`) but has **zero enforcement call sites** — nothing is ever blocked on dollars today. Only `monthly_token_limit` is actually enforced. |
+| Org vs. clinic/location ownership of the AI budget | N/A today | No "organization" table sits above `clinic_id` in the AI path — every existing counter (token-based) is `clinic_id`-scoped. Once a $10/organization allowance is built, this ownership question becomes live; it isn't yet, because the allowance itself doesn't exist. |
+
+**OpenRouter ToS / commercial-use authorization** — unchanged, correctly BLOCKED (operator outreach,
+not engineering) — with one small citation correction: the master report has no section literally
+tagged "OpenRouter ToS"; the commercial-licensing finding lives in the investigation doc's own
+§10.1, not a separately pre-existing master-report tag. Substance is unaffected.
+
+**Net effect:** this is not a re-opening of anything previously marked done — the OpenRouter/Copilot
+*integration* itself (provider config, e2e chat, key resolution/storage, token-level budget guard)
+is genuinely solid and newly re-verified live. What's new here is the **first full, itemized
+accounting of the entire $10/month organization-allowance feature as a standalone, unbuilt
+mandatory requirement** — previously gestured at only by B30's single "not started" line, now
+broken into 7 distinct NOT STARTED/PARTIAL sub-requirements (toggle, mode concept, allowance field,
+platform cap, monitoring, dollar accounting, dollar enforcement) that a future implementation pass
+needs to build together, since they share one underlying ledger. None of this blocks Phase 9 or
+commercial launch on its own (the existing token-based guard already protects against runaway
+per-clinic token spend) — it is a genuinely new, mandatory, not-yet-scheduled feature program.
+
+**Status: Q.2 of the Outstanding Requirements Investigation is complete. §3 (calendar/holidays)
+is next, per the mandate's explicit one-at-a-time sequencing.**
+
+---
+
+## Q.39 — Calendar/holiday/appointment-automation investigation, 2026-12-06
+
+**Scope:** mandate §3 — investigation only, no code changed. Covers the *expanded* calendar
+program (dual-provider sync, reassignment, duplicate prevention, OAuth recovery, holidays,
+reminder lifecycle) — not just the original Calendar-LIVE/E7 OAuth-consent item, which stays
+tracked exactly as before (still BLOCKED on a human click-through, not reopened here).
+
+**No real defects found.** The one place a staleness bug was most likely — whether a queued
+reminder could survive a reschedule/cancellation with a stale payload — was checked in depth and
+is confirmed **already correctly built**: the reminder cron re-reads live `Appointment` state every
+tick rather than enqueuing a fixed future payload, and an explicit `retract_appointment_reminders`
+call fires from both `on_appointment_updated`/`on_appointment_cancelled`, with 4 dedicated
+regression tests (`test_appointment_reminder_reschedule_cancel.py`) proving it. This closes the
+one plausible-defect hypothesis the mandate specifically asked to check — nothing to repair.
+
+**Confirmed COMPLETE / IMPLEMENTED / PARTIAL (preserve, do not rebuild):**
+
+| Item | Status | Evidence |
+|---|---|---|
+| Google + Microsoft calendar sync (the integrations themselves) | IMPLEMENTED | Full OAuth + CRUD adapters, unit-tested. Live OAuth consent remains the only gap — already tracked as Calendar-LIVE/E7, unchanged. |
+| Simultaneous Google + Microsoft connections, same professional | CONFIRMED SUPPORTED | `calendar_sync/models.py:92-98` — unique constraint is `(clinic_id, user_id, provider)`, three columns, so both provider rows can be `connected` at once. |
+| Appointment lifecycle → calendar sync wiring | COMPLETE | `calendar_sync/events.py` + `service.py:294-499`, `FOR UPDATE SKIP LOCKED` outbox, per-row commit (a documented fix for a prior all-or-nothing batch bug). |
+| Professional reassignment | COMPLETE | `service.py:219-256` ("Bug A4") reopens stale mappings and deletes (not updates) the old professional's external event. 2 dedicated regression tests passing. |
+| Duplicate-event prevention / external mapping | COMPLETE | `CalendarEventMapping` unique on `(appointment_id, connection_id)`; deterministic client-side event IDs (Google) / `transactionId` (Microsoft). |
+| OAuth refresh / error detection | IMPLEMENTED | Expired/invalid tokens correctly flip the connection to `error` with `last_error` set. |
+| Reminder retraction on reschedule/cancel | COMPLETE | See above — cron re-read + explicit retraction, 4 regression tests. One narrow, inherent, generic outbox-polling race noted (a reminder already locked for send in the same instant a cancellation commits) — not the staleness-bug class asked about, not treated as a defect. |
+| Dedup / quiet-hours / retry for reminders | COMPLETE | Same shared `NotificationGateway` chokepoint as every other notification type; `force_send` (used by the reminder cron) bypasses only the clinic enable/auto_send gate, never dedup/quiet-hours/opt-out. |
+| Patient/staff reminders + reschedule/cancellation notices | CONFIRMED EXISTING | Pre-dates this pass (B34 notification-events work); re-cited, not re-built. |
+
+**Confirmed NOT STARTED / PARTIAL — genuinely new findings, all correctly in-scope for the
+mandate's own "expanded calendar program... mandatory but implementation explicitly deferred for
+now":**
+
+| Item | Status | Finding |
+|---|---|---|
+| Lebanese (or any country's) public-holiday retrieval | NOT STARTED | Zero code anywhere — every "holiday" grep hit is an unrelated free-text comment. |
+| Centralized, auto-refreshing holiday registry | NOT STARTED | No holiday table/model/job exists. |
+| Local holiday caching + manual correction | NOT STARTED | Nothing to cache; "manual correction" only exists in the generic, non-holiday-aware sense below. |
+| Organization/location-specific holiday closures | PARTIAL | `schedules.ClinicOverride` already models generic whole-day closed-date-ranges (used today for the demo seed's "Christmas holiday" override) — but it's manual, clinic-wide, and has no linkage to any holiday source. The generic mechanism exists; the holiday-aware layer on top of it doesn't. |
+| Calendar-native reminders/alarms on synced events | NOT STARTED | The synced-event payload has no reminder/alarm field at all — external events are bare; any reminder behavior a user sees is their own calendar provider's personal default, never set by Dentisflow. |
+| Proactive reconnection alert when a calendar connection errors | PARTIAL | A passive "Reconnect" button exists on the settings page; no push/email/in-app alert notifies the affected staff member that action is needed. |
+| Multi-offset appointment reminders (e.g., T-24h *and* T-2h) | NOT STARTED, already tracked | Matches the master report's existing B32 line — cross-referenced, not duplicated as a new finding. |
+
+**Explicitly confirmed as a documented v1 scope exclusion, not a gap:** cabinet/location changes
+on an appointment do not project to the synced external calendar event — `calendar_sync`'s own
+CLAUDE.md states this was a deliberate decision ("no useful external-calendar projection in v1"),
+and the module correctly does not subscribe to `appointment.cabinet_changed` at all. Not added to
+the outstanding register as an open item.
+
+**Net effect:** the calendar sync *engine* itself — the part doing real, hard, concurrency-correct
+work (dual-provider connections, reassignment, duplicate prevention, reminder staleness) — is
+confirmed solid with zero new defects. What's genuinely unbuilt is the holiday layer (4 items) and
+two smaller gaps (calendar-native reminders, proactive reconnection alerts) — all correctly scoped
+by the mandate itself as mandatory-but-deferred, not urgent repairs.
+
+**Status: §3 of the Outstanding Requirements Investigation is complete. §4 (Clinic Information/
+settings) is next.**
+
+---
+
+## Q.40 — Clinic Information / settings architecture investigation, 2026-12-06
+
+**Scope:** mandate §4 — investigation only, no code changed. Re-verifies
+`2026-12-05-select-dropdown-and-clinic-settings-investigation.md`'s SPEC D against the current
+tree and extends it with items that doc didn't cover (postal-code rules, org-level inheritance,
+date/time locale formatting, brand_color→PDF propagation).
+
+**Scope clarification, re-verified 2026-12-07 after a direct question: this is a *display-format*
+finding, not a timezone-correctness one.** `Clinic.timezone` (defaults to `Asia/Beirut` for new
+Lebanese clinics via `country_presets.py`, clinic-configurable) is correctly read everywhere that
+matters via `clinicNow()`/`parseWallClock()` (`wallClock.ts`) — re-confirmed directly: both files
+named below call `parseWallClock()` first and get the clinic's true wall-clock hour correctly.
+**Which hour is shown is never wrong.** The two defects below are specifically about *how* that
+already-correct hour/date is then styled (12h vs. 24h, day/month order) — a narrower, separate
+axis from timezone. Confirmed directly from `models.py`: `Clinic` has no `date_format`/`hour12`/
+`time_format` field at all, only `timezone` and `country` — so there is currently no per-clinic
+format preference to even follow; format instead falls back to the UI language.
+
+**Two genuine CONFIRMED DEFECTS found — these are real bugs, not "unbuilt" scope:**
+
+1. **Hardcoded 24-hour time, contradicting the 12-hour AM/PM requirement for Lebanon.**
+   `backend/app/modules/agenda/frontend/components/clinical/AppointmentMobileTimeline.vue:44` and
+   `AppointmentMobileDaySummary.vue:61` both correctly derive the clinic's true hour via
+   `parseWallClock()`, then pass `hour12: false` unconditionally when formatting it for
+   display — no override path, regardless of clinic country/locale settings. The hour is right;
+   the style is hardcoded wrong.
+2. **Date/time display format is keyed to the UI language, not the clinic's configured country,
+   because no clinic-level format field exists to key it to.** `wallClock.ts`/`dateAdapter.ts`
+   correctly handle timezone-correctness (confirmed above) — they are not the source of this
+   finding. 67 separate call sites across the frontend call `toLocaleDateString`/`toLocaleString`
+   ad hoc for *display*, each implicitly following the browser/UI-language locale. A Lebanon
+   clinic running the app in English today gets US-style date formatting for *display purposes
+   only* — the underlying instant/hour shown is still the correct Beirut time in every case.
+
+**Confirmed COMPLETE / IMPLEMENTED (preserve, do not rebuild):**
+
+| Item | Status | Evidence |
+|---|---|---|
+| Organization/Clinic/Department settings ownership | CONFIRMED, unchanged | `Organization` deliberately minimal (`id`/`name` only); `Clinic` holds every settings field; `Department` holds none — no overlap. |
+| Lebanon country + phone defaults | COMPLETE, improved since the last doc | `country_presets.py:98`, and `PhoneInput.vue:54-58`'s fallback chain now ends `?? 'LB'` with `guessBrowserCountry()` **removed entirely** — the previously-flagged browser-locale leak is closed. |
+| Asia/Beirut timezone default | COMPLETE | `router.py:255`, same preset row. |
+| Currency configurable, no cross-clinic bleed | COMPLETE | `update_clinic_metadata` scopes every write to the admin's own `ctx.clinic`; `/setup` only ever creates a brand-new org+clinic, never mutates an existing one. |
+| en/fr/ar localization of settings-page strings | COMPLETE | All 22 keys `ClinicInfoPage.vue` actually references checked present in all three locale files, zero gaps. |
+| Responsive settings layout | IMPLEMENTED | Consistent `grid-cols-1 sm:grid-cols-2/3` convention throughout, one already-tracked cosmetic exception (brand-color row, D.2). |
+| Logo propagation to emails + all 5 PDF generators | COMPLETE | Unchanged from earlier passes. |
+| Brand-color propagation to emails | COMPLETE | `email/service.py:397-440`'s centralized query, consumed by `base.html:241-243`. |
+
+**Confirmed NOT STARTED — genuinely new findings:**
+
+| Item | Finding |
+|---|---|
+| Billing & Tax as a separate settings section | `tax_id`/`legal_name` still sit in the exact same flat form as name/phone/branding — no dedicated page exists. |
+| Country-dependent postal-code requirement | `postal_code` is unconditionally optional; no country-keyed validation rule exists. |
+| Organization-level settings for Clinic/location inheritance | `Organization` has zero configurable fields beyond `name` — not a broken inheritance mechanism, there is nothing yet to inherit from. |
+| Brand-color propagation to PDFs | Logo reaches all 5 PDF generators; `brand_color` reaches none of them (grep: zero hits in any `pdf.py`) — narrower than "centralized branding" previously implied. |
+| In-app brand-color live preview | Used server-side in email HTML only — never applied to the login page, app header, or any in-app document preview. |
+
+**Already-tracked small items, reconfirmed unchanged (not duplicated as new findings):** D.2
+(brand-color row's grid placement), D.4 (native-swatch color picker, no curated-palette upgrade),
+D.5 (Google Maps link — still zero hits for `maps_link`/`maps_url` anywhere, and since the field
+doesn't exist, no notification template can inject it either — confirms this covers both the
+storage and the "surfaced in appointment communications" angle the mandate asked about as one
+item, not two).
+
+**Architecture verdict, directly answering the mandate's question:** no competing configuration
+mechanism is needed. The `Organization` → `Clinic` → `Department` hierarchy is sound; the real gap
+is that `Organization` was deliberately scoped with zero settings fields (its own docstring:
+"commercial/billing/entitlement fields are a later phase's scope"), so there is no "org sets a
+default, location overrides it" concept yet — not because one was built and is broken, but because
+it was never scoped in. The correct future path is additive — a small set of optional default
+fields on `Organization` that `Clinic` falls back to when unset — inside the same two-table
+hierarchy, not a parallel system. Billing & Tax separation, postal-code rules, and the Maps link
+are likewise additive work on the existing `Clinic.settings` JSONB / typed-column pattern.
+
+**Status: §4 of the Outstanding Requirements Investigation is complete. §5 (remaining UI/UX
+requirements) is next.**
+
+---
+
+## Q.41 — Remaining UI/UX requirements investigation, 2026-12-06
+
+**Scope:** mandate §5 — investigation only, no application code changed (root `CLAUDE.md` was
+corrected, per §8's explicit authorization to update documentation/permanent engineering
+instructions). The completed dropdown-width repair (`Q.37`) is unmodified and unaffected.
+
+**Finding 1 — the email-input width defect is CONFIRMED, and is the same defect class as the
+already-fixed `USelect`/`USelectMenu` bug, not a different one.** Root cause, verified directly
+against `frontend/.nuxt/ui/input.ts`: `UInput`'s `slots.base` (inner native `<input>`) carries
+`w-full`, but `slots.root` (the actual rendered wrapper) is `"relative inline-flex items-center"`
+— no width at all. An `inline-flex` container with no explicit width is shrink-to-fit; the inner
+`w-full` has nothing to resolve against, so the control collapses to the browser's intrinsic input
+size regardless of container width. Confirmed empirically (live Chromium render against the app's
+own compiled CSS, not just theory): a bare `UInput` collapses to ~190px whether inside a grid cell
+or a standalone 472px block. **This retroactively corrects an inaccurate claim added to root
+`CLAUDE.md` in the `Q.37`/commit-`856ea2ec` pass** ("unlike `UInput`/`UTextarea`, which bake
+`w-full` into their own default theme") — that claim was only true for the inner slot, not the
+rendered wrapper, and has been corrected in place in `CLAUDE.md` this pass.
+
+**Full count, not scoped to just the 2 originally-named files:** 21 `type="email"` `UInput`
+occurrences across 18 files. **9 already carry an explicit width class and render correctly**
+(`login.vue`, `setup.vue`, `forgot-password.vue`, `UserCreateModal.vue`,
+`OrganizationMembersPage.vue`, `DocumentsLetterheadPage.vue`, `contacts/index.vue`,
+`SdiItSettingsPage.vue`, `notifications.vue`'s one `flex-1` instance). **12 are genuinely broken**
+(no width class, confirmed same root cause): `UsersPage.vue:477`,
+`PatientSectionEditModal.vue:306,395` (demographics + billing email, same file), `patients/index.vue:519`,
+`EmergencyContactForm.vue:130`, `LegalGuardianForm.vue:175`, `LeadEditModal.vue:282`,
+`LeadConvertDrawer.vue:422`, `budgets/[id].vue:1093`, `notifications.vue:762,885` (2 more instances
+in the same file that do lack the class), and — **correcting the earlier
+`2026-12-05-select-dropdown-and-clinic-settings-investigation.md`'s own claim** — `ClinicInfoPage.vue:307`,
+which that doc's §D.2 called "not reproducible / renders correctly" from a source-level read; a
+live render this pass shows it does reproduce. That correction is noted in this entry rather than
+silently overwriting the older doc's text.
+
+**Bigger-than-scoped context, not yet a counted/actioned item:** this is not actually a
+`type="email"`-specific bug — it reproduces for any `UInput` lacking an explicit width class. A
+rough codebase-wide grep found ~338 total `UInput` tags, of which ~96 lack any width-forcing class.
+The 12 listed above are the subset the mandate asked to enumerate (email inputs specifically); the
+true full blast radius needs its own dedicated audit pass, in the exact shape of the `Q.37`
+`USelect` audit (read every site in layout context, classify form-grid-needs-`w-full` vs.
+toolbar-correctly-compact, fix, add regression tests) — **not executed this pass**, tracked as its
+own new open item rather than assumed complete or silently folded into the 12.
+
+**Finding 2 — async search components: consolidation still not justified, re-verified not just
+repeated.** `TreatmentVisualSelector`/`TreatmentMultiSelector`/`PatientVisualSelector`/
+`FilterEntityPicker` — consumer counts unchanged since 2026-12-05 (3/0/5/2 respectively), zero
+commits to any of the four files except one unrelated `PhoneInput` tweak, zero new bug reports.
+**One new, separate finding: `TreatmentMultiSelector.vue` has zero consumers anywhere in the
+codebase** — complete, working, fully-wired dead code, not duplication. Flagged as a minor cleanup
+candidate, does not change the "don't consolidate" conclusion (if anything it weakens the case for
+a shared component, since one of the four specialized variants turns out to be unneeded entirely).
+
+**Finding 3 — "staff leave" is a CONFIRMED gap, not merely a naming mismatch, now precisely
+scoped.** `schedules.ProfessionalOverride` (`models.py:117-155`, docstring literally says
+"vacation, sick, training") fully covers the base case — a professional unavailable for a date
+range. It does **not** cover: leave *types* as structured data (`kind` only distinguishes
+scheduling mechanics — `unavailable`/`custom_hours` — not vacation-vs-sick-vs-training, which only
+exists as free-text `reason` strings); balances/accrual (zero code anywhere); or a request/approval
+workflow distinct from direct self-service creation (`router.py:144-157` — a professional with
+`schedules.professional.own.write` creates their own override directly, no pending/approved state
+exists). Confirms the master report's own `B.11` framing — real scope, needs a product decision on
+how much of this to build, not a naming cleanup.
+
+**Finding 4 — one genuine, purely-automatable accessibility gap beyond B46's already-tracked
+screen-reader item.** No static a11y ESLint plugin is installed in this stack at all (confirmed:
+no `eslint-plugin-vuejs-accessibility` or equivalent in `package.json`/`eslint.config.mjs`). The
+axe-core sweep built for `B46`/`Q.29` (`accessibility.spec.ts`) covers exactly 7 routes — the pages
+touched by that reconciliation cycle, not the application. None of agenda/patients/billing/budget/
+treatment_plan/payments/leads/contacts/catalog/recalls/documents/whatsapp_kapso/sistema_ts/
+india_gst/razorpay/media/staff_tasks has ever been run through axe-core. This is pure
+tooling-expansion work (add more routes to an existing spec), not blocked on human/real-device
+testing like B46's actual remaining item — a distinct, smaller, purely-engineering gap. A sample of
+15 frequently-used shared components was checked for missing `aria-label` on icon-only buttons:
+**none found missing** — existing hygiene in that sample is solid, no new defect there.
+
+**Net effect:** 1 confirmed defect with a now-precise 12-site count (plus a flagged, not-yet-sized
+full-`UInput` audit as a new open item), 1 confirmed real gap (staff leave, scoped not just
+"needs a conversation" but exactly which three sub-concepts are missing), 1 small dead-code cleanup
+note, 1 purely-automatable a11y tooling gap, and 1 re-confirmed "no action needed." `CLAUDE.md`
+corrected in place for the `UInput` theme inaccuracy.
+
+**Status: §5 of the Outstanding Requirements Investigation is complete. §6 (remaining engineering/
+infrastructure) is next.**
+
+---
+
+## Q.42 — Remaining engineering/infrastructure investigation, 2026-12-06
+
+**Scope:** mandate §6 — investigation only, no code changed. Per the mandate's explicit
+instruction not to repeat a stale historical count, the dependency-vulnerability backlog was
+re-scanned for real rather than cited from memory.
+
+**Finding — backend vulnerability backlog grew ~5x since it was last measured; frontend is exactly
+flat.** The CI jobs' own baseline (wired in 2026-12-05, `continue-on-error: true`) recorded ~15
+Python findings and 69 JS findings (30 high, 8 critical) at the time. Re-scanned this pass:
+
+- **Backend: 78 known vulnerabilities today**, across the *same 11 packages* as before (aiohttp,
+  multidict, urllib3, brotli, certifi, dnspython, ecdsa, pillow, pyasn1, python-jose, weasyprint) —
+  same pinned versions (confirmed against `uv.lock`), far more CVEs now disclosed against them
+  (pillow 12.3.0 alone now carries ~40 entries, mostly a 2026 CVE/PYSEC disclosure wave; aiohttp
+  3.14.3 carries 17). This is new information about *existing* dependencies, not a sign anything in
+  this codebase changed — the versions are unmoved; the public vulnerability databases simply
+  published far more against them since the scan was first run.
+- **Frontend: 69 findings (4 low, 27 moderate, 30 high, 8 critical) — identical to the baseline**,
+  still overwhelmingly dev-tooling (vite/vitest/nuxt/eslint family), not runtime-exposed packages.
+- **Neither CI job has escalated from `continue-on-error: true` to a hard gate** — confirmed
+  directly in `.github/workflows/ci.yml`, inline comments still defer the flip to blocking "once
+  that backlog has an owner and a plan."
+
+This changes the E8/license-and-vulnerability item's framing: the *scanning infrastructure* is
+still correctly described as complete (it runs on every PR, nothing is hidden), but the *backlog
+size itself* needs updating wherever it was cited as "~15" — it is materially larger now on the
+backend side specifically, and this should be re-scanned again close to whenever remediation
+actually begins, not assumed static.
+
+**Items 2-10, all re-confirmed unchanged from their prior characterization (quick checks, not
+re-derived from scratch):** `rolesWrite` dead constant (C3) — still zero consumers. Custom-domain
+white-label — still zero hits. `/health/detailed` (E1) — still absent. Image signing/SBOM — still
+absent from every workflow file. Scripted rollback — still absent (more precisely: no rollback
+runbook exists at all, not even a manual-only doc). The row-claim-lock and outbox-bypass lint-rule
+gaps — both still rely on developer discipline, no structural test/lint rule exists for either.
+B12's deferral — reconfirmed no contradiction (no new agent mode has appeared that would reactivate
+the supervised-mode queue). Dependency-license audit — still not run.
+
+**Working-tree state, reported as-is:** `git status --short` is currently NOT clean — `CLAUDE.md`
+and this ledger itself are dirty, from this very investigation pass's own documentation edits (not
+from any other source). This simply reconfirms the immutable-commit regression's prerequisite
+(a quiet tree) isn't met right now — expected, given this pass is actively writing docs, not
+something to act on.
+
+**Status: §6 of the Outstanding Requirements Investigation is complete. §7 (external requirements/
+real-world verification reconciliation) is next.**
+
+---
+
+## Q.43 — External requirements reconciliation, adversarial sanity-check, 2026-12-06
+
+**Scope:** mandate §7 — investigation only, no code changed. Deliberately adversarial: the brief
+was to actively try to disprove the "architecture ready, just needs a human action" framing
+already applied to every blocked item, not to re-confirm it uncritically — per the mandate's own
+explicit warning not to call an integration complete just because architecture exists or
+credentials are configured.
+
+**Finding — B13 (production-equivalent DR drill) was understated. This is not purely a
+verification gap; real engineering work is missing first.** `docs/workflows/backup-restore.md`
+itself states that under `STORAGE_BACKEND=s3` — which is what `.env.prod`'s real Backblaze B2
+credentials actually configure — the `db backup` command "archives only the local volume... the
+bucket itself is outside this command's reach." **No backup/restore code path exists for the
+S3-backed media at all.** The one drill actually executed (`Q.30`) ran entirely against a
+disposable Postgres container — the database path only, never the storage backend production
+actually uses. A true production-equivalent drill therefore cannot happen today just by "running
+the existing drill again against prod" — it needs new engineering work first (code to back up/
+restore the actual bucket contents, or at minimum a never-attempted verification that
+Backblaze-side versioning/replication alone restores correctly). **Reclassified in the Outstanding
+Work register from "needs real-world verification" to a two-part item**: the engineering work
+(building the storage-backup path) first, then the real-world drill against it.
+
+**Finding — B46 (screen-reader/real-device testing) is accurately classified, but worth stating
+more precisely: zero attempt has ever been made, not a partial one.** No device-lab integration
+(BrowserStack/Sauce Labs) exists; `playwright.config.ts` defines exactly one project (desktop
+Chromium) — no mobile-emulation project even virtually, let alone a real device. The only
+automated proxy that exists (axe-core) was never claimed to substitute for an actual
+screen-reader/assistive-technology session, and none has been attempted. No change to the item's
+classification; this sharpens the honesty of its description.
+
+**Finding — Telephony "production verification" is confirmed to be the exact same blocker as the
+SMS vendor decision, not a distinct new one.** Zero `TELEPHONY_*` settings exist anywhere in
+config; no vendor adapter module exists; the module's own CLAUDE.md explicitly defers vendor
+connection to "community modules that POST into this gateway," not yet built. If anything,
+Telephony is one notch less built than SMS (SMS at least has a `register_provider()`
+abstraction/placeholder; Telephony has none). Not added as a new register item — folded into the
+existing SMS-vendor item's description so it doesn't read as a separately-missed consideration.
+
+**Finding — Calendar OAuth: actively tried to find a hidden problem, found none.** Checked for a
+dev-only hardcoded redirect URI (none — both providers read purely from env, no fallback), missing
+required scopes (both sufficient), and unhandled callback error paths (all three realistic failure
+modes — provider error, missing code, invalid state — correctly redirect with a status flag, no
+uncaught-exception path found). One incidental, narrowing (not widening) finding: `backend/.env`
+(local dev) carries **real, non-placeholder** Google and Microsoft OAuth app credentials, not dev
+stubs — confirming the only remaining gap really is the human consent click-through, nothing else
+hiding behind it.
+
+**Findings — SMS vendor credentials and the E8 license audit: both re-confirmed unchanged**, via a
+broader grep than before (every env file, every compose file, every license-scan-looking filename
+repo-wide). Nothing found that would change either item's status.
+
+**Status: §7 of the Outstanding Requirements Investigation is complete — all 6 sections of the
+mandate's investigation program (§2–§7) are now done.** §8–§10 (final cross-document
+reconciliation and the 14 named deliverables) are next.
+
+---
+
+## Q.44 — Outstanding Requirements Investigation: final cross-document reconciliation, 2026-12-06
+
+**Scope:** mandate §8-10 — the closing pass. Investigation only; no application code changed
+throughout §2-§7, consistent with the mandate's authorization boundary (§11). Two append-only
+corrections were made to the original 2026-12-05/06 investigation docs this section cites, plus
+the root `CLAUDE.md` correction already made in `Q.41`.
+
+**Documents checked for "roadmap"/"verification ledger"/"failure register" relevance, found
+correctly frozen, not touched:** `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`,
+`BASE_SYSTEM_FAILURE_REGISTER.md`, and `RECONCILIATION_PROGRESS_LEDGER.md` all explicitly state
+their own scope is closed/historical and point forward to this ledger for anything new — editing
+them would contradict their own stated status, not fulfill the mandate's intent. This ledger
+(`Q.1`-`Q.44`) and the Outstanding Work artifact are the living successors the mandate's §8 is
+actually asking to be kept current, and both have been updated after every section, not batched.
+
+**Documents actually updated this pass:** root `CLAUDE.md` (UInput width-convention correction,
+`Q.41`); this ledger (`Q.38`-`Q.44`); the Outstanding Work artifact (republished after every
+section); `2026-12-05-select-dropdown-and-clinic-settings-investigation.md` (append-only
+correction of its `ClinicInfoPage.vue` email-field claim); `AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`
+(append-only reconciliation note).
+
+### The 14 deliverables
+
+1. **Outstanding Work register** — current at the published artifact
+   (`claude.ai/code/artifact/f7d2bb8b-9bb5-42b5-a252-da4ee010e54d`): 30 core items (6 blocked / 3
+   needs-real-world-test / 18 engineering-not-started / 3 deferred) + 20 items from this
+   investigation's §2-§4 (7 AI budget / 6 calendar-holiday / 7 clinic-settings), kept in separate,
+   explicitly-labeled sections per the mandate's own anti-mixing rule.
+2. **Exact remaining engineering requirements** — the 18-item "engineering-ready, not started"
+   group (includes the newly-reclassified storage-backup-code item for DR) plus the 5
+   not-yet-decided clinic-settings items that are additive, not blocked.
+3. **Confirmed defects + root causes** — (a) `UInput`'s `inline-flex` root wrapper has no width,
+   same class as the already-fixed `USelect` bug — 12 confirmed sites, ~96/338 unsized; (b)
+   hardcoded `hour12: false` in 2 mobile appointment views; (c) date/time formatting keyed to UI
+   language, not clinic country, no shared composable, 67 ad hoc call sites.
+4. **Missing mandatory functionality** — the AI $10/month allowance program (7 sub-parts); the
+   calendar/holiday expansion (6 items, explicitly deferred by the mandate itself); Billing & Tax
+   settings separation; org-level setting inheritance; Google Maps link; brand_color→PDF
+   propagation; in-app brand-color preview; staff-leave types/accrual/approval workflow; storage
+   backup/restore code for the production DR drill.
+5. **Requirements awaiting real-world verification** — B46 (screen-reader/device, confirmed zero
+   attempt so far, not partial); E9 (tied directly to the Calendar/SMS blockers, not independent).
+6. **External actions required from the product owner** — Google + Microsoft OAuth consent;
+   Kapso's Meta Business Portfolio setup (covers WhatsApp AND Telephony, confirmed the same
+   blocker this pass); an SMS/Telephony carrier decision; OpenRouter's written ToS confirmation;
+   the dependency-license legal sign-off (once the audit itself is run); rotating the previously
+   terminal-exposed OpenRouter key.
+7. **Explicitly deferred requirements** — B12 (dated "not yet"); the calendar/holiday expansion
+   (mandate's own explicit deferral); async-search-component consolidation (re-confirmed not
+   justified); staff-leave's exact build scope (confirmed a real gap, still needs a product
+   decision on how much of it to build).
+8. **Reconciled Phase 3-8 roadmap counts** — unchanged from `Q.36`: 35 Complete / 5 Implemented /
+   5 Partial / 2 Not started / 3 Blocked / 1 Deferred / 1 Removed, of 52 total. 2 of 6 phases
+   (3, 4) formally close.
+9. **Reconciled UI/UX counts** — unchanged from `Q.37`: 15 of 20 original findings fixed, 5 open
+   + 1 unrelated finding (the email-input bug) that itself expanded into `Q.41`'s larger
+   discovery — tracked as its own item, not folded back into the original 20.
+10. **Newly discovered requirements, separate counts** — 20 from §2-§4 (7+6+7, listed in #1); 4
+    more from §5 (the sized email-defect item, the unsized full-`UInput`-audit item,
+    `TreatmentMultiSelector.vue` dead code, the 7-route axe-core coverage gap); 1 severity-corrected
+    item from §6 (vulnerability backlog, 15→78 backend, flat at 69 frontend — a number update, not
+    a new requirement); 1 reclassification from §7 (B13 moved from "needs verification" to
+    "needs engineering first"). None of these duplicate an existing finding under a new
+    identifier — each was checked against the existing register before being added.
+11. **Dependency-ordered implementation sequence** (engineering-only items, no decision pending):
+    (a) the full `UInput` width audit (same shape as the already-proven `USelect` audit — do this
+    first, it's the highest-leverage single fix, matching `Q.37`'s own precedent); (b) the 2
+    date/time defects (hardcoded 24h + the shared locale-aware formatting composable they both
+    need); (c) the clinic-settings additive items (Billing & Tax page, Maps link, brand_color→PDF,
+    org-level inheritance fields) — independent of each other, any order; (d) `TreatmentMultiSelector.vue`
+    removal and the axe-core route-expansion — trivial, any time; (e) the storage-backup/restore
+    code for DR — larger, should land before anyone attempts a real production drill; (f) the
+    AI budget-governance feature (7 sub-parts, §2) and the calendar/holiday expansion (6 items,
+    §3) — both explicitly deferred, build only once a product decision authorizes starting either.
+12. **Commercial launch blockers** — unchanged in kind from `Q.36`/`Q.37`, updated in degree: the
+    6 "blocked on you" items; the immutable-commit regression (still not executed); the backend
+    vulnerability backlog now at 78 (was 15) needs an explicit remediation decision before launch,
+    not just continued non-blocking scanning; the DR drill needs its storage-backup code built
+    before the real drill can even be attempted.
+13. **Phase 9 readiness** — unchanged: eligible to begin on its originally-stated terms (`Q.36`'s
+    5 preconditions all closed). The AI budget program and calendar/holiday expansion are correctly
+    *not* Phase 9 gates — separate, deferred feature programs, not regressions. The immutable-commit
+    regression remains the one real, not-yet-executed precondition for calling verification
+    complete, unchanged from every prior pass's honest framing.
+14. **Documentation files updated this investigation program** — root `CLAUDE.md`; this ledger
+    (`Q.38`-`Q.44`); the Outstanding Work artifact (7 republishes, one per investigation section);
+    `2026-12-05-select-dropdown-and-clinic-settings-investigation.md`;
+    `AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`. `BASE_SYSTEM_ROADMAP_RESTRUCTURE_REPORT.md`,
+    `BASE_SYSTEM_FAILURE_REGISTER.md`, and `RECONCILIATION_PROGRESS_LEDGER.md` were checked and
+    correctly left untouched (explicitly frozen/historical, by their own stated scope).
+
+**Status: the Outstanding Requirements Investigation program (mandate §1-§11) is complete.** Per
+§11's authorization boundary, no application code, schema, production config, or credential was
+modified at any point across §2-§7 — every change made was to documentation (root `CLAUDE.md`,
+this ledger, two investigation docs, the Outstanding Work artifact). Nothing was committed, pushed,
+or deployed.
+
+---
+
+## Q.45 — Core System Stabilization roadmap: reorganization into five implementation stages, 2026-12-07
+
+**Scope:** roadmap reorganization and documentation updates only, per explicit authorization —
+no requirement was implemented, no code/schema/config/credential touched, nothing committed,
+pushed, or deployed. This records the **standing core-system-first development policy**: make the
+existing system fully functional, professionally designed, secure, reliable, maintainable, and
+comprehensively verified before introducing additional commercial features.
+
+**Every finding, requirement identifier, piece of evidence, and historical completion count from
+`Q.1`-`Q.44` is preserved unchanged.** This pass only resequences — it does not re-derive, discard,
+or silently resolve anything. The Outstanding Work artifact's primary organizing axis changed from
+"what's it waiting on" (blocked/real-world-test/engineering/deferred) to "which implementation
+stage" — each item keeps its original owner tag as a secondary label so no information was lost in
+the regrouping.
+
+### The five stages
+
+- **Stage A — Existing system repairs & stabilization** (11 requirements, all engineering-ready,
+  zero external blockers): the `UInput` width-defect family (same root cause as the already-fixed
+  `USelect` bug — 12 confirmed sites + ~96/338 unsized); the date/time formatting defect family
+  (one missing shared composable behind both the locale-mismatch and the hardcoded-24h-time
+  symptoms); production object-storage backup/restore code (missing entirely); the accessibility
+  coverage gap (7 routes scanned, not the app); two small cleanups (`TreatmentMultiSelector.vue`
+  dead code, `rolesWrite`/C3); and 3 missing structural guards (row-claim-lock enforcement,
+  outbox-bypass prevention, the approval-queue activation *convention* — not B12's own activation,
+  which stays in Stage E).
+- **Stage B — Production infrastructure & operational reliability** (7 requirements, depends on
+  Stage A's storage-backup item): `/health/detailed`, image signing, SBOM generation, scripted
+  rollback, escalating the dependency-audit CI jobs from `continue-on-error` to blocking (only
+  once Stage A gives the backlog an owner), and the full DB+storage backup/recovery program that
+  Stage A's item feeds into. **Explicitly preserves the one-replica launch decision and the
+  existing deployment architecture** — this hardens it, does not replace it; the RBAC/rate-limiter
+  fix (`Q.27`) was already scoped correct at any replica count and is not reopened here.
+- **Stage C — Mandatory core functionality** (14 requirements, **not yet authorized to build**):
+  the AI governance program (6 sub-parts — org toggle, $10 allowance, dollar accounting +
+  enforcement, managed/own-key mode, platform cap, B30 monitoring — explicitly treated as one
+  architectural program sharing a single ledger, per standing instruction, not 6 separate
+  features); Clinic Information/Billing & Tax/regional-inheritance/branding/Maps-link (5
+  sub-parts, additive to the existing Organization→Clinic→Department hierarchy, confirmed no
+  competing mechanism is needed); and the calendar/holiday expansion (2 sub-parts — dual-provider
+  mandatory scope + Lebanese holidays), which **stays an explicit standing deferral, tracked but
+  not scheduled, pending separate authorization**, exactly as instructed.
+- **Stage D — Full system verification** (9 requirements, evidence tiers stated explicitly per
+  item — local/mocked/sandbox/live-provider/production-equivalent are never conflated): live-
+  provider verification (blocked on Calendar OAuth consent, the SMS/Telephony vendor decision,
+  and B27); full E2E coverage expansion; B46's real-device/screen-reader pass (confirmed zero
+  attempt, not partial); B13's real DR drill (blocked on Stage A's storage-backup code existing
+  first); security verification (depends on Stage A/B); E8's license audit + legal sign-off;
+  OpenRouter's commercial-use ToS confirmation; the immutable-commit regression; and Phase 9 final
+  verification (eligible on its original terms, gated here only on the items above being real, not
+  on anything new).
+- **Stage E — Future commercial expansion** (6 items, explicitly deferred, not removed from
+  tracking): custom-domain white-label, the SaaS owner dashboard (pre-existing separate scope
+  doc), commercial subscription management, a placeholder bucket for other optional commercial
+  features, B12's actual supervised-agent activation (distinct from Stage A's activation
+  *convention*), and the re-confirmed-not-justified async-search-component consolidation.
+
+**One item explicitly flagged rather than force-placed:** "staff leave" (leave types,
+accrual/balance, request/approval workflow — confirmed a real gap in `Q.41`, distinct from the
+existing schedule-override model which only covers base unavailability) is not named in any of the
+mandate's five stage lists. Rather than guess whether it's Stage C (mandatory scheduling) or Stage
+E (commercial/optional) scope, it is recorded as unassigned, pending a decision — consistent with
+"do not remove deferred requirements from tracking or falsely mark them complete."
+
+**Recommended first implementation task, stated with reasoning, not just named:** the Stage A
+`UInput` width audit — zero ambiguity, zero pending decision, and an already-proven playbook from
+the identical `USelect` fix (commit `856ea2ec`). The dependency-vulnerability remediation item is
+flagged as the better second candidate specifically because it is larger and needs its own triage
+sub-step first (which of the 78 backend CVEs are actually reachable in this app's real usage, not
+just present transitively) before any version bump is safe to make — that triage is named as part
+of the item's own first step, not assumed away.
+
+**Acceptance criteria for core-system completion (Stages A-D)**, as published in the artifact: zero
+open confirmed defects in the width/layout and date/time families; an explicit remediation decision
+on file for the vulnerability backlog (not just continued scanning); object-storage backup/restore
+built and actually drilled against real infrastructure; one completed real screen-reader + 
+real-device pass; one passing regression against a genuinely immutable commit; every Stage B item
+live; Phase 9 formally signed off; and every Stage C mandatory item either built or carrying an
+explicit, dated authorization-to-defer — never silently skipped.
+
+**Documentation updated this pass:** the Outstanding Work artifact (full restructure into Stage
+A-E, same URL, all prior findings preserved); this ledger (`Q.45`); root `CLAUDE.md` (the
+core-system-first standing policy, recorded as a permanent engineering instruction); `copilot/CLAUDE.md`
+and `calendar_sync/CLAUDE.md` (short deferral notes pointing to Stage C's authorization gate, so a
+future contributor doesn't mistake either module's quiet state for an oversight).
+
+**Status: roadmap reorganization complete. No requirement has been authorized for implementation.
+Awaiting explicit go-ahead before any Stage A item (or any other) is started.**
+
+---
+
+## Q.46 — Six documentation corrections to the Stage A-E roadmap, 2026-12-07
+
+**Scope:** documentation corrections only, made before implementation authorization was exercised,
+per explicit instruction. No historical requirement identifier, completion count, or evidence was
+altered — these corrections restore items that were lost or under-specified in `Q.45`'s
+restructure, and sharpen two items that were too loosely worded.
+
+1. **Dependency vulnerability remediation restored as its own explicit Stage A item.** It had only
+   been referenced as a dependency of Stage D's security-verification item and as a secondary
+   candidate in the "recommended first task" callout — never tracked as a line item in its own
+   right. Now a named Stage A family (12th item, Stage A total 11→12).
+2. **OpenRouter credential rotation restored.** This item existed in the pre-`Q.45` "blocked on
+   you" tracking and was silently dropped during the Stage A-E restructure — not resolved, just
+   lost. Restored to Stage D, explicitly marked as an operator action that doesn't gate anything
+   else.
+3. **E8 split into two items.** "Dependency-license audit + legal sign-off" was one merged line;
+   now two — the audit itself (pure tooling, no external dependency, Stage D engineering-owned)
+   and the legal sign-off (genuinely external, depends on the audit's findings). Stage D total
+   9→11 (this split plus item 2's restoration).
+4. **All 6 calendar-expansion requirements restored to individual traceability.** A prior edit had
+   collapsed `Q.39`'s 6 distinct findings (Lebanese holiday retrieval, centralized registry,
+   local caching, holiday-aware closures, calendar-native reminders, proactive reconnection
+   alerts) into 2 summary items, losing identifiers. Restored as `Cal.1`-`Cal.6`. Also corrected a
+   mislabeling: the dual-provider sync *engine* itself was incorrectly framed as part of the
+   deferred list in that same edit — it is confirmed complete (`Q.39`) and does not belong there.
+   Stage C total 14→18.
+5. **SMS and Telephony vendor-blockers distinguished, not merged.** Both are blocked on the same
+   vendor-selection decision, but are not equally built once a vendor is chosen: SMS already has a
+   `register_provider()` placeholder (zero adapter changes needed); Telephony has no
+   provider-abstraction layer at all and needs that layer *built*, not just configured, even after
+   the vendor decision lands. Previously stated as "the same blocker for both" without this
+   distinction.
+6. **Security acceptance criterion strengthened.** Was: "an explicit remediation decision on file."
+   Now: every vulnerability is either remediated or carries an explicit, approved, justified
+   exception naming why it's not exploitable in this app's actual usage — closing the gap where a
+   vague "there's a plan" could have satisfied the old wording.
+
+**Documents updated:** the Outstanding Work artifact (all 6 corrections applied in place, same
+URL); this ledger entry.
+
+**Status: documentation corrections complete. Proceeding to the sole authorized implementation —
+the Stage A `UInput` width defect family — per the explicit authorization boundary (this item
+only, sequential work, no commit/push/deploy without further authorization).**
+
+---
+
+## Q.47 — Stage A implementation: UInput width defect family, CLOSED, 2026-12-07
+
+**Scope:** the sole authorized implementation item per the user's explicit mandate. Worked
+directly, one file at a time, with no Agent/subagent delegation — a background implementation
+agent was launched once and immediately stopped before it made any code change, per the user's
+explicit standing instruction against delegating repair work. Nothing outside this one defect
+family was touched. Not committed, pushed, or deployed — left in the working tree for review.
+
+### 1. Confirmed root cause
+
+`frontend/.nuxt/ui/input.ts`: `UInput`'s `slots.root` is `"relative inline-flex items-center"` —
+no width at all. The inner native `<input>` (`slots.base`) does carry `w-full`, but that resolves
+against the outer wrapper's own undefined width, so an unclassed `UInput` collapses to the
+browser's intrinsic input size regardless of its container — the identical defect category as the
+already-fixed `USelect`/`USelectMenu` bug (commit `856ea2ec`).
+
+### 2. Total consumers audited
+
+**338 `<UInput` occurrences across 112 files**, repo-wide (host `frontend/app/` + every
+`backend/app/modules/*/frontend/`) — every one individually read in its layout context, not
+sampled.
+
+### 3. Total confirmed defects
+
+**163 sites** genuinely missing a width-forcing class: 150 had no `class` attribute at all; 13 had
+a class for an unrelated reason (`mt-2`/`mb-3`/`font-mono`/`col-span-N`/`ms-6`) but no width token.
+Of the 163: 12 were the originally-known `type="email"` sites that first surfaced the bug; **151
+were newly found** by the full audit, spanning 27 backend modules plus the host frontend.
+
+### 4. Exact files repaired
+
+54 files fixed via the no-class path, 7 more via the merge path (61 total files with at least one
+fix). Full per-file breakdown (file → count) is in the implementation commit diff; module list:
+agenda, billing, budget, catalog, india_gst, leads, media, migration_import, nav_online,
+notifications, orthodontics, patients, patients_clinical, payments, prescriptions,
+purchase_orders, razorpay, recalls, schedules, sdi_it, sistema_ts, staff_attendance,
+treatment_consumables, treatment_plan, verifactu, whatsapp_kapso, whatsapp_webhook (27 modules),
+plus `frontend/app/components/settings/pages/{ClinicInfoPage,UsersPage}.vue` and
+`frontend/app/components/shared/{CollectAmountModal,FilterEntityPicker,PlannedTreatmentSelector,VisualSelector}.vue`.
+
+### 5. Authoritative sizing mechanism
+
+Same convention as `USelect`/`USelectMenu`, extended rather than duplicated: a per-consumer
+`class="w-full"` on any `UInput` sitting in a form grid, a stacked single-column form, or a fixed-
+width popover/panel context. Documented in place in root `CLAUDE.md`'s "Form input/dropdown width
+convention" section (already corrected for this exact root cause in `Q.41`; this pass adds the
+"closed out" note with the final counts). No global `app.config.ts` override — forcing `w-full`
+onto every `UInput` would regress genuinely-compact toolbar/filter/table-cell consumers.
+
+### 6. Intentional exceptions (left untouched, with reasons)
+
+- `treatment_consumables/pages/treatment-consumables/index.vue` (×2) and
+  `leads/components/settings/LeadsIntakeSettingsPage.vue`: wrapping `UFormField` already carries an
+  explicit narrow width (`w-32`/`w-40`) in a `flex-wrap` row — deliberately compact.
+- `odontogram/components/odontogram/TreatmentBar.vue`: its `.globals-filter-input` class already
+  has `width: 100%; max-width: 320px` in the component's own scoped CSS — already correctly
+  handled, just not via a Tailwind utility.
+- Every pre-existing `w-16`/`w-28`/`w-32`/`w-44`/`w-48`/`w-60`/`w-64`/`max-w-xs`/`max-w-sm` consumer
+  found during the audit (inventory, schedules, catalog, india_gst, purchase_orders, contacts,
+  budget filters, medication_catalog, notifications' hours-before field, treatment_plan list
+  search) — all deliberately narrow by an explicit existing class, confirmed by reading each one's
+  layout context directly, not assumed from the class name alone.
+
+### 7. Recurrence-prevention mechanism
+
+- **Static**: `frontend/tests/uinput-width-convention.test.ts` — 160-entry explicit allowlist,
+  same brace-matching anchor pattern as the proven `dropdown-width-convention.test.ts`, scoped to
+  the nearest preceding `<UInput` tag specifically. **Verified to actually catch a regression**:
+  `class="w-full"` was temporarily stripped from one site (`ClinicInfoPage.vue`'s name field),
+  the test failed exactly as expected (1 failed / 159 passed), then restored (160/160 passing
+  again) — not just asserted, actually demonstrated.
+- **Live-browser**: `frontend/tests/e2e/uinput-width.spec.ts` — written, covering the two
+  originally-reported sites (patient demographics email, users-edit email) plus two new
+  `ClinicInfoPage.vue` checks, mirroring `dropdown-width.spec.ts`'s exact helper pattern. **Not
+  executed** — see §9.
+- The sibling `dropdown-width.spec.ts`'s own comment documenting the `type="email"` finding as
+  "out of scope, reported upstream" has been corrected in place to point at this closure.
+
+### 8. Automated test results
+
+- **Lint**: zero new issues. First pass surfaced `vue/attributes-order` (`class` inserted before
+  `v-model`) and `vue/max-attributes-per-line` (compressed single-line tags) — both corrected
+  (121 attribute-order fixes, 13 single-line expansions, 1 `:key`-before-`class` fix). Final lint
+  run: 0 new warnings/errors; the only remaining findings are pre-existing `vue/html-indent` debt,
+  confirmed byte-identical against `git show HEAD` on the same lines — not introduced by this pass.
+- **Typecheck**: `vue-tsc --noEmit` exits 0. Full `typecheck:layers` deliberately not run — same
+  documented reason as the `Q.41` pass (requires stopping the frontend container; every edit here
+  is a static `class` string addition, which cannot change a TypeScript type).
+- **Unit/static tests (vitest)**: full suite, before and after the new test file: baseline
+  455 passed / 4 failed (459 total, the same 3 i18n-locale-parity + 1 `noNativeDateInputs` failures
+  already documented as pre-existing in `Q.41`). After adding `uinput-width-convention.test.ts`'s
+  160 tests: **615 passed / 4 failed (619 total)** — the exact same 4 pre-existing failures, zero
+  new ones. The new file alone: 160/160 passing, and separately confirmed to fail correctly when
+  sabotaged (§7).
+
+### 9. Browser verification results — honest limitation, not claimed
+
+**Not executed.** No Chromium binary is available in this environment: the bundled download
+reports "Executable doesn't exist," a manual `npx playwright install chromium` attempt failed
+(`apt-get: not found` under `--with-deps`, then a silent download failure without it — this
+container runs Alpine Linux, and Playwright's default Chromium build target is glibc-based), and
+no system-level Chromium package exists as a fallback (`apk info chromium` empty). This mirrors
+the same class of environment limitation already documented honestly elsewhere this session (the
+host Playwright toolchain contention noted in `Q.29`/B46). The dev server itself was confirmed
+healthy and serving the edited pages correctly (see below) — only the automated browser-geometry
+assertions in `uinput-width.spec.ts` could not be run. This is stated plainly rather than rounded
+up to "verified."
+
+**What was verified live**: the Nuxt dev server was restarted mid-pass after an unrelated
+Worker-OOM crash (unrelated to this change — no compile/template error preceded it in the logs,
+only successful HMR updates), came back up cleanly compiling every edited file with zero
+Vue/Vite errors, and served normal `302` redirects (unauthenticated) on `/` and
+`/settings/people/users` afterward — i.e., every edited template parses and renders without a
+server-side exception, even though the specific width assertions couldn't be checked pixel-by-pixel.
+
+### 10. A real mid-implementation mistake, caught and corrected — stated for the record
+
+The first attempt at fixing indentation on the inserted `class="w-full"` lines used a script that
+matched *any* line in the touched files reading exactly 8 spaces + `class="w-full"`, not just the
+newly-inserted ones. This incorrectly "corrected" at least one already-correct, pre-existing
+`USelect` fix (`recalls/components/LogAttemptForm.vue`) by re-indenting it to match a wrong
+reference line. **Caught before it was reported as done**: every touched `.vue` file was reverted
+to clean via `git checkout`, and the whole fix (insertion + correct per-tag indentation, matched
+against each tag's own first attribute, not a blind "next line") was redone in one corrected pass.
+Confirmed `LogAttemptForm.vue` and all other files are untouched by the corrected script via a
+fresh diff before proceeding. Recorded here rather than omitted.
+
+### Documentation updated this item
+
+Root `CLAUDE.md` (convention section extended with the closure note); this ledger (`Q.47`); 27
+module `CHANGELOG.md`s (`## Unreleased` entry each); `dropdown-width.spec.ts`'s stale comment
+corrected; two new test files (`uinput-width-convention.test.ts`, `uinput-width.spec.ts`). The
+Outstanding Work artifact and Stage A's roadmap entry are updated next, immediately following this
+entry, per the standing "update docs before moving on" instruction.
+
+**Status: Stage A's `UInput` width defect family is CLOSED.** 163/163 confirmed defects fixed,
+zero known remaining sites, two regression layers in place (one proven to catch a real
+regression, one written but not executable in this environment), zero new lint/type/test
+failures. Awaiting explicit authorization before starting any other item.
+
+## Q.49 — WhatsApp(Kapso) multi-org architecture + Calendar/infrastructure reconciliation, 2026-12-07
+
+Investigation-only pass (no code/DB/infra changes), triggered by a real production WhatsApp number
+(`+1 202-908-7551`, "Lion Tech") being connected via Kapso's own platform during this session.
+**Critical distinction established and now documented everywhere relevant: Kapso *platform*
+connectivity and Dentisflow *application* connectivity are two separate things.** Connecting a
+number on Kapso's dashboard/API does not touch the Dentisflow database at all.
+
+**Live-verified, not assumed:**
+- `whatsapp_kapso_settings`: **0 rows**, confirmed via direct query against the running DB. No
+  clinic — including the demo clinic — has ever had a Kapso credential configured in the app.
+  `whatsapp_kapso` module itself: `installed` (state confirmed in `core_module`, ~1hr before this
+  session's Kapso work, not caused by it).
+- Every outbound Kapso call site traced by direct grep
+  (`adapter.py:60`, `service.py:110,177`, `client.py:109-141`): **no platform-level API key exists
+  anywhere in this codebase** — each call decrypts and uses that one clinic's own
+  `WhatsappKapsoSettings.api_key_encrypted`, no fallback. This confirms and root-causes the prior
+  ledger's flagged-but-unresolved "centralization decision still needed" note — it is not a
+  partial implementation, it is simply not built, and the existing per-clinic model is otherwise
+  fully correct and functional once a row exists (see `whatsapp_kapso/CLAUDE.md`'s new "Standing
+  architecture note" for the full proposed additive repair — central `KAPSO_API_KEY` +
+  `kapso_customer_id` column + resolution-precedence change, NOT a rewrite, NOT yet authorized to
+  build).
+- **Kapso's platform already supports the intended one-central-account/per-org-number model
+  today**, confirmed against Kapso's own documentation (`docs/platform/onboard-customers-own-meta-app.mdx`,
+  `docs/platform/tech-providers/overview.mdx` via the `search` tool) and live-exercised this
+  session (Lion Tech's number is already running on Kapso's own Meta app, no Tech Provider
+  verification, Free-plan-compatible): one Kapso **customer** per org
+  (`external_customer_id` = clinic UUID), one hosted setup link per customer
+  (`POST /customers/{id}/setup_links`), completion via `success_redirect_url` and/or the project
+  webhook `whatsapp.phone_number.created`. The existing webhook handler's "resolve clinic strictly
+  by `phone_number_id`, never trust payload `clinic_id`" design already matches this model with
+  zero changes needed to that part.
+
+**Stale documentation corrected this pass:**
+- `calendar_sync/CLAUDE.md`'s "not live-connectable without real credentials" claim is now
+  **stale for this environment** — a live check of the running backend container confirmed all 7
+  `GOOGLE_CALENDAR_*`/`MICROSOFT_CALENDAR_*` env vars are actually set (non-empty). **E7 (human
+  OAuth consent) is the only remaining gap for Calendar, not a credentials gap** — corrected
+  in-place in the module's own CLAUDE.md.
+
+**Infrastructure audit (read-only, per explicit instruction — no tunnels, no deploys, no config
+changes):**
+- Repo contains three real deployment paths: dev `docker-compose.yml` (what's actually running),
+  `docker-compose.prod.yml` + `Caddyfile` (Caddy reverse-proxy, auto-TLS via `PUBLIC_URL`), and
+  `docker-compose.coolify.yml` (Coolify-native, uses Coolify's `SERVICE_FQDN_*` auto-domain
+  mechanism). No Kubernetes/Helm/Terraform found, confirmed absent (matches
+  `saas-readiness-investigation.md`'s independent prior finding).
+- Confirmed via `docker inspect` (`com.docker.compose.project.config_files`): the **currently
+  running containers come from the plain dev compose file**, not prod/Coolify. No Caddy, no
+  public FQDN, no TLS, localhost-only ports. No tunnel process (ngrok/cloudflared) found running.
+- **Asked the product owner directly rather than assuming**: confirmed no separate remote
+  Coolify/production deployment exists anywhere — this local dev environment is the only one that
+  exists today.
+- **Consequence**: Kapso cannot deliver inbound webhooks (replies, delivery/read receipts) to this
+  environment as it stands, and the `telephony` module's public inbound webhook has the identical
+  gap. Outbound-only testing (sends) is unaffected. This is a genuine environment limitation, not
+  a code defect — correctly classified as BLOCKED BY EXTERNAL DEPENDENCY (no public deployment
+  exists yet), not NOT IMPLEMENTED.
+- Also noted in passing, not yet investigated further: two identically-named "Demo Dental Clinic"
+  rows exist in the live `clinics` table — flagged as a data-hygiene item, not chased this pass.
+
+**Documents updated this pass**: `whatsapp_kapso/CLAUDE.md` (new architecture note),
+`calendar_sync/CLAUDE.md` (stale-claim correction), this ledger (`Q.49`). The Outstanding Work
+artifact is a shared (not owned) artifact this session cannot write to directly — its holder
+should fold this entry's corrections in on next republish.
+
+**Not closing anything**: B27, E7, E9 and dependents remain exactly as previously classified
+(E7 still open pending the human OAuth click; B27 still blocked on Meta Business Portfolio
+activation for *additional* production numbers specifically — orthogonal to today's findings).
+This pass only sharpens root causes and corrects two stale claims; no acceptance criteria were
+newly satisfied.

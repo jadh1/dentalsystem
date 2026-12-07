@@ -291,6 +291,7 @@ onMounted(async () => {
           <UFormField :label="t('schedules.overrides.reason')">
             <UInput
               v-model="overrideForm.reason"
+              class="w-full"
               :placeholder="t('schedules.overrides.reasonPlaceholder')"
             />
           </UFormField>

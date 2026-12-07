@@ -331,33 +331,40 @@ watch(patientId, () => void refresh())
             <div class="space-y-2">
               <UInput
                 v-model="item.medication_name"
+                class="w-full"
                 :placeholder="t('prescriptions.medicationName')"
               />
               <div class="grid grid-cols-3 gap-2">
                 <UInput
                   v-model="item.dosage"
+                  class="w-full"
                   :placeholder="t('prescriptions.dosage')"
                 />
                 <UInput
                   v-model="item.unit"
+                  class="w-full"
                   :placeholder="t('prescriptions.unit')"
                 />
                 <UInput
                   v-model="item.frequency"
+                  class="w-full"
                   :placeholder="t('prescriptions.frequency')"
                 />
               </div>
               <div class="grid grid-cols-3 gap-2">
                 <UInput
                   v-model="item.route"
+                  class="w-full"
                   :placeholder="t('prescriptions.route')"
                 />
                 <UInput
                   v-model="item.duration"
+                  class="w-full"
                   :placeholder="t('prescriptions.duration')"
                 />
                 <UInput
                   v-model="item.instructions"
+                  class="w-full"
                   :placeholder="t('prescriptions.instructions')"
                 />
               </div>

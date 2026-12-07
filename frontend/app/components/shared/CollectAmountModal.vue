@@ -258,11 +258,15 @@ const submitText = computed(() => props.submitLabel ?? t('shared.collect.submit'
             <UFormField :label="t('shared.collect.referenceLabel')">
               <UInput
                 v-model="form.reference"
+                class="w-full"
                 :placeholder="t('shared.collect.referencePlaceholder')"
               />
             </UFormField>
             <UFormField :label="t('shared.collect.notesLabel')">
-              <UInput v-model="form.notes" />
+              <UInput
+                v-model="form.notes"
+                class="w-full"
+              />
             </UFormField>
           </div>
         </section>

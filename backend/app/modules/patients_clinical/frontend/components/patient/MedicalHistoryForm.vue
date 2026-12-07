@@ -263,6 +263,7 @@ function handleSave() {
             <UInput
               v-else
               v-model="newAllergy.name"
+              class="w-full"
               :placeholder="t('patients.medicalHistory.allergyName')"
             />
             <USelect
@@ -336,14 +337,17 @@ function handleSave() {
             <UInput
               v-else
               v-model="newMedication.name"
+              class="w-full"
               :placeholder="t('patients.medicalHistory.medicationName')"
             />
             <UInput
               v-model="newMedication.dosage"
+              class="w-full"
               :placeholder="t('patients.medicalHistory.dosage')"
             />
             <UInput
               v-model="newMedication.frequency"
+              class="w-full"
               :placeholder="t('patients.medicalHistory.frequency')"
             />
             <UButton
@@ -407,6 +411,7 @@ function handleSave() {
             <UInput
               v-else
               v-model="newDisease.name"
+              class="w-full"
               :placeholder="t('patients.medicalHistory.diseaseName')"
             />
             <USelect
@@ -480,11 +485,13 @@ function handleSave() {
             >
               <UInput
                 v-model="localData.anticoagulant_medication"
+                class="w-full"
                 :placeholder="t('patients.medicalHistory.anticoagulantMedication')"
                 :disabled="readonly"
               />
               <UInput
                 v-model.number="localData.inr_value"
+                class="w-full"
                 type="number"
                 step="0.1"
                 :placeholder="t('patients.medicalHistory.inrValue')"
@@ -508,7 +515,7 @@ function handleSave() {
               v-if="localData.adverse_reactions_to_anesthesia"
               v-model="localData.anesthesia_reaction_details"
               :placeholder="t('patients.medicalHistory.anesthesiaReactionDetails')"
-              class="ms-6"
+              class="ms-6 w-full"
               :disabled="readonly"
             />
           </div>
@@ -601,6 +608,7 @@ function handleSave() {
             <UInput
               v-else
               v-model="newSurgery.procedure"
+              class="w-full"
               :placeholder="t('patients.medicalHistory.procedure')"
             />
             <DatePicker v-model="newSurgeryDateModel" />

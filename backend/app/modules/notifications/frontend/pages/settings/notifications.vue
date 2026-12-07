@@ -517,6 +517,7 @@ if (!isAdmin.value) {
             <UFormField :label="t('notifications.quietHours.start')">
               <UInput
                 v-model="quietHoursForm.start"
+                class="w-full"
                 type="time"
                 @update:model-value="onSettingChange"
               />
@@ -524,6 +525,7 @@ if (!isAdmin.value) {
             <UFormField :label="t('notifications.quietHours.end')">
               <UInput
                 v-model="quietHoursForm.end"
+                class="w-full"
                 type="time"
                 @update:model-value="onSettingChange"
               />
@@ -759,6 +761,7 @@ if (!isAdmin.value) {
             <UFormField :label="t('common.email')">
               <UInput
                 v-model="testEmail"
+                class="w-full"
                 type="email"
                 required
               />
@@ -823,6 +826,7 @@ if (!isAdmin.value) {
                 <UFormField :label="t('notifications.smtp.host')">
                   <UInput
                     v-model="smtpForm.host"
+                    class="w-full"
                     placeholder="smtp.example.com"
                     required
                   />
@@ -831,6 +835,7 @@ if (!isAdmin.value) {
                 <UFormField :label="t('notifications.smtp.port')">
                   <UInput
                     v-model.number="smtpForm.port"
+                    class="w-full"
                     type="number"
                     min="1"
                     max="65535"
@@ -843,6 +848,7 @@ if (!isAdmin.value) {
                 <UFormField :label="t('notifications.smtp.username')">
                   <UInput
                     v-model="smtpForm.username"
+                    class="w-full"
                     placeholder="user@example.com"
                   />
                 </UFormField>
@@ -850,6 +856,7 @@ if (!isAdmin.value) {
                 <UFormField :label="t('notifications.smtp.password')">
                   <UInput
                     v-model="smtpForm.password"
+                    class="w-full"
                     type="password"
                     :placeholder="smtpSettings?.has_password ? '••••••••' : ''"
                   />
@@ -882,6 +889,7 @@ if (!isAdmin.value) {
                 <UFormField :label="t('notifications.smtp.fromEmail')">
                   <UInput
                     v-model="smtpForm.from_email"
+                    class="w-full"
                     type="email"
                     placeholder="noreply@clinic.com"
                     required
@@ -891,6 +899,7 @@ if (!isAdmin.value) {
                 <UFormField :label="t('notifications.smtp.fromName')">
                   <UInput
                     v-model="smtpForm.from_name"
+                    class="w-full"
                     placeholder="Mi Clinica Dental"
                   />
                 </UFormField>

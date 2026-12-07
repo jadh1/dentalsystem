@@ -38,11 +38,13 @@ async function widthOf(locator: Locator): Promise<number> {
  * trigger spans its own field row, same as every other full-width
  * control in that row's grid/stack. Deliberately does NOT compare
  * against a sibling input's width — a sibling can have its own,
- * unrelated rendering quirk (e.g. a `type="email"` UInput was found,
- * while writing this spec, to render narrower than its own w-full
- * wrapper in both PatientSectionEditModal and UsersPage's edit modal —
- * a real but separate defect, out of this USelect/USelectMenu pass'
- * scope, reported upstream rather than silently fixed here).
+ * unrelated rendering quirk. (A `type="email"` UInput was found, while
+ * writing this spec, to render narrower than its own w-full wrapper in
+ * both PatientSectionEditModal and UsersPage's edit modal — a real but
+ * separate defect, out of this USelect/USelectMenu pass' scope at the
+ * time. It has since been fixed as its own defect family, Stage A,
+ * master ledger §Q.41/§Q.46/§Q.47 — see uinput-width-convention.test.ts
+ * and uinput-width.spec.ts.)
  */
 async function expectFillsOwnRow(scope: Locator, selectLabel: string | RegExp, tolerancePx = 4) {
   const label = scope.locator('label', { hasText: selectLabel }).first()

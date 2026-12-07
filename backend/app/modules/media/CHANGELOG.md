@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
+
 - fix: `DocumentGallery.vue`'s edit-document-type `USelectMenu` was missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
 
 - fix(ui): the photo upload form's "captured at" date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.

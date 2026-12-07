@@ -637,6 +637,7 @@ const greeting = computed(() => {
             >
               <UInput
                 v-model="signerName"
+                class="w-full"
                 autofocus
                 size="lg"
               />

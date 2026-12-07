@@ -6,11 +6,19 @@ source of truth; nothing is ever imported back from the external calendar.
 
 **Scaffold status**: backend architecture, data model, migrations, OAuth
 routes, provider adapters, and outbox dispatch are fully implemented and
-unit/integration tested against **mocked HTTP only**. Not live-connectable
-without real `GOOGLE_CALENDAR_*`/`MICROSOFT_CALENDAR_*` OAuth client
-credentials from Google Cloud Console / Microsoft Entra — see "External
-setup" below. No test in this module's suite makes a real network call or
-claims a verified live OAuth exchange.
+unit/integration tested against **mocked HTTP only**. No test in this
+module's suite makes a real network call or claims a verified live OAuth
+exchange.
+
+**Correction, 2026-12-07**: the claim that this is "not live-connectable
+without real credentials" is now stale for this environment — a live
+infrastructure audit confirmed all 7 `GOOGLE_CALENDAR_*`/
+`MICROSOFT_CALENDAR_*` env vars are actually set (non-empty) in the running
+backend container. What remains open is **E7 alone**: a human completing
+the real browser OAuth consent click — not a missing-credentials blocker.
+See "External setup" below for what those credentials still require
+(redirect URI reachability from wherever the consenting human's browser
+runs).
 
 ## Public API
 
@@ -161,6 +169,17 @@ feature is affected either way.
   deleted.
 - See `docs/adr/0045-calendar-sync-one-way.md` for why two-way sync is out
   of scope, and what it would require.
+
+## Standing deferral (2026-12-07)
+
+The mandatory calendar expansion — Lebanese (or any country's) holiday retrieval, a centralized
+auto-refreshing holiday registry, local caching + manual correction, and holiday-aware
+organization/location closures — is confirmed mandatory core scope (Stage C) but **not yet
+authorized to build**. See `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.39/§Q.45 before
+starting any of it. The existing sync engine (dual simultaneous Google+Microsoft connections,
+reassignment, duplicate-event prevention, reminder retraction on reschedule/cancel) was
+investigated for defects and found solid — nothing about it needs revisiting as part of this
+deferral.
 
 ## Related ADRs
 

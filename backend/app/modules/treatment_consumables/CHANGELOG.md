@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
+
 - The Hindi screen subtitle no longer says stock is never deducted, and
   the module docstrings point at the deduction handler (follow-up to #821).
 

@@ -214,6 +214,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
           <UFormField :label="t('patients.import.file')">
             <UInput
               :key="inputKey"
+              class="w-full"
               type="file"
               accept=".csv,text/csv"
               @change="onFileChange"

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
+
 - fix: the catalog settings page's category-filter `USelect` was missing `class="w-full"`, so it never actually filled its own `w-full sm:w-64` wrapper div — dropdown-width defect family, see root `CLAUDE.md`.
 
 - fix(#861): an item's `vat_type_id` and a category's `parent_id` must be the clinic's. An unknown id was a 500. Another clinic's VAT type was stored, and budget lines made from the item snapshotted its rate. A category could be its own parent or descendant. Now each case is a 400, the same as the existing `category_id` check.

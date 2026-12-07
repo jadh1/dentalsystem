@@ -145,6 +145,7 @@ async function copyWebhookUrl() {
           >
             <UInput
               v-model="form.key_id"
+              class="w-full"
               placeholder="rzp_test_xxxxxxxxxxxx"
               :disabled="!canManage"
             />
@@ -155,6 +156,7 @@ async function copyWebhookUrl() {
           >
             <UInput
               v-model="form.key_secret"
+              class="w-full"
               type="password"
               :placeholder="settings?.has_key_secret ? '••••••••••••' : t('razorpay.settings.keySecretPlaceholder')"
               :disabled="!canManage"
@@ -206,6 +208,7 @@ async function copyWebhookUrl() {
           >
             <UInput
               v-model="form.webhook_secret"
+              class="w-full"
               type="password"
               :placeholder="settings?.has_webhook_secret ? '••••••••••••' : t('razorpay.settings.webhookSecretPlaceholder')"
               :disabled="!canManage"

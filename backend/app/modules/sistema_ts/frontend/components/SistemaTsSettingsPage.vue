@@ -330,18 +330,21 @@ async function onClearCertificate() {
             <UFormField :label="t('sistema_ts.codiceRegione')">
               <UInput
                 v-model="form.codice_regione"
+                class="w-full"
                 maxlength="3"
               />
             </UFormField>
             <UFormField :label="t('sistema_ts.codiceAsl')">
               <UInput
                 v-model="form.codice_asl"
+                class="w-full"
                 maxlength="3"
               />
             </UFormField>
             <UFormField :label="t('sistema_ts.codiceSsa')">
               <UInput
                 v-model="form.codice_ssa"
+                class="w-full"
                 maxlength="10"
               />
             </UFormField>
@@ -356,6 +359,7 @@ async function onClearCertificate() {
             >
               <UInput
                 v-model="form.dispositivo"
+                class="w-full"
                 maxlength="10"
               />
             </UFormField>

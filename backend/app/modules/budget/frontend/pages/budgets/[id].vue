@@ -772,6 +772,7 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
                 <UFormField :label="t('budget.discountValue')">
                   <UInput
                     v-model="editForm.global_discount_value"
+                    class="w-full"
                     type="number"
                     step="0.01"
                     min="0"
@@ -1082,6 +1083,7 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
             >
               <UInput
                 v-model="signatureForm.signed_by_name"
+                class="w-full"
                 :placeholder="t('budget.signature.signedBy')"
                 required
               />
@@ -1090,6 +1092,7 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
             <UFormField :label="t('budget.signature.email')">
               <UInput
                 v-model="signatureForm.signed_by_email"
+                class="w-full"
                 type="email"
                 :placeholder="t('budget.signature.email')"
               />

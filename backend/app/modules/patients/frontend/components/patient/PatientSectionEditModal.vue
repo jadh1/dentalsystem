@@ -285,6 +285,7 @@ const canSave = computed(() => {
             >
               <UInput
                 v-model="demographicsForm.first_name"
+                class="w-full"
                 required
               />
             </UFormField>
@@ -294,6 +295,7 @@ const canSave = computed(() => {
             >
               <UInput
                 v-model="demographicsForm.last_name"
+                class="w-full"
                 required
               />
             </UFormField>
@@ -303,6 +305,7 @@ const canSave = computed(() => {
             <UFormField :label="t('patients.email')">
               <UInput
                 v-model="demographicsForm.email"
+                class="w-full"
                 type="email"
               />
             </UFormField>
@@ -332,13 +335,22 @@ const canSave = computed(() => {
               />
             </UFormField>
             <UFormField :label="t('patients.nationalId')">
-              <UInput v-model="demographicsForm.national_id" />
+              <UInput
+                v-model="demographicsForm.national_id"
+                class="w-full"
+              />
             </UFormField>
             <UFormField :label="t('patients.profession')">
-              <UInput v-model="demographicsForm.profession" />
+              <UInput
+                v-model="demographicsForm.profession"
+                class="w-full"
+              />
             </UFormField>
             <UFormField :label="t('patients.workplace')">
-              <UInput v-model="demographicsForm.workplace" />
+              <UInput
+                v-model="demographicsForm.workplace"
+                class="w-full"
+              />
             </UFormField>
           </div>
           <UFormField :label="t('patients.notes')">
@@ -380,18 +392,21 @@ const canSave = computed(() => {
             <UFormField :label="t('patients.billingName')">
               <UInput
                 v-model="billingForm.billing_name"
+                class="w-full"
                 :placeholder="t('patients.billingNamePlaceholder')"
               />
             </UFormField>
             <UFormField :label="t('patients.billingTaxId')">
               <UInput
                 v-model="billingForm.billing_tax_id"
+                class="w-full"
                 placeholder="NIF/CIF"
               />
             </UFormField>
             <UFormField :label="t('patients.billingEmail')">
               <UInput
                 v-model="billingForm.billing_email"
+                class="w-full"
                 type="email"
               />
             </UFormField>
@@ -403,20 +418,35 @@ const canSave = computed(() => {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div class="md:col-span-2">
                 <UFormField :label="t('invoice.street')">
-                  <UInput v-model="billingForm.billing_address.street" />
+                  <UInput
+                    v-model="billingForm.billing_address.street"
+                    class="w-full"
+                  />
                 </UFormField>
               </div>
               <UFormField :label="t('invoice.city')">
-                <UInput v-model="billingForm.billing_address.city" />
+                <UInput
+                  v-model="billingForm.billing_address.city"
+                  class="w-full"
+                />
               </UFormField>
               <UFormField :label="t('invoice.postalCode')">
-                <UInput v-model="billingForm.billing_address.postal_code" />
+                <UInput
+                  v-model="billingForm.billing_address.postal_code"
+                  class="w-full"
+                />
               </UFormField>
               <UFormField :label="t('invoice.province')">
-                <UInput v-model="billingForm.billing_address.province" />
+                <UInput
+                  v-model="billingForm.billing_address.province"
+                  class="w-full"
+                />
               </UFormField>
               <UFormField :label="t('invoice.country')">
-                <UInput v-model="billingForm.billing_address.country" />
+                <UInput
+                  v-model="billingForm.billing_address.country"
+                  class="w-full"
+                />
               </UFormField>
             </div>
           </div>

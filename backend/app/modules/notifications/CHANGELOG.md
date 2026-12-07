@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
+
 - feat: B24 unified cross-channel integration health view —
   `get_integration_health` owns the `email` entry (`ClinicSmtpSettings`
   configured/verified + `communication_messages` status counts over 7

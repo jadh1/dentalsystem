@@ -155,7 +155,7 @@
                 min="1"
                 step="1"
                 :placeholder="t('procurement.orders.qtyOrdered')"
-                class="col-span-3"
+                class="col-span-3 w-full"
               />
               <UInput
                 v-model="line.unit_price"
@@ -163,7 +163,7 @@
                 min="0"
                 step="0.01"
                 :placeholder="t('procurement.orders.unitPrice')"
-                class="col-span-3"
+                class="col-span-3 w-full"
               />
             </div>
             <UButton
@@ -270,7 +270,7 @@
                 min="0"
                 step="1"
                 :placeholder="t('procurement.orders.goodQty')"
-                class="col-span-3"
+                class="col-span-3 w-full"
               />
               <UInput
                 v-model="entry.rejected"
@@ -278,7 +278,7 @@
                 min="0"
                 step="1"
                 :placeholder="t('procurement.orders.rejectedQty')"
-                class="col-span-3"
+                class="col-span-3 w-full"
               />
             </div>
           </div>

@@ -460,12 +460,14 @@ async function handleDelete() {
               <UFormField :label="t('common.firstName')">
                 <UInput
                   v-model="editData.first_name"
+                  class="w-full"
                   required
                 />
               </UFormField>
               <UFormField :label="t('common.lastName')">
                 <UInput
                   v-model="editData.last_name"
+                  class="w-full"
                   required
                 />
               </UFormField>
@@ -474,6 +476,7 @@ async function handleDelete() {
             <UFormField :label="t('common.email')">
               <UInput
                 v-model="editData.email"
+                class="w-full"
                 type="email"
                 required
               />

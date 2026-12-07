@@ -315,6 +315,7 @@ async function submit() {
     >
       <UInput
         v-model="title"
+        class="w-full"
         :placeholder="t('documents.fields.titlePlaceholder', 'Consentimiento implantes — 02/05')"
         icon="i-lucide-tag"
       />

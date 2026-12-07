@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
+
 - feat: render `clinic.logo` in the prescription PDF header (Phase 7
   "Logo-in-PDF"), via the new shared `app.core.pdf_branding.logo_html`
   helper. New `logo` key in the router's `build_pdf_data` clinic dict.

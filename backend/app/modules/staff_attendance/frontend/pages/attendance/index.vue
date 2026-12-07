@@ -130,6 +130,7 @@ watch(today, refresh)
         <UFormField :label="t('staffAttendance.note')">
           <UInput
             v-model="clockNote"
+            class="w-full"
             :placeholder="t('staffAttendance.notePlaceholder')"
           />
         </UFormField>

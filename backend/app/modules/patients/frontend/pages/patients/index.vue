@@ -489,6 +489,7 @@ function patientCity(p: Patient): string {
               >
                 <UInput
                   v-model="newPatient.first_name"
+                  class="w-full"
                   :placeholder="t('patients.firstName')"
                   required
                 />
@@ -499,6 +500,7 @@ function patientCity(p: Patient): string {
               >
                 <UInput
                   v-model="newPatient.last_name"
+                  class="w-full"
                   :placeholder="t('patients.lastName')"
                   required
                 />
@@ -515,6 +517,7 @@ function patientCity(p: Patient): string {
               <UFormField :label="t('patients.email')">
                 <UInput
                   v-model="newPatient.email"
+                  class="w-full"
                   :placeholder="t('patients.email')"
                   type="email"
                 />

@@ -66,6 +66,7 @@ onMounted(refresh)
       <UFormField :label="licenseLabel">
         <UInput
           v-model="licenseNumber"
+          class="w-full"
           :disabled="!canWrite"
         />
       </UFormField>

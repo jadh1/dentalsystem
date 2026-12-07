@@ -34,6 +34,16 @@ Dentisflow is built as independent modules under `backend/app/modules/<name>/` w
 - Refactor opportunistically when you spot duplication or drift, but keep refactors scoped — no drive-by rewrites.
 - Do not introduce tech debt. If a shortcut is unavoidable, surface it explicitly in the PR description.
 
+**Core-system-first (standing policy, 2026-12-07):** make the existing system fully functional,
+professionally designed, secure, reliable, maintainable, and comprehensively verified **before**
+building additional commercial features. The authoritative sequencing is five implementation
+stages (A: existing-system repairs → B: production infrastructure/reliability → C: mandatory core
+functionality, not yet authorized to build → D: full system verification → E: future commercial
+expansion, explicitly deferred) — see the Outstanding Work artifact and
+`DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.45 for the current item-by-item breakdown.
+Do not start a Stage C or Stage E item on your own initiative; both require explicit authorization
+first, independent of how straightforward the work looks.
+
 ---
 
 ## When adding X, do Y (agent checklists)
@@ -208,16 +218,40 @@ UI: Nuxt UI (`UButton`, `UInput`, `UCard`, `UModal`, `USelect`, `UFormField`, `U
 
 TS aliases inside a layer: `~` = layer root, `~~` = host frontend root (use for shared types: `import type { Patient } from '~~/app/types'`).
 
-### Form dropdown width convention (`USelect`/`USelectMenu`)
+### Form input/dropdown width convention (`UInput`/`USelect`/`USelectMenu`)
+
+**Correction, 2026-12-06: the claim that `UInput`/`UTextarea` "bake `w-full`
+into their own default theme" (as originally written here) is only half
+true and should not be relied on.** Checking `frontend/.nuxt/ui/input.ts`
+directly: `w-full` is on `slots.base` (the inner native `<input>`) but
+**`slots.root` — the actual rendered wrapper — is `"relative inline-flex
+items-center"`, with no width set at all.** An `inline-flex` container with
+no explicit width is shrink-to-fit; the inner `w-full` resolves against that
+undefined width, so the whole control collapses to the browser's intrinsic
+input size. This is the *same defect category* as `USelect`/`USelectMenu`
+below, not a different one — `UInput` was never actually protected by its
+own theme. Confirmed live (Chromium, the app's own compiled CSS): a bare
+`UInput` with no width class renders at ~190px regardless of its
+container's real width, in a grid cell or standalone. **12 real
+consumers are confirmed broken by this today** (`UsersPage.vue`,
+`PatientSectionEditModal.vue` ×2, `ClinicInfoPage.vue`,
+`patients/index.vue`, `EmergencyContactForm.vue`, `LegalGuardianForm.vue`,
+`LeadEditModal.vue`, `LeadConvertDrawer.vue`, `budgets/[id].vue`,
+`notifications.vue` ×2) — found via a `type="email"` sweep, but the root
+cause and the fix are identical for any `UInput`, not email-specific. A
+rough codebase grep found roughly 96 of ~338 total `UInput` consumers with
+no explicit width class — the true blast radius needs its own dedicated
+audit pass (same shape as the `USelect` one below), not yet executed as of
+this writing. Full evidence: master ledger `§Q.41`.
 
 Nuxt UI v3/v4's generated theme for `USelect`/`USelectMenu` is `inline-flex`
-(content-width) by default — the same category as `UButton`, unlike
-`UInput`/`UTextarea`, which bake `w-full` into their own default theme. Left
+(content-width) by default — the same category as `UButton` and, per the
+correction above, `UInput` itself. Left
 alone, a select's trigger sizes to its *currently selected label*, so it
 visibly resizes the moment a value is picked and looks narrower than its
 sibling `UInput`s in a form grid.
 
-- **Every `USelect`/`USelectMenu` inside a form grid, a stacked
+- **Every `UInput`/`USelect`/`USelectMenu` inside a form grid, a stacked
   single-column form, or any other row where it should match a sibling
   field's width needs an explicit `class="w-full"` on the component
   itself.** This is a per-consumer fix, not a global one — see below.
@@ -244,9 +278,21 @@ sibling `UInput`s in a form grid.
   selecting a value). Adding a new form-row `USelect`/`USelectMenu`?
   Add `class="w-full"` at the call site and a line to both tests —
   don't extend the global override.
-- Full root-cause writeup:
+- **`UInput` closed out, 2026-12-07 (Stage A, master ledger §Q.46/§Q.47):**
+  the full codebase audit found 163 genuinely broken form-row `UInput`
+  sites (not just the 12 `type="email"` ones that first surfaced the
+  bug) — all fixed with the identical per-consumer `class="w-full"`
+  convention above. Regression guard: `frontend/tests/uinput-width-convention.test.ts`
+  (160-entry static allowlist, verified to actually catch a stripped
+  class) and `frontend/tests/e2e/uinput-width.spec.ts` (live-browser
+  check — written but **not executed** in this environment; no Chromium
+  binary available and no network egress to fetch one, a sandbox
+  limitation, not a defect). Adding a new form-row `UInput`? Same rule:
+  add `class="w-full"` at the call site and a line to the static test.
+- Full root-cause writeups:
   `docs/technical/2026-12-05-select-dropdown-and-clinic-settings-investigation.md`
-  §SPEC C.
+  §SPEC C (the original `USelect` bug);
+  master ledger §Q.41 (the `UInput` extension of the same root cause).
 
 ---
 
@@ -444,6 +490,100 @@ budget-enforcement ledger, or platform-wide spend cap exists yet — only
 Stage 1 (provider-default repair + this leak fix) is implemented;
 treat the rest of `AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`'s
 proposed architecture as not yet built.
+
+---
+
+## Dependency vulnerability management (Stage A, IN PROGRESS — 2026-12-07)
+
+**Status: implementation and verification in progress, not yet closed.** Full writeup lands in
+master ledger `§Q.48` once final verification (frontend typecheck/build/vitest re-run, exception
+cards) completes. This section will be updated again at that point — treat the counts below as
+current but the item as open.
+
+**Policy**: remediate via the safest available mechanism — a non-forced, semver-respecting
+upgrade first; a scoped `package.json` `overrides` entry when the vulnerable package is nested and
+its direct parent can't be bumped; a major-version migration only after confirming via upstream
+changelogs + a codebase grep that the breaking changes don't apply here; a documented, dated
+exception — never a silent dismissal — when no fix exists or the fix is blocked by a real peer
+conflict. Never blind-force (`npm audit fix --force`, `uv add --force`) without this review. Never
+disable or weaken a scanner to make a count look better.
+
+**Backend** (`uv`/`pip-audit`, fresh baseline 2026-12-07: 11 vulnerable packages, superseding any
+older 78-CVE figure quoted elsewhere — that number predates this baseline and should not be
+trusted):
+- **Family 1 — low-risk transitive upgrade, CLOSED**: `aiohttp`, `multidict`, `urllib3`, `brotli`,
+  `certifi`, `dnspython`, `pyasn1` bumped via `uv lock --upgrade-package <name>` (existing
+  `pyproject.toml` ranges, no constraint changes). Re-scanned clean via `pip-audit`. Verified via
+  a targeted regression run (auth/RBAC, PDF generation, media/image, calendar, Copilot/OpenRouter
+  — chosen because these are exactly the areas Family 1's HTTP/TLS/DNS packages touch, and because
+  a full-suite run proved impractically slow in this environment, ~1%/2min): **405 passed, 2
+  skipped, 0 failed.**
+- **Family 2 — direct-dependency major upgrade, CLOSED**: `Pillow` 12.3.0→13.0.0, `weasyprint`
+  69.0→70.0. Applied only after reading both projects' own changelogs for breaking changes and
+  grepping this codebase for the one relevant Pillow-13 removal (`ExifTags.IFD.Makernote`) — zero
+  usage found, confirming the bump is safe for this app's actual usage. Covered by the same
+  targeted regression run above (PDF generation + media/image tests included).
+- **Remaining 2 — no upstream fix, exception cards pending your approval, NOT self-accepted**:
+  `ecdsa` (PYSEC-2026-1325, Minerva timing attack — affects ECDSA signing/ECDH only) and
+  `python-jose`'s own CVE-2026-85394/PYSEC-2026-4298 (algorithm-confusion via an unvalidated
+  asymmetric key used as an HMAC secret). Both confirmed **not reachable** in this app: `settings.
+  ALGORITHM = "HS256"` is hardcoded (`backend/app/config.py`), and all 4 `jwt.decode()` call sites
+  (`core/auth/service.py`, `modules/agenda/checkin.py`, `modules/calendar_sync/state.py`,
+  `modules/budget/public_router.py`) explicitly restrict `algorithms=["HS256"]` — confirmed via
+  direct code reading plus a live runtime check that `ecdsa` never enters `sys.modules` during a
+  real HS256 `jwt.encode()`. Formal exception cards still need to be written and presented to you
+  — per standing policy, this assistant does not self-accept a security exception on the product
+  owner's behalf.
+
+**Frontend** (`npm audit`, fresh baseline 2026-12-07: 69 vulnerabilities — 4 low / 27 moderate / 30
+high / 8 critical by severity, not by reachability; superseding any older 69-count that lacked this
+severity/reachability breakdown):
+- **59 of 69 resolved, non-forced**: a plain `npm audit fix` (no `--force`) safely resolved most of
+  the list by bumping direct deps within their existing `package.json` ranges — `nuxt` 4.4.2→4.7.1,
+  `vue`/`@vue/server-renderer` 3.5.31→3.5.47 (confirmed patch-only upstream, zero breaking changes),
+  `vite` 7.3.1→7.3.8, `eslint`, `@babel/*`, `@typescript-eslint/*`, `happy-dom` 20.8.9→21.0.4
+  (one breaking change — CSS/iframe loading now opt-in by default — confirmed unused by this
+  repo's `vitest.config.ts`). Checked Nuxt's own 4.5–4.7 release notes for risk first: the
+  `nuxt/server` import shift, Nitro v3, and route-rule wildcard-matching changes are all opt-in —
+  confirmed via grep that this codebase uses none of them — and Node 22.23.2 already satisfies the
+  new CLI minimum. The remaining handful needed scoped `package.json` `overrides` after checking
+  each one's actual parent-chain compatibility first (not blind pins): `undici`, `tar`, `glob`,
+  `minimatch`, `esbuild` globally; `@unhead/vue` scoped specifically under `@nuxt/ui` (a global
+  `unhead` override would have wrongly downgraded Nitro's own unrelated, already-safe `unhead@3.x`
+  subtree — caught before it shipped).
+- **Remaining 10 — three evidenced, deferred families, not silently dismissed**:
+  1. `vue-i18n`/`@intlify/core`/`core-base`/`message-compiler`/`shared` (high, one real XSS class:
+     `escapeParameter`/`sanitizeTranslatedHtml` bypasses in rich-text interpolation). Fix requires
+     `vue-i18n` 9→11 **and** `@nuxtjs/i18n` 9→10 (two major versions) because `@nuxtjs/i18n@9.5.x`
+     pins `vue-i18n` to `^10.0.7`, whose latest (10.0.8) is itself the last vulnerable version —
+     confirmed via `npm view`. Confirmed **not reachable**: grepped this entire codebase for
+     `escapeParameter`, `sanitizeTranslatedHtml`, `<i18n-t>`, and `v-html` combined with `$t(...)`
+     — zero hits. Recommended future remediation: schedule the `@nuxtjs/i18n` v10 migration as its
+     own dedicated Stage A item (translation-API surface changes, not a quick patch).
+  2. `vitest`/`@vitest/mocker`/`tinypool` (critical severity label, test-tooling only — never
+     ships to production or runs in the deployed app). Fix requires vitest 3→4, which renames
+     `maxThreads`/`maxForks`→`maxWorkers`, changes several `vi.mock`/automock behaviors, and
+     restructures coverage config — a real migration, not a drop-in bump. Recommended future
+     remediation: schedule as its own dedicated item alongside `@nuxt/test-utils`'s matching 3→4
+     bump (same conflict).
+  3. `@nuxt/ui` <4.8.1 (moderate — `UAuthForm`/`UForm` SSR markup omits `method`, so a form
+     submitted via native browser action *before* Vue hydration completes could leak field values,
+     including credentials, via a GET query string). Confirmed `UAuthForm` is **unused** anywhere
+     in this codebase. The login page uses a plain native `<form method="post">` (not `<UForm>`),
+     so the acute credential-leak case doesn't apply. 111 files do use `<UForm>` for non-auth data,
+     so a narrow pre-hydration PII-exposure edge case remains on those until this is fixed.
+     Confirmed **blocked, not just unreviewed**: bumping `@nuxt/ui` past 4.6.0 pulls
+     `@tanstack/charts`'s optional peer dependency on `vite@^8.0.16`, which conflicts with Nuxt
+     4.7.1's own `vite@^7.x` requirement (`npm install @nuxt/ui@^4.8.1` reproducibly fails
+     `ERESOLVE`). Recommended future remediation: revisit once Nuxt officially supports Vite 8.
+- **Verification note**: a `typecheck` run against the dependency-bumped tree surfaced
+  `Cannot find module '@nuxt/ui'`/`'marked'`/etc. errors on packages this work never touched —
+  traced to `node_modules` corruption from several of my own `npm install` invocations overlapping
+  (the live `nuxt dev` process's file-watcher held locks that caused `ENOTEMPTY` renames to
+  collide). Fixed via `docker compose stop frontend` + a clean `rm -rf node_modules && npm
+  install` in a one-off container, not by trusting the corrupted run's output. Full
+  typecheck/build/vitest re-verification against the clean install is in progress — see `§Q.48`
+  for the final numbers once done.
 
 ---
 

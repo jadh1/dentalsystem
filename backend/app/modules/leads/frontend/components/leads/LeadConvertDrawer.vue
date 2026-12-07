@@ -383,6 +383,7 @@ async function convert() {
                     >
                       <UInput
                         v-model="form.first_name"
+                        class="w-full"
                         maxlength="100"
                         @blur="touch('first_name')"
                       />
@@ -394,6 +395,7 @@ async function convert() {
                     >
                       <UInput
                         v-model="form.last_name"
+                        class="w-full"
                         maxlength="100"
                         @blur="touch('last_name')"
                       />
@@ -419,6 +421,7 @@ async function convert() {
                     >
                       <UInput
                         v-model="form.email"
+                        class="w-full"
                         type="email"
                         dir="ltr"
                         maxlength="254"
@@ -431,6 +434,7 @@ async function convert() {
                     <UFormField :label="t('patients.nationalId')">
                       <UInput
                         v-model="form.national_id"
+                        class="w-full"
                         placeholder="12345678A"
                         maxlength="50"
                       />

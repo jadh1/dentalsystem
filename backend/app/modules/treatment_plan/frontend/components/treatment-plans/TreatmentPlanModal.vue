@@ -204,6 +204,7 @@ function closeModal() {
               <UFormField :label="t('treatmentPlans.fields.title')">
                 <UInput
                   v-model="form.title"
+                  class="w-full"
                   :placeholder="t('treatmentPlans.fields.titlePlaceholder')"
                   size="lg"
                   autofocus

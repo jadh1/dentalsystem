@@ -718,3 +718,16 @@ dependency and can happen at any time.
 - Acceptance gate: this plan does not ship until (a) steps above pass review,
   (b) commercial licensing (§10) is resolved or explicitly accepted as a
   tracked risk, (c) the master report corrections (§5.1) are folded in.
+
+---
+
+**Reconciliation, 2026-12-06 (appended, not rewritten):** every technical claim in this baseline
+doc was re-verified against the working tree as part of the outstanding-requirements investigation
+program's §2 pass — all checked out (default-provider fix, the cross-tenant usage-leak fix, the
+no-real-key-in-git finding, token-level concurrency guard, etc.). What this doc's own framing
+("B30: automatic usage monitoring") undersold is the size of the still-unbuilt mandatory feature
+behind it: a per-organization $10/month dollar allowance is not a single monitoring task, it is 7
+distinct unbuilt sub-requirements (org AI enable/disable, managed-vs-own-key mode concept, the
+allowance field itself, a platform-wide spending cap, B30 monitoring, real dollar-based usage
+accounting, and dollar-based enforcement) that share one ledger and should be built together. Full
+detail: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.38.

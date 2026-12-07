@@ -158,19 +158,26 @@ function copyWebhook() {
           >
             <UInput
               v-model="form.api_key"
+              class="w-full"
               type="password"
               :placeholder="settings?.has_api_key ? '••••••••' : ''"
               autocomplete="off"
             />
           </UFormField>
           <UFormField :label="t('whatsapp_kapso.phoneNumberId')">
-            <UInput v-model="form.phone_number_id" />
+            <UInput
+              v-model="form.phone_number_id"
+              class="w-full"
+            />
           </UFormField>
           <UFormField
             :label="t('whatsapp_kapso.businessAccountId')"
             :help="t('whatsapp_kapso.businessAccountHelp')"
           >
-            <UInput v-model="form.business_account_id" />
+            <UInput
+              v-model="form.business_account_id"
+              class="w-full"
+            />
           </UFormField>
           <UFormField :label="t('whatsapp_kapso.displayPhone')">
             <PhoneInput v-model="form.display_phone_number" />
@@ -181,6 +188,7 @@ function copyWebhook() {
           >
             <UInput
               v-model="form.webhook_secret"
+              class="w-full"
               type="password"
               :placeholder="settings?.has_webhook_secret ? '••••••••' : ''"
               autocomplete="off"
@@ -282,6 +290,7 @@ function copyWebhook() {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <UInput
             v-model="test.to_number"
+            class="w-full"
             placeholder="+34600112233"
           />
           <USelect

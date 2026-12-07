@@ -121,6 +121,7 @@ const isActive = computed(() => Boolean(props.modelValue))
       <div class="p-2 w-[280px]">
         <UInput
           v-model="query"
+          class="w-full"
           :placeholder="placeholder ?? t('lists.filter.searchPlaceholder')"
           icon="i-lucide-search"
           autofocus

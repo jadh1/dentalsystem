@@ -293,6 +293,7 @@ function canEdit(_vatType: VatType): boolean {
             <UFormField :label="t('vatTypes.name')">
               <UInput
                 v-model="newVatType.name"
+                class="w-full"
                 required
                 :placeholder="t('vatTypes.namePlaceholder')"
               />
@@ -301,6 +302,7 @@ function canEdit(_vatType: VatType): boolean {
             <UFormField :label="t('vatTypes.rate')">
               <UInput
                 v-model.number="newVatType.rate"
+                class="w-full"
                 type="number"
                 step="0.1"
                 min="0"
@@ -362,6 +364,7 @@ function canEdit(_vatType: VatType): boolean {
             <UFormField :label="t('vatTypes.name')">
               <UInput
                 v-model="editData.name"
+                class="w-full"
                 required
                 :disabled="editingVatType?.is_system"
                 :placeholder="t('vatTypes.namePlaceholder')"
@@ -371,6 +374,7 @@ function canEdit(_vatType: VatType): boolean {
             <UFormField :label="t('vatTypes.rate')">
               <UInput
                 v-model.number="editData.rate"
+                class="w-full"
                 type="number"
                 step="0.1"
                 min="0"

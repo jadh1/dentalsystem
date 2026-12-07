@@ -149,6 +149,7 @@ function goBack() {
           >
             <UInput
               v-model="searchQuery"
+              class="w-full"
               :placeholder="t('patients.searchPlaceholder')"
               icon="i-lucide-search"
               :loading="searchLoading"
@@ -181,6 +182,7 @@ function goBack() {
         <UFormField :label="t('treatmentPlans.fields.title')">
           <UInput
             v-model="form.title"
+            class="w-full"
             :placeholder="t('treatmentPlans.fields.titlePlaceholder')"
           />
         </UFormField>

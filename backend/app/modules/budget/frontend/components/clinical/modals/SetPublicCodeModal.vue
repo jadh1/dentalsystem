@@ -63,6 +63,7 @@ watch(
           >
             <UInput
               v-model="code"
+              class="w-full"
               type="text"
               inputmode="numeric"
               pattern="[0-9]*"

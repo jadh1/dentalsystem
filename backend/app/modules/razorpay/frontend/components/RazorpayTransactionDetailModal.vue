@@ -197,6 +197,7 @@ async function submitRefund() {
             <UFormField :label="t('payments.refund.amount')">
               <UInput
                 v-model.number="refundForm.amount"
+                class="w-full"
                 type="number"
                 step="0.01"
                 :max="refundableAmount"
@@ -215,7 +216,10 @@ async function submitRefund() {
               />
             </UFormField>
             <UFormField :label="t('payments.refund.note')">
-              <UInput v-model="refundForm.reason_note" />
+              <UInput
+                v-model="refundForm.reason_note"
+                class="w-full"
+              />
             </UFormField>
             <div class="flex justify-end gap-2">
               <UButton

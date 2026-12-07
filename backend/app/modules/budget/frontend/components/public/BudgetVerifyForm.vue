@@ -112,6 +112,7 @@ function submit() {
       <UFormField :label="t(labelKey)" required>
         <UInput
           v-model="value"
+          class="w-full"
           autofocus
           :type="inputType"
           :inputmode="inputMode"

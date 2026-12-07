@@ -100,6 +100,7 @@ function copySecret() {
           >
             <UInput
               v-model="form.target_url"
+              class="w-full"
               placeholder="https://hooks.zapier.com/hooks/catch/…"
             />
           </UFormField>

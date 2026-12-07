@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
+
 - fix: `budgets/[id].vue`'s edit-mode discount-type select (a 4th recurrence of the Discount Type dropdown-width bug) and the signature-relationship select were both missing `class="w-full"` — see root `CLAUDE.md`'s "Form dropdown width convention".
 
 - feat: render `clinic.logo` in the PDF header (Phase 7 "Logo-in-PDF"),

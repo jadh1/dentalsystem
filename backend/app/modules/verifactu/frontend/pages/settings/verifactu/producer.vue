@@ -276,6 +276,7 @@ onMounted(refresh)
           >
             <UInput
               v-model="form.producer_name"
+              class="w-full"
               :placeholder="defaults?.name"
               :disabled="alreadySigned"
             />
@@ -286,6 +287,7 @@ onMounted(refresh)
           >
             <UInput
               v-model="form.producer_nif"
+              class="w-full"
               :placeholder="defaults?.nif"
               :disabled="alreadySigned"
             />
@@ -297,6 +299,7 @@ onMounted(refresh)
             >
               <UInput
                 v-model="form.producer_id_sistema"
+                class="w-full"
                 maxlength="2"
                 :disabled="alreadySigned"
               />
@@ -307,6 +310,7 @@ onMounted(refresh)
             >
               <UInput
                 v-model="form.producer_version"
+                class="w-full"
                 :disabled="alreadySigned"
               />
             </UFormField>

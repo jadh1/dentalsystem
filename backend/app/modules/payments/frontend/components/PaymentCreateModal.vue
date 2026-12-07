@@ -587,12 +587,16 @@ function handleKeydown(e: KeyboardEvent) {
             <UFormField :label="t('payments.new.reference')">
               <UInput
                 v-model="form.reference"
+                class="w-full"
                 :placeholder="t('payments.new.referencePlaceholder')"
               />
             </UFormField>
 
             <UFormField :label="t('payments.new.notes')">
-              <UInput v-model="form.notes" />
+              <UInput
+                v-model="form.notes"
+                class="w-full"
+              />
             </UFormField>
 
             <div>

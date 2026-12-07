@@ -178,6 +178,16 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
   drawer open doesn't insert rows each time. Read-only: items deep-link to
   the owning module; the agent writes nothing here.
 
+## Standing deferral (2026-12-07)
+
+The AI budget-governance program — organization-level enable/disable, the $10/month allowance,
+dollar-based usage accounting and enforcement, managed-AI vs. own-key mode as an explicit concept,
+a platform-wide spending cap, and automatic usage monitoring (B30) — is confirmed mandatory core
+scope (Stage C) but **not yet authorized to build**. See
+`docs/technical/DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.38/§Q.45 before starting any
+of it. The existing provider config, live chat path, key resolution/storage, and token-level
+concurrency guard are solid and unaffected by this deferral — nothing about them needs revisiting.
+
 ## Related ADRs / docs
 
 - `docs/technical/copilot-agentic-architecture.md` (the full plan)

@@ -273,6 +273,7 @@ const categoryOptions = computed(() => [
         <div class="flex-1">
           <UInput
             v-model="searchQuery"
+            class="w-full"
             icon="i-lucide-search"
             :placeholder="t('catalog.searchPlaceholder')"
           />

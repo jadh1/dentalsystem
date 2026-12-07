@@ -635,7 +635,7 @@ watch(() => props.caseId, refresh, { immediate: true })
             </div>
             <UInput
               v-model="ctlOther"
-              class="mt-2"
+              class="mt-2 w-full"
               :placeholder="t('orthodontics.control.proceduresOther')"
             />
           </div>
@@ -735,7 +735,7 @@ watch(() => props.caseId, refresh, { immediate: true })
         </div>
         <UInput
           v-model="statusNote"
-          class="mt-3"
+          class="mt-3 w-full"
           :placeholder="t('orthodontics.case.statusNote')"
         />
       </template>

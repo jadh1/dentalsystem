@@ -175,7 +175,10 @@ async function saveSac(catalogItemId: string) {
             {{ t('indiaGst.settings.nonRegularNotice') }}
           </p>
           <UFormField :label="t('indiaGst.settings.tradeName')">
-            <UInput v-model="form.trade_name" />
+            <UInput
+              v-model="form.trade_name"
+              class="w-full"
+            />
           </UFormField>
           <UFormField
             :label="t('indiaGst.settings.gstin')"
@@ -183,6 +186,7 @@ async function saveSac(catalogItemId: string) {
           >
             <UInput
               v-model="form.gstin"
+              class="w-full"
               placeholder="33ABCDE1234F1Z7"
             />
           </UFormField>
@@ -294,6 +298,7 @@ async function saveSac(catalogItemId: string) {
           >
             <UInput
               v-model.number="form.turnover_threshold"
+              class="w-full"
               type="number"
             />
           </UFormField>

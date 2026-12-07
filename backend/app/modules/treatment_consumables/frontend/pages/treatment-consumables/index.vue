@@ -394,6 +394,7 @@ const columns = computed(() => [
               </p>
               <UInput
                 v-model="treatmentQuery"
+                class="w-full"
                 icon="i-lucide-search"
                 :placeholder="t('consumables.searchTreatments')"
               />
@@ -422,6 +423,7 @@ const columns = computed(() => [
               </p>
               <UInput
                 v-model="itemQuery"
+                class="w-full"
                 icon="i-lucide-search"
                 :placeholder="t('consumables.searchItems')"
               />

@@ -460,7 +460,7 @@ function getSeriesTypeLabel(type: string): string {
                 v-model="newSeries.prefix"
                 required
                 :placeholder="newSeries.series_type === 'invoice' ? 'FAC' : 'RECT'"
-                class="font-mono"
+                class="font-mono w-full"
               />
               <template #hint>
                 <span class="text-xs">{{ t('invoiceSeries.prefixHint') }}</span>
@@ -470,6 +470,7 @@ function getSeriesTypeLabel(type: string): string {
             <UFormField :label="t('invoiceSeries.descriptionLabel')">
               <UInput
                 v-model="newSeries.description"
+                class="w-full"
                 :placeholder="t('invoiceSeries.descriptionPlaceholder')"
               />
             </UFormField>
@@ -531,13 +532,14 @@ function getSeriesTypeLabel(type: string): string {
               <UInput
                 v-model="editData.prefix"
                 required
-                class="font-mono"
+                class="font-mono w-full"
               />
             </UFormField>
 
             <UFormField :label="t('invoiceSeries.descriptionLabel')">
               <UInput
                 v-model="editData.description"
+                class="w-full"
                 :placeholder="t('invoiceSeries.descriptionPlaceholder')"
               />
             </UFormField>
@@ -616,7 +618,7 @@ function getSeriesTypeLabel(type: string): string {
                 type="number"
                 :min="1"
                 required
-                class="font-mono"
+                class="font-mono w-full"
               />
               <template #hint>
                 <span class="text-xs">{{ t('invoiceSeries.newNumberHint') }}</span>

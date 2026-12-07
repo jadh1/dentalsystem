@@ -205,7 +205,7 @@ onMounted(refresh)
               v-model="row.notes"
               :placeholder="t('verifactu.vatMapping.notesPlaceholder')"
               size="xs"
-              class="mt-2"
+              class="mt-2 w-full"
               @update:model-value="markDirty(row)"
             />
           </div>

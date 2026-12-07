@@ -450,6 +450,7 @@ function handleClose() {
                 <UFormField :label="t('catalog.code')">
                   <UInput
                     v-model="formData.internal_code"
+                    class="w-full"
                     :disabled="isSystem"
                     placeholder="TX-001"
                     required
@@ -471,6 +472,7 @@ function handleClose() {
                 <UFormField :label="t('catalog.name')">
                   <UInput
                     v-model="itemName"
+                    class="w-full"
                     required
                   />
                 </UFormField>
@@ -506,6 +508,7 @@ function handleClose() {
                 <UFormField :label="t('catalog.defaultPrice')">
                   <UInput
                     v-model.number="formData.default_price"
+                    class="w-full"
                     type="number"
                     step="0.01"
                     min="0"
@@ -519,6 +522,7 @@ function handleClose() {
                 <UFormField :label="t('catalog.costPrice')">
                   <UInput
                     v-model.number="formData.cost_price"
+                    class="w-full"
                     type="number"
                     step="0.01"
                     min="0"
@@ -598,6 +602,7 @@ function handleClose() {
                   >
                     <UInput
                       :model-value="getTierPrice(tier)"
+                      class="w-full"
                       type="number"
                       step="0.01"
                       min="0"

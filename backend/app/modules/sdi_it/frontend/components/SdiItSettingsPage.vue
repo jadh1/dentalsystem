@@ -227,6 +227,7 @@ async function onTest() {
               <UFormField :label="t('sdi_it.pec.port')">
                 <UInput
                   v-model.number="form.smtp_port"
+                  class="w-full"
                   type="number"
                 />
               </UFormField>
@@ -240,6 +241,7 @@ async function onTest() {
               <UFormField :label="t('sdi_it.pec.port')">
                 <UInput
                   v-model.number="form.imap_port"
+                  class="w-full"
                   type="number"
                 />
               </UFormField>

@@ -305,7 +305,7 @@ const hasPendingTreatments = computed(() => {
           v-model="searchQuery"
           :placeholder="placeholder || t('common.search')"
           icon="i-lucide-search"
-          class="mb-3"
+          class="mb-3 w-full"
         />
 
         <!-- Items grid -->

@@ -114,6 +114,7 @@ watch(
           >
             <UInput
               v-model="signerName"
+              class="w-full"
               :placeholder="t('budget.modals.acceptInClinic.signerLabel')"
             />
           </UFormField>

@@ -218,11 +218,15 @@ function formatAddress(address?: Record<string, string>): string {
         <UFormField :label="t('settings.clinicName')">
           <UInput
             v-model="form.name"
+            class="w-full"
             required
           />
         </UFormField>
         <UFormField :label="t('settings.taxId')">
-          <UInput v-model="form.tax_id" />
+          <UInput
+            v-model="form.tax_id"
+            class="w-full"
+          />
         </UFormField>
       </div>
 
@@ -230,7 +234,10 @@ function formatAddress(address?: Record<string, string>): string {
         :label="t('settings.legalName')"
         :help="t('settings.legalNameHelp')"
       >
-        <UInput v-model="form.legal_name" />
+        <UInput
+          v-model="form.legal_name"
+          class="w-full"
+        />
       </UFormField>
 
       <UFormField
@@ -270,15 +277,24 @@ function formatAddress(address?: Record<string, string>): string {
       </UFormField>
 
       <UFormField :label="t('settings.street')">
-        <UInput v-model="form.street" />
+        <UInput
+          v-model="form.street"
+          class="w-full"
+        />
       </UFormField>
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <UFormField :label="t('settings.postalCode')">
-          <UInput v-model="form.postal_code" />
+          <UInput
+            v-model="form.postal_code"
+            class="w-full"
+          />
         </UFormField>
         <UFormField :label="t('settings.city')">
-          <UInput v-model="form.city" />
+          <UInput
+            v-model="form.city"
+            class="w-full"
+          />
         </UFormField>
         <UFormField :label="t('settings.country')">
           <USelectMenu
@@ -304,6 +320,7 @@ function formatAddress(address?: Record<string, string>): string {
         <UFormField :label="t('common.email')">
           <UInput
             v-model="form.email"
+            class="w-full"
             type="email"
           />
         </UFormField>

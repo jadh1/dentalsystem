@@ -340,6 +340,7 @@ async function submit() {
       >
         <UInput
           v-model="title"
+          class="w-full"
           :placeholder="t('photoGallery.titlePlaceholder', 'Frontal intraoral — 02/05')"
           icon="i-lucide-tag"
         />

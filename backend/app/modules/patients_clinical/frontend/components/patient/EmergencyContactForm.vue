@@ -94,6 +94,7 @@ function clearContact() {
         >
           <UInput
             v-model="localContact.name"
+            class="w-full"
             :placeholder="t('patients.emergencyContact.namePlaceholder')"
             :disabled="readonly"
           />
@@ -127,6 +128,7 @@ function clearContact() {
         <UFormField :label="t('patients.emergencyContact.email')">
           <UInput
             v-model="localContact.email"
+            class="w-full"
             type="email"
             :placeholder="t('patients.emergencyContact.emailPlaceholder')"
             :disabled="readonly"

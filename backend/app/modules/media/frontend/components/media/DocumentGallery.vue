@@ -338,6 +338,7 @@ const totalPages = computed(() => Math.ceil(total.value / pageSize))
             >
               <UInput
                 v-model="editTitle"
+                class="w-full"
                 :placeholder="t('documents.fields.titlePlaceholder', 'Document title')"
               />
             </UFormField>
