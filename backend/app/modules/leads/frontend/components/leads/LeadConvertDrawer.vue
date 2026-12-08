@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { PaginatedResponse } from '~~/app/types'
-import { errorMessage } from '~~/app/utils/error'
+import { errorDetail, errorMessage, errorStatus } from '~~/app/utils/error'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { useLeads, type Lead, type LeadConvertPayload } from '../../composables/useLeads'
 import { phonesMatch, splitFullName } from '../../utils/leadAutofill'
@@ -50,6 +50,22 @@ interface PatientMatch {
 const saving = ref(false)
 const createdPatientId = ref<string | null>(null)
 const duplicate = ref<PatientMatch | null>(null)
+
+// Duplicate-review confirm modal (Task 5, same contract as Task 4's
+// manual-create form). On a 409 from POST /convert (a likely duplicate
+// per PatientService.find_potential_duplicate) this opens instead of
+// toasting an error — reusing the exact confirm-modal shape Task 4 added
+// to patients/index.vue (itself copied from
+// settings.departments.deleteConfirm / DepartmentsPage.vue). Confirming
+// resubmits the same payload with allowDuplicate=true, accepted only
+// because the caller already holds leads.write + patients.write — no
+// new permission. This is a different thing from the non-blocking
+// `duplicate` banner above: that one is a phone-only heuristic shown
+// before the user submits; this one is the server's own tiered check,
+// shown only when the submit itself was rejected.
+const isDuplicateConfirmOpen = ref(false)
+const duplicateConfirmMessage = ref('')
+const isConfirmingDuplicate = ref(false)
 
 const form = reactive({
   first_name: '',
@@ -117,6 +133,8 @@ function close() {
 function resetFrom(lead: Lead | null) {
   createdPatientId.value = null
   duplicate.value = null
+  isDuplicateConfirmOpen.value = false
+  duplicateConfirmMessage.value = ''
   if (!lead) {
     Object.assign(form, {
       first_name: '',
@@ -176,7 +194,7 @@ function receivedLabel(iso: string): string {
   return new Date(iso).toLocaleDateString(locale.value)
 }
 
-async function convert() {
+async function convert(allowDuplicate = false) {
   if (!props.lead) return
   // Never send a payload the patients module would reject: mark the bad
   // fields and say why, in the user's language.
@@ -197,18 +215,33 @@ async function convert() {
       national_id: form.national_id.trim() || null,
       notes: form.notes.trim() || null
     }
-    const response = await leadsApi.convert(props.lead.id, payload)
+    const response = await leadsApi.convert(props.lead.id, payload, allowDuplicate)
     createdPatientId.value = response.data.patient.id
+    isDuplicateConfirmOpen.value = false
     toast.add({ title: t('leads.convert.created'), color: 'success' })
     emit('converted', response.data.lead)
   } catch (e: unknown) {
-    toast.add({
-      title: t('common.error'),
-      description: errorMessage(e, t('leads.errors.convert')),
-      color: 'error'
-    })
+    if (errorStatus(e) === 409) {
+      duplicateConfirmMessage.value = errorDetail(e) ?? t('leads.convert.duplicateWarning')
+      isDuplicateConfirmOpen.value = true
+    } else {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('leads.errors.convert')),
+        color: 'error'
+      })
+    }
   } finally {
     saving.value = false
+  }
+}
+
+async function confirmConvertDuplicate() {
+  isConfirmingDuplicate.value = true
+  try {
+    await convert(true)
+  } finally {
+    isConfirmingDuplicate.value = false
   }
 }
 </script>
@@ -373,7 +406,7 @@ async function convert() {
 
                 <form
                   class="space-y-4"
-                  @submit.prevent="convert"
+                  @submit.prevent="convert()"
                 >
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <UFormField
@@ -474,7 +507,7 @@ async function convert() {
             color="primary"
             :loading="saving"
             :disabled="!canConvert"
-            @click="convert"
+            @click="convert()"
           >
             {{ t('leads.convert.createPatient') }}
           </UButton>
@@ -482,4 +515,36 @@ async function convert() {
       </div>
     </template>
   </USlideover>
+
+  <!-- Duplicate review (Task 5) -->
+  <UModal v-model:open="isDuplicateConfirmOpen">
+    <template #content>
+      <UCard>
+        <template #header>
+          <h3 class="font-semibold text-default">
+            {{ t('leads.convert.duplicateFound') }}
+          </h3>
+        </template>
+        <p class="text-body text-muted">
+          {{ duplicateConfirmMessage }}
+        </p>
+        <div class="flex justify-end gap-2 pt-4">
+          <UButton
+            variant="ghost"
+            :disabled="isConfirmingDuplicate"
+            @click="isDuplicateConfirmOpen = false"
+          >
+            {{ t('common.cancel') }}
+          </UButton>
+          <UButton
+            color="warning"
+            :loading="isConfirmingDuplicate"
+            @click="confirmConvertDuplicate"
+          >
+            {{ t('leads.convert.createAnyway') }}
+          </UButton>
+        </div>
+      </UCard>
+    </template>
+  </UModal>
 </template>

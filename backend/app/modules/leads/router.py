@@ -27,6 +27,7 @@ from app.core.auth.dependencies import ClinicContext, get_clinic_context, requir
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 from app.modules.patients.schemas import PatientBrief
+from app.modules.patients.service import DuplicatePatientError, PatientService
 
 from .models import Lead
 from .schemas import (
@@ -247,15 +248,48 @@ async def convert_lead(
     _: Annotated[None, Depends(require_permission("leads.write"))],
     __: Annotated[None, Depends(require_permission("patients.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    allow_duplicate: bool = Query(default=False),
 ) -> ApiResponse[LeadConvertResponse]:
     """Create the patient and link the lead, atomically.
 
     Two permission dependencies are intentional: leads.write owns the
     action, patients.write guarantees the caller may create a patient.
     Dropping one lets a leads.write-only role create patient records.
+
+    Same duplicate-review contract as manual creation
+    (`patients/router.py::create_patient`, Task 4): a likely duplicate
+    raises 409 naming the existing patient unless the caller confirms
+    with ``?allow_duplicate=true``, gated by the same two permissions
+    above — there is no finer-grained "override" permission, by design.
+    ``created_by_user_id`` is threaded from ``ctx.user_id`` so an
+    override is audited via the ``patient.created`` event payload.
     """
     lead = await _ensure_lead(db, ctx.clinic_id, lead_id)
-    lead, patient = await LeadService.convert(db, ctx.clinic_id, lead, data.model_dump())
+    try:
+        lead, patient = await LeadService.convert(
+            db,
+            ctx.clinic_id,
+            lead,
+            data.model_dump(),
+            allow_duplicate=allow_duplicate,
+            created_by_user_id=ctx.user_id,
+        )
+    except DuplicatePatientError as exc:
+        existing = await PatientService.get_patient(db, ctx.clinic_id, exc.match.patient_id)
+        existing_label = (
+            f"{existing.full_name} (#{existing.patient_number})"
+            if existing is not None
+            else str(exc.match.patient_id)
+        )
+        reason_label = {
+            "national_id": "national ID",
+            "email+date_of_birth": "email and date of birth",
+            "phone+name": "name and phone",
+        }.get(exc.match.matched_on, exc.match.matched_on)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"A patient matching this {reason_label} already exists: {existing_label}."),
+        ) from exc
     return ApiResponse(
         data=LeadConvertResponse(
             lead=LeadResponse.model_validate(lead),

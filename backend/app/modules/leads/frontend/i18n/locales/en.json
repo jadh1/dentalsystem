@@ -50,7 +50,9 @@
       "openPatient": "Open patient",
       "alreadyConverted": "This lead has already been converted into a patient.",
       "duplicateWarning": "A patient with this phone already exists",
-      "duplicateOpen": "Open that patient"
+      "duplicateOpen": "Open that patient",
+      "duplicateFound": "Possible duplicate patient",
+      "createAnyway": "Create anyway"
     },
     "validation": {
       "required": "This field is required",

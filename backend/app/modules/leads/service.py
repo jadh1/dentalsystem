@@ -153,7 +153,13 @@ class LeadService:
 
     @staticmethod
     async def convert(
-        db: AsyncSession, clinic_id: UUID, lead: Lead, patient_data: dict
+        db: AsyncSession,
+        clinic_id: UUID,
+        lead: Lead,
+        patient_data: dict,
+        *,
+        allow_duplicate: bool = False,
+        created_by_user_id: UUID | None = None,
     ) -> tuple[Lead, Patient]:
         """Create the patient and link the lead, in one transaction.
 
@@ -161,6 +167,14 @@ class LeadService:
         flushes and publishes patient.created with db=db, so the timeline,
         notifications and integrations webhooks fire exactly as for a
         normal creation. Never re-implement it.
+
+        ``allow_duplicate``/``created_by_user_id`` are the same
+        duplicate-review contract Task 4 wired for manual creation
+        (`patients/router.py`) — passed straight through to
+        ``create_patient``. A ``DuplicatePatientError`` propagates
+        unhandled here; the caller (``convert_lead`` in `router.py`)
+        is responsible for turning it into a 409, exactly as
+        `patients/router.py` does for manual creation.
         """
         if lead.status == "converted":
             raise HTTPException(
@@ -168,7 +182,13 @@ class LeadService:
                 detail="Lead is already converted",
             )
 
-        patient = await PatientService.create_patient(db, clinic_id, patient_data)
+        patient = await PatientService.create_patient(
+            db,
+            clinic_id,
+            patient_data,
+            allow_duplicate=allow_duplicate,
+            created_by_user_id=created_by_user_id,
+        )
 
         lead.patient_id = patient.id
         lead.status = "converted"
