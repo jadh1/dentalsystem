@@ -179,6 +179,7 @@
         "errorsTitle": "Linhas com erros",
         "errorsHint": "Estas linhas não serão importadas. Corrija-as no ficheiro e importe-o novamente.",
         "row": "Linha {row}",
+        "downloadErrors": "Baixar erros (CSV)",
         "duplicatesTitle": "Possíveis duplicados",
         "openPatient": "Abrir paciente existente",
         "allowDuplicates": "Importar também os duplicados",

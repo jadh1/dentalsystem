@@ -7,10 +7,12 @@ Medical history, emergency contact, legal guardian and alerts live in
 the ``patients_clinical`` module after Fase B.4.
 """
 
+import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
@@ -25,18 +27,19 @@ from .csv_import import (
     validate_patient_csv,
 )
 from .location_access import PatientLocationAccessError, PatientLocationAccessService
-from .models import Patient
+from .models import Patient, PatientImportLog
 from .schemas import (
     PatientCreate,
     PatientExtendedResponse,
     PatientExtendedUpdate,
+    PatientImportLogResponse,
     PatientImportReport,
     PatientLocationAccessCreate,
     PatientLocationAccessResponse,
     PatientResponse,
     PatientUpdate,
 )
-from .service import PatientService
+from .service import DuplicatePatientError, PatientService
 
 router = APIRouter()
 
@@ -105,11 +108,44 @@ async def create_patient(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("patients.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    allow_duplicate: bool = Query(default=False),
 ) -> ApiResponse[PatientResponse]:
-    """Create a new patient."""
-    patient = await PatientService.create_patient(
-        db, ctx.clinic_id, data.model_dump(exclude_unset=True)
-    )
+    """Create a new patient.
+
+    Raises 409 when ``PatientService.create_patient`` finds a likely
+    duplicate (national_id match, email+date_of_birth match, or
+    phone+name match — never phone alone) unless the caller explicitly
+    confirms with ``?allow_duplicate=true``. The override is gated by
+    the same ``patients.write`` permission as the normal create — there
+    is no finer-grained permission for "override", by design (see the
+    patients module CLAUDE.md). ``created_by_user_id`` is threaded
+    through so an override is audited with the real actor via the
+    ``patient.created`` event payload.
+    """
+    try:
+        patient = await PatientService.create_patient(
+            db,
+            ctx.clinic_id,
+            data.model_dump(exclude_unset=True),
+            allow_duplicate=allow_duplicate,
+            created_by_user_id=ctx.user_id,
+        )
+    except DuplicatePatientError as exc:
+        existing = await PatientService.get_patient(db, ctx.clinic_id, exc.match.patient_id)
+        existing_label = (
+            f"{existing.full_name} (#{existing.patient_number})"
+            if existing is not None
+            else str(exc.match.patient_id)
+        )
+        reason_label = {
+            "national_id": "national ID",
+            "email+date_of_birth": "email and date of birth",
+            "phone+name": "name and phone",
+        }.get(exc.match.matched_on, exc.match.matched_on)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"A patient matching this {reason_label} already exists: {existing_label}."),
+        ) from exc
     return ApiResponse(data=PatientResponse.model_validate(patient))
 
 
@@ -125,27 +161,87 @@ async def import_patients_csv(
     db: Annotated[AsyncSession, Depends(get_db)],
     dry_run: bool = Query(default=True),
     allow_duplicates: bool = Query(default=False),
+    column_mapping: Annotated[str | None, Form()] = None,
 ) -> ApiResponse[PatientImportReport]:
-    """Import patients from CSV. Dry-run (default) validates only; with
-    ``dry_run=false`` valid rows are created and per-row events fire.
-    Rows matching an existing patient are reported as duplicates and
-    skipped unless ``allow_duplicates`` is set."""
+    """Import patients from CSV. Dry-run (default) validates only (and
+    previews duplicates); with ``dry_run=false`` valid rows are created
+    and per-row events fire, each through the same duplicate check the
+    preview uses — a row is skipped there, per row, not by a pre-filter
+    computed ahead of time, so a row that raced a concurrent create
+    since the preview still gets caught. Rows matching an existing
+    patient (or an earlier row in the same file) are skipped unless
+    ``allow_duplicates`` is set. A non-dry-run call (even one that
+    creates nothing, e.g. an all-duplicate or all-invalid file) writes
+    exactly one ``PatientImportLog`` row, in the same transaction as any
+    created patients — see ``PatientImportLog`` in ``models.py``.
+
+    ``column_mapping`` (Task 11) is an optional JSON-encoded form field
+    (a flat ``{source_header: target_field}`` object) alongside ``file``
+    — multipart requests can't carry a second JSON body, so it rides as
+    a form field, parsed here and handed to ``validate_patient_csv``
+    which validates it before applying it. When the file's headers
+    don't resolve to known columns and no mapping was given (or the one
+    given still doesn't resolve them), the response carries
+    ``detected_headers`` instead of a normal report — nothing is
+    validated, previewed for duplicates, or committed in that case."""
+    parsed_mapping: dict[str, str] | None = None
+    if column_mapping:
+        try:
+            parsed_mapping = json.loads(column_mapping)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="column_mapping must be a JSON object",
+            ) from exc
+        if not isinstance(parsed_mapping, dict):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="column_mapping must be a JSON object",
+            )
+
     try:
         content = await read_upload_limited(file)
-        valid, errors, total, lines = validate_patient_csv(content)
+        clinic_country = (ctx.clinic.settings or {}).get("country") or "LB"
+        valid, errors, total, lines, detected_headers = validate_patient_csv(
+            content, clinic_country=clinic_country, column_mapping=parsed_mapping
+        )
     except CsvImportError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
-    duplicates = await find_duplicate_lines(db, ctx.clinic_id, valid, lines)
-    dup_lines = {d["row"] for d in duplicates}
+
     created = 0
     skipped = 0
-    if not dry_run and valid:
-        to_create = [
-            row for row, line in zip(valid, lines) if allow_duplicates or line not in dup_lines
-        ]
-        skipped = len(valid) - len(to_create)
-        patients = await import_patients(db, ctx.clinic_id, to_create)
-        created = len(patients)
+    duplicates: list[dict] = []
+    if detected_headers is None:
+        if dry_run:
+            duplicates = await find_duplicate_lines(
+                db, ctx.clinic_id, valid, lines, default_country=clinic_country
+            )
+        else:
+            # The created patients and this commit's PatientImportLog row
+            # land together or not at all: get_db's own exception handling
+            # (app/database.py) already rolls back the whole session on any
+            # unhandled error, and main.py's app-level Exception handler
+            # already answers a clean 500 — no extra handling needed here.
+            if valid:
+                patients, skipped = await import_patients(
+                    db,
+                    ctx.clinic_id,
+                    valid,
+                    allow_duplicates=allow_duplicates,
+                    created_by_user_id=ctx.user_id,
+                )
+                created = len(patients)
+            db.add(
+                PatientImportLog(
+                    clinic_id=ctx.clinic_id,
+                    source="csv",
+                    total_rows=total,
+                    created_count=created,
+                    skipped_count=skipped,
+                    error_count=len(errors),
+                    performed_by_user_id=ctx.user_id,
+                )
+            )
     return ApiResponse(
         data=PatientImportReport(
             total=total,
@@ -154,7 +250,44 @@ async def import_patients_csv(
             skipped=skipped,
             errors=errors,
             duplicates=duplicates,
+            detected_headers=detected_headers,
         )
+    )
+
+
+@router.get(
+    "/import.csv/history",
+    response_model=PaginatedApiResponse[PatientImportLogResponse],
+)
+async def get_import_history(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("patients.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> PaginatedApiResponse[PatientImportLogResponse]:
+    """History of CSV/XLSX patient-import commits for this clinic,
+    newest first. Dry runs never appear here — only real commits."""
+    total = (
+        await db.execute(
+            select(func.count(PatientImportLog.id)).where(
+                PatientImportLog.clinic_id == ctx.clinic_id
+            )
+        )
+    ).scalar() or 0
+    result = await db.execute(
+        select(PatientImportLog)
+        .where(PatientImportLog.clinic_id == ctx.clinic_id)
+        .order_by(PatientImportLog.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    logs = result.scalars().all()
+    return PaginatedApiResponse(
+        data=[PatientImportLogResponse.model_validate(log) for log in logs],
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 

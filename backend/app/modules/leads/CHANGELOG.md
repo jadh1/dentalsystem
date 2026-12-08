@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- feat: `POST /leads/{id}/convert` now surfaces `PatientService.create_patient`'s
+  duplicate check (Task 2) at the HTTP layer, inheriting the exact same
+  contract Task 4 wired for manual patient creation (`patients/router.py`):
+  a likely duplicate answers `409` with a plain-string message naming the
+  existing patient, instead of raising an unhandled `DuplicatePatientError`
+  (the lead is left unconverted). Staff confirm and resubmit with
+  `?allow_duplicate=true`, gated by the same `leads.write` + `patients.write`
+  permissions as a normal conversion — no new, finer-grained "override"
+  permission exists, by design. `created_by_user_id` is threaded from
+  `ctx.user_id` so an override is audited via the `patient.created` event
+  payload. `LeadService.convert` gained keyword-only `allow_duplicate` /
+  `created_by_user_id` params, passed straight through to `create_patient`.
+  Frontend: `LeadConvertDrawer.vue` catches the 409 and opens a confirm
+  modal (same shape as `patients/index.vue`'s, itself copied from
+  `settings.departments.deleteConfirm`) offering "Create anyway", which
+  resubmits with the override.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 - fix(ui): the convert drawer's date-of-birth field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration. The validation-touch tracking moves from `@blur` to firing on selection, since DatePicker is a button + popover with no blur event.
 

@@ -138,6 +138,22 @@ class CsvRowDuplicate(BaseModel):
     matched_on: str
 
 
+class PatientImportLogResponse(BaseModel):
+    """One row of CSV/XLSX import history — see ``PatientImportLog``."""
+
+    id: UUID
+    clinic_id: UUID
+    source: str
+    total_rows: int
+    created_count: int
+    skipped_count: int
+    error_count: int
+    performed_by_user_id: UUID
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class PatientImportReport(BaseModel):
     """Dry-run validation or commit result for a patients CSV upload."""
 
@@ -147,6 +163,11 @@ class PatientImportReport(BaseModel):
     skipped: int = 0
     errors: list[CsvRowError]
     duplicates: list[CsvRowDuplicate] = []
+    # Task 11: present only when the file's headers didn't already
+    # satisfy the known-columns-or-full_name contract and no
+    # column_mapping was supplied — optional so Task 9's pre-existing
+    # report-shaped test literals keep validating untouched.
+    detected_headers: list[str] | None = None
 
 
 # --- Cross-location access (Phase 4 Batch 3) ------------------------------

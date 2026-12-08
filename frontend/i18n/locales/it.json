@@ -179,6 +179,7 @@
         "errorsTitle": "Righe con errori",
         "errorsHint": "Queste righe non verranno importate. Correggile nel file e importalo di nuovo.",
         "row": "Riga {row}",
+        "downloadErrors": "Scarica gli errori (CSV)",
         "duplicatesTitle": "Possibili duplicati",
         "openPatient": "Apri il paziente esistente",
         "allowDuplicates": "Importa anche i duplicati",

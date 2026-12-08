@@ -13,7 +13,18 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -205,3 +216,27 @@ class PatientSequence(Base, TimestampMixin):
         ForeignKey("clinics.id"), primary_key=True
     )
     current_number: Mapped[int] = mapped_column(default=0)
+
+
+class PatientImportLog(Base, TimestampMixin):
+    """Append-only audit row for one CSV/XLSX patient-import commit.
+
+    Written in the same database transaction as the created ``Patient``
+    rows (``import_patients_csv`` in ``router.py``) so a partial-batch
+    failure can never leave a log claiming N created while fewer than N
+    (or a different N) are actually visible in ``Patient`` — see
+    ``test_a_mid_batch_failure_rolls_back_both_patients_and_the_log_row``
+    in ``test_patient_csv_import.py``. Never written on a dry run
+    (``dry_run=true``, the default) — only a real commit writes one.
+    """
+
+    __tablename__ = "patient_import_logs"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    source: Mapped[str] = mapped_column(String(10))  # "csv" | "xlsx"
+    total_rows: Mapped[int] = mapped_column(Integer)
+    created_count: Mapped[int] = mapped_column(Integer)
+    skipped_count: Mapped[int] = mapped_column(Integer)
+    error_count: Mapped[int] = mapped_column(Integer)
+    performed_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))

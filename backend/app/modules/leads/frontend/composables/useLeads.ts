@@ -117,14 +117,18 @@ export function useLeads() {
     })
   }
 
+  // allowDuplicate mirrors the same duplicate-review contract Task 4 wired
+  // for manual patient creation: a likely duplicate answers 409 and the
+  // caller resubmits once with allowDuplicate=true to confirm.
   async function convert(
     id: string,
-    payload: LeadConvertPayload
+    payload: LeadConvertPayload,
+    allowDuplicate = false
   ): Promise<ApiResponse<LeadConvertResponse>> {
     return await api.post<ApiResponse<LeadConvertResponse>>(
       `/api/v1/leads/${id}/convert`,
       payload,
-      { errorToast: false }
+      { errorToast: false, query: { allow_duplicate: allowDuplicate } }
     )
   }
 

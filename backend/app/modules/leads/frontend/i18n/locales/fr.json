@@ -50,7 +50,9 @@
       "openPatient": "Ouvrir le patient",
       "alreadyConverted": "Cette demande a déjà été convertie en patient.",
       "duplicateWarning": "Un patient avec ce téléphone existe déjà",
-      "duplicateOpen": "Ouvrir ce patient"
+      "duplicateOpen": "Ouvrir ce patient",
+      "duplicateFound": "Doublon possible",
+      "createAnyway": "Créer malgré tout"
     },
     "validation": {
       "required": "Ce champ est obligatoire",

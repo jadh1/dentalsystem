@@ -50,7 +50,9 @@
       "openPatient": "فتح المريض",
       "alreadyConverted": "تم تحويل هذا الاستفسار إلى مريض بالفعل.",
       "duplicateWarning": "يوجد مريض بهذا الهاتف بالفعل",
-      "duplicateOpen": "افتح ذلك المريض"
+      "duplicateOpen": "افتح ذلك المريض",
+      "duplicateFound": "احتمال وجود مريض مكرر",
+      "createAnyway": "إنشاء مع ذلك"
     },
     "validation": {
       "required": "هذا الحقل مطلوب",

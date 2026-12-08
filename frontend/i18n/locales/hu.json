@@ -179,6 +179,7 @@
         "errorsTitle": "Hibás sorok",
         "errorsHint": "Ezeket a sorokat nem importáljuk. Javítsd őket a fájlban, és importáld újra.",
         "row": "{row}. sor",
+        "downloadErrors": "Hibák letöltése (CSV)",
         "duplicatesTitle": "Lehetséges duplikátumok",
         "openPatient": "Meglévő páciens megnyitása",
         "allowDuplicates": "A duplikátumok importálása is",

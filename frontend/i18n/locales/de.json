@@ -179,6 +179,7 @@
         "errorsTitle": "Zeilen mit Fehlern",
         "errorsHint": "Diese Zeilen werden nicht importiert. Korrigieren Sie sie in der Datei und importieren Sie sie erneut.",
         "row": "Zeile {row}",
+        "downloadErrors": "Fehler herunterladen (CSV)",
         "duplicatesTitle": "Mögliche Duplikate",
         "openPatient": "Vorhandenen Patienten öffnen",
         "allowDuplicates": "Duplikate ebenfalls importieren",

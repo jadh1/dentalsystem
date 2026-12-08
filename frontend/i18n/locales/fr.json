@@ -195,6 +195,26 @@
       "check": "Vérifier le fichier",
       "checkFailed": "Le fichier n'a pas pu être vérifié.",
       "commitFailed": "L'import a échoué. Vérifiez la liste des patients avant de réessayer : certains patients ont peut-être déjà été créés.",
+      "mapping": {
+        "title": "Associez vos colonnes",
+        "description": "Nous n'avons pas reconnu ces en-têtes de colonne. Choisissez à quel champ patient correspond chacune, ou ignorez-la.",
+        "ignore": "Ignorer cette colonne",
+        "confirm": "Continuer avec cette association",
+        "fields": {
+          "first_name": "Prénom",
+          "last_name": "Nom",
+          "full_name": "Nom complet",
+          "phone": "Téléphone",
+          "email": "Email",
+          "date_of_birth": "Date de naissance",
+          "notes": "Notes",
+          "do_not_contact": "Ne pas contacter",
+          "national_id": "Pièce d'identité",
+          "national_id_type": "Type de document",
+          "billing_name": "Nom de facturation",
+          "billing_tax_id": "Identifiant fiscal"
+        }
+      },
       "report": {
         "title": "Résultat de la vérification",
         "total": "Lignes",
@@ -204,6 +224,7 @@
         "errorsTitle": "Lignes avec erreurs",
         "errorsHint": "Ces lignes ne seront pas importées. Corrigez-les dans le fichier et importez-le à nouveau.",
         "row": "Ligne {row}",
+        "downloadErrors": "Télécharger les erreurs (CSV)",
         "duplicatesTitle": "Doublons possibles",
         "openPatient": "Ouvrir le patient existant",
         "allowDuplicates": "Importer aussi les doublons",
@@ -222,6 +243,17 @@
         "notImported": "Lignes avec erreurs non importées : {count}.",
         "goToList": "Aller aux patients",
         "another": "Importer un autre fichier"
+      },
+      "history": {
+        "title": "Historique des importations",
+        "loading": "Chargement de l'historique...",
+        "empty": "Aucune importation pour l'instant",
+        "date": "Date",
+        "source": "Source",
+        "total": "Lignes totales",
+        "created": "Créés",
+        "skipped": "Ignorés",
+        "errors": "Erreurs"
       }
     },
     "title": "Patients",
@@ -243,6 +275,9 @@
     "updated": "Patient mis à jour",
     "archived": "Patient archivé",
     "notFound": "Patient introuvable",
+    "duplicateFound": "Doublon possible",
+    "duplicateWarning": "Un patient correspondant à ce nom et ce téléphone existe déjà.",
+    "createAnyway": "Créer malgré tout",
     "archiveConfirm": "Archiver le patient {name} ?",
     "archiveDescription": "Cette action masquera le patient des recherches. Les rendez-vous existants ne seront pas supprimés.",
     "cancel": "Annuler",

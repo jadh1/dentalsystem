@@ -1,4 +1,4 @@
-import type { ApiResponse } from '~~/app/types'
+import type { ApiResponse, PaginatedResponse } from '~~/app/types'
 
 /**
  * Patient CSV import (#819): a thin client over
@@ -25,6 +25,30 @@ export interface PatientImportReport {
   skipped: number
   errors: CsvRowError[]
   duplicates: CsvRowDuplicate[]
+  /**
+   * Task 11: present only when the file's headers didn't already match
+   * a known column (or ``full_name``) and no ``columnMapping`` was
+   * supplied — the raw header row, for the page to render one
+   * `USelect` per header and re-call `check()` with a mapping. Optional
+   * so Task 9's pre-existing report-shaped test literals keep working
+   * untouched.
+   */
+  detected_headers?: string[] | null
+}
+
+/** Source header -> known column name (or ``"full_name"``), server-validated. */
+export type PatientCsvColumnMapping = Record<string, string>
+
+export interface PatientImportLogResponse {
+  id: string
+  clinic_id: string
+  source: string
+  total_rows: number
+  created_count: number
+  skipped_count: number
+  error_count: number
+  performed_by_user_id: string
+  created_at: string
 }
 
 /** Server caps (``csv_import.MAX_CSV_ROWS`` / ``MAX_CSV_BYTES``). */
@@ -76,15 +100,56 @@ export function csvImportTemplate(): string {
   return `${CSV_IMPORT_COLUMNS.join(',')}\n${example.join(',')}\n`
 }
 
+/**
+ * Client-side error-report CSV generation with formula-injection protection.
+ * If a message starts with =, +, -, @, or \t (tab), prepend a single apostrophe
+ * to defuse formula interpretation in Excel/Google Sheets.
+ */
+export function errorReportCsv(report: PatientImportReport): string {
+  const lines: string[] = ['row,message']
+
+  for (const error of report.errors) {
+    let message = error.message
+
+    // Formula-injection protection: prepend apostrophe if starts with formula char
+    if (message && /^[=+\-@\t]/.test(message)) {
+      message = `'${message}`
+    }
+
+    // Escape quotes by doubling them (CSV standard)
+    message = message.replace(/"/g, '""')
+
+    // Always quote the message field to protect against commas, newlines, etc.
+    const csvLine = `${error.row},"${message}"`
+    lines.push(csvLine)
+  }
+
+  return lines.join('\n') + '\n'
+}
+
 export function usePatientCsvImport() {
   const api = useApi()
 
+  const history = ref<PatientImportLogResponse[]>([])
+  const historyPage = ref(1)
+  const historyPageSize = ref(20)
+
   async function upload(
     file: File,
-    options: { dryRun: boolean, allowDuplicates?: boolean }
+    options: {
+      dryRun: boolean
+      allowDuplicates?: boolean
+      columnMapping?: PatientCsvColumnMapping
+    }
   ): Promise<PatientImportReport> {
     const form = new FormData()
     form.append('file', file)
+    // Multipart requests can't carry a second JSON body alongside the
+    // file, so the mapping rides as a JSON-encoded form field — the
+    // server (router.py) decodes and validates it before applying it.
+    if (options.columnMapping) {
+      form.append('column_mapping', JSON.stringify(options.columnMapping))
+    }
     const response = await api.post<ApiResponse<PatientImportReport>>(
       '/api/v1/patients/import.csv',
       form,
@@ -102,11 +167,31 @@ export function usePatientCsvImport() {
     return response.data
   }
 
+  async function fetchHistory(page: number = 1, pageSize: number = 20) {
+    const response = await api.get<PaginatedResponse<PatientImportLogResponse>>(
+      '/api/v1/patients/import.csv/history',
+      {
+        query: {
+          page,
+          page_size: pageSize
+        }
+      }
+    )
+    history.value = response.data
+    historyPage.value = page
+    historyPageSize.value = pageSize
+    return { history, total: response.total }
+  }
+
   return {
     /** Validate only: nothing is written. */
-    check: (file: File) => upload(file, { dryRun: true }),
+    check: (file: File, columnMapping?: PatientCsvColumnMapping) =>
+      upload(file, { dryRun: true, columnMapping }),
     /** Create the valid rows; duplicates are skipped unless allowed. */
-    commit: (file: File, allowDuplicates: boolean) =>
-      upload(file, { dryRun: false, allowDuplicates })
+    commit: (file: File, allowDuplicates: boolean, columnMapping?: PatientCsvColumnMapping) =>
+      upload(file, { dryRun: false, allowDuplicates, columnMapping }),
+    /** Fetch import history with pagination. */
+    fetchHistory,
+    history: readonly(history)
   }
 }

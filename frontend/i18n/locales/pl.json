@@ -179,6 +179,7 @@
         "errorsTitle": "Wiersze z błędami",
         "errorsHint": "Te wiersze nie zostaną zaimportowane. Popraw je w pliku i zaimportuj go ponownie.",
         "row": "Wiersz {row}",
+        "downloadErrors": "Pobierz błędy (CSV)",
         "duplicatesTitle": "Możliwe duplikaty",
         "openPatient": "Otwórz istniejącego pacjenta",
         "allowDuplicates": "Importuj także duplikaty",

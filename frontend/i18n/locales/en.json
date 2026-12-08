@@ -195,6 +195,26 @@
       "check": "Check file",
       "checkFailed": "The file could not be checked.",
       "commitFailed": "The import failed. Check the patient list before trying again: some patients may already have been created.",
+      "mapping": {
+        "title": "Map your columns",
+        "description": "We couldn't recognize these column headers. Choose which patient field each one matches, or ignore it.",
+        "ignore": "Ignore this column",
+        "confirm": "Continue with this mapping",
+        "fields": {
+          "first_name": "First name",
+          "last_name": "Last name",
+          "full_name": "Full name",
+          "phone": "Phone",
+          "email": "Email",
+          "date_of_birth": "Date of birth",
+          "notes": "Notes",
+          "do_not_contact": "Do not contact",
+          "national_id": "ID document",
+          "national_id_type": "Document type",
+          "billing_name": "Billing name",
+          "billing_tax_id": "Tax ID"
+        }
+      },
       "report": {
         "title": "Check result",
         "total": "Rows",
@@ -204,6 +224,7 @@
         "errorsTitle": "Rows with errors",
         "errorsHint": "These rows will not be imported. Fix them in the file and import it again.",
         "row": "Row {row}",
+        "downloadErrors": "Download errors (CSV)",
         "duplicatesTitle": "Possible duplicates",
         "openPatient": "Open existing patient",
         "allowDuplicates": "Import duplicates too",
@@ -222,6 +243,17 @@
         "notImported": "Rows with errors that were not imported: {count}.",
         "goToList": "Go to patients",
         "another": "Import another file"
+      },
+      "history": {
+        "title": "Import history",
+        "loading": "Loading history...",
+        "empty": "No imports yet",
+        "date": "Date",
+        "source": "Source",
+        "total": "Total rows",
+        "created": "Created",
+        "skipped": "Skipped",
+        "errors": "Errors"
       }
     },
     "title": "Patients",
@@ -243,6 +275,9 @@
     "updated": "Patient updated",
     "archived": "Patient archived",
     "notFound": "Patient not found",
+    "duplicateFound": "Possible duplicate patient",
+    "duplicateWarning": "A patient matching this name and phone already exists.",
+    "createAnyway": "Create anyway",
     "archiveConfirm": "Archive patient {name}?",
     "archiveDescription": "This action will hide the patient from searches. Existing appointments will not be deleted.",
     "cancel": "Cancel",

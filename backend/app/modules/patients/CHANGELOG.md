@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+- feat: server-side column mapping for CSV import (Task 11 of the
+  patient-import data-integrity plan) — `validate_patient_csv` gains an
+  optional `column_mapping: dict[str, str] | None` keyword and its
+  return grows from a 4-tuple to a 5-tuple (`valid, errors, total,
+  lines, detected_headers`). When a file's headers don't resolve to a
+  known column (or `full_name`) and no mapping was supplied, nothing is
+  validated yet: `detected_headers` carries the raw header row back so
+  a caller can render a mapping UI, instead of a hard 422. A supplied
+  mapping is validated BEFORE being applied — an unrecognized target
+  field or two source headers aimed at the same target both raise
+  `CsvImportError` naming the exact problem, never a silent proceed or
+  a silent data drop. `POST /patients/import.csv` accepts an optional
+  JSON-encoded `column_mapping` form field (multipart can't carry a
+  second JSON body alongside `file`) and `PatientImportReport` gains an
+  optional `detected_headers` field. Implemented server-side (not a
+  client-side header rewrite) so a later Excel importer can reuse
+  `validate_patient_csv` unchanged — there is no "rewrite the header
+  line" equivalent on a binary `.xlsx` file. Frontend: `import.vue`
+  renders one `USelect` per detected header (known columns + "ignore
+  this column") and re-checks with the chosen mapping;
+  `usePatientCsvImport.check()`/`commit()` both take an optional
+  `columnMapping` param.
+
+- feat: new `PatientImportLog` model (`pat_0006`) — every non-dry-run
+  `POST /patients/import.csv` commit writes exactly one append-only row
+  (clinic, source, total/created/skipped/error counts, actor) in the
+  same transaction as the created patients, so a partial-batch failure
+  can never leave a log claiming more created than actually exist.
+  New `GET /patients/import.csv/history` (`patients.write`, paginated,
+  newest first) lists past commits.
+
+- feat: `POST /patients` now surfaces `PatientService.create_patient`'s
+  duplicate check (previous entry) at the HTTP layer — a likely duplicate
+  answers `409` with a plain-string message naming the existing patient
+  (name + patient number), not a structured `detail` (main.py's
+  `http_exception_handler` stringifies it unconditionally). Staff
+  confirm and resubmit with `?allow_duplicate=true`, gated by the same
+  `patients.write` permission as the normal create — no new,
+  finer-grained "override" permission exists, by design. `created_by_user_id`
+  is threaded from `ctx.user_id` so an override is audited via the
+  `patient.created` event payload's `duplicate_override_of` /
+  `duplicate_override_matched_on` / `user_id` keys. Frontend: the manual
+  "create patient" form (`patients/index.vue`) catches the 409 and opens
+  a confirm modal (same shape as `settings.departments.deleteConfirm`)
+  offering "Create anyway", which resubmits with the override.
+
+- fix: `PatientService.create_patient` — the one chokepoint every creation path (manual, lead conversion, CSV import, migration_import) goes through — now runs a tiered duplicate check (national_id, else email+date_of_birth, else phone+name, with a differing national_id vetoing a weaker match) and holds a per-clinic `pg_advisory_xact_lock` for the transaction so two concurrent creates for the same clinic can no longer both succeed. New opt-in `allow_duplicate`/`created_by_user_id` keyword args let a caller override with an audited `patient.created` payload (`duplicate_override_of`, `duplicate_override_matched_on`, `user_id`); existing callers are unaffected.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `PatientSectionEditModal.vue`'s gender + document-type `USelect`s were missing `class="w-full"` (narrower than the stacked form's other fields) — dropdown-width defect family, see root `CLAUDE.md`.
