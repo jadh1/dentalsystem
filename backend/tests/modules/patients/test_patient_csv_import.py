@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.core.email.encryption import encrypt_password
+from app.core.phone import normalize_phone_number_strict
+from app.modules.integrations.models import WebhookDelivery, WebhookSubscription
+from app.modules.notifications.models import CommunicationMessage
 from app.modules.patients.csv_import import (
     CsvImportError,
+    find_duplicate_lines,
     import_patients,
     validate_patient_csv,
 )
 from app.modules.patients.models import Patient
+from app.modules.patients.service import PatientService
 
 VALID_CSV = (
     "first_name,last_name,phone,email,date_of_birth,do_not_contact,national_id\n"
@@ -70,8 +78,11 @@ async def test_import_creates_patients_in_clinic(
 ) -> None:
     valid, errors, total, _lines = validate_patient_csv(VALID_CSV.encode())
     assert total == 2 and not errors
-    created = await import_patients(db_session, test_clinic.id, valid)
+    created, skipped = await import_patients(
+        db_session, test_clinic.id, valid, allow_duplicates=False, created_by_user_id=uuid4()
+    )
     assert len(created) == 2
+    assert skipped == 0
     names = sorted(
         (
             await db_session.execute(
@@ -192,6 +203,12 @@ async def test_intra_file_duplicates_flagged(
     auth_headers: dict,
     test_clinic: Clinic,
 ) -> None:
+    """Two rows sharing a national_id are the same person regardless of
+    differing names — the national_id tier is a veto, not a name match.
+    The in-file repeat is judged by the exact same predicate as a
+    database match, so it reports the real tier (``"national_id"``),
+    not a separate ``"same_file"`` label — that weaker rule is gone
+    (Task 7's deliberate correction)."""
     twin_csv = b"first_name,last_name,national_id\nAna,Garcia,11111111H\nEva,Lopez,11111111H\n"
     dry = await client.post(
         "/api/v1/patients/import.csv",
@@ -202,7 +219,8 @@ async def test_intra_file_duplicates_flagged(
     body = dry.json()["data"]
     assert len(body["duplicates"]) == 1
     assert body["duplicates"][0]["row"] == 3
-    assert body["duplicates"][0]["matched_on"] == "same_file"
+    assert body["duplicates"][0]["matched_on"] == "national_id"
+    assert body["duplicates"][0]["patient_id"] is None  # repeats an earlier row, not a DB row
 
 
 @pytest.mark.asyncio
@@ -262,4 +280,117 @@ async def test_intra_file_duplicates_match_regardless_of_case(
     )
     assert dry.status_code == 200, dry.text
     rows = sorted((d["row"], d["matched_on"]) for d in dry.json()["data"]["duplicates"])
-    assert rows == [(3, "same_file"), (5, "same_file")]
+    assert rows == [(3, "national_id"), (5, "email+date_of_birth")]
+
+
+# --- Task 7: full-name column, strict phone normalization, the one
+# authoritative duplicate check (same predicate for in-file and DB
+# matches), and silent per-row suppression on commit. --------------------
+
+
+def test_full_name_column_splits_into_first_and_last() -> None:
+    content = b"full_name,phone\nAna Garcia,+34600111222\n"
+    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    assert not errors
+    assert valid[0].first_name == "Ana"
+    assert valid[0].last_name == "Garcia"
+
+
+def test_full_name_single_word_uses_placeholder_last_name() -> None:
+    content = b"full_name,phone\nMadonna,+34600111222\n"
+    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    assert not errors
+    assert valid[0].first_name == "Madonna"
+    assert valid[0].last_name == "—"  # same placeholder migration_import uses
+
+
+def test_phone_normalized_at_ingest_using_clinic_country() -> None:
+    content = b"first_name,last_name,phone\nAna,Garcia,03123456\n"
+    valid, *_ = validate_patient_csv(content, clinic_country="LB")
+    assert valid[0].phone == normalize_phone_number_strict("03123456", "LB")
+
+
+def test_unnormalizable_phone_is_a_row_error_not_a_stored_guess() -> None:
+    content = b"first_name,last_name,phone\nAna,Garcia,not-a-number\n"
+    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    assert valid == []
+    assert len(errors) == 1
+    assert "phone" in errors[0]["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_intra_file_phone_and_name_repeat_uses_the_same_rule_as_database_matching(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """Two rows in the same file sharing phone+name must be caught by the
+    exact same tier the database check uses — not a separate, weaker
+    national_id/email-only same-file rule."""
+    content = b"first_name,last_name,phone\nAna,Garcia,+34600111222\nAna,Garcia,+34600111222\n"
+    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    assert not errors
+    duplicates = await find_duplicate_lines(
+        db_session, test_clinic.id, valid, lines, default_country="LB"
+    )
+    assert len(duplicates) == 1
+    assert duplicates[0]["matched_on"] == "phone+name"
+    assert duplicates[0]["patient_id"] is None  # repeats an earlier row, not a database row
+
+
+@pytest.mark.asyncio
+async def test_dry_run_and_commit_agree_on_the_same_duplicate(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """The exact scenario Global Constraints forbids drifting apart on:
+    one call to the shared matcher, used by both phases."""
+    await PatientService.create_patient(
+        db_session,
+        test_clinic.id,
+        {"first_name": "Ana", "last_name": "Garcia", "phone": "+34600111222"},
+    )
+    content = b"first_name,last_name,phone\nAna,Garcia,+34600111222\n"
+    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    assert not errors
+    duplicates = await find_duplicate_lines(
+        db_session, test_clinic.id, valid, lines, default_country="LB"
+    )
+    assert duplicates[0]["matched_on"] == "phone+name"
+    created, skipped = await import_patients(
+        db_session, test_clinic.id, valid, allow_duplicates=False, created_by_user_id=uuid4()
+    )
+    assert created == []
+    assert skipped == 1  # create_patient's own check skipped it, not a pre-filter
+
+
+@pytest.mark.asyncio
+async def test_import_never_queues_notifications_or_webhooks(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """A bulk CSV import must never fan out welcome messages or webhook
+    deliveries per row — same policy as a full-practice migration
+    (``migration_import``). An active subscription listening for
+    ``patient.created`` proves suppression is actually happening, not
+    just that nothing was configured to fire in the first place."""
+    db_session.add(
+        WebhookSubscription(
+            clinic_id=test_clinic.id,
+            target_url="https://example.com/hook",
+            event_types=["patient.created"],
+            secret_encrypted=encrypt_password("whsec"),
+        )
+    )
+    await db_session.flush()
+
+    content = b"first_name,last_name,phone\n" + b"\n".join(
+        f"P{i},Test,70{i:06d}".encode() for i in range(1000)
+    )
+    content += b"\n"
+    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    assert not errors
+    assert len(valid) == 1000
+    created, skipped = await import_patients(
+        db_session, test_clinic.id, valid, allow_duplicates=False, created_by_user_id=uuid4()
+    )
+    assert len(created) == 1000
+    assert skipped == 0
+    assert (await db_session.execute(select(CommunicationMessage))).scalars().all() == []
+    assert (await db_session.execute(select(WebhookDelivery))).scalars().all() == []

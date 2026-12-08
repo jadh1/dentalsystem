@@ -159,25 +159,36 @@ async def import_patients_csv(
     dry_run: bool = Query(default=True),
     allow_duplicates: bool = Query(default=False),
 ) -> ApiResponse[PatientImportReport]:
-    """Import patients from CSV. Dry-run (default) validates only; with
-    ``dry_run=false`` valid rows are created and per-row events fire.
-    Rows matching an existing patient are reported as duplicates and
-    skipped unless ``allow_duplicates`` is set."""
+    """Import patients from CSV. Dry-run (default) validates only (and
+    previews duplicates); with ``dry_run=false`` valid rows are created
+    and per-row events fire, each through the same duplicate check the
+    preview uses — a row is skipped there, per row, not by a pre-filter
+    computed ahead of time, so a row that raced a concurrent create
+    since the preview still gets caught. Rows matching an existing
+    patient (or an earlier row in the same file) are skipped unless
+    ``allow_duplicates`` is set."""
     try:
         content = await read_upload_limited(file)
-        valid, errors, total, lines = validate_patient_csv(content)
+        clinic_country = (ctx.clinic.settings or {}).get("country") or "LB"
+        valid, errors, total, lines = validate_patient_csv(content, clinic_country=clinic_country)
     except CsvImportError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
-    duplicates = await find_duplicate_lines(db, ctx.clinic_id, valid, lines)
-    dup_lines = {d["row"] for d in duplicates}
+
     created = 0
     skipped = 0
-    if not dry_run and valid:
-        to_create = [
-            row for row, line in zip(valid, lines) if allow_duplicates or line not in dup_lines
-        ]
-        skipped = len(valid) - len(to_create)
-        patients = await import_patients(db, ctx.clinic_id, to_create)
+    duplicates: list[dict] = []
+    if dry_run:
+        duplicates = await find_duplicate_lines(
+            db, ctx.clinic_id, valid, lines, default_country=clinic_country
+        )
+    elif valid:
+        patients, skipped = await import_patients(
+            db,
+            ctx.clinic_id,
+            valid,
+            allow_duplicates=allow_duplicates,
+            created_by_user_id=ctx.user_id,
+        )
         created = len(patients)
     return ApiResponse(
         data=PatientImportReport(
