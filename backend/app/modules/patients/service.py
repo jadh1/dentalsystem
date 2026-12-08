@@ -5,6 +5,10 @@ Moved from ``app.modules.clinical.service`` in Fase B.1 chunk 2.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -13,8 +17,40 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
 from app.core.list_query import parse_sort
+from app.core.phone import normalize_phone_number
 
 from .models import Patient, PatientLocationAccess, PatientSequence
+
+#: The three recognized reasons two patient records are considered the
+#: same person — see ``duplicate_match_reason`` for the tiered predicate.
+DuplicateMatchReason = Literal["national_id", "email+date_of_birth", "phone+name"]
+
+
+@dataclass(frozen=True)
+class DuplicateMatch:
+    """A candidate existing patient that the incoming data matches."""
+
+    patient_id: UUID
+    matched_on: DuplicateMatchReason
+
+
+class DuplicatePatientError(Exception):
+    """Raised by ``create_patient`` when a duplicate is found and the
+    caller did not pass ``allow_duplicate=True``."""
+
+    def __init__(self, match: DuplicateMatch) -> None:
+        self.match = match
+        super().__init__(
+            f"Potential duplicate patient (matched on {match.matched_on}): {match.patient_id}"
+        )
+
+
+def _ci_eq(a: Any, b: Any) -> bool:
+    """Case-insensitive string equality. Both sides must be non-empty —
+    callers are responsible for the "both present" check; this only
+    normalizes case/whitespace."""
+    return str(a).strip().lower() == str(b).strip().lower()
+
 
 # Public field name → SQL column. Decouples the URL from internal naming
 # and prevents callers from sorting by arbitrary columns.
@@ -336,16 +372,213 @@ class PatientService:
         return f"P-{sequence.current_number:06d}"
 
     @staticmethod
-    async def create_patient(db: AsyncSession, clinic_id: UUID, data: dict) -> Patient:
+    def duplicate_match_reason(
+        existing: Mapping[str, Any],
+        incoming: Mapping[str, Any],
+        *,
+        default_country: str,
+    ) -> DuplicateMatchReason | None:
+        """Pure, DB-free predicate: are ``existing`` and ``incoming`` the
+        same person?
+
+        Both arguments are plain field mappings with ``national_id``,
+        ``email``, ``date_of_birth``, ``phone``, ``first_name``,
+        ``last_name`` keys — this is the single source of truth for "are
+        these two the same person", called both against DB-fetched
+        candidates (``find_potential_duplicate``) and against earlier
+        rows in the same import file (Task 7), so a same-file repeat and
+        a same-file-vs-database match are judged by the exact same
+        rule.
+
+        ``incoming["phone"]`` is assumed already normalized by the
+        caller; ``existing["phone"]`` is normalized here (lenient) so a
+        legacy, never-normalized stored value still matches.
+
+        Tier order:
+          1. Both sides have a non-empty ``national_id``: equal (case-
+             insensitive) -> ``"national_id"``. Differ -> ``None``
+             immediately (a whole-function veto — an explicit, differing
+             national ID is proof of two distinct people, overriding any
+             weaker signal below).
+          2. Else both sides have a non-empty ``email`` AND
+             ``date_of_birth``: both equal -> ``"email+date_of_birth"``.
+             Otherwise fall through to tier 3 (a mismatch here is not
+             itself proof of distinctness).
+          3. Else both sides have a non-empty ``phone`` and matching
+             ``first_name``/``last_name`` (case-insensitive) -> normalize
+             ``existing["phone"]`` and compare to ``incoming["phone"]``
+             -> ``"phone+name"`` on a match.
+          4. Otherwise ``None``.
+        """
+        existing_national_id = existing.get("national_id")
+        incoming_national_id = incoming.get("national_id")
+        if existing_national_id and incoming_national_id:
+            if _ci_eq(existing_national_id, incoming_national_id):
+                return "national_id"
+            return None
+
+        existing_email = existing.get("email")
+        incoming_email = incoming.get("email")
+        existing_dob = existing.get("date_of_birth")
+        incoming_dob = incoming.get("date_of_birth")
+        if existing_email and incoming_email and existing_dob and incoming_dob:
+            if _ci_eq(existing_email, incoming_email) and existing_dob == incoming_dob:
+                return "email+date_of_birth"
+
+        existing_phone = existing.get("phone")
+        incoming_phone = incoming.get("phone")
+        existing_first = existing.get("first_name")
+        incoming_first = incoming.get("first_name")
+        existing_last = existing.get("last_name")
+        incoming_last = incoming.get("last_name")
+        if (
+            existing_phone
+            and incoming_phone
+            and existing_first
+            and incoming_first
+            and existing_last
+            and incoming_last
+            and _ci_eq(existing_first, incoming_first)
+            and _ci_eq(existing_last, incoming_last)
+        ):
+            normalized_existing_phone = normalize_phone_number(existing_phone, default_country)
+            if normalized_existing_phone == incoming_phone:
+                return "phone+name"
+
+        return None
+
+    @staticmethod
+    async def find_potential_duplicate(
+        db: AsyncSession,
+        clinic_id: UUID,
+        *,
+        national_id: str | None,
+        email: str | None,
+        date_of_birth: date | None,
+        phone: str | None,
+        first_name: str | None,
+        last_name: str | None,
+        default_country: str,
+    ) -> DuplicateMatch | None:
+        """The single matching function every creation path and the
+        dry-run CSV preview (Task 7) both call — there is no second
+        implementation anywhere.
+
+        Fetches clinic-scoped, non-archived candidates narrowed by
+        national_id equality, email equality, and/or name equality
+        (three narrow, selective conditions, not a full scan), then runs
+        ``duplicate_match_reason`` against each, returning the first
+        non-``None`` result.
+        """
+        conditions = []
+        if national_id:
+            conditions.append(func.lower(Patient.national_id) == national_id.strip().lower())
+        if email:
+            conditions.append(func.lower(Patient.email) == email.strip().lower())
+        if first_name and last_name:
+            conditions.append(
+                and_(
+                    func.lower(Patient.first_name) == first_name.strip().lower(),
+                    func.lower(Patient.last_name) == last_name.strip().lower(),
+                )
+            )
+        if not conditions:
+            return None
+
+        result = await db.execute(
+            select(Patient).where(
+                Patient.clinic_id == clinic_id,
+                Patient.status != "archived",
+                or_(*conditions),
+            )
+        )
+        incoming = {
+            "national_id": national_id,
+            "email": email,
+            "date_of_birth": date_of_birth,
+            "phone": phone,
+            "first_name": first_name,
+            "last_name": last_name,
+        }
+        for candidate in result.scalars().all():
+            existing = {
+                "national_id": candidate.national_id,
+                "email": candidate.email,
+                "date_of_birth": candidate.date_of_birth,
+                "phone": candidate.phone,
+                "first_name": candidate.first_name,
+                "last_name": candidate.last_name,
+            }
+            matched_on = PatientService.duplicate_match_reason(
+                existing, incoming, default_country=default_country
+            )
+            if matched_on is not None:
+                return DuplicateMatch(patient_id=candidate.id, matched_on=matched_on)
+        return None
+
+    @staticmethod
+    async def create_patient(
+        db: AsyncSession,
+        clinic_id: UUID,
+        data: dict,
+        *,
+        suppress_triggered_notifications: bool = False,
+        allow_duplicate: bool = False,
+        created_by_user_id: UUID | None = None,
+    ) -> Patient:
         # organization_id is denormalized from the clinic, stamped once
         # at creation (Phase 4 Batch 3) — looked up here rather than
         # threaded through every caller (router, CSV import, agent tool,
-        # leads conversion) so none of them need to change.
+        # leads conversion) so none of them need to change. ``settings``
+        # is selected alongside it (no second query) to resolve the
+        # clinic's configured country for phone normalization/matching —
+        # same fallback as core/auth/router.py.
         from app.core.auth.models import Clinic
 
-        organization_id = await db.scalar(
-            select(Clinic.organization_id).where(Clinic.id == clinic_id)
+        clinic_row = (
+            await db.execute(
+                select(Clinic.organization_id, Clinic.settings).where(Clinic.id == clinic_id)
+            )
+        ).one_or_none()
+        organization_id = clinic_row.organization_id if clinic_row is not None else None
+        clinic_settings = (clinic_row.settings if clinic_row is not None else None) or {}
+        default_country = clinic_settings.get("country") or "LB"
+
+        # Normalize in place (lenient variant — this path must never
+        # reject a manually-entered, unusual-but-intentional number) so
+        # the stored value and the duplicate check both see the
+        # canonical form from here on.
+        data = dict(data)
+        if "phone" in data:
+            data["phone"] = normalize_phone_number(data.get("phone"), default_country)
+
+        # Serialize per-clinic patient creation for the duration of this
+        # transaction so the duplicate check below can't race a
+        # concurrent create for the same clinic — same call shape as
+        # budget/service.py's per-clinic number allocator.
+        await db.execute(
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"patient_create:{clinic_id}", 0))
+            )
         )
+
+        # Always run the check, even when allow_duplicate=True — the
+        # result is needed either to raise or to audit the override,
+        # never to decide silently.
+        match = await PatientService.find_potential_duplicate(
+            db,
+            clinic_id,
+            national_id=data.get("national_id"),
+            email=data.get("email"),
+            date_of_birth=data.get("date_of_birth"),
+            phone=data.get("phone"),
+            first_name=data.get("first_name"),
+            last_name=data.get("last_name"),
+            default_country=default_country,
+        )
+        if match is not None and not allow_duplicate:
+            raise DuplicatePatientError(match)
+
         patient_number = await PatientService.allocate_patient_number(db, clinic_id)
         patient = Patient(
             clinic_id=clinic_id,
@@ -356,9 +589,23 @@ class PatientService:
         db.add(patient)
         await db.flush()
 
+        event_payload: dict[str, Any] = {
+            "patient_id": str(patient.id),
+            "clinic_id": str(clinic_id),
+            "suppress_triggered_notifications": suppress_triggered_notifications,
+        }
+        if created_by_user_id is not None:
+            # First key activity_journal/events.py's _ACTOR_KEYS checks —
+            # this is how a duplicate override becomes audited with the
+            # real actor, with zero new code in that module.
+            event_payload["user_id"] = str(created_by_user_id)
+        if match is not None and allow_duplicate:
+            event_payload["duplicate_override_of"] = str(match.patient_id)
+            event_payload["duplicate_override_matched_on"] = match.matched_on
+
         await event_bus.publish(
             EventType.PATIENT_CREATED,
-            {"patient_id": str(patient.id), "clinic_id": str(clinic_id)},
+            event_payload,
             db=db,
         )
         return patient
