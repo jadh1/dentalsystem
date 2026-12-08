@@ -224,6 +224,7 @@
         "errorsTitle": "صفوف بها أخطاء",
         "errorsHint": "لن يتم استيراد هذه الصفوف. صحّحها في الملف ثم استورده مرة أخرى.",
         "row": "الصف {row}",
+        "downloadErrors": "تنزيل الأخطاء (CSV)",
         "duplicatesTitle": "تكرارات محتملة",
         "openPatient": "فتح المريض الموجود",
         "allowDuplicates": "استيراد التكرارات أيضًا",

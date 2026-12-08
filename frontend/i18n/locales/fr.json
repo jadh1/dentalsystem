@@ -224,6 +224,7 @@
         "errorsTitle": "Lignes avec erreurs",
         "errorsHint": "Ces lignes ne seront pas importées. Corrigez-les dans le fichier et importez-le à nouveau.",
         "row": "Ligne {row}",
+        "downloadErrors": "Télécharger les erreurs (CSV)",
         "duplicatesTitle": "Doublons possibles",
         "openPatient": "Ouvrir le patient existant",
         "allowDuplicates": "Importer aussi les doublons",

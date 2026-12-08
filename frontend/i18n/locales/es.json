@@ -199,6 +199,7 @@
         "errorsTitle": "Filas con errores",
         "errorsHint": "Estas filas no se importarán. Corrígelas en el archivo y vuelve a importarlo.",
         "row": "Fila {row}",
+        "downloadErrors": "Descargar errores (CSV)",
         "duplicatesTitle": "Posibles duplicados",
         "openPatient": "Abrir paciente existente",
         "allowDuplicates": "Importar también los duplicados",

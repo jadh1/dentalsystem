@@ -224,6 +224,7 @@
         "errorsTitle": "Rows with errors",
         "errorsHint": "These rows will not be imported. Fix them in the file and import it again.",
         "row": "Row {row}",
+        "downloadErrors": "Download errors (CSV)",
         "duplicatesTitle": "Possible duplicates",
         "openPatient": "Open existing patient",
         "allowDuplicates": "Import duplicates too",
