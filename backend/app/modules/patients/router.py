@@ -7,10 +7,12 @@ Medical history, emergency contact, legal guardian and alerts live in
 the ``patients_clinical`` module after Fase B.4.
 """
 
+import logging
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
@@ -25,11 +27,12 @@ from .csv_import import (
     validate_patient_csv,
 )
 from .location_access import PatientLocationAccessError, PatientLocationAccessService
-from .models import Patient
+from .models import Patient, PatientImportLog
 from .schemas import (
     PatientCreate,
     PatientExtendedResponse,
     PatientExtendedUpdate,
+    PatientImportLogResponse,
     PatientImportReport,
     PatientLocationAccessCreate,
     PatientLocationAccessResponse,
@@ -37,6 +40,8 @@ from .schemas import (
     PatientUpdate,
 )
 from .service import DuplicatePatientError, PatientService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -166,7 +171,10 @@ async def import_patients_csv(
     computed ahead of time, so a row that raced a concurrent create
     since the preview still gets caught. Rows matching an existing
     patient (or an earlier row in the same file) are skipped unless
-    ``allow_duplicates`` is set."""
+    ``allow_duplicates`` is set. A non-dry-run call (even one that
+    creates nothing, e.g. an all-duplicate or all-invalid file) writes
+    exactly one ``PatientImportLog`` row, in the same transaction as any
+    created patients — see ``PatientImportLog`` in ``models.py``."""
     try:
         content = await read_upload_limited(file)
         clinic_country = (ctx.clinic.settings or {}).get("country") or "LB"
@@ -181,15 +189,47 @@ async def import_patients_csv(
         duplicates = await find_duplicate_lines(
             db, ctx.clinic_id, valid, lines, default_country=clinic_country
         )
-    elif valid:
-        patients, skipped = await import_patients(
-            db,
-            ctx.clinic_id,
-            valid,
-            allow_duplicates=allow_duplicates,
-            created_by_user_id=ctx.user_id,
-        )
-        created = len(patients)
+    else:
+        # The created patients and this commit's PatientImportLog row
+        # must land together or not at all. Rolled back explicitly
+        # here (not left to get_db's own rollback-on-exception alone):
+        # Starlette's ServerErrorMiddleware re-raises after sending its
+        # response, and with this test harness's ASGITransport
+        # (raise_app_exceptions=True, the default) a raw, unconverted
+        # exception would escape the client call entirely instead of
+        # coming back as a response with a status code — so a mid-batch
+        # failure here is caught, rolled back, and turned into a clean
+        # 500 rather than left unhandled. See
+        # test_a_mid_batch_failure_rolls_back_both_patients_and_the_log_row.
+        try:
+            if valid:
+                patients, skipped = await import_patients(
+                    db,
+                    ctx.clinic_id,
+                    valid,
+                    allow_duplicates=allow_duplicates,
+                    created_by_user_id=ctx.user_id,
+                )
+                created = len(patients)
+            db.add(
+                PatientImportLog(
+                    clinic_id=ctx.clinic_id,
+                    source="csv",
+                    total_rows=total,
+                    created_count=created,
+                    skipped_count=skipped,
+                    error_count=len(errors),
+                    performed_by_user_id=ctx.user_id,
+                )
+            )
+            await db.flush()
+        except Exception as exc:
+            logger.exception("CSV import commit failed for clinic %s", ctx.clinic_id)
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Import failed and was rolled back; no patients were created.",
+            ) from exc
     return ApiResponse(
         data=PatientImportReport(
             total=total,
@@ -199,6 +239,42 @@ async def import_patients_csv(
             errors=errors,
             duplicates=duplicates,
         )
+    )
+
+
+@router.get(
+    "/import.csv/history",
+    response_model=PaginatedApiResponse[PatientImportLogResponse],
+)
+async def get_import_history(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("patients.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> PaginatedApiResponse[PatientImportLogResponse]:
+    """History of CSV/XLSX patient-import commits for this clinic,
+    newest first. Dry runs never appear here — only real commits."""
+    total = (
+        await db.execute(
+            select(func.count(PatientImportLog.id)).where(
+                PatientImportLog.clinic_id == ctx.clinic_id
+            )
+        )
+    ).scalar() or 0
+    result = await db.execute(
+        select(PatientImportLog)
+        .where(PatientImportLog.clinic_id == ctx.clinic_id)
+        .order_by(PatientImportLog.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    logs = result.scalars().all()
+    return PaginatedApiResponse(
+        data=[PatientImportLogResponse.model_validate(log) for log in logs],
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 

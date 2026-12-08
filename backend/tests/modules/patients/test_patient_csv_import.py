@@ -20,7 +20,7 @@ from app.modules.patients.csv_import import (
     import_patients,
     validate_patient_csv,
 )
-from app.modules.patients.models import Patient
+from app.modules.patients.models import Patient, PatientImportLog
 from app.modules.patients.service import PatientService
 
 VALID_CSV = (
@@ -394,3 +394,120 @@ async def test_import_never_queues_notifications_or_webhooks(
     assert skipped == 0
     assert (await db_session.execute(select(CommunicationMessage))).scalars().all() == []
     assert (await db_session.execute(select(WebhookDelivery))).scalars().all() == []
+
+
+# --- PatientImportLog (Task 8) ------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_commit_writes_an_import_log_row(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    db_session: AsyncSession,
+) -> None:
+    response = await client.post(
+        "/api/v1/patients/import.csv?dry_run=false",
+        files={"file": ("patients.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    rows = (await db_session.execute(select(PatientImportLog))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].source == "csv"
+    assert rows[0].clinic_id == test_clinic.id
+    assert rows[0].created_count == 2
+    assert rows[0].skipped_count == 0
+    assert rows[0].error_count == 0
+    assert rows[0].total_rows == 2
+
+
+@pytest.mark.asyncio
+async def test_dry_run_does_not_write_a_log_row(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    db_session: AsyncSession,
+) -> None:
+    response = await client.post(
+        "/api/v1/patients/import.csv",
+        files={"file": ("patients.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    rows = (await db_session.execute(select(PatientImportLog))).scalars().all()
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_import_history_endpoint_returns_newest_first(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    db_session: AsyncSession,
+) -> None:
+    first = await client.post(
+        "/api/v1/patients/import.csv?dry_run=false",
+        files={"file": ("patients.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert first.status_code == 200, first.text
+
+    second_csv = "first_name,last_name\nOtro,Paciente\n"
+    second = await client.post(
+        "/api/v1/patients/import.csv?dry_run=false",
+        files={"file": ("patients2.csv", second_csv.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert second.status_code == 200, second.text
+
+    response = await client.get("/api/v1/patients/import.csv/history", headers=auth_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 2
+    assert len(body["data"]) == 2
+    # Newest first: the second commit (1 created) must precede the first
+    # (2 created).
+    assert body["data"][0]["created_count"] == 1
+    assert body["data"][1]["created_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_mid_batch_failure_rolls_back_both_patients_and_the_log_row(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transactional consistency: the created patients and the
+    PatientImportLog row for one request must commit together or not at
+    all — an unexpected failure partway through must never leave a
+    PatientImportLog claiming N created while fewer than N (or a
+    different N) are actually visible in Patient."""
+    from app.modules.patients import service as patients_service
+
+    calls = {"n": 0}
+    original = patients_service.PatientService.create_patient
+
+    async def _fail_on_third_row(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise RuntimeError("simulated mid-batch failure")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(patients_service.PatientService, "create_patient", _fail_on_third_row)
+
+    content = "first_name,last_name\n" + "\n".join(f"P{i},Test" for i in range(5)) + "\n"
+    response = await client.post(
+        "/api/v1/patients/import.csv?dry_run=false",
+        files={"file": ("patients.csv", content.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert (
+        response.status_code >= 500
+    )  # the unhandled error must surface, not be silently swallowed
+    assert (
+        await db_session.execute(select(Patient).where(Patient.first_name.like("P%")))
+    ).scalars().all() == []
+    assert (await db_session.execute(select(PatientImportLog))).scalars().all() == []

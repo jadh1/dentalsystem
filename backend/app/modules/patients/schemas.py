@@ -138,6 +138,22 @@ class CsvRowDuplicate(BaseModel):
     matched_on: str
 
 
+class PatientImportLogResponse(BaseModel):
+    """One row of CSV/XLSX import history — see ``PatientImportLog``."""
+
+    id: UUID
+    clinic_id: UUID
+    source: str
+    total_rows: int
+    created_count: int
+    skipped_count: int
+    error_count: int
+    performed_by_user_id: UUID
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class PatientImportReport(BaseModel):
     """Dry-run validation or commit result for a patients CSV upload."""
 
