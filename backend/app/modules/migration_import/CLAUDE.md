@@ -65,6 +65,20 @@ mappers. Used to bump `ImportJob.processed_entities`.
 - Imported rows survive uninstall — they belong to `patients`,
   `payments`, etc., not to us. We only drop our staging tables.
 
+## Known gaps, pending authorization (Stage A, not yet built)
+
+- **Bulk-notification safety** — `mappers/patient.py`'s fallback-creation path calls
+  `PatientService.create_patient` directly, same as CSV import, so a full-practice migration can
+  trigger mass `notifications`/`integrations` sends/webhooks for patients who have been with the
+  clinic for years, under a clinic's `auto_send: true` setting. A unified
+  `suppress_triggered_notifications` policy (default `True` for bulk paths) covering both this
+  module and `patients/csv_import.py` is proposed, not implemented. See
+  `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
+- **Concurrent-creation race** — this module's own dedup (`ctx.resolver` keyed on the legacy
+  system's `canonical_uuid`) is structurally sound for its identity model and is not itself the
+  gap, but whether a migration job could race a manual/CSV patient creation against the same
+  clinic is an open question — see §Q.56. Not authorized to build.
+
 ## Gotchas
 
 - **Gesdén-specific tables live in ``mappers/_gesden_catalog.py``.**

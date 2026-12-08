@@ -341,3 +341,43 @@ async def test_lab_order_status_changed_skips_without_creator(
     )
 
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_on_patient_created_enqueues_welcome_message(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Patient.created event should enqueue a welcome message."""
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_patient_created(
+        {"clinic_id": str(test_clinic.id), "patient_id": str(patient.id)},
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["notification_type"] == "welcome"
+    assert calls[0]["patient_id"] == patient.id
+
+
+@pytest.mark.asyncio
+async def test_on_patient_created_skips_when_suppressed(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When suppress_triggered_notifications is True, no message should be queued."""
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_patient_created(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "suppress_triggered_notifications": True,
+        },
+        db=db_session,
+    )
+
+    assert calls == []

@@ -170,6 +170,17 @@ feature is affected either way.
 - See `docs/adr/0045-calendar-sync-one-way.md` for why two-way sync is out
   of scope, and what it would require.
 
+## Standing deferral, privacy configurability precedence (2026-12-08)
+
+Calendar privacy configurability (patient-name toggle, generic-title mode, clinic name/location,
+org-level default, per-professional preference, configurable description, privacy-settings UI) is
+confirmed **not implemented at all** — see `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md`
+§Q.55/§Q.56. Addable through the single existing `_event_data` chokepoint (`service.py:522-535`)
+without touching the sync engine or provider adapters. **Precedence rule, added §Q.56**: when
+built, organization/clinic-level privacy policy must take precedence over individual professional
+preference — a clinic admin can mandate a privacy mode that a staff member's own per-connection
+preference cannot override. Stage C, not authorized to build.
+
 ## Standing deferral (2026-12-07)
 
 The mandatory calendar expansion — Lebanese (or any country's) holiday retrieval, a centralized

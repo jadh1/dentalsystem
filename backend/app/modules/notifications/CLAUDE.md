@@ -126,6 +126,16 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 - `removable=False`. Even when SMTP is disabled, the queue/logs surface
   is depended on by the audit feed.
 
+## Known gaps, pending authorization (Stage A, not yet built)
+
+- **Bulk-send safety on `patient.created`** — `on_patient_created` is default-safe only because
+  the shipped `welcome` default is `auto_send: False`; a clinic that sets `auto_send: true` (a
+  legitimate single-patient-creation setting) gets a real send per row for every patient in a CSV
+  import or full-practice migration, with no bulk-vs-manual distinction. A unified
+  `suppress_triggered_notifications` policy spanning this module and `integrations` (see that
+  module's own note) is proposed, not implemented. See
+  `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
+
 ## Gotchas
 
 - **A staff recipient (`patient_id=None`) can reach every channel,

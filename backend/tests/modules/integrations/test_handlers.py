@@ -195,3 +195,22 @@ async def test_on_appointment_completed_does_not_cross_deliver_to_patient_create
 
     rows = (await db_session.execute(select(WebhookDelivery))).scalars().all()
     assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_on_patient_created_skips_when_suppressed(db_session: AsyncSession, test_clinic):
+    """When suppress_triggered_notifications is True, no delivery should be queued."""
+    await _subscription(db_session, test_clinic.id)
+
+    await IntegrationsHandlers.on_patient_created(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": "p1",
+            "suppress_triggered_notifications": True,
+        },
+        db=db_session,
+    )
+    await db_session.commit()
+
+    rows = (await db_session.execute(select(WebhookDelivery))).scalars().all()
+    assert rows == []

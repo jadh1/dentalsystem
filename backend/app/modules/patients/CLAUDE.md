@@ -98,6 +98,16 @@ modal (search-by-name picker over the new `GET
 `test_a_grant_for_one_clinic_does_not_grant_access_at_another`), and a
 per-row revoke action.
 
+## Known gaps, pending authorization (Stage A, not yet built)
+
+- **Concurrent duplicate-creation race, structural.** `PatientService.create_patient` performs
+  zero duplicate detection, and `Patient` has no unique constraint on phone/email/national_id
+  (only `(clinic_id, patient_number)`, a sequence number). Two concurrent `POST /patients` calls,
+  or a concurrent CSV import vs. manual creation, have no protection at all. CSV import's own
+  `find_duplicate_lines` pre-check is an application-level, TOCTOU-prone SELECT-before-INSERT that
+  only covers its own endpoint. See `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56 for
+  the full investigation; not authorized to build.
+
 ## Gotchas
 
 - **Soft delete only.** `DELETE /patients/{id}` flips `status` to
