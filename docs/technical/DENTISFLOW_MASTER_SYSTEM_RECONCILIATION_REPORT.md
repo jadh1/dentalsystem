@@ -2968,3 +2968,766 @@ should fold this entry's corrections in on next republish.
 activation for *additional* production numbers specifically — orthogonal to today's findings).
 This pass only sharpens root causes and corrects two stale claims; no acceptance criteria were
 newly satisfied.
+
+## Q.50 — WhatsApp(Kapso) live production verification, first real external account, 2026-12-07
+
+**This upgrades the prior ledger's "Live-provider-verified (real external account): None" line** — a
+real production WhatsApp number (Lion Tech, `+1 202-908-7551`) was live-verified end-to-end against
+an isolated synthetic test clinic (`QA - Kapso Live Test`, created via the app's own ORM path —
+Organization → Clinic → admin User → ClinicMembership → `CLINIC_CREATED`, matching a real signup;
+not raw SQL), using a persistent ngrok tunnel (`stainless-cactus-washbowl.ngrok-free.dev`, native
+Linux binary, static free-plan domain) for inbound webhook reachability, since no public deployment
+exists anywhere for this project (confirmed by direct question to the product owner, not assumed).
+
+**Verified with real DB + provider evidence, not mocks or API-success-alone:**
+- Outbound: full round trip enqueue → `notifications_dispatch_outbox` (real 45s scheduler tick, not
+  forced) → `KapsoAdapter.send` → real Kapso API call → real `wamid` → Meta delivered → Kapso's
+  `whatsapp.message.delivered` webhook → `record_delivery_status` → `communication_messages.status
+  = 'delivered'` with a real `delivered_at`.
+- Inbound: 7 distinct real messages from an authorized test number, all staged, signature-verified,
+  processed to `done`, zero errors, correct patient association via `resolve_patient_by_phone`'s
+  digit-suffix fallback.
+- Webhook signature: a forged signature is correctly rejected (`401 invalid signature`); a replayed
+  real payload (same `raw_body`, same wamid) is correctly re-staged (staging never dedupes, by
+  design) but produces **zero duplicate** `communication_messages` rows — verified by grouping on
+  `provider_message_id`, not on body text (an earlier same-session check mistakenly grouped by
+  body text and looked like a dedup failure; re-checked correctly before reporting).
+- Number-scoped webhook routing confirmed: created via `POST /customers/{id}/setup_links`-adjacent
+  Kapso platform API (`create_whatsapp_webhook`, `kind: kapso`), scoped to this one `phone_number_id`
+  only — not the project-wide "Project Events" webhook, which Kapso's own docs confirm **does not
+  carry message/conversation events at all** (a real near-miss this pass: the product owner was
+  about to configure message delivery through that wrong screen; caught via `docs/platform/webhooks/overview.mdx`
+  before anything was misconfigured).
+
+**Two self-corrected false findings, recorded for the record rather than hidden:**
+1. An initial "no_viable_channel" / empty `channel_registry` result was **not** a real defect — a
+   diagnostic script called `register_discovered()` without the full `mount_modules()`/`on_activate()`
+   lifecycle the real running server goes through, so `whatsapp_kapso`'s adapter was never
+   registered *in that script's own process*. Re-tested by running the actual FastAPI app's
+   lifespan in-process (`app.router.lifespan_context(app)`) — adapter registered correctly, full
+   send succeeded. Lesson for future verification scripts in this codebase: a bare
+   `register_discovered()` is insufficient to exercise anything behind `on_activate()` (channel
+   adapters, scheduled jobs); use the real app lifespan instead.
+2. An initial `patient_id: NULL` on inbound messages looked like a phone-matching defect in
+   `resolve_patient_by_phone`. Root cause was a test-script bug (`PatientService.create_patient`
+   only `flush()`es by contract — the caller must `commit()` — and the first script never did, so
+   the patient silently never persisted). Re-created with an explicit commit, directly verified the
+   exact-match and digit-suffix SQL queries against the persisted row, re-ran the live test —
+   matching worked correctly. `resolve_patient_by_phone` itself has no defect.
+
+**Genuinely still open, not closed**:
+- **Approved template messages / parameter substitution**: blocked on Meta review of
+  `qa_appointment_test` (submitted this pass, `template_id 992498590232013`, `PENDING`). Zero
+  templates existed on this WABA before this pass (confirmed directly against Meta's API, not just
+  Kapso's sync, which agreed).
+- Read status: not observed (depends on the human test recipient opening the message).
+- Failed status / retry-after-failure: not live-induced this pass.
+- Cross-organization isolation: structurally plausible (only one clinic has settings) but not
+  adversarially tested against a second org — that is Section 11's explicit scope, not yet run.
+- **Central Kapso credential architecture**: `KAPSO_API_KEY` added to `docker-compose.yml`/`.env`
+  this pass, forwarded correctly, confirmed present in the container — but genuinely inert, no code
+  reads it yet. This single QA clinic's live connection uses the existing per-clinic
+  `WhatsappKapsoSettings` row (clinic's own encrypted key = the Kapso project key for now), not any
+  new central-resolution code path. See `whatsapp_kapso/CLAUDE.md`'s standing architecture note
+  (`Q.49`) for the proposed repair, still pending authorization.
+
+**Documents updated this pass**: this ledger (`Q.50`). `whatsapp_kapso/CLAUDE.md` and
+`calendar_sync/CLAUDE.md` updates from `Q.49` stand unchanged.
+
+## Q.51 — Stage A dependency vulnerability remediation, Phase 1 reconciliation: confirmed regression recorded, 2026-12-07
+
+**Scope note**: this entry is strictly the dependency-vulnerability-remediation program (frontend
+`node_modules`/`package.json`/`package-lock.json`, backend `pyproject.toml`/`uv.lock`). It does not
+touch, and explicitly preserves, the concurrently-running WhatsApp(Kapso)/Calendar integration work
+recorded in `Q.49`/`Q.50` and the uncommitted `whatsapp_kapso/*`, `config.py`,
+`docker-compose.yml` changes on disk at the time of this entry — none of those files were read for
+content beyond what was needed to confirm they were out of scope, and none were edited here.
+
+### Baseline reconciliation (per the explicit mandate to re-establish this, not assume CLAUDE.md's prior wording)
+
+- **Original baseline** (pre-session, now superseded): an older, undated "78 backend CVEs / 69
+  frontend vulnerabilities" figure referenced earlier in this project's history. Not reliable —
+  predates any severity/reachability breakdown and should not be cited going forward.
+- **Fresh baseline established 2026-12-07, confirmed still current**: backend 11 vulnerable
+  packages (`pip-audit`), frontend 69 vulnerabilities (`npm audit` — 4 low / 27 moderate / 30 high
+  / 8 critical by severity label, not by confirmed reachability).
+- **Current state, re-confirmed by direct inspection of the actual installed tree and lockfiles**
+  (not assumed from memory):
+  - Backend: **9 of 11 resolved and verified** — Family 1 (`aiohttp`, `multidict`, `urllib3`,
+    `brotli`, `certifi`, `dnspython`, `pyasn1`, 7 packages) and Family 2 (`Pillow`
+    12.3.0→13.0.0, `weasyprint` 69.0→70.0, 2 packages). **2 remain** (`ecdsa`, `python-jose`'s own
+    CVE) — no upstream fix exists for either; confirmed not reachable; exception cards not yet
+    drafted in final form, not yet presented for approval.
+  - Frontend: **59 of 69 resolved and verified** via non-forced upgrades (`nuxt` 4.4.2→4.7.1,
+    `vue`/`@vue/server-renderer` 3.5.31→3.5.47, `vite` 7.3.1→7.3.8, `eslint`, `@babel/*`,
+    `@typescript-eslint/*`, `happy-dom` 20.8.9→21.0.4) plus scoped `package.json` `overrides`
+    (`undici`, `tar`, `glob`, `minimatch`, `esbuild` globally; `@unhead/vue` scoped under
+    `@nuxt/ui` specifically). **10 remain**, three evidenced families: `vue-i18n`/`@intlify/*`
+    (needs a 2-major migration, confirmed not reachable), `vitest`/`@vitest/mocker`/`tinypool`
+    (needs vitest 3→4, test-tooling only), `@nuxt/ui` <4.8.1 (blocked by a real Vite-8/Nuxt-Vite-7
+    peer conflict, confirmed via a reproducible `ERESOLVE` failure, not just unreviewed).
+- **Exact resolved CVE/advisory identifiers**: backend — the 7 Family-1 packages' respective GHSA
+  IDs (not individually re-enumerated here; each was a transitive dependency with a single current
+  advisory, resolved by the version bump itself) plus Pillow's and WeasyPrint's CVE sets (see
+  `pip-audit`'s own JSON output, captured this session, for the full ~40-ID Pillow list — not
+  reproduced here for length). Frontend — resolved by the 59-of-69 fix: the GHSA IDs underlying
+  `nuxt`, `vue`, `@vue/server-renderer`, `vite`, `unhead` (via the scoped override), `ws`, `undici`,
+  `tar`, `glob`, `minimatch`, `esbuild`, `@eslint/config-inspector`, and the full pass-through chain
+  that collapsed once `minimatch` itself was fixed (`nitropack`, `@nuxt/vite-builder`,
+  `@nuxt/vite-server`, `@nuxt/nitro-server`, `@nuxt/nitro-v3-server`, `archiver`, `readdir-glob` —
+  all were flagging the same single leaf `minimatch` vulnerability via `npm audit`'s advisory
+  version-matching, not independent issues).
+- **Exact remaining CVE/advisory identifiers**: backend — `PYSEC-2026-1325` (`ecdsa`),
+  `CVE-2026-85394`/`PYSEC-2026-4298` (`python-jose`). Frontend — `GHSA-8rc2-428q-7ww3`,
+  `GHSA-83rm-6c8r-g728`, `GHSA-786j-gfwp-vhm5`, `GHSA-9qc3-h48f-7h96` (the `vue-i18n`/`@intlify`
+  family, all one underlying sanitizer-bypass class); the `vitest`/`@vitest/mocker`/`tinypool`
+  advisory set (multiple IDs rolled into those three npm audit entries, not individually
+  re-enumerated); the `@nuxt/ui` <4.8.1 `UAuthForm`/`UForm` SSR-markup advisory.
+- **Direct vs. transitive**: backend direct — `Pillow`, `weasyprint`, `python-jose[cryptography]`
+  (the only 3 of 11 that are direct `pyproject.toml` dependencies); the remaining 8
+  (`aiohttp`/`multidict`/`urllib3`/`brotli`/`certifi`/`dnspython`/`pyasn1`/`ecdsa`) are all
+  transitive. Frontend direct — `nuxt`, `@nuxt/ui`, `eslint`, `vitest`, `happy-dom`,
+  `@nuxt/test-utils` are direct `package.json` entries; everything else in both the resolved-59 and
+  remaining-10 sets is transitive.
+- **Production vs. development exposure**: backend — all 11 are production-reachable in principle
+  (installed into the same venv the running app uses; `ecdsa`/`python-jose` are auth-path
+  dependencies, `Pillow`/`weasyprint` are PDF/image-generation-path dependencies actually invoked
+  by production code — exposure is about *reachability of the specific vulnerable code path*, not
+  about dev-vs-prod installation, and that distinction is already captured per-package above).
+  Frontend — of the remaining 10, `vitest`/`@vitest/mocker`/`tinypool`/`@nuxt/test-utils` are
+  confirmed **devDependencies with zero production exposure** (never bundled, never imported by
+  the built/deployed app); `vue-i18n`/`@intlify/*` and `@nuxt/ui` ARE production runtime
+  dependencies (shipped in the built app), so their "not reachable" classification rests entirely
+  on the codebase-usage-pattern evidence already on file (no `escapeParameter`/`v-html`+`$t`
+  usage; no `UAuthForm` usage; native `method="post"` login form), not on dev/prod distinction.
+- **Existing reachability evidence**: unchanged from what's already on file for every one of the
+  12 remaining items (2 backend + 10 frontend) — re-confirmed present and not re-litigated in this
+  pass; see the `CLAUDE.md` "Dependency vulnerability management" section and this ledger's own
+  prior entries for the full evidence trail per item.
+- **Changes introduced during the previous remediation pass**: `backend/pyproject.toml`'s declared
+  ranges unchanged (only `uv.lock` resolutions moved within existing ranges, plus two direct-range
+  bumps for `Pillow`/`weasyprint` that were already `>=`-unbounded); `frontend/package.json` gained
+  a `happy-dom` version bump and a new `overrides` block (5 scoped entries); `frontend/package-lock.json`
+  regenerated accordingly. No application source code was changed by the remediation pass itself.
+
+### Confirmed regression — recorded explicitly, not described as "in progress"
+
+**The frontend automated test suite does not currently run.** Every `vitest` test file that uses
+the `environment: 'nuxt'` test environment (declared in `frontend/vitest.config.ts`, used by the
+large majority of this project's frontend test files) fails during environment setup with an
+unserializable `Unknown Error: [object Object]` — Vitest's own error reporter cannot stringify the
+underlying cause, and the failure occurs before any test file's own code, before `setupFiles`, and
+(confirmed by direct instrumentation — see below) before `@nuxt/test-utils`'s own `environment.setup()`
+function body ever executes, meaning the throw site is further upstream than anywhere this project's
+code or `@nuxt/test-utils`'s own exported environment module can be patched to intercept.
+
+**Confirmed, not assumed, to be a real regression introduced by this remediation pass** — not
+pre-existing: the identical test file (`tests/uinput-width-convention.test.ts`), run against a
+freshly-installed copy of the ORIGINAL, pre-remediation `frontend/package.json`/`package-lock.json`
+(vitest 3.2.4, pre-bump `nuxt`/`vite`/`vue`), passes cleanly — 163/163, zero errors, in an isolated
+container with its own throwaway dependency volume. Run against the post-remediation tree, the same
+file produces the error above, every time, reproducibly.
+
+**Ruled out by isolated, single-variable testing** (each tested by swapping exactly one package via
+`npm install <pkg>@<version> --no-save` against the live installed tree, confirming the swap
+actually took effect before re-running the test):
+- `happy-dom` 21.0.4 vs 20.8.9 alone — reverting to 20.8.9 alone does NOT fix it. Ruled out.
+- `vitest` 3.2.7 vs 3.2.4 alone — reverting to 3.2.4 alone does NOT fix it. Ruled out.
+- A third attempted isolation test (`nuxt` 4.7.1 vs 4.4.2 alone) was **invalidated**, not
+  conclusive either way: `npm install nuxt@4.4.2 --no-save` hit an internal npm arborist bug
+  (`Cannot read properties of null (reading 'edgesOut')`) and silently failed to change anything —
+  confirmed via a direct version check showing `nuxt` was still 4.7.1 after the command reported
+  success. Not yet re-attempted with a safe methodology (see "incident" below).
+
+**Not yet isolated to a single root cause.** The exact responsible package (or package
+combination) among the full post-remediation bump set (`nuxt`, `vite`, `vue`,
+`@vue/server-renderer`, `eslint`, `@babel/*`, `@typescript-eslint/*`, plus the 5 scoped overrides)
+is still unknown. Phase 2 of the current mandate makes identifying and repairing this the
+immediate engineering priority, ahead of any other remaining item in this program.
+
+**One incident during this investigation, caught and corrected, recorded for the honest account
+of this pass**: an attempt to safely re-test the `nuxt`-alone reversion by bind-mounting the real
+`frontend/` directory into a throwaway Docker container (rather than the live persistent
+container) resulted in that container's `npm install` overwriting the real
+`frontend/package-lock.json` on disk with a resolution tree for the reverted `nuxt@4.4.2` pin —
+a ~21,000-line diff — before the process could be stopped. Caught immediately (the process was
+killed mid-write), the accidental `package.json` pin was reverted, and `package-lock.json` was
+regenerated from the actual, correctly-installed persistent container state (confirmed
+`nuxt@4.7.1` in the regenerated lockfile matches what's genuinely installed) rather than trusting
+either the corrupted file or a fresh re-resolution that might drift to different patch versions.
+Both files were verified clean (`git diff` showing only the intended changes) before anything was
+committed. No corrupted state was ever committed or pushed.
+
+**`frontend/modules.json` note**: this file was observed reverting itself to a truncated,
+auto-regenerated state (missing roughly 30 of the ~45 registered modules) multiple times during
+this investigation, independent of and unrelated to the vitest regression — traced to the live
+`nuxt dev` process's own `node-modules-sync.sh` entrypoint / `nuxt prepare` postinstall step
+regenerating it from whatever module set was active at that exact moment, not a stable, committed
+source of truth. Explicitly excluded from every commit in this program; reverted via
+`git checkout -- frontend/modules.json` before each commit. Not fixed as part of this program
+(out of scope — a module-discovery/dev-tooling defect, not a dependency-vulnerability one) but
+flagged here so it isn't mistaken for collateral damage from the vitest regression work.
+
+### Current typecheck, build and test status (re-confirmed, not assumed from the prior pass)
+
+- **Lint**: clean (`npm run lint`), re-confirmed against the clean `npm ci`-installed tree.
+- **Typecheck**: clean via the project's own correct command, `npx vue-tsc --noEmit` directly
+  (zero output, exit 0). The `npm run typecheck` wrapper (`nuxt typecheck`) still surfaces
+  `Cannot find module '@nuxt/ui'`/`'marked'`/`'isomorphic-dompurify'`/`'vue-draggable-plus'`
+  errors on files reached through the `/module_layers` mount — traced to an unrelated, pre-existing
+  quirk in how that wrapper's Volar-based module resolution interacts with this project's
+  module-layer symlink/mount setup, not a real type error (confirmed because the narrower, correct
+  command is clean and the dev server itself bundles every one of those same files without error).
+- **Backend regression tests**: 405 passed, 2 skipped, 0 failed, on a targeted set covering
+  auth/RBAC, PDF generation, media/image, calendar, and Copilot/OpenRouter — chosen because a
+  full-suite run proved impractically slow in this environment (~1% per 2 minutes) and because
+  these are exactly the areas Family 1/Family 2's changed packages touch. The full, unfiltered
+  suite has not been run to completion in this environment.
+- **Frontend vitest**: **does not run** — see the confirmed regression above. This supersedes any
+  earlier "in progress" framing; it is a confirmed, blocking defect, not a pending verification
+  step.
+- **Frontend build**: the Nuxt dev server itself builds and bundles the full application cleanly
+  (confirmed via live container logs: `Vite client built`, zero Vue/Vite errors) — distinct from
+  running `vitest`, and not affected by the regression above.
+
+**Documents updated this pass**: this ledger (`Q.51`). Root `CLAUDE.md`'s "Dependency vulnerability
+management" section to follow immediately after this entry, per the explicit instruction not to
+leave the regression described as merely "in progress."
+
+## Q.52 — Kapso central-credential architecture: backend implementation, 2026-12-07
+
+Implements the plan presented and approved (with mandatory additions) in `Q.49`/`Q.50`'s
+"Standing architecture note." Backend only — frontend and usage-quota tracking remain open, listed
+below, not silently deferred.
+
+**Delivered, migration-verified (upgrade/downgrade/re-upgrade, each confirmed against the live dev
+DB), test-verified (113/113 passing, zero regressions against the pre-existing 83):**
+
+1. **`wak_0003`** — nullable self-managed credentials; new `kapso_customer_id`/`connection_status`
+   columns; a DB check constraint making mixed credential modes impossible; a partial unique index
+   on `kapso_customer_id`. **Also closes a real pre-existing gap this investigation found**:
+   `phone_number_id` had no uniqueness constraint at all before this pass — confirmed via direct
+   schema inspection, not assumed — now a partial unique index, cross-organization number sharing
+   is now impossible at the DB level, not merely application-logic-dependent.
+2. **`wak_0004`** — `whatsapp_kapso_platform_events`, the staging table for the new project-level
+   webhook (nullable `clinic_id`, resolved during processing since the payload only carries Kapso's
+   own `customer.id`; idempotent on Kapso's own event id).
+3. **`KapsoService.resolve_credentials()`** — the single authoritative credential-resolution
+   function; every prior direct `decrypt_password(settings.api_key_encrypted)` call site
+   (`adapter.py`, `verify_signature`, `sync_templates`, `test_connection`) migrated to it.
+   Self-managed-wins-else-central precedence proven by a dedicated test
+   (`test_self_managed_wins_even_when_central_vars_set`), not merely asserted.
+4. **A second real defect found and fixed while wiring this in**: `adapter._active_settings()`
+   checked only `is_active`, not `phone_number_id` — a centrally-managed clinic defaults
+   `is_active=True` the instant its Kapso customer is created, before a number exists, so without
+   this fix the system would have claimed a pending-onboarding clinic could already send. Confirmed
+   via a dedicated regression test.
+5. **`KapsoService.onboard_clinic()` / `POST /onboard`** — idempotent, durable against partial
+   failure (searches by a deterministic server-derived `external_customer_id` before creating a
+   Kapso customer, recovering correctly if a prior attempt's Kapso-side create succeeded but the
+   local commit never landed — confirmed via a dedicated reconciliation test, not inferred), row
+   locked for the duration to serialize concurrent onboarding requests. `external_customer_id` is
+   **never** accepted from a request body — server-derived from `ctx.clinic_id` only, closing the
+   "central credentials must not authorize an arbitrary customer" requirement structurally, not by
+   convention.
+6. **`POST /platform-webhook`** — confirmed via Kapso's own docs (not assumed) that the
+   project-level webhook carries only account/phone-lifecycle events, never message/conversation
+   events; this was a real near-miss during the investigation (the product owner was mid-way through
+   configuring message delivery on that exact wrong dashboard screen before this was caught).
+   `/webhook` (per-number, pre-existing) remains the only message-event path. Same hex-HMAC-SHA256
+   signature scheme confirmed identical between both webhook kinds (not assumed), always the one
+   central `KAPSO_WEBHOOK_SECRET`. `whatsapp.phone_number.created` automatically registers the
+   number-scoped message webhook — no human ever touches Kapso's dashboard for a centrally-onboarded
+   clinic.
+7. **A real implementation bug found and fixed by a failing test, not by inspection**: the
+   platform-event processor originally mutated `event.clinic_id` inside the per-event `SAVEPOINT`
+   that a handler failure rolls back; SQLAlchemy expires touched attributes on that rollback, so
+   reading them afterward for the failure-log line crashed with `MissingGreenlet` — caught by
+   `test_phone_number_created_rejects_cross_organization_collision`, not anticipated in advance.
+   Fixed by resolving the clinic and setting `event.clinic_id` in the caller, strictly before
+   opening the nested transaction the handler runs in.
+8. **29 new tests** (`test_central_credentials.py`, 10; `test_onboarding_and_platform_webhook.py`,
+   19) covering: both credential modes, precedence, DB constraint enforcement (mixed mode, duplicate
+   phone number, duplicate customer id), idempotent/concurrent/repeated onboarding, crash-recovery
+   reconciliation, disconnect/reconnect, unknown-customer handling (durably recorded, not dropped),
+   duplicate webhook delivery, out-of-order events, and the cross-organization collision guard.
+9. **Uninstall round-trip re-verified, not assumed unaffected**: the existing
+   `test_uninstall_roundtrip.py` hardcoded the branch's revision count (`-2`) in its downgrade
+   target; updated to `-4` to match the two new revisions, re-run against the isolated `db_test`
+   database (confirmed separately from the dev DB — the dev DB's own QA test-clinic data was
+   checked and confirmed untouched after this test ran), now passing with the new
+   `whatsapp_kapso_platform_events` table included in the drop-set assertion.
+
+**Genuinely still open, not closed:**
+- **Frontend**: no "Connect WhatsApp Business" UI yet — `KapsoSettingsPage.vue` still only exposes
+  the pre-existing self-managed form. Next item in sequence.
+- **Usage/quota tracking**: Kapso's managed billing doesn't expose per-customer spend; must stay
+  app-side, not yet built.
+- **Live E2E of the centralized path specifically** has not been run (the Lion Tech/QA clinic
+  connection verified live in `Q.50` uses the per-clinic-key self-managed path, not this new central
+  one) — doing so needs a second real organization, per this ledger's own "do not fabricate live
+  verification" standard, explicitly flagged rather than assumed equivalent.
+- `KAPSO_WEBHOOK_BASE_URL` is required for automatic number-webhook registration and is empty on
+  any deployment that hasn't set it.
+
+**Documents updated this pass**: `whatsapp_kapso/CLAUDE.md` (architecture note rewritten from
+"investigated, not yet built" to reflect what's actually built vs. still open), this ledger
+(`Q.52`).
+
+## Q.53 — Stage A dependency vulnerability remediation, Phase 2: Nuxt/Vitest regression root cause identified, not yet fixed, 2026-12-07
+
+**Scope note**: strictly the dependency-vulnerability-remediation program, continuing `Q.51`.
+Does not touch, and explicitly preserves, the concurrently-running Kapso work (`Q.49`/`Q.50`/
+`Q.52` and this pass's own uncommitted `whatsapp_kapso/*`/`config.py`/`docker-compose.yml`
+changes) — none of those files were read or edited in this pass.
+
+### Root cause recovered
+
+`Q.51` recorded the regression (every `vitest` test using `environment: 'nuxt'` fails with an
+unserializable `Unknown Error: [object Object]`) but had not yet identified the underlying cause.
+That underlying cause is now known, recovered by directly patching Vitest's own code at two
+points — each patch applied to the installed `node_modules` copy only, verified with
+`node --check` after every edit, and fully reverted (restored from a byte-for-byte backup, each
+revert also verified with `node --check`) before moving to the next diagnostic step:
+
+1. Patched `vitest/dist/chunks/cli-api.DVe0nWUx.js` at its `catch (err) { this.state.catchError(err,
+   "Unhandled Error") }` site to dump `err`'s real shape. This revealed `err` is an `AggregateError`
+   wrapping one nested value that had *already* been coerced to the literal string `"[object
+   Object]"` before reaching this point — confirming the generic message everyone sees is a
+   second-hand artifact, not the real error.
+2. Patched `vitest/dist/workers/forks.js` (the actual child-process worker entry, run inside the
+   fork before any cross-process relay/serialization happens) to catch and dump the error at its
+   true origin. This produced the real error, intact:
+   ```
+   Error: Missing field `moduleType`
+       at Object.invokeBuiltinHook (file:///app/node_modules/rolldown/dist/shared/.../normalize-string-or-regex-*.mjs)
+       at EnvironmentPluginContainer.transform (file:///app/node_modules/vite/dist/node/chunks/config.js:29048)
+       at async loadAndTransform (file:///app/node_modules/vite/dist/node/chunks/config.js:22914)
+   ```
+
+**Mechanism, confirmed by direct inspection of both packages' own `package.json` files**:
+`vite@7.3.x` declares no dependency or peer dependency on `rolldown` at all (its own `dependencies`
+field lists `rollup`, not `rolldown`) — it reaches for whatever `rolldown` package Node's module
+resolution happens to find from its own location, as an internal, undeclared, opportunistic
+plugin-hook-compatibility bridge (`invokeBuiltinHook`). `nuxt@4.4.2` (the pre-remediation version)
+has no such dependency anywhere in its own tree, so `rolldown` was never resolvable and this bridge
+code never activated — confirmed working, 163/163, in the clean pre-remediation baseline test
+already recorded in `Q.51`. `nuxt@4.7.1` (the version this remediation pass bumped to) added a
+**direct** dependency on `rolldown` for its own CLI/kit tooling, unrelated to Vite's transform
+pipeline — once that makes `rolldown` resolvable anywhere Vite's lookup reaches, Vite's bridge
+code activates, and crashes, because the actual installed `rolldown` version's internal API
+(requiring a `moduleType` field Vite's bundled bridge code doesn't supply) doesn't match whatever
+contract Vite's code was built against.
+
+### Remediation attempts, each tested in isolation, all unsuccessful so far
+
+Every attempt below used the safe method (editing `frontend/package.json`'s `overrides` or running
+`npm install <pkg>@<version> --no-save` directly against the live, persistent container — never
+the bind-mount-into-a-throwaway-container method that caused `Q.51`'s lockfile incident), and each
+was verified to have actually taken effect (direct version check) before re-running the test:
+
+- **`rolldown` pinned to `1.3.4`** (the version Nuxt's own nested, separately-resolved `vite@8.4.1`
+  bundles internally, reasoning it must be a vetted-compatible pairing) — same error, confirmed via
+  the worker-side patch to be the identical `Missing field moduleType`, just from a different
+  internal file hash (confirming the version swap genuinely took effect). **Did not fix it.**
+- **`vite` reverted to the exact pre-remediation version, `7.3.1`** — same error. This conclusively
+  rules out Vite's own version as the variable: `rolldown` is pulled by `nuxt` independently of
+  `vite`, so reverting `vite` alone can never remove `rolldown`'s resolvability. **Did not fix it.**
+- **`nuxt` reverted to `4.4.2`** — **not successfully tested.** Every attempt (`npm install
+  nuxt@4.4.2 --no-save` against the live tree, and separately editing `package.json`'s `nuxt` line
+  to an exact `4.4.2` pin followed by `npm install`) hits a reproducible npm arborist bug
+  (`Cannot read properties of null (reading 'edgesOut')`) and silently fails — confirmed via a
+  direct version check showing `nuxt` unchanged at `4.7.1` after the command reported success both
+  times. This is very likely the one revert that would actually remove the `rolldown` dependency
+  and fix the regression, but it has not been verified, because a from-scratch, fully-isolated
+  project copy (not an in-place edit against the existing complex lockfile+overrides graph) would
+  be needed to work around the npm bug, and that was not attempted this pass given the real risk
+  already realized once (see incident below) and the time already spent.
+
+### Two incidents this pass, both caught and fully corrected — recorded honestly
+
+1. Testing the `nuxt`-alone reversion via bind-mounting the real `frontend/` directory into a
+   **separate, throwaway** Docker container (to avoid disturbing the main persistent container)
+   backfired: that throwaway container's `npm install` still wrote directly to the real
+   `frontend/package-lock.json` on disk (since the bind mount pointed at the real path), producing
+   a ~21,000-line diff, before the process could be stopped. Caught immediately (process killed
+   mid-write); `package.json`'s accidental pin reverted; `package-lock.json` regenerated from the
+   actual, correctly-installed persistent-container state rather than trusted blindly. Recorded in
+   `Q.51`.
+2. This pass, repeating a safer in-place `package.json` edit (not a bind-mount) for the same
+   `nuxt`-alone test still triggered the npm arborist bug, which **also** partially rewrote
+   `package-lock.json` before erroring out (confirmed: the lockfile's `nuxt` entry still correctly
+   read `4.7.1` afterward, so no version-pin corruption occurred, but the file's formatting/diff
+   footprint changed). Separately, later in this same pass, a `npm install --package-lock-only`
+   regeneration (used successfully earlier in `Q.51`) this time produced a lockfile declaring
+   `vite@7.3.1` while the **actually-installed** `node_modules/vite` was `7.3.8` — a real
+   lockfile/tree mismatch, caught by directly comparing the two rather than trusting the
+   regeneration. **Fix for both**: abandoned trying to re-derive the lockfile via any live
+   resolution method; reverted `package-lock.json` to the already-committed, trusted version via
+   `git checkout --`, then ran a clean `npm ci` from that exact trusted lockfile — guaranteeing
+   `node_modules` and the lockfile are mutually consistent and match what's already committed.
+   **Verified clean**: `git status`/`git diff` on `frontend/package.json` and
+   `frontend/package-lock.json` both show zero difference from the last commit (`9e9d48bb`) at the
+   end of this pass — no diagnostic override or accidental edit from this investigation was left
+   in place.
+
+### Status
+
+**Root cause: known and specific.** **Fix: not yet found.** The most promising untested next step
+is a from-scratch, fully-isolated project copy with `nuxt` pinned to `4.4.2` (working around the
+npm arborist bug, which appears specific to in-place/incremental resolution against the existing
+lockfile+overrides graph). If that confirms `nuxt@4.4.2` fixes it, the real decision becomes
+whether to stay on `nuxt@4.4.2` (forfeiting the other 58 vulnerability fixes that came bundled with
+the `nuxt` bump, since reverting `nuxt` alone doesn't necessarily let the rest stay) or find a
+`nuxt` version `>4.4.2` that predates the `rolldown` dependency, or pursue an upstream fix/report
+to Vite and/or Nuxt. This decision has not been made and should not be made without presenting the
+trade-off explicitly, per standing policy.
+
+**Documents updated this pass**: this ledger (`Q.53`); root `CLAUDE.md`'s "Dependency vulnerability
+management" section, with the full root cause and ruled-out/untested remediation list.
+
+## Q.54 — Kapso central-credential architecture: frontend, 2026-12-07
+
+Implements Section 8 of the `Q.52` plan (the "Connect WhatsApp Business" UI). Reuses the existing
+`KapsoSettingsPage.vue`/`useKapso.ts` — no duplicate settings page, no competing design pattern.
+
+**Delivered:**
+- New card: connection-mode-aware ("Connect WhatsApp Business" for centrally-managed onboarding,
+  with status badge/reconnect/disconnect; a collapsed "use my own Kapso account" escape hatch into
+  the pre-existing self-managed form, which stays fully intact and unconditionally available).
+  Auto-refresh polling (5s) while `connection_status === 'pending'`, started both on mount and right
+  after a successful connect click.
+- `useKapso.ts` extended with the new response fields and `onboard()`/`disconnectCentral()`.
+- i18n: `whatsapp_kapso.central.*` shipped in **en/fr/ar only**, matching this codebase's own
+  established convention for new module content (confirmed against the existing
+  `whatsapp_kapso.types.*` precedent in `frontend/tests/i18n/locale-parity.test.ts`, not invented) —
+  registered as a named exception for the other 9 locales, not silently incomplete.
+
+**Verification performed, and the one honest residual gap:**
+- `eslint` on both modified files: clean.
+- `locale-parity.test.ts`: zero failures attributable to this change (the only 2 failures present are
+  pre-existing, unrelated gaps in `de.json` for the `host`/`schedules` areas — confirmed by reading
+  the failure output directly, not assumed benign).
+- **A real environment incident occurred and was resolved during this verification, not glossed
+  over**: the frontend dev server returned `500` (`ENOENT` on `nitropack`/`ufo` files) from a
+  concurrent, unrelated process reinstalling `node_modules` in the same shared container (the
+  dependency-vulnerability work tracked in `Q.51`/`Q.53`). Diagnosed as the dev server process
+  itself wedged after files were swapped underneath it (the file was confirmed present on disk via
+  direct `ls`, ruling out a true missing-file state) rather than an ongoing install; resolved with a
+  plain `docker compose restart frontend` — the project's own documented, non-destructive remedy for
+  this exact symptom (`CLAUDE.md` Troubleshooting) — deliberately **not** `rm -rf node_modules`,
+  which would have risked clobbering the other process's in-progress work.
+- Once healthy, verified end-to-end against the **real running server and real database**, not
+  mocks: logged in as the QA test clinic's own admin, confirmed `GET /settings` returns every new
+  field correctly (`credential_mode: self_managed`, `connection_status: connected`,
+  `has_kapso_customer: false`, `central_onboarding_available: true` — exactly what the new Vue
+  computed properties consume), and confirmed both `POST /onboard` and `POST /onboard/disconnect`
+  correctly return `409` with the exact expected rejection messages for this self-managed clinic.
+- **Not done, honestly**: pixel-level browser rendering of the new card was not verified — no headless
+  browser is available in this environment (the pre-existing, already-documented Playwright/Chromium
+  limitation, `§Q.29`/B46 glibc-vs-Alpine issue, unrelated to this work). The settings subpage is
+  registered via `registerSettingsPage`'s dynamic `component: () => import(...)` and renders
+  client-side after hydration, so a plain SSR curl fetch (which did load cleanly, confirming no
+  server-side crash and correct route/module registration) cannot substitute for an actual rendered
+  check. The real end-to-end API verification above is the strongest evidence available without a
+  browser, not a replacement for one.
+
+**Documents updated this pass**: this ledger (`Q.54`).
+
+## Q.55 — Calendar privacy configurability + patient import architecture, read-only investigation, 2026-12-08
+
+No code changed this pass — investigation only, per explicit instruction.
+
+**Calendar privacy configurability**: the authoritative event-payload builder is a single chokepoint,
+`calendar_sync/service.py::_event_data` (lines 522-535) — both Google and Outlook adapters consume
+it, confirming no duplication to fix. Current payload: `summary` = `treatment_type` or a generic
+fallback, fixed boilerplate `description`, no patient name/location/attendees field exists anywhere
+in `CalendarEventData` (`adapters/base.py:17-29`). None of the requested configurability options
+(patient-name toggle, generic-title mode, clinic name/location, org-level default, per-professional
+preference, configurable description, privacy-settings UI) exist today — all **NOT IMPLEMENTED**,
+not partial. Confirmed addable through this one existing function (a clinic-level JSONB settings
+key + optional per-professional `CalendarConnection` override) without touching the sync engine,
+provider adapters, or the one-way architecture. Flagged as admin-policy-shaped (clinic-level), not
+personal preference, given `calendar_sync.settings.write` is already granted to every staff role.
+Not implemented — Stage C territory, explicitly held per the product owner's own recommendation this
+pass to finish the dependency regression and live verification first.
+
+**Patient import — two confirmed-separate systems, not one architecture**:
+- `patients/csv_import.py` (249 lines) — ad-hoc, patient-only, synchronous, no job tracking.
+- `migration_import` module (~10,600 lines across mappers/service/router/models) — full-practice
+  migration from a named legacy export format ("DPMF" from "dental-bridge"/Gesden), 12 module
+  dependencies, its own `ImportJob`/`EntityMapping`/`FileStaging`/`ImportWarning`/`MappingDecision`
+  job-tracking model set, own Alembic branch (`mig_0001`-`mig_0005`).
+- These do not overlap or compete — confirmed appropriately separate, not a duplication to fix.
+
+**The specific risk investigated — bulk import triggering mass welcome sends — confirmed real but
+conditional, precisely traced, not assumed:**
+- `notifications/handlers.py:433-483` (`on_patient_created`) enqueues `"welcome"` without
+  `force_send=True`.
+- The clinic's shipped default, `"welcome": {"auto_send": False, "enabled": True}`
+  (`notifications/models.py:291`), combined with `should_send_notification`'s
+  `(False, "manual_send_required")` branch (`notifications/service.py:812-844`) means **by default,
+  bulk CSV import sends zero welcome messages** — rows are queued then immediately marked `skipped`.
+- **Not structurally safe, only default-safe**: a clinic with `auto_send: true` for `welcome` (a
+  legitimate, normal setting for day-to-day single-patient creation) would have every row of a
+  1,000-patient import fire a real external message, with zero special-casing distinguishing a bulk
+  operation from a manual one, and no admin warning beforehand.
+- **Same gap, larger potential blast radius, independently confirmed**: `migration_import`'s own
+  patient mapper (`mappers/patient.py:266`) also calls `PatientService.create_patient` directly —
+  a full-practice historical migration could trigger mass sends to patients who have been with the
+  clinic for years, under the same `auto_send: true` condition.
+- `recalls` does not subscribe to `patient.created` at all (confirmed by grep, zero hits) — zero
+  recall-triggering risk from either import path.
+
+**Full checklist against the mandate's 24-item list**: see the chat transcript of this investigation
+for the complete per-item table (file+line evidence for each); summarized classification counts —
+13 Implemented and verified, 4 Partial, 6 Not implemented (Excel support, phone normalization,
+import progress, import history, error-report download, concurrent-import protection), 0 Explicitly
+deferred, 1 Not applicable (recalls, confirmed zero-risk by absence).
+
+**Proposed once-for-all repairs, confirmed gaps only, NOT implemented this pass:**
+1. **The one finding with real patient-facing/compliance consequence**: a
+   `suppress_triggered_notifications` flag threaded through both `import_patients()` and
+   `migration_import`'s patient mapper, defaulting to **true** for bulk paths — requires explicit
+   admin opt-in before a bulk operation can trigger `welcome` (or any other) auto-send.
+2. Phone normalization at CSV ingest.
+3. Excel (`.xlsx`) support via a format-sniffing pre-step ahead of the existing CSV pipeline.
+4. A minimal `PatientImportLog` (counts + timestamp per run) — proportionate to this endpoint's
+   actual scale (≤1,000 rows, synchronous), explicitly not `migration_import`'s full `ImportJob`
+   machinery.
+5. Downloadable error-report CSV (data already exists in the dry-run response).
+6. `pg_advisory_xact_lock` keyed on `clinic_id` to close the concurrent-import TOCTOU window.
+
+**Not closing anything, not activating anything**: the dependency-vulnerability regression (`Q.51`/
+`Q.53`) and live WhatsApp/Calendar integration verification remain the explicit priority, per the
+product owner's own stated sequencing this pass — none of the six items above are authorized to
+build yet, and the six explicitly-deferred Calendar expansion requirements remain untouched.
+
+**Documents updated this pass**: this ledger (`Q.55`).
+
+## Q.56 — Six patient-import findings individually registered (Stage A/C); bulk-notification policy unified across 3 consumers; concurrent-creation race broadened; Calendar precedence rule added — 2026-12-08
+
+No code changed this pass — documentation/registration only, per explicit instruction. Supersedes
+`Q.55`'s items 1 and 6 with two corrections surfaced during registration (below); items 2-5 carry
+over unchanged. All items remain **pending authorization** — nothing below is implemented,
+activated, or closed.
+
+**Classification, per explicit instruction — defect vs. new functionality:**
+- **Existing defects** (the system's behavior today contradicts its own stated safety intent):
+  #1 bulk-notification safety, #6 concurrent duplicate-creation race.
+- **New functionality** (absent capability, not wrong behavior): #2 phone normalization at CSV
+  ingest, #3 Excel (`.xlsx`) support, #4 minimal `PatientImportLog`, #5 downloadable error-report
+  CSV.
+- **Calendar privacy configurability** is tracked separately, under Stage C — it is new
+  functionality, not a patient-import item, and is not one of the six.
+
+**Finding #1 — bulk-notification safety, corrected: THREE `patient.created` consumers, not two.**
+`Q.55` checked `notifications` (default-safe) and `recalls` (not subscribed, zero risk) only. Per
+this pass's explicit instruction to investigate all affected event consumers before implementation,
+re-checked by grep across every module: `integrations/handlers.py:65-68` (`on_patient_created` →
+`_enqueue` → `WebhookGateway.enqueue_for_event`) is a **third consumer**, and it has **zero gating
+of any kind** — no `auto_send`/`enabled` concept, no manual-send-required branch, nothing
+equivalent to `notifications`'s default-safe posture. Every clinic subscription listening for
+`patient.created` receives one queued, HMAC-signed outbound webhook delivery per patient,
+unconditionally. This is **more exposed by default than the `notifications` welcome message**, not
+less: `notifications` ships safe-by-default (`auto_send: False`); `integrations` has no switch to
+ship safe in the first place. A 1,000-row CSV import or a full-practice migration firing 1,000
+webhook deliveries to an external CRM/Zapier/automation endpoint is the same risk shape as the
+mass-welcome-message case, and independent of it — fixing only `notifications` would leave this
+open. (`leads/service.py` is not a fourth consumer: it calls `PatientService.create_patient`
+directly, a publisher-side caller like CSV import and migration_import, not an event subscriber.)
+**Revised policy (still not implemented, pending authorization)**: the `suppress_triggered_
+notifications` flag proposed in `Q.55` must gate at a point common to all `patient.created`
+consumers — not inside `notifications/handlers.py` alone — so one switch silences the welcome
+message AND the outbound webhook AND any future consumer of the same event, for both
+`csv_import.py`'s `import_patients()` and `migration_import`'s patient mapper. Candidate mechanism:
+carry `suppress_triggered_notifications: bool` (default `True` for both bulk paths) in the
+`patient.created` event payload itself, with `notifications/handlers.py` and
+`integrations/handlers.py` both reading the same key before enqueueing — one contract, not two
+independently-maintained suppression checks that can drift apart. Not started.
+
+**Finding #6 — concurrent duplicate-creation race, broadened: structural, not import-specific.**
+`Q.55` scoped this to a `pg_advisory_xact_lock` keyed on `clinic_id` inside the CSV import
+endpoint. Per this pass's explicit instruction not to assume an import-only lock is sufficient,
+traced every patient-creation path:
+- `PatientService.create_patient` (`service.py:339`) — the single chokepoint used by the manual
+  `POST /patients` endpoint, `leads` conversion, CSV import's commit step, and migration_import's
+  fallback creation — performs **zero duplicate detection**. It always inserts.
+- `Patient` (`models.py`) carries exactly one unique DB constraint: a partial unique index on
+  `(clinic_id, patient_number)` — an allocated sequence number, not an identity field. **No unique
+  constraint exists on phone, email, or national_id**, at any granularity.
+- CSV import's own duplicate check (`find_duplicate_lines`, `csv_import.py:154`; matches on
+  `national_id`, else `email` + `date_of_birth`) is a pure application-level SELECT-before-INSERT
+  pre-check with no DB backing underneath it — a textbook TOCTOU window — and it only runs inside
+  the CSV import endpoint.
+- `migration_import`'s patient mapper (`mappers/patient.py:130-132`) dedupes on a different axis
+  entirely: `ctx.resolver.get("patient", canonical_uuid)`, the legacy system's own foreign ID via
+  `EntityMapping`, not phone/email/national_id. Consistent with "preserve both existing import
+  architectures" — this is not a gap in the same sense, just a different identity model.
+**Confirmed race surface**: two concurrent `POST /patients` calls for the same patient (a
+double-click, or two staff members entering the same walk-in at once) have **no protection at
+all** — not a narrow TOCTOU window, a complete absence of any check. A CSV import running
+concurrently with a manual creation, or two overlapping CSV imports, race through the same
+unguarded chokepoint. An import-only advisory lock on `clinic_id` would close only the
+CSV-vs-CSV case; it does nothing for manual-vs-import or manual-vs-manual.
+**Revised policy (still not implemented, pending authorization)**: the eventual repair must add
+duplicate protection at `PatientService.create_patient` itself (or an explicit, mandatory guard
+immediately in front of every caller) — not only inside the CSV import router — so manual
+creation, CSV import, and migration_import's fallback-creation path share one guard.
+`pg_advisory_xact_lock(clinic_id)` serializes concurrent writes per clinic but does not by itself
+define *what counts as a duplicate* for manual creation (which has no identity-matching rule
+today, unlike CSV import's national_id/email+dob rule) — the identity-matching rule and the
+concurrency guard are two separate open decisions, not one. migration_import's resolver-based
+dedup is structurally sound for its own identity model and does not need to be folded into this
+fix, but should likely share the same `clinic_id`-scoped lock if a migration job could plausibly
+run concurrently with a manual or CSV creation against the same clinic — not yet confirmed either
+way; an open question for whoever implements this.
+
+**Findings #2-#5** (phone normalization, Excel support, import log, error-report download):
+unchanged from `Q.55`, carried over as new-functionality items, not defects.
+
+**Calendar privacy configurability — registered separately under Stage C, precedence rule added.**
+Per explicit instruction this pass: any eventual implementation must make organization/clinic-level
+privacy policy **take precedence over** individual professional preference — an org/clinic admin
+must be able to mandate a privacy mode (e.g. generic-title-only) that a professional's own
+per-connection preference cannot override, not merely default to absent an override. `Q.55` had
+already flagged this as admin-policy-shaped (given `calendar_sync.settings.write` is granted to
+every role) but had not stated a precedence rule between the org/clinic and per-professional
+levels — this pass adds it. Still not implemented, still Stage C, still not authorized. Tracked
+independently of the six patient-import findings above (different module, different stage item).
+
+**Where registered**: this entry; `patients/CLAUDE.md`, `migration_import/CLAUDE.md`,
+`notifications/CLAUDE.md`, `integrations/CLAUDE.md`, `calendar_sync/CLAUDE.md` (each gets a short
+"known gap, pending authorization" pointer to this entry — no business-logic prose duplicated
+there). **Outstanding Work artifact: NOT updated this pass** — none of the 18 artifacts currently
+published under this account match that title; flagged to the product owner separately rather than
+guessed at or recreated under an assumed title.
+
+**Not closing anything, not activating anything, not implementing anything.** Every item above
+remains pending explicit authorization. Proceeding next, per instruction, to Stage A: dependency
+vulnerability remediation / the Nuxt-Vitest regression repair, then live WhatsApp/Google
+Calendar/Microsoft Outlook integration verification — sequentially, one agent at a time.
+
+**Documents updated this pass**: this ledger (`Q.56`); `patients/CLAUDE.md`,
+`migration_import/CLAUDE.md`, `notifications/CLAUDE.md`, `integrations/CLAUDE.md`,
+`calendar_sync/CLAUDE.md`.
+
+## Q.57 — Stage A dependency vulnerability remediation, Phase 2: Nuxt/Vitest regression CLOSED, 2026-12-08
+
+**⚠ Note for any other session/agent reading this**: `Q.56` (immediately above) states an intent
+to proceed next to "the Nuxt-Vitest regression repair." **That work is already done, as of this
+entry — do not duplicate it.** See below for the fix, exact file changes, and full verification
+evidence. If you are about to start on this same item, stop and read this entry first.
+
+**Scope note**: strictly the dependency-vulnerability-remediation program, continuing `Q.51`/
+`Q.53`. Preserves and does not touch the concurrently-running Kapso/Calendar/patient-import work
+(`Q.49`/`Q.50`/`Q.52`/`Q.54`/`Q.55`/`Q.56`).
+
+### Root cause, precisely isolated
+
+Building on `Q.53`'s recovery of the real error (`Error: Missing field \`moduleType\`` from
+`rolldown`'s `invokeBuiltinHook`, called via Vite's plugin container), this pass traced the exact
+source via a byte-for-byte diff between the original, confirmed-working lockfile (`git show
+6e5d53d0:frontend/package-lock.json` — the commit immediately before this remediation program
+started) and the current tree:
+
+- The **original** lockfile has **zero** instances of `rolldown` anywhere in the dependency graph
+  (`grep -c '"node_modules/rolldown"'` → `0`), and exactly one `@nuxt/kit`, at `4.4.2`, matching
+  `nuxt`'s own version — no separate, conflicting copy.
+- The **current** (post-remediation) tree has `@nuxt/devtools@3.4.4` / `@nuxt/devtools-kit@3.4.4`
+  — versions that do not exist in the original lockfile, which had `3.2.4`. `@nuxt/devtools-kit@
+  3.4.4` pulls its own, separate `@nuxt/kit@4.7.1` (not deduped with whatever `nuxt` itself
+  resolves to), which pulls `unctx@3.0.1` → `unplugin@3.7.0` → `rolldown` — the exact chain that
+  activates Vite's undeclared, opportunistic rolldown-compatibility bridge and crashes on the
+  `moduleType` field mismatch.
+- Separately and unconditionally: `nuxt` itself, starting at `4.5.0` and in every release through
+  `4.7.1` (confirmed by checking every intermediate version's registry metadata: `4.5.0`, `4.5.1`,
+  `4.5.2`, `4.6.0`–`4.6.4`, `4.7.0`, `4.7.1` all declare `rolldown-string` and an
+  `oxc-walker` version requiring `rolldown`), added its **own direct** dependency on `rolldown` for
+  unrelated CLI/kit tooling. `nuxt@4.4.2` (pre-`4.5.0`) has neither.
+- **These two sources are independent of each other** — confirmed by testing each in isolation:
+  reverting only `@nuxt/devtools-kit` (keeping `nuxt@4.7.1`) still fails, because `nuxt@4.7.1`
+  itself pulls `rolldown` directly regardless. Reverting only `nuxt` (keeping `@nuxt/devtools-kit@
+  3.4.4`) still fails too, for the mirror reason. **Both reverts are required together.**
+
+### Fix applied, verified in an isolated test before touching the real project
+
+`frontend/package.json`:
+- `"nuxt": "^4.4.2"` → `"nuxt": "4.4.2"` (exact pin, reverting to the pre-`4.5.0` line that has no
+  `rolldown` dependency at all).
+- Added two scoped `overrides` entries: `"@nuxt/devtools": "3.2.4"`, `"@nuxt/devtools-kit":
+  "3.2.4"` (reverting to the original, pre-remediation version).
+
+Verified in a fully isolated environment first — a complete copy of `frontend/` in a scratch
+location (not a bind-mount of the real directory, specifically to avoid repeating the
+`package-lock.json` corruption incident recorded in `Q.53`), with the real, committed
+`package-lock.json` preserved (not deleted — an earlier attempt that deleted the lockfile for a
+"clean" resolution was itself a false lead, since it let unrelated packages like `@nuxt/eslint`
+drift to unpinned latest versions and contaminated the comparison). Confirmed in that isolated
+copy: `tests/uinput-width-convention.test.ts` — **163/163 passing**, before this fix was applied
+to the real project at all.
+
+### Applied to the real project and the live environment
+
+1. Edited `frontend/package.json` as above.
+2. Stopped the `frontend` container (releases the live dev server's file-watcher locks — see
+   `Q.51`'s incident record for why this matters).
+3. Ran `npm install` against the real bind-mounted `frontend/` directory and the actual persistent
+   Docker named volume backing `/app/node_modules` (identified via `docker inspect
+   dentalpin-frontend-1`), not a throwaway volume — this is what makes the change actually land in
+   the real, reproducible `package-lock.json` and the container's real installed tree together.
+4. Restarted `frontend` (and, as a side effect of unrelated `docker-compose.yml` drift from the
+   concurrent Kapso work in progress, `backend` was also recreated by Compose — confirmed
+   harmless: same Postgres volume, migrations re-ran idempotently, `db upgrade: applied 24
+   target(s)`, no data loss, service came back healthy within ~50s).
+5. **Backend's own Family 1/Family 2 package state was lost by that incidental recreation** (the
+   running container's installed venv reverted to whatever the Docker image had baked in,
+   pre-dating this remediation pass — confirmed by checking `python -c "import PIL;
+   print(PIL.__version__)"` showing `12.3.0` instead of the expected `13.0.0`). Re-synced via
+   `uv sync --frozen --extra dev` (as root, same procedure as the original Family 2 application) —
+   confirmed restored: Pillow `13.0.0`, weasyprint `70.0`. **Lesson recorded**: the backend image
+   itself has not been rebuilt with the updated `uv.lock` baked in — any future container
+   recreation (not just a `restart`) will silently lose Family 1/2 until the image is rebuilt or
+   this re-sync step is repeated. Flagged as a Phase 8 (recurrence prevention) action item.
+
+### Live verification — the actual original symptom, not just the test suite
+
+Before this fix: the live login page (`curl http://localhost:3000/login`) rendered literal
+untranslated keys — `auth.email`, `auth.password`, `app.tagline` — as visible text, and the
+frontend container logs showed `ERROR Failed locale loading: Unexpected token 'c', "const
+reso"... is not valid JSON` for `notifications-en.json` and `contacts/en.json` (Vite's dev
+middleware was serving compiled JavaScript instead of raw JSON for these files — the same
+underlying Vite/rolldown bridge corruption, manifesting in the dev server itself, not just in
+`vitest`, confirming this was never test-only). After the fix: the same page renders real text —
+"Dental clinic management", "Email", "Password", "Forgot password?", "Sign in" — and zero
+`ERROR`/`Failed locale loading` lines appear in the logs since.
+
+### Full verification suite, run against the fixed, real environment
+
+- **Frontend lint** (`npm run lint`): clean, zero issues.
+- **Frontend typecheck** (`npx vue-tsc --noEmit`, the project's own correct command per `Q.51`):
+  clean, zero output.
+- **Frontend full vitest suite** (`npx vitest run`, no filtering): **618 passed, 4 failed (622
+  total)** — the exact 4 already-documented pre-existing failures (`noNativeDateInputs.test.ts`,
+  `i18n/key-resolution.test.ts`, `i18n/locale-parity.test.ts` ×2 — all named individually in
+  `CLAUDE.md`), zero new failures. This is the full, unfiltered suite, not the single-file smoke
+  test used throughout the investigation in `Q.51`/`Q.53`.
+- **Backend targeted regression suite** (auth/RBAC, PDF generation, media/image, calendar,
+  Copilot/OpenRouter — the same 30-file set from `Q.51`, re-run after the Family 1/2 re-sync
+  above): **405 passed, 2 skipped, 0 failed** (287.92s) — confirms the re-sync restored Family
+  1/2 cleanly with no regressions; the 2 skips are the same pre-existing skips from `Q.51`, not new.
+
+### Outstanding, carried forward to the exception-card phase (not closed by this entry)
+
+Reverting `nuxt` to `4.4.2` **re-opens nuxt's own 23 advisories** (the npm audit finding `nuxt |
+high | <=4.6.3 | direct | 23 advisories` — `4.4.2` is below the `>4.6.3` fix threshold). Checked
+every intermediate release between `4.4.2` and `4.7.1`: **every single one from `4.5.0` onward
+carries the same `rolldown` dependency** — there is no version that both fixes nuxt's own CVEs and
+avoids this regression. This is a genuine, structural conflict between two requirements, not an
+oversight. A formal exception card for nuxt's own 23 advisories, covering this exact trade-off and
+the live-regression evidence that forced this specific choice, is required next — not
+self-accepted, presented for explicit approval per standing policy.
+
+**Documents updated this pass**: this ledger (`Q.57`); root `CLAUDE.md`'s "Dependency
+vulnerability management" section, updated to reflect the regression as CLOSED and the nuxt-CVE
+trade-off as the new, explicit open item.

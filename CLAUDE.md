@@ -493,12 +493,56 @@ proposed architecture as not yet built.
 
 ---
 
-## Dependency vulnerability management (Stage A, IN PROGRESS — 2026-12-07)
+## Dependency vulnerability management (Stage A, IN PROGRESS — 2026-12-08)
 
-**Status: implementation and verification in progress, not yet closed.** Full writeup lands in
-master ledger `§Q.48` once final verification (frontend typecheck/build/vitest re-run, exception
-cards) completes. This section will be updated again at that point — treat the counts below as
-current but the item as open.
+**Nuxt/Vitest regression: CLOSED.** Root cause: `@nuxt/devtools-kit` (bumped 3.2.4→3.4.4 by this
+remediation pass) pulls its own separate `@nuxt/kit@4.7.1`, which pulls `rolldown` via
+`unctx`/`unplugin`; separately and unconditionally, `nuxt` itself added a **direct** dependency on
+`rolldown` starting at `4.5.0` (confirmed present in every release through `4.7.1`) for unrelated
+CLI tooling. Either source alone is enough to make Vite's undeclared, opportunistic
+rolldown-compatibility bridge (`invokeBuiltinHook`) activate and crash with `Missing field
+moduleType` — this is what produced the `vitest` "nuxt" environment's `Unknown Error: [object
+Object]` (Vitest's own reporter mangles the real error; recovered by patching
+`vitest/dist/workers/forks.js` directly) and, in the live dev server, corrupted JSON-file serving
+for `@nuxtjs/i18n`'s locale loader (`ERROR Failed locale loading: Unexpected token 'c', "const
+reso"...`) — visible on the live login page as raw untranslated keys (`auth.email`,
+`app.tagline`, etc.) instead of real text. Both sources had to be reverted together — reverting
+either alone, confirmed via isolated testing, still fails.
+
+**Fix applied** (`frontend/package.json`): `"nuxt": "^4.4.2"` → `"nuxt": "4.4.2"` (exact pin, the
+last release before `rolldown` became a dependency); added `"@nuxt/devtools": "3.2.4"` and
+`"@nuxt/devtools-kit": "3.2.4"` to `overrides`. Verified in a fully isolated scratch copy first
+(163/163 on the smoke test), then applied to the real `package.json`/`package-lock.json` and the
+live container (stopped `frontend`, ran `npm install` against the actual bind-mounted directory +
+the real persistent `node_modules` volume, restarted).
+
+**Full verification, against the fixed real environment**: lint clean; typecheck
+(`vue-tsc --noEmit`) clean; full `vitest run` (unfiltered) — **618 passed, 4 failed (622 total)**,
+exactly the 4 already-documented pre-existing failures below, zero new ones. Live site re-checked
+directly: login page renders real text, zero `Failed locale loading` errors since.
+
+**Trade-off, now the open item — not self-accepted, needs your approval**: `nuxt` was one of the
+originally-flagged vulnerable packages (23 advisories, needs `>4.6.3`). Pinning it back to `4.4.2`
+re-opens those 23 advisories. Checked every release between `4.4.2` and `4.7.1`: **every one from
+`4.5.0` onward carries the same `rolldown` dependency** — there is no version that both fixes
+nuxt's own CVEs and avoids this regression; it's a genuine structural conflict, not an oversight.
+A formal exception card for this is the next thing to write and present — see master ledger
+`§Q.57` for the full root-cause/verification record and `§Q.51`/`§Q.53` for the investigation that
+led here, including two mistakes made and corrected along the way (an accidental
+`package-lock.json` overwrite, and a `--package-lock-only` regeneration that silently produced a
+lockfile not matching the actually-installed tree — both caught before anything was committed).
+
+**One incidental side effect, also caught and fixed**: restarting `frontend` triggered Compose to
+also recreate `backend` (unrelated `docker-compose.yml` drift from concurrent work in another
+terminal) — harmless (same DB volume, migrations re-ran idempotently) except that it silently
+reverted the backend container's installed packages to the Docker image's baked-in state,
+**losing Family 1/2's applied fixes** (Pillow/weasyprint back to their old, vulnerable versions)
+even though `backend/uv.lock` on disk was never affected. Re-synced via
+`uv sync --frozen --extra dev` as root; confirmed restored. **Standing risk, not yet fixed**: the
+backend Docker image itself has not been rebuilt with the updated `uv.lock` baked in, so any
+future container *recreation* (not just a restart) will silently lose Family 1/2 again until
+either the image is rebuilt or this re-sync step is repeated — tracked as a Phase 8 (recurrence
+prevention) action item.
 
 **Policy**: remediate via the safest available mechanism — a non-forced, semver-respecting
 upgrade first; a scoped `package.json` `overrides` entry when the vulnerable package is nested and
@@ -576,14 +620,14 @@ severity/reachability breakdown):
      `@tanstack/charts`'s optional peer dependency on `vite@^8.0.16`, which conflicts with Nuxt
      4.7.1's own `vite@^7.x` requirement (`npm install @nuxt/ui@^4.8.1` reproducibly fails
      `ERESOLVE`). Recommended future remediation: revisit once Nuxt officially supports Vite 8.
-- **Verification note**: a `typecheck` run against the dependency-bumped tree surfaced
-  `Cannot find module '@nuxt/ui'`/`'marked'`/etc. errors on packages this work never touched —
-  traced to `node_modules` corruption from several of my own `npm install` invocations overlapping
-  (the live `nuxt dev` process's file-watcher held locks that caused `ENOTEMPTY` renames to
-  collide). Fixed via `docker compose stop frontend` + a clean `rm -rf node_modules && npm
-  install` in a one-off container, not by trusting the corrupted run's output. Full
-  typecheck/build/vitest re-verification against the clean install is in progress — see `§Q.48`
-  for the final numbers once done.
+- **Verification results against the clean, properly-reinstalled tree** (not the earlier
+  corrupted run — see master ledger `§Q.51` for the corruption incident and its fix): lint clean;
+  typecheck clean via `npx vue-tsc --noEmit` directly (the `npm run typecheck`/`nuxt typecheck`
+  wrapper has an unrelated, pre-existing module-resolution quirk against the `/module_layers`
+  mount — confirmed not a real type error); the Nuxt dev server itself builds/bundles cleanly.
+  **`vitest` does not run at all** — see the confirmed-regression callout at the top of this
+  section and `§Q.51` for the full investigation. This is the one item still blocking this
+  program's closure.
 
 ---
 
