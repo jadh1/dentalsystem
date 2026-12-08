@@ -467,6 +467,19 @@ def test_column_mapping_rejects_an_unrecognized_target_field() -> None:
         )
 
 
+def test_column_mapping_that_still_leaves_required_columns_missing_still_raises() -> None:
+    """A mapping is validated and applied, but it must still resolve to
+    first_name+last_name (or full_name) once applied — this is NOT the
+    same case as "no mapping attempted at all" (which returns
+    detected_headers instead). A valid-but-insufficient mapping (here:
+    'nombre' mapped to 'email', leaving no name field at all) must
+    still hard-raise, never silently fall back into the
+    detected_headers early-return."""
+    content = b"nombre,apellido\nJuan,Perez\n"
+    with pytest.raises(CsvImportError, match="missing required columns"):
+        validate_patient_csv(content, clinic_country="LB", column_mapping={"nombre": "email"})
+
+
 # --- PatientImportLog (Task 8) ------------------------------------------
 
 
