@@ -170,6 +170,26 @@
       "check": "Revisar archivo",
       "checkFailed": "No se ha podido revisar el archivo.",
       "commitFailed": "La importación ha fallado. Revisa la lista de pacientes antes de volver a intentarlo: es posible que algunos ya se hayan creado.",
+      "mapping": {
+        "title": "Asigna tus columnas",
+        "description": "No reconocimos estos encabezados de columna. Elige a qué campo del paciente corresponde cada uno, o ignóralo.",
+        "ignore": "Ignorar esta columna",
+        "confirm": "Continuar con esta asignación",
+        "fields": {
+          "first_name": "Nombre",
+          "last_name": "Apellidos",
+          "full_name": "Nombre completo",
+          "phone": "Teléfono",
+          "email": "Email",
+          "date_of_birth": "Fecha de nacimiento",
+          "notes": "Notas",
+          "do_not_contact": "No contactar",
+          "national_id": "Documento de identidad",
+          "national_id_type": "Tipo de documento",
+          "billing_name": "Nombre/Razón social",
+          "billing_tax_id": "NIF/CIF"
+        }
+      },
       "report": {
         "title": "Resultado de la revisión",
         "total": "Filas",

@@ -25,7 +25,19 @@ export interface PatientImportReport {
   skipped: number
   errors: CsvRowError[]
   duplicates: CsvRowDuplicate[]
+  /**
+   * Task 11: present only when the file's headers didn't already match
+   * a known column (or ``full_name``) and no ``columnMapping`` was
+   * supplied — the raw header row, for the page to render one
+   * `USelect` per header and re-call `check()` with a mapping. Optional
+   * so Task 9's pre-existing report-shaped test literals keep working
+   * untouched.
+   */
+  detected_headers?: string[] | null
 }
+
+/** Source header -> known column name (or ``"full_name"``), server-validated. */
+export type PatientCsvColumnMapping = Record<string, string>
 
 export interface PatientImportLogResponse {
   id: string
@@ -124,10 +136,20 @@ export function usePatientCsvImport() {
 
   async function upload(
     file: File,
-    options: { dryRun: boolean, allowDuplicates?: boolean }
+    options: {
+      dryRun: boolean
+      allowDuplicates?: boolean
+      columnMapping?: PatientCsvColumnMapping
+    }
   ): Promise<PatientImportReport> {
     const form = new FormData()
     form.append('file', file)
+    // Multipart requests can't carry a second JSON body alongside the
+    // file, so the mapping rides as a JSON-encoded form field — the
+    // server (router.py) decodes and validates it before applying it.
+    if (options.columnMapping) {
+      form.append('column_mapping', JSON.stringify(options.columnMapping))
+    }
     const response = await api.post<ApiResponse<PatientImportReport>>(
       '/api/v1/patients/import.csv',
       form,
@@ -163,10 +185,11 @@ export function usePatientCsvImport() {
 
   return {
     /** Validate only: nothing is written. */
-    check: (file: File) => upload(file, { dryRun: true }),
+    check: (file: File, columnMapping?: PatientCsvColumnMapping) =>
+      upload(file, { dryRun: true, columnMapping }),
     /** Create the valid rows; duplicates are skipped unless allowed. */
-    commit: (file: File, allowDuplicates: boolean) =>
-      upload(file, { dryRun: false, allowDuplicates }),
+    commit: (file: File, allowDuplicates: boolean, columnMapping?: PatientCsvColumnMapping) =>
+      upload(file, { dryRun: false, allowDuplicates, columnMapping }),
     /** Fetch import history with pagination. */
     fetchHistory,
     history: readonly(history)

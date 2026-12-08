@@ -7,10 +7,11 @@ Medical history, emergency contact, legal guardian and alerts live in
 the ``patients_clinical`` module after Fase B.4.
 """
 
+import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -160,6 +161,7 @@ async def import_patients_csv(
     db: Annotated[AsyncSession, Depends(get_db)],
     dry_run: bool = Query(default=True),
     allow_duplicates: bool = Query(default=False),
+    column_mapping: Annotated[str | None, Form()] = None,
 ) -> ApiResponse[PatientImportReport]:
     """Import patients from CSV. Dry-run (default) validates only (and
     previews duplicates); with ``dry_run=false`` valid rows are created
@@ -171,47 +173,75 @@ async def import_patients_csv(
     ``allow_duplicates`` is set. A non-dry-run call (even one that
     creates nothing, e.g. an all-duplicate or all-invalid file) writes
     exactly one ``PatientImportLog`` row, in the same transaction as any
-    created patients — see ``PatientImportLog`` in ``models.py``."""
+    created patients — see ``PatientImportLog`` in ``models.py``.
+
+    ``column_mapping`` (Task 11) is an optional JSON-encoded form field
+    (a flat ``{source_header: target_field}`` object) alongside ``file``
+    — multipart requests can't carry a second JSON body, so it rides as
+    a form field, parsed here and handed to ``validate_patient_csv``
+    which validates it before applying it. When the file's headers
+    don't resolve to known columns and no mapping was given (or the one
+    given still doesn't resolve them), the response carries
+    ``detected_headers`` instead of a normal report — nothing is
+    validated, previewed for duplicates, or committed in that case."""
+    parsed_mapping: dict[str, str] | None = None
+    if column_mapping:
+        try:
+            parsed_mapping = json.loads(column_mapping)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="column_mapping must be a JSON object",
+            ) from exc
+        if not isinstance(parsed_mapping, dict):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="column_mapping must be a JSON object",
+            )
+
     try:
         content = await read_upload_limited(file)
         clinic_country = (ctx.clinic.settings or {}).get("country") or "LB"
-        valid, errors, total, lines = validate_patient_csv(content, clinic_country=clinic_country)
+        valid, errors, total, lines, detected_headers = validate_patient_csv(
+            content, clinic_country=clinic_country, column_mapping=parsed_mapping
+        )
     except CsvImportError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
     created = 0
     skipped = 0
     duplicates: list[dict] = []
-    if dry_run:
-        duplicates = await find_duplicate_lines(
-            db, ctx.clinic_id, valid, lines, default_country=clinic_country
-        )
-    else:
-        # The created patients and this commit's PatientImportLog row
-        # land together or not at all: get_db's own exception handling
-        # (app/database.py) already rolls back the whole session on any
-        # unhandled error, and main.py's app-level Exception handler
-        # already answers a clean 500 — no extra handling needed here.
-        if valid:
-            patients, skipped = await import_patients(
-                db,
-                ctx.clinic_id,
-                valid,
-                allow_duplicates=allow_duplicates,
-                created_by_user_id=ctx.user_id,
+    if detected_headers is None:
+        if dry_run:
+            duplicates = await find_duplicate_lines(
+                db, ctx.clinic_id, valid, lines, default_country=clinic_country
             )
-            created = len(patients)
-        db.add(
-            PatientImportLog(
-                clinic_id=ctx.clinic_id,
-                source="csv",
-                total_rows=total,
-                created_count=created,
-                skipped_count=skipped,
-                error_count=len(errors),
-                performed_by_user_id=ctx.user_id,
+        else:
+            # The created patients and this commit's PatientImportLog row
+            # land together or not at all: get_db's own exception handling
+            # (app/database.py) already rolls back the whole session on any
+            # unhandled error, and main.py's app-level Exception handler
+            # already answers a clean 500 — no extra handling needed here.
+            if valid:
+                patients, skipped = await import_patients(
+                    db,
+                    ctx.clinic_id,
+                    valid,
+                    allow_duplicates=allow_duplicates,
+                    created_by_user_id=ctx.user_id,
+                )
+                created = len(patients)
+            db.add(
+                PatientImportLog(
+                    clinic_id=ctx.clinic_id,
+                    source="csv",
+                    total_rows=total,
+                    created_count=created,
+                    skipped_count=skipped,
+                    error_count=len(errors),
+                    performed_by_user_id=ctx.user_id,
+                )
             )
-        )
     return ApiResponse(
         data=PatientImportReport(
             total=total,
@@ -220,6 +250,7 @@ async def import_patients_csv(
             skipped=skipped,
             errors=errors,
             duplicates=duplicates,
+            detected_headers=detected_headers,
         )
     )
 

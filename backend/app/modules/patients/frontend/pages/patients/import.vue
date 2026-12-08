@@ -9,9 +9,14 @@ import {
   errorReportCsv,
   usePatientCsvImport,
   type CsvRowDuplicate,
+  type PatientCsvColumnMapping,
   type PatientImportReport,
   type PatientImportLogResponse
 } from '../../composables/usePatientCsvImport'
+
+/** Mapping-UI target fields: the known columns plus the synthetic
+ * ``full_name`` the server also accepts (splits into first/last). */
+const MAPPING_TARGET_FIELDS = [...CSV_IMPORT_COLUMNS, 'full_name'] as const
 
 /**
  * /patients/import — CSV patient import (#819).
@@ -43,6 +48,50 @@ const allowDuplicates = ref(false)
 const checking = ref(false)
 const importing = ref(false)
 const fileError = ref('')
+// Task 11: server-side column mapping. Populated when check() reports
+// detected_headers — the file's own headers don't resolve to known
+// columns on their own, so one USelect per header lets the user pick
+// (or ignore) a target before re-checking with columnMapping.
+const pendingHeaders = ref<string[]>([])
+const headerMapping = ref<Record<string, string>>({})
+// The mapping that produced the current report.value — commit() must
+// reuse it: each HTTP call re-uploads the raw file and re-validates it
+// from scratch, so without this a mapped file would resolve to
+// detected_headers all over again on commit and silently create
+// nothing.
+const appliedColumnMapping = ref<PatientCsvColumnMapping | undefined>(undefined)
+
+const mappingFieldOptions = computed(() => [
+  { label: t('patients.import.mapping.ignore'), value: '' },
+  ...MAPPING_TARGET_FIELDS.map(field => ({
+    label: t(`patients.import.mapping.fields.${field}`),
+    value: field
+  }))
+])
+
+/** Only the headers the user actually mapped (not left as "ignore"). */
+function buildColumnMapping(): PatientCsvColumnMapping | undefined {
+  const mapping: Record<string, string> = {}
+  for (const header of pendingHeaders.value) {
+    const target = headerMapping.value[header]
+    if (target) mapping[header] = target
+  }
+  return Object.keys(mapping).length ? mapping : undefined
+}
+
+function applyDetectedHeaders(nextReport: PatientImportReport) {
+  const detected = nextReport.detected_headers
+  if (!detected || detected.length === 0) {
+    pendingHeaders.value = []
+    return
+  }
+  pendingHeaders.value = detected
+  const next = { ...headerMapping.value }
+  for (const header of detected) {
+    if (!(header in next)) next[header] = ''
+  }
+  headerMapping.value = next
+}
 // Bumped to remount the file input, which is the only way to clear it.
 const inputKey = ref(0)
 // Import history panel state
@@ -75,10 +124,14 @@ async function loadHistory(page: number = 1) {
 function onFileChange(evt: Event) {
   const input = evt.target as HTMLInputElement
   file.value = input.files?.[0] ?? null
-  // A report belongs to the file it was made from.
+  // A report (and any pending column mapping) belongs to the file it
+  // was made from.
   report.value = null
   allowDuplicates.value = false
   fileError.value = ''
+  pendingHeaders.value = []
+  appliedColumnMapping.value = undefined
+  headerMapping.value = {}
 }
 
 async function check() {
@@ -88,6 +141,25 @@ async function check() {
   report.value = null
   try {
     report.value = await csvImport.check(file.value)
+    appliedColumnMapping.value = undefined
+    applyDetectedHeaders(report.value)
+  } catch (err: unknown) {
+    fileError.value = errorMessage(err, t('patients.import.checkFailed'))
+  } finally {
+    checking.value = false
+  }
+}
+
+/** Re-check with the user's chosen mapping once detected_headers was shown. */
+async function confirmMapping() {
+  if (!file.value) return
+  checking.value = true
+  fileError.value = ''
+  try {
+    const mapping = buildColumnMapping()
+    report.value = await csvImport.check(file.value, mapping)
+    appliedColumnMapping.value = mapping
+    applyDetectedHeaders(report.value)
   } catch (err: unknown) {
     fileError.value = errorMessage(err, t('patients.import.checkFailed'))
   } finally {
@@ -108,7 +180,7 @@ async function commit() {
   importing.value = true
   fileError.value = ''
   try {
-    result.value = await csvImport.commit(file.value, allowDuplicates.value)
+    result.value = await csvImport.commit(file.value, allowDuplicates.value, appliedColumnMapping.value)
     report.value = null
     // Refresh history to show the newly completed import
     await loadHistory()
@@ -126,6 +198,9 @@ function reset() {
   allowDuplicates.value = false
   fileError.value = ''
   inputKey.value++
+  pendingHeaders.value = []
+  appliedColumnMapping.value = undefined
+  headerMapping.value = {}
 }
 
 function downloadTemplate() {
@@ -284,6 +359,44 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
         </div>
       </UCard>
 
+      <!-- Column mapping (Task 11): shown when the file's own headers
+           don't resolve to known columns on their own. -->
+      <UCard v-if="pendingHeaders.length">
+        <div class="space-y-4">
+          <h2 class="text-h2">
+            {{ t('patients.import.mapping.title') }}
+          </h2>
+          <p class="text-sm text-subtle">
+            {{ t('patients.import.mapping.description') }}
+          </p>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <UFormField
+              v-for="header in pendingHeaders"
+              :key="header"
+              :label="header"
+            >
+              <USelect
+                v-model="headerMapping[header]"
+                class="w-full"
+                :items="mappingFieldOptions"
+                value-key="value"
+                label-key="label"
+              />
+            </UFormField>
+          </div>
+
+          <UButton
+            color="primary"
+            icon="i-lucide-check"
+            :loading="checking"
+            @click="confirmMapping"
+          >
+            {{ t('patients.import.mapping.confirm') }}
+          </UButton>
+        </div>
+      </UCard>
+
       <!-- Import history -->
       <UCard>
         <template #header>
@@ -376,7 +489,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
       </UCard>
 
       <!-- Report (dry run) -->
-      <UCard v-if="report">
+      <UCard v-if="report && !pendingHeaders.length">
         <div class="space-y-4">
           <h2 class="text-h2">
             {{ t('patients.import.report.title') }}

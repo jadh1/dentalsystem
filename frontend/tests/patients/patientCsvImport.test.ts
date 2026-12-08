@@ -83,6 +83,40 @@ describe('usePatientCsvImport', () => {
     await expect((await composable()).check(csvFile())).rejects.toMatchObject({ statusCode: 422 })
   })
 
+  it('shows a mapping step when the server reports detected_headers', async () => {
+    fetchMock.mockResolvedValueOnce({
+      data: { total: 0, valid: 0, created: 0, skipped: 0, errors: [], duplicates: [], detected_headers: ['Name', 'Phone'] }
+    })
+
+    const report = await (await composable()).check(csvFile())
+
+    expect(report.detected_headers).toEqual(['Name', 'Phone'])
+    expect(report.valid).toBe(0)
+  })
+
+  it('passes columnMapping as a JSON-encoded form field on check()', async () => {
+    await (await composable()).check(csvFile(), { Name: 'full_name', Phone: 'phone' })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    expect((init.body as FormData).get('column_mapping')).toBe(
+      JSON.stringify({ Name: 'full_name', Phone: 'phone' })
+    )
+  })
+
+  it('omits column_mapping entirely when none is given', async () => {
+    await (await composable()).check(csvFile())
+
+    const [, init] = fetchMock.mock.calls[0]!
+    expect((init.body as FormData).get('column_mapping')).toBeNull()
+  })
+
+  it('also threads columnMapping through commit()', async () => {
+    await (await composable()).commit(csvFile(), false, { Teléfono: 'phone' })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    expect((init.body as FormData).get('column_mapping')).toBe(JSON.stringify({ Teléfono: 'phone' }))
+  })
+
   it('fetches import history with pagination', async () => {
     fetchMock.mockResolvedValueOnce(IMPORT_HISTORY)
     const { history } = await (await composable()).fetchHistory()

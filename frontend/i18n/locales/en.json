@@ -195,6 +195,26 @@
       "check": "Check file",
       "checkFailed": "The file could not be checked.",
       "commitFailed": "The import failed. Check the patient list before trying again: some patients may already have been created.",
+      "mapping": {
+        "title": "Map your columns",
+        "description": "We couldn't recognize these column headers. Choose which patient field each one matches, or ignore it.",
+        "ignore": "Ignore this column",
+        "confirm": "Continue with this mapping",
+        "fields": {
+          "first_name": "First name",
+          "last_name": "Last name",
+          "full_name": "Full name",
+          "phone": "Phone",
+          "email": "Email",
+          "date_of_birth": "Date of birth",
+          "notes": "Notes",
+          "do_not_contact": "Do not contact",
+          "national_id": "ID document",
+          "national_id_type": "Document type",
+          "billing_name": "Billing name",
+          "billing_tax_id": "Tax ID"
+        }
+      },
       "report": {
         "title": "Check result",
         "total": "Rows",

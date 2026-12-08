@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- feat: server-side column mapping for CSV import (Task 11 of the
+  patient-import data-integrity plan) — `validate_patient_csv` gains an
+  optional `column_mapping: dict[str, str] | None` keyword and its
+  return grows from a 4-tuple to a 5-tuple (`valid, errors, total,
+  lines, detected_headers`). When a file's headers don't resolve to a
+  known column (or `full_name`) and no mapping was supplied, nothing is
+  validated yet: `detected_headers` carries the raw header row back so
+  a caller can render a mapping UI, instead of a hard 422. A supplied
+  mapping is validated BEFORE being applied — an unrecognized target
+  field or two source headers aimed at the same target both raise
+  `CsvImportError` naming the exact problem, never a silent proceed or
+  a silent data drop. `POST /patients/import.csv` accepts an optional
+  JSON-encoded `column_mapping` form field (multipart can't carry a
+  second JSON body alongside `file`) and `PatientImportReport` gains an
+  optional `detected_headers` field. Implemented server-side (not a
+  client-side header rewrite) so a later Excel importer can reuse
+  `validate_patient_csv` unchanged — there is no "rewrite the header
+  line" equivalent on a binary `.xlsx` file. Frontend: `import.vue`
+  renders one `USelect` per detected header (known columns + "ignore
+  this column") and re-checks with the chosen mapping;
+  `usePatientCsvImport.check()`/`commit()` both take an optional
+  `columnMapping` param.
+
 - feat: new `PatientImportLog` model (`pat_0006`) — every non-dry-run
   `POST /patients/import.csv` commit writes exactly one append-only row
   (clinic, source, total/created/skipped/error counts, actor) in the

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Iterable
 from datetime import date, datetime
 from uuid import UUID
 
@@ -120,12 +121,52 @@ def _split_full_name(raw: str) -> tuple[str, str]:
     return (parts[0], parts[1]) if len(parts) == 2 else (parts[0], "—")
 
 
+#: Recognized column-mapping target fields: every ``COLUMN_MAP`` key (its
+#: values are identical to its keys today, but the key side is the one
+#: the mapping targets) plus the synthetic ``full_name`` column.
+RECOGNIZED_TARGET_FIELDS = frozenset({*COLUMN_MAP.keys(), FULL_NAME_COLUMN})
+
+
+def _validate_column_mapping(column_mapping: dict[str, str]) -> None:
+    """Validate a ``column_mapping`` BEFORE it is applied to any row.
+
+    Two failure modes, both whole-file ``CsvImportError``s naming the
+    actual problem — never a silent proceed or a silent data drop:
+
+    1. A target field that isn't one of ``RECOGNIZED_TARGET_FIELDS``
+       (e.g. a typo) — named explicitly so the caller can fix the UI
+       selection, not guess which of several mapping entries is wrong.
+    2. Two different source headers aimed at the same target field —
+       whichever one a ``dict``-comprehension processes last would
+       otherwise silently overwrite the other with zero signal that a
+       whole column's data was dropped.
+    """
+    for source_header, target_field in column_mapping.items():
+        if target_field not in RECOGNIZED_TARGET_FIELDS:
+            raise CsvImportError(
+                f"column mapping: '{source_header}' -> '{target_field}' is not a "
+                "recognized patient field"
+            )
+
+    seen: dict[str, str] = {}
+    for source_header, target_field in column_mapping.items():
+        if target_field in seen:
+            raise CsvImportError(
+                f"column mapping: '{seen[target_field]}' and '{source_header}' "
+                f"both map to '{target_field}' — pick one per field"
+            )
+        seen[target_field] = source_header
+
+
 def validate_patient_csv(
-    content: bytes, clinic_country: str = "LB"
-) -> tuple[list[PatientCreate], list[dict], int, list[int]]:
+    content: bytes,
+    clinic_country: str = "LB",
+    *,
+    column_mapping: dict[str, str] | None = None,
+) -> tuple[list[PatientCreate], list[dict], int, list[int], list[str] | None]:
     """Validate CSV bytes without writing anything.
 
-    Returns ``(valid_rows, errors, total, lines)`` where errors are
+    Returns ``(valid_rows, errors, total, lines, detected_headers)`` where errors are
     ``{"row": int, "message": str}`` (row = 1-based file line) and
     ``lines`` parallels ``valid_rows`` for duplicate mapping.
     Raises ``CsvImportError`` for whole-file problems.
@@ -134,6 +175,21 @@ def validate_patient_csv(
     ``full_name`` column (no-op there) and, critically, to strict-
     normalize the ``phone`` column — a phone that doesn't validate for
     that country is a row error, not a stored guess.
+
+    ``column_mapping`` (Task 11) lets a caller rename an uploaded file's
+    actual headers ("Name", "Teléfono") onto this module's known column
+    names before the rest of this function's per-row logic runs at all —
+    this is what lets a later Excel importer reuse this function
+    unchanged, since there is no "rewrite the header line" equivalent on
+    a binary ``.xlsx`` file. When ``column_mapping`` is ``None`` and the
+    file's headers don't already satisfy the "known columns or
+    full_name" contract on their own, nothing can be validated yet:
+    ``detected_headers`` carries the raw header list for the caller to
+    show a mapping UI for, and ``valid``/``errors``/``lines`` come back
+    empty. When ``column_mapping`` is supplied, it is validated (see
+    ``_validate_column_mapping``) BEFORE being applied — never after —
+    then every row's keys are renamed via it, and ``detected_headers``
+    is ``None``.
     """
     if len(content) > MAX_CSV_BYTES:
         raise CsvImportError(f"CSV exceeds {MAX_CSV_BYTES // 1024} KiB")
@@ -145,17 +201,34 @@ def validate_patient_csv(
     if reader.fieldnames is None:
         raise CsvImportError("CSV has no header row")
     headers = [h.strip() for h in reader.fieldnames if h and h.strip()]
-    has_full_name = FULL_NAME_COLUMN in headers
-    has_split_name = all(c in headers for c in REQUIRED_COLUMNS)
-    if not has_full_name and not has_split_name:
-        missing = [c for c in REQUIRED_COLUMNS if c not in headers]
-        raise CsvImportError(f"CSV missing required columns: {', '.join(missing)}")
+
+    def _satisfies_name_contract(candidate_headers: list[str]) -> bool:
+        return FULL_NAME_COLUMN in candidate_headers or all(
+            c in candidate_headers for c in REQUIRED_COLUMNS
+        )
+
+    if column_mapping is None:
+        if not _satisfies_name_contract(headers):
+            # Nothing can be validated yet — hand the raw headers back
+            # so the caller can render a mapping UI and re-call with
+            # column_mapping filled in.
+            return [], [], 0, [], headers
+        rows: Iterable[dict] = reader
+    else:
+        # Validate BEFORE applying — never rename a single row key on
+        # an unvalidated mapping.
+        _validate_column_mapping(column_mapping)
+        headers = [column_mapping.get(h, h) for h in headers]
+        if not _satisfies_name_contract(headers):
+            missing = [c for c in REQUIRED_COLUMNS if c not in headers]
+            raise CsvImportError(f"CSV missing required columns: {', '.join(missing)}")
+        rows = ({column_mapping.get(h, h): v for h, v in raw_row.items()} for raw_row in reader)
 
     valid: list[PatientCreate] = []
     lines: list[int] = []
     errors: list[dict] = []
     total = 0
-    for line_number, raw_row in enumerate(reader, start=2):
+    for line_number, raw_row in enumerate(rows, start=2):
         if all((v or "").strip() == "" for v in raw_row.values()):
             continue  # skip blank lines
         total += 1
@@ -204,7 +277,7 @@ def validate_patient_csv(
             errors.append({"row": line_number, "message": f"{first['loc'][0]}: {first['msg']}"})
         except CsvImportError as exc:
             errors.append({"row": line_number, "message": str(exc)})
-    return valid, errors, total, lines
+    return valid, errors, total, lines, None
 
 
 def _row_key(row: PatientCreate) -> dict:

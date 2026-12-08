@@ -163,6 +163,11 @@ class PatientImportReport(BaseModel):
     skipped: int = 0
     errors: list[CsvRowError]
     duplicates: list[CsvRowDuplicate] = []
+    # Task 11: present only when the file's headers didn't already
+    # satisfy the known-columns-or-full_name contract and no
+    # column_mapping was supplied — optional so Task 9's pre-existing
+    # report-shaped test literals keep validating untouched.
+    detected_headers: list[str] | None = None
 
 
 # --- Cross-location access (Phase 4 Batch 3) ------------------------------

@@ -37,7 +37,7 @@ BAD_ROWS_CSV = (
 
 
 def test_validate_accepts_good_rows_and_reports_bad_ones() -> None:
-    valid, errors, total, lines = validate_patient_csv(BAD_ROWS_CSV.encode())
+    valid, errors, total, lines, _detected = validate_patient_csv(BAD_ROWS_CSV.encode())
     assert total == 2
     assert len(valid) == 1
     assert valid[0].first_name == "Bien"
@@ -48,14 +48,18 @@ def test_validate_accepts_good_rows_and_reports_bad_ones() -> None:
 
 
 def test_validate_rejects_missing_header_and_bad_encoding() -> None:
-    with pytest.raises(CsvImportError):
-        validate_patient_csv(b"nombre,apellido\nJuan,Perez\n")
+    # Unrecognized headers with no column_mapping are no longer a hard
+    # rejection (Task 11): the caller gets detected_headers back to
+    # drive a mapping UI instead of a 422.
+    valid, errors, total, lines, detected = validate_patient_csv(b"nombre,apellido\nJuan,Perez\n")
+    assert detected == ["nombre", "apellido"]
+    assert valid == [] and errors == [] and total == 0 and lines == []
     with pytest.raises(CsvImportError):
         validate_patient_csv("first_name,last_name\nJosé,X\n".encode("latin-1"))
     with pytest.raises(CsvImportError):
         validate_patient_csv(b"")
     # Unknown columns are ignored so foreign exports import uncleaned.
-    valid, errors, total, _lines = validate_patient_csv(
+    valid, errors, total, _lines, _detected = validate_patient_csv(
         b"first_name,last_name,whatever\nAna,Garcia,x\n"
     )
     assert total == 1 and not errors and valid[0].last_name == "Garcia"
@@ -63,10 +67,10 @@ def test_validate_rejects_missing_header_and_bad_encoding() -> None:
 
 def test_validate_sniffs_semicolon_and_spanish_dates() -> None:
     csv_text = "first_name;last_name;date_of_birth\nAna;García;01/05/1990\n".encode()
-    valid, errors, total, _lines = validate_patient_csv(csv_text)
+    valid, errors, total, _lines, _detected = validate_patient_csv(csv_text)
     assert total == 1 and not errors
     assert str(valid[0].date_of_birth) == "1990-05-01"
-    _valid, bad_errors, _total, _ln = validate_patient_csv(
+    _valid, bad_errors, _total, _ln, _detected = validate_patient_csv(
         b"first_name,last_name,date_of_birth\nAna,X,01.05.1990\n"
     )
     assert len(bad_errors) == 1 and "YYYY-MM-DD" in bad_errors[0]["message"]
@@ -76,7 +80,7 @@ def test_validate_sniffs_semicolon_and_spanish_dates() -> None:
 async def test_import_creates_patients_in_clinic(
     test_clinic: Clinic, test_patient: Patient, db_session: AsyncSession
 ) -> None:
-    valid, errors, total, _lines = validate_patient_csv(VALID_CSV.encode())
+    valid, errors, total, _lines, _detected = validate_patient_csv(VALID_CSV.encode())
     assert total == 2 and not errors
     created, skipped = await import_patients(
         db_session, test_clinic.id, valid, allow_duplicates=False, created_by_user_id=uuid4()
@@ -131,12 +135,35 @@ async def test_endpoint_dry_run_writes_nothing_then_commits(
 async def test_endpoint_rejects_garbage_csv(
     client: AsyncClient, auth_headers: dict, test_clinic: Clinic
 ) -> None:
+    """A whole-file problem (here: bytes that aren't valid UTF-8) is
+    still a hard 422. A file with merely *unrecognized* headers is a
+    different case (Task 11) — see
+    ``test_endpoint_returns_detected_headers_for_unmapped_file`` below."""
+    response = await client.post(
+        "/api/v1/patients/import.csv",
+        files={"file": ("bad.csv", b"\xff\xfe\xfdgarbage not csv at all", "text/csv")},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_endpoint_returns_detected_headers_for_unmapped_file(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic
+) -> None:
+    """Task 11: a file whose headers don't match the known columns and
+    no column_mapping was supplied is no longer a hard 422 — the server
+    hands back detected_headers so the frontend can render a mapping UI
+    and retry with column_mapping, instead of a dead-end error."""
     response = await client.post(
         "/api/v1/patients/import.csv",
         files={"file": ("bad.csv", b"no-header-just-text", "text/csv")},
         headers=auth_headers,
     )
-    assert response.status_code == 422
+    assert response.status_code == 200, response.text
+    body = response.json()["data"]
+    assert body["detected_headers"] == ["no-header-just-text"]
+    assert body["valid"] == 0
 
 
 @pytest.mark.asyncio
@@ -290,7 +317,7 @@ async def test_intra_file_duplicates_match_regardless_of_case(
 
 def test_full_name_column_splits_into_first_and_last() -> None:
     content = b"full_name,phone\nAna Garcia,+34600111222\n"
-    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected = validate_patient_csv(content, clinic_country="LB")
     assert not errors
     assert valid[0].first_name == "Ana"
     assert valid[0].last_name == "Garcia"
@@ -298,7 +325,7 @@ def test_full_name_column_splits_into_first_and_last() -> None:
 
 def test_full_name_single_word_uses_placeholder_last_name() -> None:
     content = b"full_name,phone\nMadonna,+34600111222\n"
-    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected = validate_patient_csv(content, clinic_country="LB")
     assert not errors
     assert valid[0].first_name == "Madonna"
     assert valid[0].last_name == "—"  # same placeholder migration_import uses
@@ -312,7 +339,7 @@ def test_phone_normalized_at_ingest_using_clinic_country() -> None:
 
 def test_unnormalizable_phone_is_a_row_error_not_a_stored_guess() -> None:
     content = b"first_name,last_name,phone\nAna,Garcia,not-a-number\n"
-    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected = validate_patient_csv(content, clinic_country="LB")
     assert valid == []
     assert len(errors) == 1
     assert "phone" in errors[0]["message"].lower()
@@ -326,7 +353,7 @@ async def test_intra_file_phone_and_name_repeat_uses_the_same_rule_as_database_m
     exact same tier the database check uses — not a separate, weaker
     national_id/email-only same-file rule."""
     content = b"first_name,last_name,phone\nAna,Garcia,+34600111222\nAna,Garcia,+34600111222\n"
-    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected = validate_patient_csv(content, clinic_country="LB")
     assert not errors
     duplicates = await find_duplicate_lines(
         db_session, test_clinic.id, valid, lines, default_country="LB"
@@ -348,7 +375,7 @@ async def test_dry_run_and_commit_agree_on_the_same_duplicate(
         {"first_name": "Ana", "last_name": "Garcia", "phone": "+34600111222"},
     )
     content = b"first_name,last_name,phone\nAna,Garcia,+34600111222\n"
-    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected = validate_patient_csv(content, clinic_country="LB")
     assert not errors
     duplicates = await find_duplicate_lines(
         db_session, test_clinic.id, valid, lines, default_country="LB"
@@ -384,7 +411,7 @@ async def test_import_never_queues_notifications_or_webhooks(
         f"P{i},Test,70{i:06d}".encode() for i in range(1000)
     )
     content += b"\n"
-    valid, errors, total, lines = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected = validate_patient_csv(content, clinic_country="LB")
     assert not errors
     assert len(valid) == 1000
     created, skipped = await import_patients(
@@ -394,6 +421,50 @@ async def test_import_never_queues_notifications_or_webhooks(
     assert skipped == 0
     assert (await db_session.execute(select(CommunicationMessage))).scalars().all() == []
     assert (await db_session.execute(select(WebhookDelivery))).scalars().all() == []
+
+
+# --- Task 11: server-side column mapping -------------------------------
+
+
+def test_unmapped_headers_return_detected_headers_and_no_rows() -> None:
+    content = b"Name,Phone\nAna Garcia,+34600111222\n"
+    valid, errors, total, lines, detected = validate_patient_csv(content, clinic_country="LB")
+    assert detected == ["Name", "Phone"]
+    assert valid == []
+    assert errors == []
+
+
+def test_column_mapping_renames_headers_before_validation() -> None:
+    content = b"Name,Phone\nAna Garcia,+34600111222\n"
+    valid, errors, total, lines, detected = validate_patient_csv(
+        content,
+        clinic_country="LB",
+        column_mapping={"Name": "full_name", "Phone": "phone"},
+    )
+    assert detected is None
+    assert not errors
+    assert valid[0].first_name == "Ana"
+
+
+def test_column_mapping_rejects_two_source_columns_aimed_at_the_same_target() -> None:
+    """Prevents a silent overwrite: 'Phone1'->phone and 'Phone2'->phone
+    would otherwise let whichever header csv.DictReader iterates last
+    quietly win, discarding the other column's data with no signal."""
+    content = b"Phone1,Phone2\n+34600111222,+34699888777\n"
+    with pytest.raises(CsvImportError, match="Phone1.*Phone2|Phone2.*Phone1"):
+        validate_patient_csv(
+            content,
+            clinic_country="LB",
+            column_mapping={"Phone1": "phone", "Phone2": "phone"},
+        )
+
+
+def test_column_mapping_rejects_an_unrecognized_target_field() -> None:
+    content = b"Name\nAna Garcia\n"
+    with pytest.raises(CsvImportError, match="not_a_real_field"):
+        validate_patient_csv(
+            content, clinic_country="LB", column_mapping={"Name": "not_a_real_field"}
+        )
 
 
 # --- PatientImportLog (Task 8) ------------------------------------------

@@ -195,6 +195,26 @@
       "check": "Vérifier le fichier",
       "checkFailed": "Le fichier n'a pas pu être vérifié.",
       "commitFailed": "L'import a échoué. Vérifiez la liste des patients avant de réessayer : certains patients ont peut-être déjà été créés.",
+      "mapping": {
+        "title": "Associez vos colonnes",
+        "description": "Nous n'avons pas reconnu ces en-têtes de colonne. Choisissez à quel champ patient correspond chacune, ou ignorez-la.",
+        "ignore": "Ignorer cette colonne",
+        "confirm": "Continuer avec cette association",
+        "fields": {
+          "first_name": "Prénom",
+          "last_name": "Nom",
+          "full_name": "Nom complet",
+          "phone": "Téléphone",
+          "email": "Email",
+          "date_of_birth": "Date de naissance",
+          "notes": "Notes",
+          "do_not_contact": "Ne pas contacter",
+          "national_id": "Pièce d'identité",
+          "national_id_type": "Type de document",
+          "billing_name": "Nom de facturation",
+          "billing_tax_id": "Identifiant fiscal"
+        }
+      },
       "report": {
         "title": "Résultat de la vérification",
         "total": "Lignes",
