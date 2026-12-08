@@ -110,6 +110,8 @@ async function commit() {
   try {
     result.value = await csvImport.commit(file.value, allowDuplicates.value)
     report.value = null
+    // Refresh history to show the newly completed import
+    await loadHistory()
   } catch (err: unknown) {
     fileError.value = errorMessage(err, t('patients.import.commitFailed'))
   } finally {
@@ -286,7 +288,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
       <UCard>
         <template #header>
           <button
-            class="flex w-full items-center justify-between gap-2 text-left"
+            class="flex w-full items-center justify-between gap-2 text-start"
             @click="historyExpanded = !historyExpanded"
           >
             <h2 class="text-h2">
@@ -322,10 +324,10 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
             <table class="w-full text-sm">
               <thead>
                 <tr class="border-b border-default">
-                  <th class="px-3 py-2 text-left font-medium">
+                  <th class="px-3 py-2 text-start font-medium">
                     {{ t('patients.import.history.date') }}
                   </th>
-                  <th class="px-3 py-2 text-left font-medium">
+                  <th class="px-3 py-2 text-start font-medium">
                     {{ t('patients.import.history.source') }}
                   </th>
                   <th class="px-3 py-2 text-center font-medium">
@@ -345,7 +347,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
               <tbody>
                 <tr
                   v-for="item in historyItems"
-                  :key="item.created_at"
+                  :key="item.id"
                   class="border-b border-default hover:bg-gray-50 dark:hover:bg-gray-900/50"
                 >
                   <td class="px-3 py-2">

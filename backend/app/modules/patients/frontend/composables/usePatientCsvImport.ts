@@ -28,6 +28,7 @@ export interface PatientImportReport {
 }
 
 export interface PatientImportLogResponse {
+  id: string
   clinic_id: string
   source: string
   total_rows: number
