@@ -222,6 +222,17 @@
         "notImported": "Lignes avec erreurs non importées : {count}.",
         "goToList": "Aller aux patients",
         "another": "Importer un autre fichier"
+      },
+      "history": {
+        "title": "Historique des importations",
+        "loading": "Chargement de l'historique...",
+        "empty": "Aucune importation pour l'instant",
+        "date": "Date",
+        "source": "Source",
+        "total": "Lignes totales",
+        "created": "Créés",
+        "skipped": "Ignorés",
+        "errors": "Erreurs"
       }
     },
     "title": "Patients",

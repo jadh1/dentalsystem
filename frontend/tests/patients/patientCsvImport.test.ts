@@ -16,6 +16,24 @@ mockNuxtImport('useI18n', () => () => ({ t: (key: string, fallback?: string) => 
 
 const REPORT = { total: 2, valid: 2, created: 0, skipped: 0, errors: [], duplicates: [] }
 
+const IMPORT_HISTORY = {
+  data: [
+    {
+      clinic_id: 'c1',
+      source: 'file_upload',
+      total_rows: 10,
+      created_count: 8,
+      skipped_count: 1,
+      error_count: 1,
+      performed_by_user_id: 'u1',
+      created_at: '2026-12-08T10:00:00Z'
+    }
+  ],
+  total: 1,
+  page: 1,
+  page_size: 20
+}
+
 function csvFile(): File {
   return new File(['first_name,last_name\nAna,García\n'], 'patients.csv', { type: 'text/csv' })
 }
@@ -63,6 +81,22 @@ describe('usePatientCsvImport', () => {
     }))
 
     await expect((await composable()).check(csvFile())).rejects.toMatchObject({ statusCode: 422 })
+  })
+
+  it('fetches import history with pagination', async () => {
+    fetchMock.mockResolvedValueOnce(IMPORT_HISTORY)
+    const { history } = await (await composable()).fetchHistory()
+
+    expect(history.value).toHaveLength(1)
+    expect(history.value[0]).toMatchObject({
+      total_rows: 10,
+      created_count: 8,
+      skipped_count: 1,
+      error_count: 1
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/v1/patients/import.csv/history?page=1&page_size=20')
   })
 })
 

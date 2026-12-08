@@ -1,4 +1,4 @@
-import type { ApiResponse } from '~~/app/types'
+import type { ApiResponse, PaginatedResponse } from '~~/app/types'
 
 /**
  * Patient CSV import (#819): a thin client over
@@ -25,6 +25,17 @@ export interface PatientImportReport {
   skipped: number
   errors: CsvRowError[]
   duplicates: CsvRowDuplicate[]
+}
+
+export interface PatientImportLogResponse {
+  clinic_id: string
+  source: string
+  total_rows: number
+  created_count: number
+  skipped_count: number
+  error_count: number
+  performed_by_user_id: string
+  created_at: string
 }
 
 /** Server caps (``csv_import.MAX_CSV_ROWS`` / ``MAX_CSV_BYTES``). */
@@ -106,6 +117,10 @@ export function errorReportCsv(report: PatientImportReport): string {
 export function usePatientCsvImport() {
   const api = useApi()
 
+  const history = ref<PatientImportLogResponse[]>([])
+  const historyPage = ref(1)
+  const historyPageSize = ref(20)
+
   async function upload(
     file: File,
     options: { dryRun: boolean, allowDuplicates?: boolean }
@@ -129,11 +144,30 @@ export function usePatientCsvImport() {
     return response.data
   }
 
+  async function fetchHistory(page: number = 1, pageSize: number = 20) {
+    const response = await api.get<PaginatedResponse<PatientImportLogResponse>>(
+      '/api/v1/patients/import.csv/history',
+      {
+        query: {
+          page,
+          page_size: pageSize
+        }
+      }
+    )
+    history.value = response.data
+    historyPage.value = page
+    historyPageSize.value = pageSize
+    return { history, total: response.total }
+  }
+
   return {
     /** Validate only: nothing is written. */
     check: (file: File) => upload(file, { dryRun: true }),
     /** Create the valid rows; duplicates are skipped unless allowed. */
     commit: (file: File, allowDuplicates: boolean) =>
-      upload(file, { dryRun: false, allowDuplicates })
+      upload(file, { dryRun: false, allowDuplicates }),
+    /** Fetch import history with pagination. */
+    fetchHistory,
+    history: readonly(history)
   }
 }

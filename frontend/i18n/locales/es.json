@@ -197,6 +197,17 @@
         "notImported": "Filas con errores que no se han importado: {count}.",
         "goToList": "Ir a pacientes",
         "another": "Importar otro archivo"
+      },
+      "history": {
+        "title": "Historial de importaciones",
+        "loading": "Cargando historial...",
+        "empty": "Sin importaciones aún",
+        "date": "Fecha",
+        "source": "Origen",
+        "total": "Filas totales",
+        "created": "Creados",
+        "skipped": "Omitidos",
+        "errors": "Errores"
       }
     },
     "title": "Pacientes",

@@ -9,7 +9,8 @@ import {
   errorReportCsv,
   usePatientCsvImport,
   type CsvRowDuplicate,
-  type PatientImportReport
+  type PatientImportReport,
+  type PatientImportLogResponse
 } from '../../composables/usePatientCsvImport'
 
 /**
@@ -44,6 +45,32 @@ const importing = ref(false)
 const fileError = ref('')
 // Bumped to remount the file input, which is the only way to clear it.
 const inputKey = ref(0)
+// Import history panel state
+const historyExpanded = ref(false)
+const historyLoading = ref(false)
+const historyPage = ref(1)
+const historyPageSize = ref(20)
+const historyTotal = ref(0)
+const historyItems = ref<PatientImportLogResponse[]>([])
+
+// Fetch import history on mount
+onMounted(async () => {
+  await loadHistory()
+})
+
+async function loadHistory(page: number = 1) {
+  historyLoading.value = true
+  try {
+    const { history, total } = await csvImport.fetchHistory(page, historyPageSize.value)
+    historyItems.value = history.value
+    historyTotal.value = total
+    historyPage.value = page
+  } catch (err: unknown) {
+    console.error('Failed to load import history:', err)
+  } finally {
+    historyLoading.value = false
+  }
+}
 
 function onFileChange(evt: Event) {
   const input = evt.target as HTMLInputElement
@@ -252,6 +279,97 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
           >
             {{ t('patients.import.check') }}
           </UButton>
+        </div>
+      </UCard>
+
+      <!-- Import history -->
+      <UCard>
+        <template #header>
+          <button
+            class="flex w-full items-center justify-between gap-2 text-left"
+            @click="historyExpanded = !historyExpanded"
+          >
+            <h2 class="text-h2">
+              {{ t('patients.import.history.title') }}
+            </h2>
+            <UIcon
+              :name="historyExpanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+              class="shrink-0"
+            />
+          </button>
+        </template>
+
+        <div
+          v-if="historyExpanded"
+          class="space-y-4"
+        >
+          <div
+            v-if="historyLoading"
+            class="text-center text-sm text-subtle py-4"
+          >
+            {{ t('patients.import.history.loading') }}
+          </div>
+          <div
+            v-else-if="historyItems.length === 0"
+            class="text-center text-sm text-subtle py-4"
+          >
+            {{ t('patients.import.history.empty') }}
+          </div>
+          <div
+            v-else
+            class="overflow-x-auto"
+          >
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="border-b border-default">
+                  <th class="px-3 py-2 text-left font-medium">
+                    {{ t('patients.import.history.date') }}
+                  </th>
+                  <th class="px-3 py-2 text-left font-medium">
+                    {{ t('patients.import.history.source') }}
+                  </th>
+                  <th class="px-3 py-2 text-center font-medium">
+                    {{ t('patients.import.history.total') }}
+                  </th>
+                  <th class="px-3 py-2 text-center font-medium">
+                    {{ t('patients.import.history.created') }}
+                  </th>
+                  <th class="px-3 py-2 text-center font-medium">
+                    {{ t('patients.import.history.skipped') }}
+                  </th>
+                  <th class="px-3 py-2 text-center font-medium">
+                    {{ t('patients.import.history.errors') }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="item in historyItems"
+                  :key="item.created_at"
+                  class="border-b border-default hover:bg-gray-50 dark:hover:bg-gray-900/50"
+                >
+                  <td class="px-3 py-2">
+                    {{ new Date(item.created_at).toLocaleString() }}
+                  </td>
+                  <td class="px-3 py-2">
+                    {{ item.source }}
+                  </td>
+                  <td class="px-3 py-2 text-center">
+                    {{ item.total_rows }}
+                  </td>
+                  <td class="px-3 py-2 text-center text-green-600 dark:text-green-400">
+                    {{ item.created_count }}
+                  </td>
+                  <td class="px-3 py-2 text-center text-yellow-600 dark:text-yellow-400">
+                    {{ item.skipped_count }}
+                  </td>
+                  <td class="px-3 py-2 text-center text-red-600 dark:text-red-400">
+                    {{ item.error_count }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </UCard>
 

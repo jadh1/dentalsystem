@@ -222,6 +222,17 @@
         "notImported": "Rows with errors that were not imported: {count}.",
         "goToList": "Go to patients",
         "another": "Import another file"
+      },
+      "history": {
+        "title": "Import history",
+        "loading": "Loading history...",
+        "empty": "No imports yet",
+        "date": "Date",
+        "source": "Source",
+        "total": "Total rows",
+        "created": "Created",
+        "skipped": "Skipped",
+        "errors": "Errors"
       }
     },
     "title": "Patients",
