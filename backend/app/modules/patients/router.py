@@ -36,7 +36,7 @@ from .schemas import (
     PatientResponse,
     PatientUpdate,
 )
-from .service import PatientService
+from .service import DuplicatePatientError, PatientService
 
 router = APIRouter()
 
@@ -105,11 +105,44 @@ async def create_patient(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("patients.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    allow_duplicate: bool = Query(default=False),
 ) -> ApiResponse[PatientResponse]:
-    """Create a new patient."""
-    patient = await PatientService.create_patient(
-        db, ctx.clinic_id, data.model_dump(exclude_unset=True)
-    )
+    """Create a new patient.
+
+    Raises 409 when ``PatientService.create_patient`` finds a likely
+    duplicate (national_id match, email+date_of_birth match, or
+    phone+name match — never phone alone) unless the caller explicitly
+    confirms with ``?allow_duplicate=true``. The override is gated by
+    the same ``patients.write`` permission as the normal create — there
+    is no finer-grained permission for "override", by design (see the
+    patients module CLAUDE.md). ``created_by_user_id`` is threaded
+    through so an override is audited with the real actor via the
+    ``patient.created`` event payload.
+    """
+    try:
+        patient = await PatientService.create_patient(
+            db,
+            ctx.clinic_id,
+            data.model_dump(exclude_unset=True),
+            allow_duplicate=allow_duplicate,
+            created_by_user_id=ctx.user_id,
+        )
+    except DuplicatePatientError as exc:
+        existing = await PatientService.get_patient(db, ctx.clinic_id, exc.match.patient_id)
+        existing_label = (
+            f"{existing.full_name} (#{existing.patient_number})"
+            if existing is not None
+            else str(exc.match.patient_id)
+        )
+        reason_label = {
+            "national_id": "national ID",
+            "email+date_of_birth": "email and date of birth",
+            "phone+name": "name and phone",
+        }.get(exc.match.matched_on, exc.match.matched_on)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"A patient matching this {reason_label} already exists: {existing_label}."),
+        ) from exc
     return ApiResponse(data=PatientResponse.model_validate(patient))
 
 

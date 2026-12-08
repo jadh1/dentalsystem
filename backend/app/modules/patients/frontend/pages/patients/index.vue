@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Patient, PatientCreate, PaginatedResponse, ApiResponse } from '~~/app/types'
-import { errorMessage } from '~~/app/utils/error'
+import { errorDetail, errorMessage, errorStatus } from '~~/app/utils/error'
 import { toISODate } from '~~/app/utils/wallClock'
 import { PATIENT_STATUS_ROLE, type PatientStatus } from '~~/app/config/severity'
 import { PERMISSIONS } from '~~/app/config/permissions'
@@ -227,7 +227,19 @@ function resetForm() {
   })
 }
 
-async function createPatient() {
+// Duplicate-review confirm modal (Task 4). `createPatient` posts, and on
+// a 409 (a likely duplicate per PatientService.find_potential_duplicate)
+// opens this confirm instead of toasting an error — reusing this
+// codebase's existing confirm-modal shape (see
+// settings.departments.deleteConfirm / DepartmentsPage.vue) rather than
+// inventing a new mechanism. Confirming resubmits the exact same payload
+// with `allow_duplicate: true`, which the backend accepts only because
+// the caller already holds `patients.write` — no new permission.
+const isDuplicateConfirmOpen = ref(false)
+const duplicateMessage = ref('')
+const isConfirmingDuplicate = ref(false)
+
+async function createPatient(allowDuplicate = false) {
   isSubmitting.value = true
   try {
     const response = await api.post<ApiResponse<Patient>>('/api/v1/patients', {
@@ -237,24 +249,39 @@ async function createPatient() {
       email: newPatient.email || null,
       date_of_birth: newPatient.date_of_birth || null,
       notes: newPatient.notes || null
-    }, { errorToast: false })
+    }, { errorToast: false, query: { allow_duplicate: allowDuplicate } })
     toast.add({
       title: t('common.success'),
       description: t('patients.created'),
       color: 'success'
     })
     isCreateModalOpen.value = false
+    isDuplicateConfirmOpen.value = false
     resetForm()
     await refresh()
     await router.push(`/patients/${response.data.id}`)
   } catch (e: unknown) {
-    toast.add({
-      title: t('common.error'),
-      description: errorMessage(e, t('common.serverError')),
-      color: 'error'
-    })
+    if (errorStatus(e) === 409) {
+      duplicateMessage.value = errorDetail(e) ?? t('patients.duplicateWarning')
+      isDuplicateConfirmOpen.value = true
+    } else {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('common.serverError')),
+        color: 'error'
+      })
+    }
   } finally {
     isSubmitting.value = false
+  }
+}
+
+async function confirmCreateDuplicate() {
+  isConfirmingDuplicate.value = true
+  try {
+    await createPatient(true)
+  } finally {
+    isConfirmingDuplicate.value = false
   }
 }
 
@@ -480,7 +507,7 @@ function patientCity(p: Patient): string {
 
           <form
             class="space-y-4"
-            @submit.prevent="createPatient"
+            @submit.prevent="createPatient()"
           >
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <UFormField
@@ -558,12 +585,44 @@ function patientCity(p: Patient): string {
                 variant="solid"
                 :loading="isSubmitting"
                 :disabled="!newPatient.first_name || !newPatient.last_name"
-                @click="createPatient"
+                @click="createPatient()"
               >
                 {{ t('common.save') }}
               </UButton>
             </div>
           </template>
+        </UCard>
+      </template>
+    </UModal>
+
+    <!-- Duplicate review (Task 4) -->
+    <UModal v-model:open="isDuplicateConfirmOpen">
+      <template #content>
+        <UCard>
+          <template #header>
+            <h3 class="font-semibold text-default">
+              {{ t('patients.duplicateFound') }}
+            </h3>
+          </template>
+          <p class="text-body text-muted">
+            {{ duplicateMessage }}
+          </p>
+          <div class="flex justify-end gap-2 pt-4">
+            <UButton
+              variant="ghost"
+              :disabled="isConfirmingDuplicate"
+              @click="isDuplicateConfirmOpen = false"
+            >
+              {{ t('common.cancel') }}
+            </UButton>
+            <UButton
+              color="warning"
+              :loading="isConfirmingDuplicate"
+              @click="confirmCreateDuplicate"
+            >
+              {{ t('patients.createAnyway') }}
+            </UButton>
+          </div>
         </UCard>
       </template>
     </UModal>
