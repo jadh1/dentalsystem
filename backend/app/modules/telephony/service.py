@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.email.encryption import encrypt_password
 from app.core.events import EventType, event_bus
+from app.core.phone import normalize_phone_number as normalize_number
 
 from .models import CallLog, TelephonySettings
 
@@ -36,23 +37,6 @@ _BUS_EVENT = {
     "call.ended": EventType.CALL_ENDED,
     "call.missed": EventType.CALL_MISSED,
 }
-
-
-def normalize_number(raw: str | None, default_country: str) -> str | None:
-    """Best-effort E.164. Returns the stripped input when parsing fails —
-    a call log with an odd-looking number beats a dropped event."""
-    if not raw:
-        return None
-    raw = raw.strip()
-    try:
-        import phonenumbers
-
-        parsed = phonenumbers.parse(raw, default_country.upper())
-        if phonenumbers.is_valid_number(parsed):
-            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
-    except Exception:  # noqa: BLE001 — normalization must never kill ingest
-        pass
-    return raw
 
 
 class TelephonyService:
