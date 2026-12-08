@@ -128,13 +128,16 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 
 ## Known gaps, pending authorization (Stage A, not yet built)
 
-- **Bulk-send safety on `patient.created`** — `on_patient_created` is default-safe only because
-  the shipped `welcome` default is `auto_send: False`; a clinic that sets `auto_send: true` (a
-  legitimate single-patient-creation setting) gets a real send per row for every patient in a CSV
-  import or full-practice migration, with no bulk-vs-manual distinction. A unified
-  `suppress_triggered_notifications` policy spanning this module and `integrations` (see that
-  module's own note) is proposed, not implemented. See
-  `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
+- **Bulk-send safety on `patient.created` — CLOSED.** `on_patient_created` (`handlers.py:446`)
+  checks `data.get("suppress_triggered_notifications")` and returns before doing anything else —
+  independent of the `welcome` type's own `auto_send` setting, so a clinic that has explicitly
+  set `auto_send: true` still gets zero sends from a bulk path. Every bulk creation path
+  (`patients/csv_import.py`'s `import_patients`, `migration_import/mappers/patient.py`) passes
+  `suppress_triggered_notifications=True` into `PatientService.create_patient`, which threads it
+  onto the published event payload. A manual, single-patient `POST /patients` passes no such
+  flag, so `welcome`'s own `auto_send` setting governs that path exactly as before. Shared with
+  `integrations` (see that module's own note) via the same payload key. See
+  `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56/§Q.58.
 
 ## Gotchas
 

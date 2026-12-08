@@ -120,14 +120,13 @@ limitation.
 
 ## Known gaps, pending authorization (Stage A, not yet built)
 
-- **`on_patient_created` has zero bulk-send gating.** Unlike `notifications` (default-safe via
-  `auto_send: False`), this module's webhook delivery has no equivalent switch — every clinic
-  subscription to `patient.created` gets one queued HMAC-signed delivery per patient,
-  unconditionally. A 1,000-row CSV import or full-practice migration fires 1,000 webhook
-  deliveries to whatever external endpoint a clinic has configured, with no way to suppress it
-  today. A unified `suppress_triggered_notifications` policy (read from the `patient.created`
-  payload, shared with `notifications/handlers.py`) is proposed, not implemented. See
-  `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
+- **`on_patient_created` bulk-send gating — CLOSED.** `on_patient_created` (`handlers.py:65`)
+  checks `data.get("suppress_triggered_notifications")` and returns before enqueueing anything —
+  the same payload key `notifications/handlers.py` checks, set by every bulk creation path (CSV
+  import, `migration_import`'s patient mapper) via `PatientService.create_patient`. A 1,000-row
+  CSV import or full-practice migration now fires **zero** webhook deliveries; a manual,
+  single-patient `POST /patients` is unaffected and still fires one, unconditionally, same as
+  before. See `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56/§Q.58.
 
 ## Dependencies
 

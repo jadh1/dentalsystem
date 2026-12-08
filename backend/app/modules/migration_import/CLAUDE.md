@@ -83,10 +83,13 @@ mappers. Used to bump `ImportJob.processed_entities`.
   idempotency path. Every dependent mapper (treatments, payments, appointments, …) that resolves
   this `canonical_uuid` via `ctx.resolver` still attaches to the correct (matched) patient instead
   of silently orphaning. Covered by `backend/tests/modules/migration_import/test_patient_mapper.py`.
-- **Concurrent-creation race** — this module's own dedup (`ctx.resolver` keyed on the legacy
-  system's `canonical_uuid`) is structurally sound for its identity model and is not itself the
-  gap, but whether a migration job could race a manual/CSV patient creation against the same
-  clinic is an open question — see §Q.56. Not authorized to build.
+- **Concurrent-creation race — CLOSED, inherited.** `mappers/patient.py:283` calls
+  `PatientService.create_patient` — the same authoritative chokepoint CSV import, manual creation,
+  and lead conversion all go through — so the per-clinic advisory-lock serialization closed there
+  (`patients/CLAUDE.md`'s own gaps note, `service.py:561`) already covers a migration job racing
+  any other creation path for the same clinic. Nothing migration-specific was needed. This
+  module's own dedup (`ctx.resolver` keyed on the legacy system's `canonical_uuid`) remains the
+  right mechanism for its own identity model, unrelated to this concurrency guarantee.
 
 ## Gotchas
 

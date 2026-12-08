@@ -3731,3 +3731,88 @@ self-accepted, presented for explicit approval per standing policy.
 **Documents updated this pass**: this ledger (`Q.57`); root `CLAUDE.md`'s "Dependency
 vulnerability management" section, updated to reflect the regression as CLOSED and the nuxt-CVE
 trade-off as the new, explicit open item.
+
+## Q.58 — Patient-import data-integrity plan: five of the six Q.56 findings implemented and
+verified; Excel explicitly still pending, 2026-12-08
+
+Interim documentation checkpoint (this plan's Task 14), after Tasks 1-13 landed and passed
+end-to-end HTTP-level verification (Task 13: `backend/tests/modules/patients/
+test_patient_import_verification.py`, five tests, all passing against the real app — not bare
+module functions). **Not all six closed — Excel (`.xlsx`) support is still gated, not started.**
+
+**Finding #1 — bulk-notification safety (3 consumers) — CLOSED.** `PatientService.create_patient`
+(`patients/service.py:520`) takes `suppress_triggered_notifications: bool = False`; both bulk
+creation paths (`csv_import.py`'s `import_patients`, `migration_import/mappers/patient.py:283`)
+pass `True`, threaded onto the published `patient.created` event payload.
+`notifications/handlers.py:446` and `integrations/handlers.py:65` both check the same payload key
+and return before doing anything, independent of `welcome`'s own `auto_send` setting. A manual,
+single-patient `POST /patients` passes no such flag — unaffected, exactly as before. Verified at
+the real HTTP endpoint, every notification type's `auto_send` deliberately flipped `True` first
+(so the result proves suppression overrides configuration, not "nothing was configured to fire"):
+`test_1000_row_import_sends_zero_external_communications` — 1000 patients created, zero
+`CommunicationMessage` rows, zero `WebhookDelivery` rows.
+
+**Finding #2 — phone normalization at CSV ingest — implemented.** `core/phone.py`'s
+`normalize_phone_number_strict` (Task 7) distinguishes "normalized" from "invalid — needs a row
+error" for CSV ingest, sharing one private `_parse` helper with the pre-existing lenient
+`normalize_phone_number`. Covered by the existing CSV import suite
+(`test_patient_csv_import.py`), not re-verified under Task 13 (no new assertion needed — Task 13
+scopes to the six findings' cross-cutting guarantees, not re-proving per-task unit coverage).
+
+**Finding #3 — Excel (`.xlsx`) support — NOT YET. Explicitly still pending.** Gated on a
+dependency security check for `openpyxl` plus explicit coordination with the other terminal
+before `pyproject.toml`/`uv.lock` are touched (this plan's Task 15) — not started as of this
+entry. Do not read this entry, or any entry after it that does not specifically say otherwise, as
+having closed this finding.
+
+**Finding #4 — minimal `PatientImportLog` — implemented.** Every non-dry-run commit writes
+exactly one append-only row (`pat_0006` migration) in the same transaction as the created
+patients; `GET /patients/import.csv/history` lists past commits, newest first. Covered by
+`test_patient_csv_import.py`'s own log-specific tests; the import-history panel (Task 10) and
+server-side column mapping (Task 11) that sit on top of it are frontend/composable concerns, not
+part of this finding's own closure criteria.
+
+**Finding #5 — downloadable error-report CSV — implemented.** `usePatientCsvImport.ts`'s
+`errorReportCsv` builds a client-side-downloadable CSV from a report's `errors`, with
+formula-injection neutralization (a leading apostrophe on any cell matching a formula-injection
+shape) — covered by `frontend/tests/patients/patientCsvImport.test.ts`'s
+`errorReportCsv` describe block.
+
+**Finding #6 — concurrent duplicate-creation race (broadened scope, per `Q.56`) — CLOSED.**
+`PatientService.create_patient` (`service.py:520`) takes a per-clinic Postgres advisory
+transaction lock (`service.py:561`,
+`pg_advisory_xact_lock(hashtextextended('patient_create:{clinic_id}', 0))`) before running
+`find_potential_duplicate`, serializing every creation path that shares this one chokepoint
+against each other for the same clinic — manual creation, CSV import, lead conversion, and
+`migration_import`'s patient mapper (`mappers/patient.py:283`, confirmed calling the same
+chokepoint, not a separate path) all inherit the guard with no migration-specific code needed, as
+`Q.56` left open as a question. A match raises `DuplicatePatientError` unless the caller passes
+`allow_duplicate=True`, in which case the override itself is audited:
+`duplicate_override_of`/`duplicate_override_matched_on` land on the published event and from
+there in `activity_journal`, with the real actor (`user_id`, when `created_by_user_id` is given).
+Verified with real independent DB connections, not inspection:
+`test_concurrent_identical_creates_yield_exactly_one_success` (Task 2, CSV-vs-CSV shape) and
+`test_manual_and_csv_creation_race_on_the_same_identity` (Task 13, cross-path: manual create vs.
+one-row CSV commit, genuinely concurrent) — both assert exactly one `created` outcome and exactly
+one `duplicate` outcome, never two successes, never a hang. The audit trail is verified
+end-to-end through the real app (not just the payload shape) by
+`test_duplicate_override_is_actually_persisted_in_the_activity_journal_with_the_real_actor` — a
+real row lands in `activity_journal_entries` with the correct `actor_id` and payload.
+
+**Tenant isolation and authorization**, also verified at the real HTTP endpoint under Task 13:
+`test_import_never_reports_another_clinics_patient_as_a_duplicate` (an identical identity sitting
+in a different clinic never surfaces in this clinic's duplicate preview) and
+`test_import_requires_patients_write_permission` (a `hygienist`, who has `patients.read` only,
+gets `403` on `POST /patients/import.csv`).
+
+**Where registered**: this entry; `patients/CLAUDE.md`, `migration_import/CLAUDE.md`,
+`notifications/CLAUDE.md`, `integrations/CLAUDE.md` each had their `Q.56`-era "known gap, pending
+authorization" note replaced with what actually shipped, file/line references included. **Outstanding Work artifact**: republished this pass (five of the six patient-import rows flipped to
+`implemented, verified`; the Excel row stays `pending`, pointing at this plan's Task 15).
+
+**Not closing Excel. Not claiming all six closed.** Task 16 (comprehensive final verification,
+Excel included) and Task 17 (final documentation closure) are the only points later in this plan
+authorized to make that claim, and only after Task 15 actually lands.
+
+**Documents updated this pass**: this ledger (`Q.58`); `patients/CLAUDE.md`,
+`migration_import/CLAUDE.md`, `notifications/CLAUDE.md`, `integrations/CLAUDE.md`.
