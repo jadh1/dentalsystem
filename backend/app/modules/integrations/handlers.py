@@ -63,6 +63,8 @@ class IntegrationsHandlers:
 
     @staticmethod
     async def on_patient_created(data: dict[str, Any], *, db: AsyncSession) -> None:
+        if data.get("suppress_triggered_notifications"):
+            return
         from app.core.events import EventType
 
         await IntegrationsHandlers._enqueue(EventType.PATIENT_CREATED, data, db=db)

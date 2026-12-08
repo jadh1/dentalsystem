@@ -443,6 +443,9 @@ class NotificationHandlers:
         from app.modules.notifications.gateway import NotificationGateway
         from app.modules.patients.models import Patient
 
+        if data.get("suppress_triggered_notifications"):
+            return
+
         try:
             clinic_id = UUID(data["clinic_id"])
             patient_id = UUID(data["patient_id"])
