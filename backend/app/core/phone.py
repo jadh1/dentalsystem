@@ -5,18 +5,20 @@ from __future__ import annotations
 import phonenumbers
 
 
-def _parse(raw: str | None, default_country: str) -> phonenumbers.PhoneNumber | None:
-    """Parse and validate a phone number.
+def _parse(raw: str | None, default_country: str) -> str | None:
+    """Parse, validate, and format a phone number to E.164.
 
-    Returns a valid PhoneNumber object if parsing and validation succeed,
-    otherwise None.
+    Returns a formatted E.164 string if parsing and validation succeed.
+    Returns None if the input is None/empty, unparseable, invalid, or
+    formatting fails. All error handling is guarded to ensure normalization
+    never raises.
 
     Args:
         raw: The raw phone number string to parse.
         default_country: Default country code (e.g., "US", "LB") for local numbers.
 
     Returns:
-        A validated PhoneNumber object, or None if parsing or validation fails.
+        An E.164-formatted phone number string, or None if any step fails.
     """
     if not raw:
         return None
@@ -28,8 +30,8 @@ def _parse(raw: str | None, default_country: str) -> phonenumbers.PhoneNumber | 
     try:
         parsed = phonenumbers.parse(raw, default_country.upper())
         if phonenumbers.is_valid_number(parsed):
-            return parsed
-    except Exception:  # noqa: BLE001 — parsing must be lenient
+            return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    except Exception:  # noqa: BLE001 — normalization must never kill ingest
         pass
 
     return None
@@ -41,7 +43,7 @@ def normalize_phone_number(raw: str | None, default_country: str) -> str | None:
     Attempts to parse and format the phone number to E.164 format. If parsing
     or validation fails, returns the stripped input unchanged. This lenient
     behavior ensures that call logs and patient records with unusual-but-
-    intentional phone numbers aren't lost.
+    intentional phone numbers aren't lost. Never raises.
 
     Args:
         raw: The raw phone number string to normalize.
@@ -55,10 +57,10 @@ def normalize_phone_number(raw: str | None, default_country: str) -> str | None:
         return None
 
     raw = raw.strip()
-    parsed = _parse(raw, default_country)
+    formatted = _parse(raw, default_country)
 
-    if parsed is not None:
-        return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
+    if formatted is not None:
+        return formatted
 
     return raw
 
@@ -70,6 +72,7 @@ def normalize_phone_number_strict(raw: str | None, default_country: str) -> str 
     string only if both parsing and validation succeed; returns None otherwise.
     This variant is used in import pipelines where the distinction between
     "successfully normalized" and "invalid — needs a row error" is critical.
+    Never raises.
 
     Args:
         raw: The raw phone number string to normalize.
@@ -78,12 +81,4 @@ def normalize_phone_number_strict(raw: str | None, default_country: str) -> str 
     Returns:
         An E.164-formatted phone number if both valid and parseable, otherwise None.
     """
-    if not raw:
-        return None
-
-    parsed = _parse(raw, default_country)
-
-    if parsed is not None:
-        return phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
-
-    return None
+    return _parse(raw, default_country)

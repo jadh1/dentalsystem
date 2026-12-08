@@ -36,4 +36,10 @@ def test_none_in_none_out_both_variants():
 
 
 def test_strips_whitespace_before_parsing():
-    assert normalize_phone_number("  03 123 456  ", "LB") != "  03 123 456  "
+    # Whitespace is stripped before parsing; the result should not be the
+    # original padded string, and should be a normalized E.164 value
+    # (since "03 123 456" is a valid Lebanese number).
+    result = normalize_phone_number("  03 123 456  ", "LB")
+    assert result is not None
+    assert result != "  03 123 456  "
+    assert result.startswith("+961")  # Lebanese country code
