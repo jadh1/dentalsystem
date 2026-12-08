@@ -13,7 +13,6 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.core.email.encryption import decrypt_password
 from app.modules.notifications.channels import (
     AdapterResult,
     Channel,
@@ -23,17 +22,23 @@ from app.modules.notifications.channels import (
 
 from . import client
 from .models import WhatsappKapsoSettings
+from .service import KapsoNotConfiguredError, KapsoService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def _active_settings(db: AsyncSession, clinic_id: UUID) -> WhatsappKapsoSettings | None:
+    # phone_number_id required: a centrally-managed clinic defaults
+    # is_active=True immediately at customer-creation, before a number
+    # exists — without this, "supports" (and therefore channel resolution)
+    # would wrongly claim this clinic can send during that pending window.
     return (
         await db.execute(
             select(WhatsappKapsoSettings).where(
                 WhatsappKapsoSettings.clinic_id == clinic_id,
                 WhatsappKapsoSettings.is_active.is_(True),
+                WhatsappKapsoSettings.phone_number_id.is_not(None),
             )
         )
     ).scalar_one_or_none()
@@ -57,12 +62,13 @@ class KapsoAdapter:
                 error_message="whatsapp_kapso not configured for this clinic",
             )
 
-        api_key = decrypt_password(settings.api_key_encrypted)
-        if not api_key:
+        try:
+            api_key, _ = KapsoService.resolve_credentials(settings)
+        except KapsoNotConfiguredError as exc:
             return AdapterResult(
                 status=SendStatus.FAILED,
                 provider=self.adapter_name,
-                error_message="could not decrypt Kapso api key",
+                error_message=str(exc),
             )
 
         if msg.message_kind == "session":

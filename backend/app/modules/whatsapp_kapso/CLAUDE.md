@@ -177,33 +177,97 @@ through the notifications gateway. `patient_timeline` records replies.
 - **Kapso is a data processor** ⇒ DPA + per-clinic WABA with Meta billing.
   Minimal PII in payloads; never clinical free text.
 
-## Standing architecture note (2026-12-07): central-platform multi-org onboarding — investigated, not yet built
+## Central-platform multi-org onboarding (built 2026-12-07, backend complete; frontend + usage quotas pending)
 
-Target architecture: one centrally-managed Dentisflow Kapso account; each clinic connects its own
-WhatsApp number without creating a Kapso account, generating an API key, or configuring webhooks
-itself. **Confirmed buildable today, Free-plan-compatible, no Meta Tech Provider verification
-needed** — via Kapso's "Kapso's Meta app" tech-provider-lite path: one Kapso **customer** per
-clinic (`external_customer_id` = clinic UUID), a per-customer hosted setup link
-(`POST /platform/v1/customers/{id}/setup_links`), completion via `success_redirect_url` and/or the
-project webhook event `whatsapp.phone_number.created`. Live-verified in this project 2026-12-07
-(Lion Tech, `+1 202-908-7551`, onboarded via this exact mechanism, running on Kapso's own Meta app
-`1087358919742996`).
+One centrally-managed Dentisflow Kapso account; each clinic connects its own WhatsApp number
+without ever creating a Kapso account, generating an API key, or configuring webhooks itself. Built
+via Kapso's "Kapso's Meta app" tech-provider-lite path — no Meta Tech Provider verification needed,
+Free-plan-compatible. Backend implementation, migration verification, and 29 new regression tests
+are done and passing; **the admin-facing frontend ("Connect WhatsApp Business" flow) and the
+app-side usage-quota mechanism are not yet built** — do not describe this item as fully closed.
 
-**Current code is per-clinic-key only, confirmed by direct grep, no fallback anywhere**:
-`adapter.py`/`service.py` decrypt `WhatsappKapsoSettings.api_key_encrypted` fresh per call;
-`client.py`'s `send_message`/`list_templates` take `api_key` as a required positional arg from that
-row. There is no platform-level key today.
+### Credential modes (`WhatsappKapsoSettings.credential_mode`, derived, never stored)
 
-**Proposed additive repair (NOT implemented — requires authorization, Stage-C-shaped new
-functionality, not a bug fix)**: central `KAPSO_API_KEY` env/config; nullable
-`WhatsappKapsoSettings.kapso_customer_id` column (own branch migration); credential resolution
-clinic-key-wins-else-platform-key (preserves today's self-managed path as an option, not a
-competing second architecture); new onboarding endpoint wrapping `create_customer` +
-`create_whatsapp_number_setup_link` server-side; webhook secret likely centralizable to one
-project-level secret too, since the handler already resolves clinic strictly by `phone_number_id`
-from the payload (never a client-supplied clinic_id) — that part of the design already matches this
-model with zero changes needed. Per-org usage/quota tracking is not exposed per-customer by Kapso's
-managed billing and must stay app-side (count `communication_messages` per clinic).
+- **`self_managed`** — unchanged from before this work: the clinic's own Kapso account,
+  `api_key_encrypted`/`webhook_secret_encrypted` set, `kapso_customer_id` null. Zero behavior
+  change, zero migration needed for any pre-2026-12-07 row — proven by the full existing suite
+  passing unmodified throughout this work.
+- **`centrally_managed`** — `kapso_customer_id` set instead; credentials resolve to the deployment's
+  own `KAPSO_API_KEY`/`KAPSO_WEBHOOK_SECRET` (`app/config.py`). A DB check constraint
+  (`ck_whatsapp_kapso_settings_single_credential_mode`) makes mixing the two modes on one row
+  impossible, not just discouraged.
+- **`unconfigured`** — neither set.
+
+All credential access goes through **one function**, `KapsoService.resolve_credentials()` —
+every prior direct `decrypt_password(settings.api_key_encrypted)` call site (`adapter.py`,
+`verify_signature`, `sync_templates`, `test_connection`) was migrated to it. Precedence is atomic
+per clinic: self-managed always wins when present, central only when `kapso_customer_id` is also
+set — never a partial mix.
+
+### Connection lifecycle (`WhatsappKapsoSettings.connection_status`, explicit, independent of credential mode)
+
+`unconfigured → pending → connected`, plus `error`/`disconnected`. A centrally-managed clinic
+defaults `is_active=True` the instant its Kapso customer is created — **before** a number exists —
+so `adapter._active_settings()` (gating whether a clinic "supports" sending) now also requires
+`phone_number_id IS NOT NULL`, closing a real gap this work found and fixed (confirmed via a
+dedicated regression test, `test_pending_central_onboarding_does_not_support_sending`).
+
+### Real pre-existing defect closed in the same migration
+
+`phone_number_id` had **no uniqueness constraint at all** before this work — nothing prevented two
+clinics from silently sharing one Kapso number (the webhook handler's `scalar_one_or_none()` would
+have raised at runtime on a collision, but the bad state itself was never prevented at write time).
+Now a partial unique index (`uq_whatsapp_kapso_settings_phone_number_id`), plus an explicit
+application-level collision check in `_on_phone_number_created` as defense in depth.
+
+### Onboarding (`KapsoService.onboard_clinic` / `POST /onboard`)
+
+Idempotent and durable against partial failure: before creating a Kapso customer, it always
+searches by this clinic's own deterministic `external_customer_id`
+(`f"{ENVIRONMENT}:{clinic_id}"`, server-derived, **never** accepted from a request body) via
+`list_customers` — recovers correctly if a prior attempt's Kapso-side create succeeded but the
+local commit never landed, and makes a repeated onboarding request (a re-click after an expired
+link) naturally idempotent. The row is locked `FOR UPDATE` for the duration, serializing concurrent
+onboarding requests for the same clinic. `POST /onboard/disconnect` clears the local number only —
+never deletes the customer on Kapso's own platform, so reconnecting later reuses it.
+
+### Central platform webhook (`POST /platform-webhook`, project-level — NOT the per-number one)
+
+**Confirmed via Kapso's own docs: the project-level webhook carries only account/phone-lifecycle
+events — never message/conversation events.** This was a real near-miss during this investigation:
+the product owner was mid-way through configuring message delivery on that exact wrong dashboard
+screen before this was caught. `/webhook` (per-number, existing) stays the only message-event path;
+`/platform-webhook` is new and handles `whatsapp.phone_number.{created,disconnected,reconnected}`
+and `whatsapp.account.{disabled,restricted,reinstated,violation}` only. Same hex-HMAC-SHA256
+scheme as the per-number webhook (confirmed identical, not assumed), but always the one central
+`KAPSO_WEBHOOK_SECRET` — there's no per-clinic secret to resolve before a customer id is matched.
+
+Staged in its own table, `whatsapp_kapso_platform_events` (nullable `clinic_id` — resolved during
+processing, not staging, since the payload only carries Kapso's `customer.id`), idempotent on
+Kapso's own event id, processed by a dedicated scheduler job every 10s — same staged-then-processed
+shape as the existing inbound-message pipeline. `whatsapp.phone_number.created` automatically
+registers the number-scoped message webhook (`kind: kapso`) pointing back at `/webhook` — the
+entire point of central onboarding is that no human ever touches Kapso's dashboard.
+
+**Gotcha found and fixed during implementation**: do not mutate `event.clinic_id` *inside* the
+per-event `SAVEPOINT` that a handler failure rolls back — SQLAlchemy expires the touched attributes
+on rollback, and reading them afterward for the failure log line crashes with `MissingGreenlet`
+(caught by a live test failure, not inferred). Fixed by resolving the clinic and setting
+`event.clinic_id` in the caller, strictly before opening the nested transaction.
+
+### Known gaps, not silently closed
+
+- **Frontend**: no "Connect WhatsApp Business" UI yet. `KapsoSettingsPage.vue` still only exposes
+  the self-managed form.
+- **Usage/quota tracking**: Kapso's managed billing doesn't expose per-customer spend — this must
+  stay app-side (count `communication_messages` per clinic) and is not yet built.
+- **`KAPSO_WEBHOOK_BASE_URL`**: required for automatic number-webhook registration to work at all;
+  empty on any deployment that hasn't set it (this dev session uses an ngrok tunnel URL).
+- Live E2E of the *centralized* path specifically (vs. the per-clinic-key path already verified
+  2026-12-07 for Lion Tech/QA clinic) has not been run — doing so needs a second real organization,
+  per the master ledger's own "do not fabricate live verification" standard.
+
+Full writeup and test list: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.52.
 
 Full writeup: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` (WhatsApp/Kapso multi-org
 investigation, 2026-12-07 pass).

@@ -150,6 +150,25 @@ class Settings(BaseSettings):
     # an operator to review before redaction (a row still eligible for
     # retry is NEVER touched regardless of this setting). 0 disables.
     WHATSAPP_KAPSO_FAILED_EVENT_RETENTION_DAYS: int = 90
+    # Central-credential architecture (2026-12-07 investigation, whatsapp_kapso
+    # CLAUDE.md "Standing architecture note"): the platform's own Kapso
+    # project API key + webhook signing secret, used only for clinics in
+    # `centrally_managed` mode (WhatsappKapsoSettings.kapso_customer_id set).
+    # A clinic's own api_key_encrypted always wins when set — this is never
+    # read for a self-managed clinic. Empty = central onboarding unavailable;
+    # self-managed clinics are completely unaffected either way.
+    KAPSO_API_KEY: str = ""
+    KAPSO_WEBHOOK_SECRET: str = ""
+    # Where Kapso should reach THIS backend's own webhook endpoint from the
+    # public internet — e.g. a real production API domain, or a dev tunnel
+    # (ngrok/Cloudflare Tunnel) URL. Deliberately separate from `PUBLIC_URL`
+    # (a Caddy/Coolify-only, frontend-facing site address that this app's
+    # own Settings never reads, see FOREIGN_ENV_KEYS above): the backend's
+    # own externally-reachable address can differ from the site's, and this
+    # app has no other way to know it. Empty = automatic number-webhook
+    # registration during central onboarding is skipped with a clear error,
+    # never silently pointed at an unreachable localhost URL.
+    KAPSO_WEBHOOK_BASE_URL: str = ""
 
     # Testing
     TESTING: bool = False

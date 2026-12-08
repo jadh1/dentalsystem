@@ -16,6 +16,7 @@ from limits import parse as parse_rate_limit
 from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings as app_settings
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse
@@ -23,13 +24,15 @@ from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
 from .schemas import (
+    KapsoOnboardRequest,
+    KapsoOnboardResponse,
     KapsoSettingsResponse,
     KapsoSettingsUpdate,
     KapsoTemplateMapRequest,
     KapsoTemplateResponse,
     KapsoTestRequest,
 )
-from .service import KapsoService, _parse_ts
+from .service import KapsoNotConfiguredError, KapsoService, _parse_ts
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -95,6 +98,10 @@ def _settings_response(settings) -> KapsoSettingsResponse:
         is_verified=bool(settings and settings.is_verified),
         last_verified_at=settings.last_verified_at if settings else None,
         last_template_sync_at=settings.last_template_sync_at if settings else None,
+        credential_mode=settings.credential_mode if settings else "unconfigured",
+        connection_status=settings.connection_status if settings else "unconfigured",
+        has_kapso_customer=bool(settings and settings.kapso_customer_id),
+        central_onboarding_available=bool(app_settings.KAPSO_API_KEY),
     )
 
 
@@ -116,6 +123,49 @@ async def update_settings(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[KapsoSettingsResponse]:
     settings = await KapsoService.upsert_settings(db, ctx.clinic_id, data.model_dump())
+    return ApiResponse(data=_settings_response(settings))
+
+
+@router.post("/onboard", response_model=ApiResponse[KapsoOnboardResponse])
+async def onboard(
+    data: KapsoOnboardRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoOnboardResponse]:
+    """Connect this clinic's WhatsApp number through Dentisflow's own
+    centrally-managed Kapso account — no Kapso account, API key, or
+    webhook configuration required from the clinic admin. Idempotent and
+    safe to call again (e.g. the hosted link expired, or the admin closed
+    the tab): the clinic's own customer is never recreated, only a fresh
+    setup link is issued."""
+    try:
+        settings, setup_url = await KapsoService.onboard_clinic(
+            db,
+            ctx.clinic_id,
+            success_redirect_url=data.success_redirect_url,
+            failure_redirect_url=data.failure_redirect_url,
+        )
+    except KapsoNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return ApiResponse(
+        data=KapsoOnboardResponse(setup_url=setup_url, connection_status=settings.connection_status)
+    )
+
+
+@router.post("/onboard/disconnect", response_model=ApiResponse[KapsoSettingsResponse])
+async def disconnect_central(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoSettingsResponse]:
+    """Disconnect a centrally-managed clinic's number. Local-only — does
+    not touch the customer/number on Kapso's own platform. Re-onboarding
+    later reuses the same Kapso customer (never recreated)."""
+    try:
+        settings = await KapsoService.disconnect_centrally_managed(db, ctx.clinic_id)
+    except KapsoNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return ApiResponse(data=_settings_response(settings))
 
 
@@ -206,6 +256,39 @@ async def webhook(
     # business-processing latency/correctness by construction — there is
     # nothing else in this function that could slow or fail the ack.
     await KapsoService.stage_event(db, settings.clinic_id, raw, dict(request.headers))
+    await db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- #
+# PUBLIC central-onboarding platform webhook — a DIFFERENT event set than
+# /webhook above (account/phone-number lifecycle only, confirmed via Kapso's
+# own docs — never message/conversation events). One shared project-level
+# secret, not per-clinic, since clinic identity isn't known until the
+# customer id inside the payload is resolved during processing.
+# --------------------------------------------------------------------------- #
+@router.post("/platform-webhook")
+async def platform_webhook(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> dict:
+    _enforce_webhook_rate_limit(
+        _WEBHOOK_IP_FLOOR, f"whatsapp_kapso_platform_webhook_ip:{get_remote_address(request)}"
+    )
+
+    raw = await request.body()
+    if len(raw) > _MAX_WEBHOOK_BODY_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="payload too large"
+        )
+
+    signature = request.headers.get("X-Webhook-Signature", "")
+    if not KapsoService.verify_platform_signature(raw, signature):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid signature")
+
+    # Same ack contract as /webhook: staging is the entire request-path
+    # responsibility, a scheduler job is the sole authoritative processor.
+    await KapsoService.stage_platform_event(db, raw, dict(request.headers))
     await db.commit()
     return {"ok": True}
 

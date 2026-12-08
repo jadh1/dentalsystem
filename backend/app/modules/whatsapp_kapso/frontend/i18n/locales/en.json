@@ -53,6 +53,27 @@
     "onboarding": {
       "label": "WhatsApp sending",
       "description": "WhatsApp is the clinic's preferred channel but Kapso is not connected yet. Connect it so automatic messages can go out."
+    },
+    "central": {
+      "title": "Connect WhatsApp Business",
+      "status": {
+        "unconfigured": "Not connected",
+        "pending": "Connecting…",
+        "connected": "Connected",
+        "error": "Error",
+        "disconnected": "Disconnected"
+      },
+      "selfManagedActive": "This clinic uses its own Kapso account (see Connection below).",
+      "unavailable": "Centralized WhatsApp onboarding is not available on this deployment.",
+      "description": "Connect your WhatsApp number through Dentisflow's own account — no Kapso account, API key, or webhook setup required.",
+      "connect": "Connect WhatsApp Business",
+      "reconnect": "Reconnect",
+      "disconnect": "Disconnect",
+      "disconnected": "WhatsApp disconnected",
+      "disconnectError": "Could not disconnect",
+      "connectError": "Could not start the connection",
+      "pendingHelp": "Finish the setup in the window that opened. This page updates automatically once it's done.",
+      "useOwnAccount": "Use my own Kapso account instead"
     }
   }
 }

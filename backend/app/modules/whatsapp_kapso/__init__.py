@@ -82,7 +82,11 @@ class WhatsappKapsoModule(BaseModule):
         channel_registry.register(KapsoAdapter())
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
-        from .tasks import process_staged_whatsapp_events, purge_whatsapp_kapso_inbound_events
+        from .tasks import (
+            process_staged_whatsapp_events,
+            process_staged_whatsapp_platform_events,
+            purge_whatsapp_kapso_inbound_events,
+        )
 
         return [
             ScheduledJob(
@@ -91,6 +95,13 @@ class WhatsappKapsoModule(BaseModule):
                 trigger="interval",
                 trigger_args={"seconds": 10},
                 name="Process staged whatsapp_kapso inbound events (every 10s)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_process_staged_platform_events",
+                func=process_staged_whatsapp_platform_events,
+                trigger="interval",
+                trigger_args={"seconds": 10},
+                name="Process staged whatsapp_kapso platform events (every 10s)",
             ),
             ScheduledJob(
                 id="whatsapp_kapso_purge_inbound_events",

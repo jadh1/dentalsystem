@@ -12,6 +12,12 @@ import math
 import httpx
 
 KAPSO_BASE = "https://api.kapso.ai/meta/whatsapp/v24.0"
+#: Kapso's own platform API (customers, setup links, number webhooks) —
+#: a different surface than the Meta Cloud API proxy above. Only called
+#: with the central KAPSO_API_KEY (the Dentisflow project's own key),
+#: never a clinic's self-managed key — a self-managed clinic owns its own
+#: Kapso project and has no "customer" in Dentisflow's central project.
+KAPSO_PLATFORM_BASE = "https://api.kapso.ai/platform/v1"
 _TIMEOUT = 30.0
 #: Ceiling for a provider-suggested Retry-After delay. Bigger than any
 #: legitimate Kapso value, but small enough that `timedelta(seconds=...)`
@@ -143,3 +149,94 @@ async def list_templates(api_key: str, business_account_id: str) -> list[dict]:
         params={"status": ["APPROVED", "PENDING", "REJECTED"]},
     )
     return data.get("data", [])
+
+
+async def list_customers(api_key: str, *, external_customer_id: str) -> dict | None:
+    """Find a platform customer by our own external_customer_id.
+
+    The reconciliation primitive for onboarding: Kapso's create-customer
+    call has no server-side idempotency key, so "did we already create
+    this clinic's customer" is answered by searching for it, not by
+    retrying blind. Returns the first match or None.
+    """
+    data = await _get(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/customers",
+        params={"external_customer_id": external_customer_id},
+    )
+    rows = data.get("data") or []
+    return rows[0] if rows else None
+
+
+async def get_customer(api_key: str, customer_id: str) -> dict | None:
+    """GET one platform customer by id, or None if Kapso doesn't have it.
+
+    Used to recover from "we wrote kapso_customer_id locally but never
+    confirmed Kapso actually has it" after a crash between the create
+    call succeeding and our own commit landing.
+    """
+    try:
+        data = await _get(api_key, f"{KAPSO_PLATFORM_BASE}/customers/{customer_id}")
+    except KapsoError as exc:
+        if "404" in str(exc):
+            return None
+        raise
+    return data.get("data") or data
+
+
+async def create_customer(api_key: str, *, name: str, external_customer_id: str) -> dict:
+    """POST a new platform customer. Returns the created customer record."""
+    data = await _post(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/customers",
+        {"customer": {"name": name, "external_customer_id": external_customer_id}},
+    )
+    return data.get("data") or data
+
+
+async def create_setup_link(
+    api_key: str,
+    customer_id: str,
+    *,
+    success_redirect_url: str | None = None,
+    failure_redirect_url: str | None = None,
+    meta_billing_mode: str = "partner_managed",
+    allowed_connection_types: list[str] | None = None,
+) -> dict:
+    """POST a new hosted WhatsApp setup link for a platform customer."""
+    setup_link: dict = {
+        "meta_billing_mode": meta_billing_mode,
+        "allowed_connection_types": allowed_connection_types or ["dedicated"],
+    }
+    if success_redirect_url:
+        setup_link["success_redirect_url"] = success_redirect_url
+    if failure_redirect_url:
+        setup_link["failure_redirect_url"] = failure_redirect_url
+    data = await _post(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/customers/{customer_id}/setup_links",
+        {"setup_link": setup_link},
+    )
+    return data.get("data") or data
+
+
+async def create_number_webhook(
+    api_key: str, phone_number_id: str, *, url: str, secret_key: str, events: list[str]
+) -> dict:
+    """POST a number-scoped ``kind: kapso`` webhook (the one that carries
+    message/conversation events — never the project-level one, which
+    carries only account/phone-lifecycle events, per Kapso's own docs)."""
+    data = await _post(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/whatsapp/phone_numbers/{phone_number_id}/webhooks",
+        {
+            "whatsapp_webhook": {
+                "kind": "kapso",
+                "url": url,
+                "secret_key": secret_key,
+                "events": events,
+                "active": True,
+            }
+        },
+    )
+    return data.get("data") or data

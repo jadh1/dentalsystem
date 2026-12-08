@@ -392,7 +392,27 @@ const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
     'whatsapp_kapso.types.prescription_issued',
     'whatsapp_kapso.types.payment_recorded',
     'whatsapp_kapso.types.credit_note_issued',
-    'whatsapp_kapso.types.treatment_completed'
+    'whatsapp_kapso.types.treatment_completed',
+    // 2026-12-07: central-credential architecture "Connect WhatsApp
+    // Business" onboarding card — shipped en/ar/fr only, same mechanism
+    // as the four keys above; translator review pending for the rest.
+    'whatsapp_kapso.central.title',
+    'whatsapp_kapso.central.status.unconfigured',
+    'whatsapp_kapso.central.status.pending',
+    'whatsapp_kapso.central.status.connected',
+    'whatsapp_kapso.central.status.error',
+    'whatsapp_kapso.central.status.disconnected',
+    'whatsapp_kapso.central.selfManagedActive',
+    'whatsapp_kapso.central.unavailable',
+    'whatsapp_kapso.central.description',
+    'whatsapp_kapso.central.connect',
+    'whatsapp_kapso.central.reconnect',
+    'whatsapp_kapso.central.disconnect',
+    'whatsapp_kapso.central.disconnected',
+    'whatsapp_kapso.central.disconnectError',
+    'whatsapp_kapso.central.connectError',
+    'whatsapp_kapso.central.pendingHelp',
+    'whatsapp_kapso.central.useOwnAccount'
   ]),
   telephony: new Set([
     'telephony.calls.agentExtension',

@@ -26,6 +26,7 @@ KAPSO_TABLES = {
     "whatsapp_kapso_templates",
     "whatsapp_kapso_inbound_events",
     "whatsapp_contact_identities",
+    "whatsapp_kapso_platform_events",
 }
 
 
@@ -61,15 +62,18 @@ def test_whatsapp_kapso_uninstall_roundtrip_is_branch_scoped() -> None:
     )
     baseline_other = before - KAPSO_TABLES
 
-    # `-2`, not `-1` — the branch now has two revisions (wak_0001, wak_0002),
-    # so clearing it needs two steps. `@base` looks more correct on paper,
-    # but in this codebase it isn't viable: Alembic's branch-qualified
-    # `@base` resolves against the full revision graph, which drags in
-    # clinical_notes' `cn_0002` — a migration that deliberately raises
-    # `NotImplementedError` on downgrade (pre-prod, no rollback path
-    # provided) — and aborts the whole command. Stepping back by exactly
-    # this branch's own revision count avoids that unrelated branch entirely.
-    _alembic("downgrade", "whatsapp_kapso@-2")
+    # `-4`, not `-1` — the branch now has four revisions (wak_0001..wak_0004,
+    # the latter two added by the 2026-12-07 central-credential
+    # architecture), so clearing it needs four steps. `@base` looks more
+    # correct on paper, but in this codebase it isn't viable: Alembic's
+    # branch-qualified `@base` resolves against the full revision graph,
+    # which drags in clinical_notes' `cn_0002` — a migration that
+    # deliberately raises `NotImplementedError` on downgrade (pre-prod, no
+    # rollback path provided) — and aborts the whole command. Stepping
+    # back by exactly this branch's own revision count avoids that
+    # unrelated branch entirely. Bump this number again the next time a
+    # revision is added to this branch.
+    _alembic("downgrade", "whatsapp_kapso@-4")
     after_down = _list_tables()
     assert KAPSO_TABLES.isdisjoint(after_down), (
         f"whatsapp_kapso tables survived downgrade: {KAPSO_TABLES & after_down}"

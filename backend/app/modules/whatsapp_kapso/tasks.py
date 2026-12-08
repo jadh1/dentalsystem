@@ -36,6 +36,24 @@ async def process_staged_whatsapp_events() -> None:
         logger.error("whatsapp_kapso inbound-staging tick failed: %s", exc, exc_info=True)
 
 
+async def process_staged_whatsapp_platform_events() -> None:
+    """Scheduled tick: drain due staged central-onboarding platform events
+    (phone number created/disconnected/reconnected, account health). Same
+    isolation contract as ``process_staged_whatsapp_events`` above — a
+    tick-level failure is caught and logged, never propagated."""
+    from .service import KapsoService
+
+    try:
+        async with async_session_maker() as db:
+            processed = await KapsoService.process_staged_platform_events(db)
+            if processed:
+                logger.debug(
+                    "whatsapp_kapso platform-event tick processed %d event(s)", processed
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("whatsapp_kapso platform-event tick failed: %s", exc, exc_info=True)
+
+
 async def purge_whatsapp_kapso_inbound_events() -> None:
     """Scheduled tick: redact raw payloads on old, fully-processed staged
     events (see ``KapsoService.purge_processed_inbound_events`` for the

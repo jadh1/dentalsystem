@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -32,19 +33,53 @@ if TYPE_CHECKING:
 
 
 class WhatsappKapsoSettings(Base, TimestampMixin):
-    """Per-clinic Kapso connection: credentials + connected number."""
+    """Per-clinic Kapso connection: credentials + connected number.
+
+    Two mutually-exclusive credential modes, never stored as a separate
+    field (derived from which columns are populated — see
+    :meth:`credential_mode`):
+
+    - ``self_managed`` — the clinic's own Kapso account. ``api_key_encrypted``
+      / ``webhook_secret_encrypted`` set, ``kapso_customer_id`` null. The
+      only mode that existed before the 2026-12-07 central-architecture
+      investigation; unchanged, zero migration needed for these rows.
+    - ``centrally_managed`` — onboarded through Dentisflow's own Kapso
+      platform account via ``kapso_customer_id``. Credentials resolve to
+      the central ``KAPSO_API_KEY``/``KAPSO_WEBHOOK_SECRET`` env instead
+      (see ``service.KapsoService.resolve_credentials``); this row's own
+      ``api_key_encrypted``/``webhook_secret_encrypted`` stay null — the
+      DB check constraint below makes the two modes impossible to mix.
+
+    ``connection_status`` is the explicit onboarding/connection lifecycle,
+    independent of credential mode: a centrally-managed clinic is
+    ``pending`` from customer-creation until the number webhook fires and
+    flips it to ``connected``; a self-managed clinic goes straight from
+    ``unconfigured`` to ``connected`` once ``PUT /settings`` is called
+    with valid values. Never conflate this with ``is_active`` (an
+    operator kill-switch) or ``is_verified`` (true only after one real
+    successful send — connection existing is not the same as proven to
+    work, see module CLAUDE.md).
+    """
 
     __tablename__ = "whatsapp_kapso_settings"
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), unique=True, index=True)
 
-    api_key_encrypted: Mapped[str] = mapped_column(Text)
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
     # Kapso/Meta phone number id — the tenant key on every webhook event.
-    phone_number_id: Mapped[str] = mapped_column(String(64), index=True)
+    # Null while a centrally-managed clinic's onboarding is still pending.
+    phone_number_id: Mapped[str | None] = mapped_column(String(64), default=None)
     business_account_id: Mapped[str | None] = mapped_column(String(64), default=None)
-    webhook_secret_encrypted: Mapped[str] = mapped_column(Text)
+    webhook_secret_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
     display_phone_number: Mapped[str | None] = mapped_column(String(32), default=None)
+    # The Kapso platform "customer" id this clinic was onboarded as, for
+    # centrally-managed mode only. external_customer_id on Kapso's side is
+    # always str(clinic_id) — a trivial, tamper-proof mapping back here.
+    kapso_customer_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    connection_status: Mapped[str] = mapped_column(
+        String(20), default="unconfigured", server_default="unconfigured"
+    )
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -57,8 +92,32 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
 
     __table_args__ = (
         Index("idx_whatsapp_kapso_settings_clinic", "clinic_id"),
-        Index("idx_whatsapp_kapso_settings_phone_number_id", "phone_number_id"),
+        Index(
+            "uq_whatsapp_kapso_settings_phone_number_id",
+            "phone_number_id",
+            unique=True,
+            postgresql_where=text("phone_number_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_whatsapp_kapso_settings_customer_id",
+            "kapso_customer_id",
+            unique=True,
+            postgresql_where=text("kapso_customer_id IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "NOT (api_key_encrypted IS NOT NULL AND kapso_customer_id IS NOT NULL)",
+            name="ck_whatsapp_kapso_settings_single_credential_mode",
+        ),
     )
+
+    @property
+    def credential_mode(self) -> str:
+        """Derived, never stored: 'self_managed' | 'centrally_managed' | 'unconfigured'."""
+        if self.api_key_encrypted:
+            return "self_managed"
+        if self.kapso_customer_id:
+            return "centrally_managed"
+        return "unconfigured"
 
 
 class WhatsappKapsoTemplate(Base, TimestampMixin):
@@ -182,5 +241,54 @@ class WhatsappContactIdentity(Base, TimestampMixin):
             "username",
             unique=True,
             postgresql_where=text("username IS NOT NULL"),
+        ),
+    )
+
+
+class WhatsappKapsoPlatformEvent(Base, TimestampMixin):
+    """Durable staging row for the central-onboarding platform webhook.
+
+    Same staged-then-processed split as ``WhatsappKapsoInboundEvent`` (Phase
+    A: verify + stage; Phase B: a scheduler job interprets), but ``clinic_id``
+    is nullable: a platform event is keyed by Kapso's own ``customer.id``,
+    resolved to a clinic only during processing — an event referencing an
+    unknown customer is still durably recorded for operator reconciliation,
+    never silently dropped. Idempotent on ``kapso_event_id`` (Kapso's own
+    event id, unique, occasional-volume lifecycle events rather than
+    high-volume messages, so no batching/buffering concerns apply here).
+    """
+
+    __tablename__ = "whatsapp_kapso_platform_events"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    kapso_event_id: Mapped[str] = mapped_column(String(128))
+    event_type: Mapped[str] = mapped_column(String(64))
+    clinic_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("clinics.id", ondelete="SET NULL"), index=True, default=None
+    )
+
+    raw_body: Mapped[bytes] = mapped_column(LargeBinary)
+    headers: Mapped[dict] = mapped_column(JSONB)
+
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    error_message: Mapped[str | None] = mapped_column(Text, default=None)
+
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    clinic: Mapped["Clinic | None"] = relationship(foreign_keys=[clinic_id])
+
+    __table_args__ = (
+        Index(
+            "uq_whatsapp_kapso_platform_events_event_id", "kapso_event_id", unique=True
+        ),
+        Index("idx_whatsapp_kapso_platform_events_clinic", "clinic_id"),
+        Index(
+            "idx_whatsapp_kapso_platform_events_poll",
+            "status",
+            "received_at",
+            postgresql_where=text("status IN ('pending', 'failed')"),
         ),
     )

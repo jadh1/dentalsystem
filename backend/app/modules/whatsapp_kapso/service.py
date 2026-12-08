@@ -22,6 +22,7 @@ from . import client
 from .models import (
     WhatsappContactIdentity,
     WhatsappKapsoInboundEvent,
+    WhatsappKapsoPlatformEvent,
     WhatsappKapsoSettings,
     WhatsappKapsoTemplate,
 )
@@ -42,8 +43,44 @@ def _parse_ts(value) -> datetime | None:
         return None
 
 
+class KapsoNotConfiguredError(Exception):
+    """Neither self-managed nor centrally-managed credentials are usable."""
+
+
 class KapsoService:
     """All clinic-scoped. Secrets encrypted at rest (Fernet)."""
+
+    @staticmethod
+    def resolve_credentials(kapso_settings: WhatsappKapsoSettings) -> tuple[str, str]:
+        """The single authoritative (api_key, webhook_secret) resolution.
+
+        Precedence, atomic per clinic (never a partial mix across modes):
+        the clinic's own encrypted credentials win when present
+        (``self_managed`` — today's only mode, zero behavior change for
+        every pre-2026-12-07 row); otherwise the platform's central
+        ``KAPSO_API_KEY``/``KAPSO_WEBHOOK_SECRET``, only when this row also
+        carries a ``kapso_customer_id`` (``centrally_managed`` — proves this
+        clinic was actually onboarded through the central flow, not an
+        accident of a blank row). Every caller that today decrypts
+        ``api_key_encrypted`` directly must go through this instead.
+        """
+        mode = kapso_settings.credential_mode
+        if mode == "self_managed":
+            api_key = decrypt_password(kapso_settings.api_key_encrypted)
+            webhook_secret = decrypt_password(kapso_settings.webhook_secret_encrypted)
+            if not api_key or not webhook_secret:
+                raise KapsoNotConfiguredError(
+                    "self-managed credentials present but failed to decrypt"
+                )
+            return api_key, webhook_secret
+        if mode == "centrally_managed":
+            if not settings.KAPSO_API_KEY or not settings.KAPSO_WEBHOOK_SECRET:
+                raise KapsoNotConfiguredError(
+                    "clinic is centrally managed but KAPSO_API_KEY/KAPSO_WEBHOOK_SECRET "
+                    "are not configured on this deployment"
+                )
+            return settings.KAPSO_API_KEY, settings.KAPSO_WEBHOOK_SECRET
+        raise KapsoNotConfiguredError("whatsapp_kapso not configured for this clinic")
 
     @staticmethod
     async def get_settings(db: AsyncSession, clinic_id: UUID) -> WhatsappKapsoSettings | None:
@@ -95,8 +132,16 @@ class KapsoService:
 
     @staticmethod
     def verify_signature(settings: WhatsappKapsoSettings, raw_body: bytes, signature: str) -> bool:
-        """HMAC-SHA256(raw_body, webhook_secret), constant-time compare."""
-        secret = decrypt_password(settings.webhook_secret_encrypted)
+        """HMAC-SHA256(raw_body, webhook_secret), constant-time compare.
+
+        Resolves the secret the same way outbound credentials resolve —
+        the clinic's own secret for self-managed, else the central
+        ``KAPSO_WEBHOOK_SECRET`` for a centrally-managed clinic.
+        """
+        try:
+            _, secret = KapsoService.resolve_credentials(settings)
+        except KapsoNotConfiguredError:
+            return False
         if not secret or not signature:
             return False
         expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
@@ -107,7 +152,7 @@ class KapsoService:
         settings = await KapsoService.get_settings(db, clinic_id)
         if settings is None or not settings.business_account_id:
             raise ValueError("Kapso no configurado (falta business_account_id).")
-        api_key = decrypt_password(settings.api_key_encrypted)
+        api_key, _ = KapsoService.resolve_credentials(settings)
         raw = await client.list_templates(api_key, settings.business_account_id)
 
         now = datetime.now(UTC)
@@ -174,7 +219,10 @@ class KapsoService:
         settings = await KapsoService.get_settings(db, clinic_id)
         if settings is None:
             return False, "no configurado"
-        api_key = decrypt_password(settings.api_key_encrypted)
+        try:
+            api_key, _ = KapsoService.resolve_credentials(settings)
+        except KapsoNotConfiguredError as exc:
+            return False, str(exc)
         payload = client.template_payload(to_number, template_name, language, [])
         try:
             await client.send_message(api_key, settings.phone_number_id, payload)
@@ -629,3 +677,408 @@ class KapsoService:
             await KapsoService._create_identity(db, clinic_id, phone=phone, bsuid=bsuid)
         elif phone and not identity.phone_number:
             identity.phone_number = phone
+
+    # ------------------------------------------------------------------ #
+    # Central-credential onboarding (2026-12-07): a clinic connects its own
+    # WhatsApp number through Dentisflow without ever touching Kapso
+    # directly. See whatsapp_kapso/CLAUDE.md "Standing architecture note".
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _external_customer_id(clinic_id: UUID) -> str:
+        """Deterministic, server-derived — NEVER accepted from a request
+        body, so a caller cannot make the platform credential authorize an
+        arbitrary customer/number. Environment-prefixed so two deployments
+        that ever shared one Kapso project by misconfiguration could not
+        collide on one customer id (clinic UUIDs are already globally
+        unique in practice; this is defense in depth, not load-bearing)."""
+        return f"{settings.ENVIRONMENT}:{clinic_id}"
+
+    @staticmethod
+    async def onboard_clinic(
+        db: AsyncSession,
+        clinic_id: UUID,
+        *,
+        success_redirect_url: str | None = None,
+        failure_redirect_url: str | None = None,
+    ) -> tuple[WhatsappKapsoSettings, str]:
+        """Idempotent: ensure a central Kapso customer exists for this
+        clinic, then issue a fresh hosted setup link. Returns (settings, url).
+
+        Concurrency: the row is locked ``FOR UPDATE`` for the duration of
+        customer creation, so two concurrent onboarding requests for the
+        same clinic serialize — the second observes the first's committed
+        ``kapso_customer_id`` and skips straight to issuing its own setup
+        link (harmless: several active links for one customer are fine,
+        each just an alternate URL to the same destination).
+
+        Partial-failure recovery: always search for an existing customer by
+        our own deterministic ``external_customer_id`` before creating one
+        (Kapso's create-customer call has no idempotency key of its own) —
+        recovers correctly if a prior attempt crashed after the Kapso-side
+        create succeeded but before our own commit landed, and makes a
+        repeated onboarding request naturally idempotent too.
+        """
+        if not settings.KAPSO_API_KEY:
+            raise KapsoNotConfiguredError(
+                "central onboarding is not available on this deployment "
+                "(KAPSO_API_KEY not configured)"
+            )
+
+        row = (
+            await db.execute(
+                select(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.clinic_id == clinic_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = WhatsappKapsoSettings(clinic_id=clinic_id)
+            db.add(row)
+            await db.flush()
+
+        if row.credential_mode == "self_managed":
+            raise KapsoNotConfiguredError(
+                "this clinic already has a self-managed Kapso connection; "
+                "remove it before switching to centrally-managed onboarding"
+            )
+        if row.connection_status == "connected":
+            raise KapsoNotConfiguredError(
+                "this clinic is already connected; disconnect it first to re-onboard"
+            )
+
+        if row.kapso_customer_id is None:
+            from app.core.auth.models import Clinic
+
+            clinic = await db.get(Clinic, clinic_id)
+            external_id = KapsoService._external_customer_id(clinic_id)
+
+            existing = await client.list_customers(
+                settings.KAPSO_API_KEY, external_customer_id=external_id
+            )
+            if existing:
+                customer_id = existing["id"]
+            else:
+                created = await client.create_customer(
+                    settings.KAPSO_API_KEY,
+                    name=clinic.name if clinic else str(clinic_id),
+                    external_customer_id=external_id,
+                )
+                customer_id = created["id"]
+
+            row.kapso_customer_id = customer_id
+            row.connection_status = "pending"
+            # Durable checkpoint BEFORE the next external call: if
+            # create_setup_link fails below, the customer id is never lost
+            # or recreated on a retry of this whole method.
+            await db.commit()
+            await db.refresh(row)
+
+        link = await client.create_setup_link(
+            settings.KAPSO_API_KEY,
+            row.kapso_customer_id,
+            success_redirect_url=success_redirect_url,
+            failure_redirect_url=failure_redirect_url,
+            meta_billing_mode="partner_managed",
+            allowed_connection_types=["dedicated"],
+        )
+        return row, link["url"]
+
+    @staticmethod
+    async def disconnect_centrally_managed(
+        db: AsyncSession, clinic_id: UUID
+    ) -> WhatsappKapsoSettings:
+        """Disconnect a centrally-managed clinic's number, locally only.
+
+        Clears the local ``phone_number_id``/``business_account_id`` and
+        flips ``connection_status`` to ``'disconnected'`` — does NOT delete
+        the customer or phone number on Kapso's own platform (that stays an
+        explicit, separate, human action on Kapso's own dashboard; this
+        call only ever changes Dentisflow's own routing). Re-onboarding
+        later reuses the same ``kapso_customer_id`` (never recreated) —
+        confirmed by ``onboard_clinic``'s own idempotent check above.
+        """
+        row = await KapsoService.get_settings(db, clinic_id)
+        if row is None or row.credential_mode != "centrally_managed":
+            raise KapsoNotConfiguredError("this clinic has no centrally-managed connection")
+        row.phone_number_id = None
+        row.business_account_id = None
+        row.display_phone_number = None
+        row.is_active = False
+        row.is_verified = False
+        row.connection_status = "disconnected"
+        await db.commit()
+        return row
+
+    # ------------------------------------------------------------------ #
+    # Central platform webhook: project-level lifecycle events (number
+    # created/disconnected/reconnected, account disabled/restricted/
+    # reinstated/violation) — confirmed via Kapso's own docs to be a
+    # DIFFERENT event set than the per-number message webhook above, never
+    # message/conversation events. Same staged-then-processed split as
+    # inbound message events, own table since clinic_id isn't known until
+    # the customer id is resolved during processing.
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def verify_platform_signature(raw_body: bytes, signature: str) -> bool:
+        """Project-level webhook: always the central ``KAPSO_WEBHOOK_SECRET``
+        — there is no per-clinic secret to resolve here, unlike the
+        per-number message webhook (``verify_signature`` above). Confirmed
+        via Kapso's own docs: identical hex-HMAC-SHA256 scheme for both
+        webhook kinds; only the secret differs, never the algorithm."""
+        secret = settings.KAPSO_WEBHOOK_SECRET
+        if not secret or not signature:
+            return False
+        expected = hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(signature, expected)
+
+    @staticmethod
+    async def stage_platform_event(
+        db: AsyncSession, raw_body: bytes, headers: dict[str, str]
+    ) -> WhatsappKapsoPlatformEvent | None:
+        """Durably persist a signature-verified platform webhook delivery.
+
+        Idempotent on Kapso's own event id, checked explicitly (not via a
+        unique-violation catch) so a duplicate delivery can be logged
+        precisely rather than inferred from a generic DB error. Returns
+        ``None`` for an unparseable payload or one missing ``id``/``event``
+        — the caller still acks 200, since retrying a malformed payload can
+        never help, and Kapso has no way to resend a *corrected* one.
+        """
+        try:
+            payload = json.loads(raw_body)
+        except json.JSONDecodeError:
+            logger.error("platform webhook payload is not valid JSON, dropping")
+            return None
+        event_id = payload.get("id")
+        event_type = payload.get("event")
+        if not event_id or not event_type:
+            logger.error("platform webhook payload missing id/event, dropping: %s", payload)
+            return None
+
+        existing = (
+            await db.execute(
+                select(WhatsappKapsoPlatformEvent.id).where(
+                    WhatsappKapsoPlatformEvent.kapso_event_id == event_id
+                )
+            )
+        ).scalar_one_or_none()
+        if existing:
+            return None  # duplicate delivery — already staged, nothing new to do
+
+        event = WhatsappKapsoPlatformEvent(
+            kapso_event_id=event_id,
+            event_type=event_type,
+            raw_body=raw_body,
+            headers={k.lower(): v for k, v in headers.items()},
+            received_at=datetime.now(UTC),
+        )
+        db.add(event)
+        await db.flush()
+        return event
+
+    @staticmethod
+    async def process_staged_platform_events(db: AsyncSession, limit: int = 50) -> int:
+        """Drain due staged platform events. Mirrors ``process_staged_events``'s
+        batch-lock-then-commit-once shape; no per-clinic fairness window is
+        needed here — these are occasional lifecycle events, not
+        high-volume per-clinic message traffic."""
+        rows = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoPlatformEvent)
+                    .where(
+                        WhatsappKapsoPlatformEvent.status.in_(("pending", "failed")),
+                        WhatsappKapsoPlatformEvent.attempts
+                        < WhatsappKapsoPlatformEvent.max_attempts,
+                    )
+                    .order_by(WhatsappKapsoPlatformEvent.received_at)
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        attempted = 0
+        for event in rows:
+            attempted += 1
+            event_id, event_type = event.id, event.event_type  # captured before any I/O below —
+            # a handler failure rolls back the nested SAVEPOINT it ran in,
+            # which expires every attribute this tick touched on `event`;
+            # reading these two afterward for the log line would otherwise
+            # silently trigger a lazy (sync-context) reload and crash with
+            # MissingGreenlet, confirmed by a live test failure before this
+            # fix — not a hypothetical.
+            payload = json.loads(event.raw_body)
+            customer_id = (payload.get("customer") or {}).get("id")
+            row = None
+            if customer_id:
+                row = (
+                    await db.execute(
+                        select(WhatsappKapsoSettings).where(
+                            WhatsappKapsoSettings.kapso_customer_id == customer_id
+                        )
+                    )
+                ).scalar_one_or_none()
+            # Bookkeeping, not business effect: set outside the nested
+            # transaction below so a handler failure's rollback never
+            # undoes knowing which clinic this event was even about.
+            event.clinic_id = row.clinic_id if row else None
+
+            try:
+                async with db.begin_nested():
+                    await KapsoService._dispatch_platform_event(db, row, event_type, payload)
+            except Exception as exc:  # noqa: BLE001 — isolate one poisoned event
+                logger.error(
+                    "processing failed for staged platform event %s (%s): %s",
+                    event_id,
+                    event_type,
+                    exc,
+                    exc_info=True,
+                )
+                event.attempts += 1
+                event.error_message = str(exc)[:2000]
+                event.status = "failed"
+                continue
+            event.status = "done"
+            event.processed_at = datetime.now(UTC)
+            event.error_message = None
+        await db.commit()
+        return attempted
+
+    @staticmethod
+    async def _dispatch_platform_event(
+        db: AsyncSession,
+        row: WhatsappKapsoSettings | None,
+        event_type: str,
+        payload: dict,
+    ) -> None:
+        """Pure dispatch — ``row`` resolution and ``event.clinic_id``
+        bookkeeping happen in the caller, deliberately outside the nested
+        transaction this call runs in (see ``process_staged_platform_events``:
+        a handler failure must roll back only the business effect, never
+        the record of which clinic the event was even about)."""
+        if row is None:
+            # Not a processing error — durably recorded for operator
+            # reconciliation (e.g. a customer created directly on Kapso's
+            # dashboard, outside Dentisflow's own onboarding flow). Marked
+            # done, not failed: retrying can never resolve an identifier
+            # this system was never told about.
+            logger.warning(
+                "platform event (%s) references an unresolvable Kapso customer %s",
+                event_type,
+                (payload.get("customer") or {}).get("id"),
+            )
+            return
+
+        handler = _PLATFORM_EVENT_HANDLERS.get(event_type)
+        if handler is None:
+            logger.info("platform event type %s has no handler, acknowledged only", event_type)
+            return
+        await handler(db, row, payload)
+
+    @staticmethod
+    async def _on_phone_number_created(
+        db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
+    ) -> None:
+        """A customer completed hosted setup. Fill in the number, then
+        automatically register the number-scoped message webhook — the
+        entire point of central onboarding is that no human ever has to
+        perform this step by hand on Kapso's dashboard."""
+        phone_number_id = payload.get("phone_number_id")
+        if not phone_number_id:
+            raise ValueError("phone_number.created payload missing phone_number_id")
+
+        # Cross-organization collision guard, defense in depth alongside
+        # the DB's own unique index: if another clinic already owns this
+        # number, fail loud rather than silently reassigning it.
+        collision = (
+            await db.execute(
+                select(WhatsappKapsoSettings.clinic_id).where(
+                    WhatsappKapsoSettings.phone_number_id == phone_number_id,
+                    WhatsappKapsoSettings.clinic_id != row.clinic_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if collision:
+            raise ValueError(
+                f"phone_number_id {phone_number_id} is already owned by clinic {collision}"
+            )
+
+        if not settings.KAPSO_WEBHOOK_BASE_URL:
+            raise KapsoNotConfiguredError(
+                "KAPSO_WEBHOOK_BASE_URL is not configured — cannot auto-register "
+                "the number-scoped message webhook for this deployment"
+            )
+
+        row.phone_number_id = phone_number_id
+        row.business_account_id = payload.get("business_account_id")
+        row.display_phone_number = payload.get("display_phone_number")
+
+        await client.create_number_webhook(
+            settings.KAPSO_API_KEY,
+            phone_number_id,
+            url=f"{settings.KAPSO_WEBHOOK_BASE_URL}/api/v1/whatsapp_kapso/webhook",
+            secret_key=settings.KAPSO_WEBHOOK_SECRET,
+            events=[
+                "whatsapp.message.received",
+                "whatsapp.message.sent",
+                "whatsapp.message.delivered",
+                "whatsapp.message.read",
+                "whatsapp.message.failed",
+            ],
+        )
+        row.connection_status = "connected"
+
+    @staticmethod
+    async def _on_phone_number_disconnected(
+        db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
+    ) -> None:
+        row.connection_status = "disconnected"
+        row.is_active = False
+
+    @staticmethod
+    async def _on_phone_number_reconnected(
+        db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
+    ) -> None:
+        row.connection_status = "connected"
+        row.is_active = True
+
+    @staticmethod
+    async def _on_account_restricted(
+        db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
+    ) -> None:
+        row.connection_status = "error"
+
+    @staticmethod
+    async def _on_account_disabled(
+        db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
+    ) -> None:
+        row.connection_status = "error"
+        row.is_active = False
+
+    @staticmethod
+    async def _on_account_reinstated(
+        db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
+    ) -> None:
+        if row.phone_number_id:
+            row.connection_status = "connected"
+            row.is_active = True
+
+
+_PLATFORM_EVENT_HANDLERS = {
+    "whatsapp.phone_number.created": KapsoService._on_phone_number_created,
+    "whatsapp.phone_number.disconnected": KapsoService._on_phone_number_disconnected,
+    "whatsapp.phone_number.reconnected": KapsoService._on_phone_number_reconnected,
+    "whatsapp.account.disabled": KapsoService._on_account_disabled,
+    "whatsapp.account.restricted": KapsoService._on_account_restricted,
+    "whatsapp.account.reinstated": KapsoService._on_account_reinstated,
+    # whatsapp.account.violation deliberately has no automatic state change
+    # — it's a policy warning, not necessarily a loss of service; recorded
+    # via the staged row itself (event_type, raw_body) for operator review,
+    # never silently auto-escalated to 'error'.
+}

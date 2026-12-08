@@ -10,6 +10,11 @@ export interface KapsoSettings {
   is_verified: boolean
   last_verified_at: string | null
   last_template_sync_at: string | null
+  // Central-credential architecture (2026-12-07).
+  credential_mode: 'self_managed' | 'centrally_managed' | 'unconfigured'
+  connection_status: 'unconfigured' | 'pending' | 'connected' | 'error' | 'disconnected'
+  has_kapso_customer: boolean
+  central_onboarding_available: boolean
 }
 
 export interface KapsoTemplate {
@@ -80,16 +85,49 @@ export function useKapso() {
     return res.data
   }
 
+  const onboarding = ref(false)
+
+  async function onboard() {
+    onboarding.value = true
+    try {
+      const res = await api.post<ApiResponse<{ setup_url: string, connection_status: string }>>(
+        `${BASE}/onboard`,
+        {
+          success_redirect_url: window.location.href,
+          failure_redirect_url: window.location.href
+        },
+        { errorToast: false }
+      )
+      return res.data
+    } finally {
+      onboarding.value = false
+    }
+  }
+
+  async function disconnectCentral() {
+    saving.value = true
+    try {
+      const res = await api.post<ApiResponse<KapsoSettings>>(`${BASE}/onboard/disconnect`, {}, { errorToast: false })
+      settings.value = res.data
+      return res.data
+    } finally {
+      saving.value = false
+    }
+  }
+
   return {
     settings,
     templates,
     loading,
     saving,
     syncing,
+    onboarding,
     fetchSettings,
     saveSettings,
     syncTemplates,
     mapTemplate,
-    testConnection
+    testConnection,
+    onboard,
+    disconnectCentral
   }
 }

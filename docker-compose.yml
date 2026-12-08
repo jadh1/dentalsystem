@@ -120,6 +120,8 @@ services:
       # inert until that resolution-precedence change is authorized and
       # built, same category as COPILOT_MAX_TOKENS above.
       KAPSO_API_KEY: ${KAPSO_API_KEY:-}
+      KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
+      KAPSO_WEBHOOK_BASE_URL: ${KAPSO_WEBHOOK_BASE_URL:-}
       # Which provider a clinic's settings lazy-create with before it
       # picks one of its own — must name a provider this deployment
       # actually forwards a credential for (Dentisflow centrally funds

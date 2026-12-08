@@ -5,9 +5,68 @@ import { errorDetail } from '~~/app/utils/error'
 const { t } = useI18n()
 const toast = useToast()
 const {
-  settings, templates, loading, saving, syncing,
-  fetchSettings, saveSettings, syncTemplates, mapTemplate, testConnection
+  settings, templates, loading, saving, syncing, onboarding,
+  fetchSettings, saveSettings, syncTemplates, mapTemplate, testConnection,
+  onboard, disconnectCentral
 } = useKapso()
+
+// Central-credential architecture (2026-12-07): a clinic connects its own
+// number through Dentisflow's own Kapso account — no Kapso account, API
+// key, or webhook configuration required. The pre-existing self-managed
+// form below stays fully intact for clinics that bring their own Kapso
+// account; the two modes are mutually exclusive (enforced server-side),
+// so the self-managed form only shows when centrally-managed isn't active.
+const showSelfManagedForm = ref(false)
+const isCentrallyManaged = computed(() => settings.value?.credential_mode === 'centrally_managed')
+const isSelfManaged = computed(() => settings.value?.credential_mode === 'self_managed')
+
+const connectionStatusColor = computed(() => {
+  switch (settings.value?.connection_status) {
+    case 'connected': return 'success'
+    case 'pending': return 'warning'
+    case 'error': return 'error'
+    case 'disconnected': return 'neutral'
+    default: return 'neutral'
+  }
+})
+
+let pollTimer: ReturnType<typeof setInterval> | undefined
+function startPollingWhilePending() {
+  stopPolling()
+  pollTimer = setInterval(async () => {
+    if (settings.value?.connection_status !== 'pending') {
+      stopPolling()
+      return
+    }
+    await fetchSettings()
+  }, 5000)
+}
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = undefined
+}
+onUnmounted(stopPolling)
+
+async function onConnect() {
+  try {
+    const res = await onboard()
+    window.open(res.setup_url, '_blank', 'noopener')
+    await fetchSettings()
+    if (settings.value?.connection_status === 'pending') startPollingWhilePending()
+  } catch (e) {
+    toast.add({ title: t('whatsapp_kapso.central.connectError'), description: errorDetail(e), color: 'error' })
+  }
+}
+
+async function onDisconnectCentral() {
+  try {
+    await disconnectCentral()
+    stopPolling()
+    toast.add({ title: t('whatsapp_kapso.central.disconnected'), color: 'success' })
+  } catch (e) {
+    toast.add({ title: t('whatsapp_kapso.central.disconnectError'), description: errorDetail(e), color: 'error' })
+  }
+}
 
 // Notification types that can be mapped to an approved WhatsApp template.
 const NOTIFICATION_TYPES = [
@@ -54,6 +113,7 @@ onMounted(async () => {
     form.phone_number_id = settings.value.phone_number_id ?? ''
     form.business_account_id = settings.value.business_account_id ?? ''
     form.display_phone_number = settings.value.display_phone_number ?? ''
+    if (settings.value.connection_status === 'pending') startPollingWhilePending()
   }
 })
 
@@ -129,11 +189,105 @@ function copyWebhook() {
     />
 
     <template v-else>
-      <!-- Connection -->
+      <!-- Central-credential onboarding: "Connect WhatsApp Business" -->
       <UCard>
         <template #header>
           <div class="flex items-center justify-between">
-            <span class="font-medium">{{ t('whatsapp_kapso.connection') }}</span>
+            <span class="font-medium">{{ t('whatsapp_kapso.central.title') }}</span>
+            <UBadge
+              v-if="isCentrallyManaged"
+              :color="connectionStatusColor"
+              variant="subtle"
+            >
+              {{ t(`whatsapp_kapso.central.status.${settings?.connection_status}`) }}
+            </UBadge>
+          </div>
+        </template>
+
+        <div
+          v-if="isSelfManaged"
+          class="text-sm text-gray-500"
+        >
+          {{ t('whatsapp_kapso.central.selfManagedActive') }}
+        </div>
+
+        <div
+          v-else-if="!settings?.central_onboarding_available"
+          class="text-sm text-gray-500"
+        >
+          {{ t('whatsapp_kapso.central.unavailable') }}
+        </div>
+
+        <div
+          v-else-if="!isCentrallyManaged"
+          class="space-y-3"
+        >
+          <p class="text-sm text-gray-500">
+            {{ t('whatsapp_kapso.central.description') }}
+          </p>
+          <UButton
+            icon="i-lucide-message-circle"
+            :loading="onboarding"
+            @click="onConnect"
+          >
+            {{ t('whatsapp_kapso.central.connect') }}
+          </UButton>
+        </div>
+
+        <div
+          v-else
+          class="space-y-3"
+        >
+          <p
+            v-if="settings?.connection_status === 'pending'"
+            class="text-sm text-gray-500"
+          >
+            {{ t('whatsapp_kapso.central.pendingHelp') }}
+          </p>
+          <template v-else-if="settings?.connection_status === 'connected'">
+            <p class="text-sm">
+              <span class="text-gray-500">{{ t('whatsapp_kapso.displayPhone') }}:</span>
+              {{ settings?.display_phone_number }}
+            </p>
+          </template>
+          <div class="flex gap-2">
+            <UButton
+              v-if="settings?.connection_status !== 'connected'"
+              icon="i-lucide-refresh-cw"
+              variant="outline"
+              :loading="onboarding"
+              @click="onConnect"
+            >
+              {{ t('whatsapp_kapso.central.reconnect') }}
+            </UButton>
+            <UButton
+              icon="i-lucide-unplug"
+              variant="outline"
+              color="error"
+              :loading="saving"
+              @click="onDisconnectCentral"
+            >
+              {{ t('whatsapp_kapso.central.disconnect') }}
+            </UButton>
+          </div>
+        </div>
+      </UCard>
+
+      <!-- Self-managed connection (own Kapso account) -->
+      <UCard v-if="!isCentrallyManaged">
+        <template #header>
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <span class="font-medium">{{ t('whatsapp_kapso.connection') }}</span>
+              <UButton
+                v-if="!isSelfManaged"
+                variant="link"
+                size="xs"
+                @click="showSelfManagedForm = !showSelfManagedForm"
+              >
+                {{ t('whatsapp_kapso.central.useOwnAccount') }}
+              </UButton>
+            </div>
             <UBadge
               v-if="settings?.is_verified"
               color="success"
@@ -151,7 +305,10 @@ function copyWebhook() {
           </div>
         </template>
 
-        <div class="space-y-3">
+        <div
+          v-if="isSelfManaged || showSelfManagedForm"
+          class="space-y-3"
+        >
           <UFormField
             :label="t('whatsapp_kapso.apiKey')"
             :help="settings?.has_api_key ? t('whatsapp_kapso.secretStored') : ''"
@@ -204,8 +361,9 @@ function copyWebhook() {
         </div>
       </UCard>
 
-      <!-- Webhook URL -->
-      <UCard>
+      <!-- Webhook URL (self-managed only — a centrally-managed clinic's
+           number-scoped webhook is registered automatically) -->
+      <UCard v-if="!isCentrallyManaged">
         <template #header>
           <span class="font-medium">{{ t('whatsapp_kapso.webhook') }}</span>
         </template>
