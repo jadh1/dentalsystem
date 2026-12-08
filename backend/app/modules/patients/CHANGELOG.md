@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- feat: new `PatientImportLog` model (`pat_0006`) — every non-dry-run
+  `POST /patients/import.csv` commit writes exactly one append-only row
+  (clinic, source, total/created/skipped/error counts, actor) in the
+  same transaction as the created patients, so a partial-batch failure
+  can never leave a log claiming more created than actually exist.
+  New `GET /patients/import.csv/history` (`patients.write`, paginated,
+  newest first) lists past commits.
+
 - feat: `POST /patients` now surfaces `PatientService.create_patient`'s
   duplicate check (previous entry) at the HTTP layer — a likely duplicate
   answers `409` with a plain-string message naming the existing patient

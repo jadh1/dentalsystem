@@ -499,14 +499,28 @@ async def test_a_mid_batch_failure_rolls_back_both_patients_and_the_log_row(
     monkeypatch.setattr(patients_service.PatientService, "create_patient", _fail_on_third_row)
 
     content = "first_name,last_name\n" + "\n".join(f"P{i},Test" for i in range(5)) + "\n"
-    response = await client.post(
-        "/api/v1/patients/import.csv?dry_run=false",
-        files={"file": ("patients.csv", content.encode(), "text/csv")},
-        headers=auth_headers,
-    )
-    assert (
-        response.status_code >= 500
-    )  # the unhandled error must surface, not be silently swallowed
+
+    # get_db rolls back the real request's session on any unhandled
+    # exception (confirmed directly in app/database.py) and main.py's
+    # app-level Exception handler answers a clean 500 in production —
+    # but this test's ``client`` fixture shares one bare session across
+    # requests via an override with no try/except of its own (see
+    # tests/conftest.py's ``override_get_db``), and Starlette's
+    # ServerErrorMiddleware re-raises after sending its response, which
+    # this harness's ASGITransport (raise_app_exceptions=True, the
+    # default) propagates straight to the caller instead of handing
+    # back a response object. Same precedent as
+    # test_budget_acceptance_rolls_back_when_the_plan_cannot_activate in
+    # test_plan_budget_lifecycle.py: catch the real exception here, then
+    # roll back the shared session explicitly before asserting on it.
+    with pytest.raises(RuntimeError, match="simulated mid-batch failure"):
+        await client.post(
+            "/api/v1/patients/import.csv?dry_run=false",
+            files={"file": ("patients.csv", content.encode(), "text/csv")},
+            headers=auth_headers,
+        )
+
+    await db_session.rollback()
     assert (
         await db_session.execute(select(Patient).where(Patient.first_name.like("P%")))
     ).scalars().all() == []

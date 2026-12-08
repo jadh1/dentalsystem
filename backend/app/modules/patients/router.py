@@ -7,7 +7,6 @@ Medical history, emergency contact, legal guardian and alerts live in
 the ``patients_clinical`` module after Fase B.4.
 """
 
-import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -40,8 +39,6 @@ from .schemas import (
     PatientUpdate,
 )
 from .service import DuplicatePatientError, PatientService
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -191,45 +188,30 @@ async def import_patients_csv(
         )
     else:
         # The created patients and this commit's PatientImportLog row
-        # must land together or not at all. Rolled back explicitly
-        # here (not left to get_db's own rollback-on-exception alone):
-        # Starlette's ServerErrorMiddleware re-raises after sending its
-        # response, and with this test harness's ASGITransport
-        # (raise_app_exceptions=True, the default) a raw, unconverted
-        # exception would escape the client call entirely instead of
-        # coming back as a response with a status code — so a mid-batch
-        # failure here is caught, rolled back, and turned into a clean
-        # 500 rather than left unhandled. See
-        # test_a_mid_batch_failure_rolls_back_both_patients_and_the_log_row.
-        try:
-            if valid:
-                patients, skipped = await import_patients(
-                    db,
-                    ctx.clinic_id,
-                    valid,
-                    allow_duplicates=allow_duplicates,
-                    created_by_user_id=ctx.user_id,
-                )
-                created = len(patients)
-            db.add(
-                PatientImportLog(
-                    clinic_id=ctx.clinic_id,
-                    source="csv",
-                    total_rows=total,
-                    created_count=created,
-                    skipped_count=skipped,
-                    error_count=len(errors),
-                    performed_by_user_id=ctx.user_id,
-                )
+        # land together or not at all: get_db's own exception handling
+        # (app/database.py) already rolls back the whole session on any
+        # unhandled error, and main.py's app-level Exception handler
+        # already answers a clean 500 — no extra handling needed here.
+        if valid:
+            patients, skipped = await import_patients(
+                db,
+                ctx.clinic_id,
+                valid,
+                allow_duplicates=allow_duplicates,
+                created_by_user_id=ctx.user_id,
             )
-            await db.flush()
-        except Exception as exc:
-            logger.exception("CSV import commit failed for clinic %s", ctx.clinic_id)
-            await db.rollback()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Import failed and was rolled back; no patients were created.",
-            ) from exc
+            created = len(patients)
+        db.add(
+            PatientImportLog(
+                clinic_id=ctx.clinic_id,
+                source="csv",
+                total_rows=total,
+                created_count=created,
+                skipped_count=skipped,
+                error_count=len(errors),
+                performed_by_user_id=ctx.user_id,
+            )
+        )
     return ApiResponse(
         data=PatientImportReport(
             total=total,
