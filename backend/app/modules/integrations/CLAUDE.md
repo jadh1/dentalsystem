@@ -118,6 +118,17 @@ tokens: it enforces scopes via `require_scope()`, rate-limits per token
 `X-RateLimit-*` headers. Single-process rate limiting — documented
 limitation.
 
+## Known gaps, pending authorization (Stage A, not yet built)
+
+- **`on_patient_created` has zero bulk-send gating.** Unlike `notifications` (default-safe via
+  `auto_send: False`), this module's webhook delivery has no equivalent switch — every clinic
+  subscription to `patient.created` gets one queued HMAC-signed delivery per patient,
+  unconditionally. A 1,000-row CSV import or full-practice migration fires 1,000 webhook
+  deliveries to whatever external endpoint a clinic has configured, with no way to suppress it
+  today. A unified `suppress_triggered_notifications` policy (read from the `patient.created`
+  payload, shared with `notifications/handlers.py`) is proposed, not implemented. See
+  `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
+
 ## Dependencies
 
 `manifest.depends = ["patients"]`. `agenda` is deliberately NOT
