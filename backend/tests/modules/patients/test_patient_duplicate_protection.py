@@ -19,6 +19,7 @@ unchanged, breaking that test's premise.
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -120,6 +121,67 @@ async def test_phone_match_against_a_legacy_unnormalized_stored_number(db_sessio
             },
         )
     assert exc.value.match.patient_id == legacy.id
+
+
+async def test_create_patient_raises_on_email_and_date_of_birth_match(db_session, clinic):
+    """Tier 2: email + date_of_birth match on their own, independent of
+    phone or name — a different name and a different phone on each side
+    must not stop this tier from catching the match (and must not
+    accidentally exercise tier 3 instead)."""
+    await PatientService.create_patient(
+        db_session,
+        clinic.id,
+        {
+            "first_name": "Ana",
+            "last_name": "Garcia",
+            "phone": "+34600111222",
+            "email": "ana@example.com",
+            "date_of_birth": date(1990, 5, 1),
+        },
+    )
+    with pytest.raises(DuplicatePatientError) as exc:
+        await PatientService.create_patient(
+            db_session,
+            clinic.id,
+            {
+                "first_name": "Eva",
+                "last_name": "Lopez",
+                "phone": "+34699999999",
+                "email": "Ana@Example.com",  # case-insensitive match
+                "date_of_birth": date(1990, 5, 1),
+            },
+        )
+    assert exc.value.match.matched_on == "email+date_of_birth"
+
+
+async def test_same_email_different_date_of_birth_is_not_a_duplicate(db_session, clinic):
+    """Tier 2 requires both email AND date_of_birth to match. A shared
+    email with a different date_of_birth must not itself flag a
+    duplicate — and the differing name/phone used here must not trip
+    tier 3 either, which is what actually proves tier 2 is the gate."""
+    await PatientService.create_patient(
+        db_session,
+        clinic.id,
+        {
+            "first_name": "Ana",
+            "last_name": "Garcia",
+            "phone": "+34600111222",
+            "email": "shared@example.com",
+            "date_of_birth": date(1990, 5, 1),
+        },
+    )
+    patient = await PatientService.create_patient(
+        db_session,
+        clinic.id,
+        {
+            "first_name": "Eva",
+            "last_name": "Lopez",
+            "phone": "+34699999999",
+            "email": "shared@example.com",
+            "date_of_birth": date(1985, 1, 1),
+        },
+    )
+    assert patient.id is not None
 
 
 async def test_differing_national_id_overrides_a_phone_and_name_match(db_session, clinic):

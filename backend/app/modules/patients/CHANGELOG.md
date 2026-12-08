@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: `PatientService.create_patient` — the one chokepoint every creation path (manual, lead conversion, CSV import, migration_import) goes through — now runs a tiered duplicate check (national_id, else email+date_of_birth, else phone+name, with a differing national_id vetoing a weaker match) and holds a per-clinic `pg_advisory_xact_lock` for the transaction so two concurrent creates for the same clinic can no longer both succeed. New opt-in `allow_duplicate`/`created_by_user_id` keyword args let a caller override with an audited `patient.created` payload (`duplicate_override_of`, `duplicate_override_matched_on`, `user_id`); existing callers are unaffected.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `PatientSectionEditModal.vue`'s gender + document-type `USelect`s were missing `class="w-full"` (narrower than the stacked form's other fields) — dropdown-width defect family, see root `CLAUDE.md`.
