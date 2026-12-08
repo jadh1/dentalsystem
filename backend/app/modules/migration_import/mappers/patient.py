@@ -37,8 +37,9 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from app.modules.patients.service import PatientService
+from app.modules.patients.service import DuplicatePatientError, PatientService
 
+from ..models import ImportWarning
 from .base import MapperContext
 from .patient_alert import PatientAlertMapper
 
@@ -263,7 +264,50 @@ class PatientMapper:
         # Drop None to let SQLAlchemy column defaults apply.
         data = {k: v for k, v in data.items() if v is not None}
 
-        patient = await PatientService.create_patient(ctx.db, ctx.clinic_id, data)
+        # A full-practice migration imports patients who have been
+        # with the clinic for years — it must never trigger a welcome
+        # message / webhook as if they'd just signed up today.
+        #
+        # Two DIFFERENT legacy records (distinct canonical_uuid) that
+        # happen to share phone+name, national_id, or email+dob now
+        # raise DuplicatePatientError here (Task 2) — this is NOT the
+        # same-record re-run case the early ``existing is not None``
+        # return above already handles. Simply swallowing the error
+        # and returning None would leave this canonical_uuid
+        # unresolved, silently orphaning every dependent
+        # clinical/financial record for this legacy patient in the
+        # rest of the job. Instead, resolve to the MATCHED,
+        # already-existing patient — exactly mirroring the mapper's
+        # own idempotency early-return above.
+        try:
+            patient = await PatientService.create_patient(
+                ctx.db,
+                ctx.clinic_id,
+                data,
+                suppress_triggered_notifications=True,
+            )
+            resolved_patient_id = patient.id
+        except DuplicatePatientError as exc:
+            ctx.db.add(
+                ImportWarning(
+                    job_id=ctx.job_id,
+                    entity_type="patient",
+                    source_id=source_id,
+                    severity="warning",
+                    code="patient.possible_duplicate",
+                    message=(
+                        f"Posible paciente duplicado: este registro se ha asociado al "
+                        f"paciente existente {exc.match.patient_id} ({exc.match.matched_on}) "
+                        "en lugar de crear uno nuevo."
+                    ),
+                    raw_data={
+                        "matched_patient_id": str(exc.match.patient_id),
+                        "matched_on": exc.match.matched_on,
+                    },
+                )
+            )
+            resolved_patient_id = exc.match.patient_id
+            patient = None  # no new Patient row — nothing below may assume `patient` exists
 
         # Gesdén stores a free-text patient-level narrative in
         # ``Pacientes.Notas`` (dental-bridge exports it as
@@ -275,19 +319,21 @@ class PatientMapper:
         # structured destinations (Allergy, Medication,
         # SystemicDisease, MedicalContext flags) absorb whatever fits
         # the rules; the catch-all "general" branch appends the
-        # remainder to ``Patient.notes``.
+        # remainder to ``Patient.notes``. On a duplicate match this
+        # absorbs onto the MATCHED patient's chart rather than
+        # silently discarding the duplicate legacy record's notes.
         notes_blob = (payload.get("notes") or "").strip()
         if notes_blob:
-            await self._absorb_patient_notes(ctx, patient.id, notes_blob, source_id)
+            await self._absorb_patient_notes(ctx, resolved_patient_id, notes_blob, source_id)
 
         await ctx.resolver.set(
             entity_type="patient",
             canonical_uuid=canonical_uuid,
             source_system=source_system,
             dentisflow_table="patients",
-            dentisflow_id=patient.id,
+            dentisflow_id=resolved_patient_id,
         )
-        return patient.id
+        return resolved_patient_id
 
     async def _absorb_patient_notes(
         self,

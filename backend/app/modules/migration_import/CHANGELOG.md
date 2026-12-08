@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fix: the patient mapper now suppresses patient-facing notification/webhook sends for every row it creates (`suppress_triggered_notifications=True`, matching Task 2's `PatientService.create_patient` flag) — a full-practice migration no longer bulk-sends welcome messages/webhooks for patients who have been with the clinic for years. Two *different* legacy records (distinct `canonical_uuid`) sharing phone+name, national_id, or email+date_of_birth now resolve `DuplicatePatientError` to the already-matched patient instead of failing the row: records one `ImportWarning` (`patient.possible_duplicate`), absorbs the duplicate's free-text notes onto the matched patient's chart, and — via `ctx.resolver.set(...)` — resolves the duplicate's `canonical_uuid` to the matched patient's id so every dependent mapper (treatments, payments, appointments, …) in the rest of the job still attaches correctly. See root `CLAUDE.md`'s Stage A core-system-stabilization roadmap and the patients module's duplicate-detection work (Task 2).
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix(#872): the planned/performed shadow dedup no longer pairs rows that become administrative notes. Free-text notes (no `IdTto`, no clinical `IdTipoOdg`, no teeth) all shared one legacy key per patient, so an unfinished note dated before a finished one was dropped as its "planned twin". A vTiger test import lost 195 notes this way.

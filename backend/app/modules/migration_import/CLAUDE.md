@@ -67,13 +67,22 @@ mappers. Used to bump `ImportJob.processed_entities`.
 
 ## Known gaps, pending authorization (Stage A, not yet built)
 
-- **Bulk-notification safety** — `mappers/patient.py`'s fallback-creation path calls
-  `PatientService.create_patient` directly, same as CSV import, so a full-practice migration can
-  trigger mass `notifications`/`integrations` sends/webhooks for patients who have been with the
-  clinic for years, under a clinic's `auto_send: true` setting. A unified
-  `suppress_triggered_notifications` policy (default `True` for bulk paths) covering both this
-  module and `patients/csv_import.py` is proposed, not implemented. See
+- **Bulk-notification safety — CLOSED for this module.** `mappers/patient.py`'s `apply()` now
+  calls `PatientService.create_patient(..., suppress_triggered_notifications=True)`, so a
+  full-practice migration never triggers mass `notifications`/`integrations` sends/webhooks for
+  patients who have been with the clinic for years, regardless of a clinic's `auto_send: true`
+  setting. `patients/csv_import.py`'s own call site is a separate module and still does not pass
+  this flag — see that module's own gaps note. See
   `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
+- **Duplicate match during import — CLOSED.** Since `PatientService.create_patient` can now raise
+  `DuplicatePatientError` for two *different* legacy records (distinct `canonical_uuid`) that
+  share phone+name, national_id, or email+date_of_birth, `mappers/patient.py` catches it and
+  resolves the duplicate's `canonical_uuid` to the already-matched patient (`ctx.resolver.set(...)`),
+  records an `ImportWarning` (`patient.possible_duplicate`), and absorbs the duplicate's free-text
+  notes onto the matched patient's chart — mirroring the mapper's own pre-existing re-run
+  idempotency path. Every dependent mapper (treatments, payments, appointments, …) that resolves
+  this `canonical_uuid` via `ctx.resolver` still attaches to the correct (matched) patient instead
+  of silently orphaning. Covered by `backend/tests/modules/migration_import/test_patient_mapper.py`.
 - **Concurrent-creation race** — this module's own dedup (`ctx.resolver` keyed on the legacy
   system's `canonical_uuid`) is structurally sound for its identity model and is not itself the
   gap, but whether a migration job could race a manual/CSV patient creation against the same
