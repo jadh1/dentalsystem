@@ -34,6 +34,12 @@ export interface PatientImportReport {
    * untouched.
    */
   detected_headers?: string[] | null
+  /**
+   * Task 15: populated only by the ``.xlsx`` path (a CSV text cell
+   * carries no such ambiguity) — never blocking, never auto-rejected,
+   * just visible. Optional for the same reason ``detected_headers`` is.
+   */
+  phone_format_warnings?: CsvRowError[]
 }
 
 /** Source header -> known column name (or ``"full_name"``), server-validated. */

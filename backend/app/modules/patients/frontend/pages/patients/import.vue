@@ -334,7 +334,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
               :key="inputKey"
               class="w-full"
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               @change="onFileChange"
             />
           </UFormField>
@@ -590,6 +590,28 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
               :label="t('patients.import.report.allowDuplicates')"
               :description="t('patients.import.report.allowDuplicatesHelp')"
             />
+          </div>
+
+          <div
+            v-if="report.phone_format_warnings?.length"
+            class="space-y-2"
+          >
+            <h3 class="font-medium">
+              {{ t('patients.import.report.phoneWarningsTitle') }}
+            </h3>
+            <p class="text-sm text-subtle">
+              {{ t('patients.import.report.phoneWarningsHint') }}
+            </p>
+            <ul class="text-sm divide-y divide-default border border-warning-accent/40 rounded-md">
+              <li
+                v-for="warning in report.phone_format_warnings"
+                :key="`w-${warning.row}`"
+                class="px-3 py-2 flex gap-3"
+              >
+                <span class="text-subtle shrink-0">{{ t('patients.import.report.row', { row: warning.row }) }}</span>
+                <span class="break-words min-w-0">{{ warning.message }}</span>
+              </li>
+            </ul>
           </div>
 
           <UAlert

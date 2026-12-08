@@ -155,8 +155,8 @@
   "patients": {
     "import": {
       "listAction": "Importar CSV",
-      "title": "Importar pacientes desde CSV",
-      "subtitle": "Sube un archivo CSV para añadir varios pacientes a la vez. Primero se revisa el archivo; no se guarda nada hasta que lo confirmes.",
+      "title": "Importar pacientes desde CSV o Excel",
+      "subtitle": "Sube un archivo CSV o Excel para añadir varios pacientes a la vez. Primero se revisa el archivo; no se guarda nada hasta que lo confirmes.",
       "back": "Volver a pacientes",
       "format": {
         "title": "Formato del archivo",
@@ -166,7 +166,7 @@
         "limits": "Hasta {rows} filas y 1 MB por archivo. Divide un archivo más grande en varios e impórtalos uno tras otro.",
         "template": "Descargar plantilla"
       },
-      "file": "Archivo CSV",
+      "file": "Archivo CSV o Excel",
       "check": "Revisar archivo",
       "checkFailed": "No se ha podido revisar el archivo.",
       "commitFailed": "La importación ha fallado. Revisa la lista de pacientes antes de volver a intentarlo: es posible que algunos ya se hayan creado.",
@@ -198,6 +198,8 @@
         "duplicates": "Posibles duplicados",
         "errorsTitle": "Filas con errores",
         "errorsHint": "Estas filas no se importarán. Corrígelas en el archivo y vuelve a importarlo.",
+        "phoneWarningsTitle": "Números de teléfono ambiguos",
+        "phoneWarningsHint": "Estas filas se importaron, pero su número de teléfono estaba guardado como un número en la hoja de cálculo — puede haberse perdido un cero inicial. Por favor, confírmalos.",
         "row": "Fila {row}",
         "downloadErrors": "Descargar errores (CSV)",
         "duplicatesTitle": "Posibles duplicados",

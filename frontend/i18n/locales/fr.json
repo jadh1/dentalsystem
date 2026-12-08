@@ -180,8 +180,8 @@
   "patients": {
     "import": {
       "listAction": "Importer un CSV",
-      "title": "Importer des patients depuis un CSV",
-      "subtitle": "Téléversez un fichier CSV pour ajouter plusieurs patients à la fois. Le fichier est d'abord vérifié ; rien n'est enregistré avant votre confirmation.",
+      "title": "Importer des patients depuis un CSV ou Excel",
+      "subtitle": "Téléversez un fichier CSV ou Excel pour ajouter plusieurs patients à la fois. Le fichier est d'abord vérifié ; rien n'est enregistré avant votre confirmation.",
       "back": "Retour aux patients",
       "format": {
         "title": "Format du fichier",
@@ -191,7 +191,7 @@
         "limits": "Jusqu'à {rows} lignes et 1 Mo par fichier. Découpez un fichier plus grand en plusieurs et importez-les l'un après l'autre.",
         "template": "Télécharger le modèle"
       },
-      "file": "Fichier CSV",
+      "file": "Fichier CSV ou Excel",
       "check": "Vérifier le fichier",
       "checkFailed": "Le fichier n'a pas pu être vérifié.",
       "commitFailed": "L'import a échoué. Vérifiez la liste des patients avant de réessayer : certains patients ont peut-être déjà été créés.",
@@ -223,6 +223,8 @@
         "duplicates": "Doublons possibles",
         "errorsTitle": "Lignes avec erreurs",
         "errorsHint": "Ces lignes ne seront pas importées. Corrigez-les dans le fichier et importez-le à nouveau.",
+        "phoneWarningsTitle": "Numéros de téléphone ambigus",
+        "phoneWarningsHint": "Ces lignes ont été importées, mais leur numéro de téléphone était stocké comme un nombre dans le tableau — un zéro initial a peut-être été perdu. Veuillez les vérifier.",
         "row": "Ligne {row}",
         "downloadErrors": "Télécharger les erreurs (CSV)",
         "duplicatesTitle": "Doublons possibles",

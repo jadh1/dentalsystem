@@ -20,11 +20,13 @@ from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
 from .csv_import import (
+    MAX_CSV_BYTES,
+    MAX_XLSX_BYTES,
     CsvImportError,
     find_duplicate_lines,
     import_patients,
     read_upload_limited,
-    validate_patient_csv,
+    validate_patient_file,
 )
 from .location_access import PatientLocationAccessError, PatientLocationAccessService
 from .models import Patient, PatientImportLog
@@ -178,12 +180,17 @@ async def import_patients_csv(
     ``column_mapping`` (Task 11) is an optional JSON-encoded form field
     (a flat ``{source_header: target_field}`` object) alongside ``file``
     — multipart requests can't carry a second JSON body, so it rides as
-    a form field, parsed here and handed to ``validate_patient_csv``
+    a form field, parsed here and handed to ``validate_patient_file``
     which validates it before applying it. When the file's headers
     don't resolve to known columns and no mapping was given (or the one
     given still doesn't resolve them), the response carries
     ``detected_headers`` instead of a normal report — nothing is
-    validated, previewed for duplicates, or committed in that case."""
+    validated, previewed for duplicates, or committed in that case.
+
+    Accepts either ``.csv`` or ``.xlsx`` (Task 15) — dispatched by
+    filename extension, sharing this same endpoint, mapping contract,
+    duplicate review, and suppression logic; only the byte cap differs
+    (spreadsheets compress, so ``.xlsx`` gets a larger one)."""
     parsed_mapping: dict[str, str] | None = None
     if column_mapping:
         try:
@@ -199,11 +206,18 @@ async def import_patients_csv(
                 detail="column_mapping must be a JSON object",
             )
 
+    filename = file.filename or ""
+    is_xlsx = filename.lower().endswith(".xlsx")
     try:
-        content = await read_upload_limited(file)
+        content = await read_upload_limited(file, MAX_XLSX_BYTES if is_xlsx else MAX_CSV_BYTES)
         clinic_country = (ctx.clinic.settings or {}).get("country") or "LB"
-        valid, errors, total, lines, detected_headers = validate_patient_csv(
-            content, clinic_country=clinic_country, column_mapping=parsed_mapping
+        valid, errors, total, lines, detected_headers, phone_format_warnings = (
+            validate_patient_file(
+                content,
+                filename=filename,
+                clinic_country=clinic_country,
+                column_mapping=parsed_mapping,
+            )
         )
     except CsvImportError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
@@ -234,7 +248,7 @@ async def import_patients_csv(
             db.add(
                 PatientImportLog(
                     clinic_id=ctx.clinic_id,
-                    source="csv",
+                    source="xlsx" if is_xlsx else "csv",
                     total_rows=total,
                     created_count=created,
                     skipped_count=skipped,
@@ -251,6 +265,7 @@ async def import_patients_csv(
             errors=errors,
             duplicates=duplicates,
             detected_headers=detected_headers,
+            phone_format_warnings=phone_format_warnings,
         )
     )
 

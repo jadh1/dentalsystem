@@ -60,6 +60,12 @@ dependencies = [
     "anthropic>=0.40",
     # telephony module: E.164 normalization of caller numbers (issue #64).
     "phonenumbers>=8.13",
+    # patients module: .xlsx import (Task 15 of the patient-import
+    # data-integrity plan). Security-checked before adding: its one
+    # historical advisory (CVE-2017-5992, XXE) was fixed in 2.4.2 —
+    # 3.1.5 and its only dependency (et-xmlfile) both show zero known
+    # vulnerabilities per OSV as of 2026-12-08.
+    "openpyxl>=3.1.5",
     # imaging_viewer (study index + PNG render) and imaging_ai (pano
     # DICOM→PNG input, nnU-Net volume stacking) both need pydicom pixel
     # ops + numpy; declared so installs get full functionality.

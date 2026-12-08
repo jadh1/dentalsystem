@@ -168,6 +168,10 @@ class PatientImportReport(BaseModel):
     # column_mapping was supplied — optional so Task 9's pre-existing
     # report-shaped test literals keep validating untouched.
     detected_headers: list[str] | None = None
+    # Task 15: populated only by the .xlsx path (CSV text cells carry no
+    # such ambiguity) — never blocking, never auto-rejected, just visible.
+    # Optional/empty-default for the same reason detected_headers is.
+    phone_format_warnings: list[CsvRowError] = []
 
 
 # --- Cross-location access (Phase 4 Batch 3) ------------------------------

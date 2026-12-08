@@ -180,8 +180,8 @@
   "patients": {
     "import": {
       "listAction": "Import CSV",
-      "title": "Import patients from CSV",
-      "subtitle": "Upload a CSV file to add several patients at once. The file is checked first; nothing is saved until you confirm.",
+      "title": "Import patients from CSV or Excel",
+      "subtitle": "Upload a CSV or Excel file to add several patients at once. The file is checked first; nothing is saved until you confirm.",
       "back": "Back to patients",
       "format": {
         "title": "File format",
@@ -191,7 +191,7 @@
         "limits": "Up to {rows} rows and 1 MB per file. Split a larger file into several and import them one after another.",
         "template": "Download template"
       },
-      "file": "CSV file",
+      "file": "CSV or Excel file",
       "check": "Check file",
       "checkFailed": "The file could not be checked.",
       "commitFailed": "The import failed. Check the patient list before trying again: some patients may already have been created.",
@@ -223,6 +223,8 @@
         "duplicates": "Possible duplicates",
         "errorsTitle": "Rows with errors",
         "errorsHint": "These rows will not be imported. Fix them in the file and import it again.",
+        "phoneWarningsTitle": "Ambiguous phone numbers",
+        "phoneWarningsHint": "These rows were imported, but their phone number was stored as a number in the spreadsheet — a leading zero may have been lost. Please confirm them.",
         "row": "Row {row}",
         "downloadErrors": "Download errors (CSV)",
         "duplicatesTitle": "Possible duplicates",
