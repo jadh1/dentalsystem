@@ -76,6 +76,33 @@ export function csvImportTemplate(): string {
   return `${CSV_IMPORT_COLUMNS.join(',')}\n${example.join(',')}\n`
 }
 
+/**
+ * Client-side error-report CSV generation with formula-injection protection.
+ * If a message starts with =, +, -, @, or \t (tab), prepend a single apostrophe
+ * to defuse formula interpretation in Excel/Google Sheets.
+ */
+export function errorReportCsv(report: PatientImportReport): string {
+  const lines: string[] = ['row,message']
+
+  for (const error of report.errors) {
+    let message = error.message
+
+    // Formula-injection protection: prepend apostrophe if starts with formula char
+    if (message && /^[=+\-@\t]/.test(message)) {
+      message = `'${message}`
+    }
+
+    // Escape quotes by doubling them (CSV standard)
+    message = message.replace(/"/g, '""')
+
+    // Always quote the message field to protect against commas, newlines, etc.
+    const csvLine = `${error.row},"${message}"`
+    lines.push(csvLine)
+  }
+
+  return lines.join('\n') + '\n'
+}
+
 export function usePatientCsvImport() {
   const api = useApi()
 

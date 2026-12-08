@@ -6,6 +6,7 @@ import {
   CSV_IMPORT_MAX_ROWS,
   CSV_IMPORT_REQUIRED_COLUMNS,
   csvImportTemplate,
+  errorReportCsv,
   usePatientCsvImport,
   type CsvRowDuplicate,
   type PatientImportReport
@@ -104,6 +105,19 @@ function downloadTemplate() {
   const link = document.createElement('a')
   link.href = url
   link.download = 'patients_template.csv'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  window.URL.revokeObjectURL(url)
+}
+
+function downloadErrorReport() {
+  if (!report.value) return
+  const blob = new Blob([errorReportCsv(report.value)], { type: 'text/csv;charset=utf-8' })
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'patients_import_errors.csv'
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -302,6 +316,15 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
                 <span class="break-words min-w-0">{{ error.message }}</span>
               </li>
             </ul>
+            <UButton
+              variant="soft"
+              color="neutral"
+              size="sm"
+              icon="i-lucide-download"
+              @click="downloadErrorReport"
+            >
+              {{ t('patients.import.report.downloadErrors') }}
+            </UButton>
           </div>
 
           <div

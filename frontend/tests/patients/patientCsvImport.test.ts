@@ -95,3 +95,18 @@ describe('csvImportTemplate', () => {
     expect([...CSV_IMPORT_REQUIRED_COLUMNS]).toEqual([...required.matchAll(/"(\w+)"/g)].map(m => m[1]))
   })
 })
+
+describe('errorReportCsv', () => {
+  it('builds a downloadable CSV from the report errors', async () => {
+    const { errorReportCsv } = await import('#module-layers/patients/frontend/composables/usePatientCsvImport')
+    const csv = errorReportCsv({ total: 1, valid: 0, created: 0, skipped: 0, errors: [{ row: 2, message: 'first_name: required' }], duplicates: [] })
+    expect(csv).toBe('row,message\n2,"first_name: required"\n')
+  })
+
+  it('neutralizes a formula-injection-looking message before writing it', async () => {
+    const { errorReportCsv } = await import('#module-layers/patients/frontend/composables/usePatientCsvImport')
+    const csv = errorReportCsv({ total: 1, valid: 0, created: 0, skipped: 0, errors: [{ row: 2, message: '=cmd|/C calc|' }], duplicates: [] })
+    expect(csv).toContain("'=cmd")  // leading apostrophe defuses it in Excel/Sheets, same convention as every other CSV-export formula-injection fix
+    expect(csv).not.toMatch(/^2,"=cmd/m)
+  })
+})
