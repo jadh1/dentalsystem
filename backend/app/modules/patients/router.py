@@ -278,7 +278,7 @@ async def get_import_history(
     result = await db.execute(
         select(PatientImportLog)
         .where(PatientImportLog.clinic_id == ctx.clinic_id)
-        .order_by(PatientImportLog.created_at.desc())
+        .order_by(PatientImportLog.created_at.desc(), PatientImportLog.id)
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
