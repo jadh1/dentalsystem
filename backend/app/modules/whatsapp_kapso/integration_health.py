@@ -1,10 +1,16 @@
 """Integration-health contributor for whatsapp_kapso (B24).
 
-Owns the ``whatsapp`` channel entry: this module's own
-``WhatsappKapsoSettings`` (configured/verified) plus message counts from
-``communication_messages``, reusing
-:meth:`NotificationService.message_counts_by_status` since this module
-already depends on ``notifications`` (``manifest.depends``).
+Owns the ``whatsapp`` channel entry. Delegates the actual readiness
+judgment to :mod:`readiness` (the Phase 2 authoritative mechanism) and
+maps its richer, evidence-based dimensions down onto the shared
+``IntegrationHealthState`` contract every other channel (email, SMS,
+telephony, calendar) also reports through — deliberately not a second,
+independently-computed notion of "is WhatsApp healthy": before this
+change, this function judged health from ``is_active``/``is_verified``
+(a one-time manual-test flag) plus raw failure counts, which could
+disagree with what ``/whatsapp_kapso/readiness`` reports for the exact
+same clinic. ``readiness.get_readiness`` is now the only place that
+decision is made.
 """
 
 from __future__ import annotations
@@ -16,32 +22,40 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.integrations.types import IntegrationHealthStatus
 from app.modules.notifications.service import NotificationService
 
-from .service import KapsoService
+from .readiness import ReadinessState, get_readiness
 
 
 async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> IntegrationHealthStatus:
-    settings = await KapsoService.get_settings(db, clinic_id)
     counts = await NotificationService.message_counts_by_status(db, clinic_id, "whatsapp")
     last_activity_at = await NotificationService.last_message_at(db, clinic_id, "whatsapp")
+    # organization_id isn't needed for this summary view (organization_quota
+    # only affects the ``operational`` rollup's own blockers list, already
+    # folded into ``operational_detail``), so it's left unresolved here
+    # rather than requiring a Clinic lookup this function never otherwise
+    # needed.
+    readiness = await get_readiness(db, clinic_id, organization_id=None)
 
-    configured = settings is not None and settings.is_active
-    verified = settings.is_verified if settings is not None else None
+    configured = readiness.connection.state not in (
+        ReadinessState.UNKNOWN,
+        ReadinessState.NOT_APPLICABLE,
+    )
+    verified = readiness.outbound_evidence.state == ReadinessState.VERIFIED
 
     if not configured:
         state = "not_configured"
         detail = "WhatsApp (Kapso) is not configured for this clinic."
-    elif verified is False:
-        state = "degraded"
-        detail = "Configured but not yet verified."
-    elif counts.get("failed", 0) > 0 or counts.get("needs_manual_review", 0) > 0:
-        state = "degraded"
-        detail = (
-            f"{counts.get('failed', 0)} failed, "
-            f"{counts.get('needs_manual_review', 0)} need manual review (last 7 days)."
-        )
-    else:
+    elif readiness.connection.state == ReadinessState.BLOCKED or any(
+        dim.state == ReadinessState.BLOCKED
+        for dim in (readiness.payment_eligibility, readiness.provider_availability)
+    ):
+        state = "error"
+        detail = readiness.operational_detail
+    elif readiness.operational:
         state = "ok"
-        detail = "WhatsApp is configured and verified."
+        detail = readiness.operational_detail
+    else:
+        state = "degraded"
+        detail = readiness.operational_detail
 
     return IntegrationHealthStatus(
         channel="whatsapp",

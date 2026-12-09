@@ -126,6 +126,17 @@ class KapsoService:
         # Credential change resets verification.
         if data.get("api_key") or data.get("phone_number_id"):
             settings.is_verified = False
+        # The model's own docstring documents this: "a self-managed clinic
+        # goes straight from unconfigured to connected once PUT /settings
+        # is called with valid values" — but this method never actually
+        # did it, so every self-managed row's connection_status sat at its
+        # 'unconfigured' default forever, even while actively sending.
+        # Only touched for self_managed rows: a centrally-managed row's
+        # connection_status is exclusively driven by the platform webhook
+        # (_on_phone_number_created et al.) and must never be overwritten
+        # here, including mid-onboarding before credentials are even set.
+        if settings.credential_mode == "self_managed":
+            settings.connection_status = "connected" if settings.phone_number_id else "unconfigured"
         await db.commit()
         await db.refresh(settings)
         return settings

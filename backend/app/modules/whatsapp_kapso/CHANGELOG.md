@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 2** — authoritative connection-readiness
+  mechanism (`readiness.py`, `GET /readiness`). Eleven evidence-backed dimensions
+  (`connection`, `ownership`, `webhook_registration`, `outbound_evidence`,
+  `inbound_evidence`, `payment_eligibility`, `templates`, `provider_availability`,
+  `funding_configuration`, `display_name`, `organization_quota`) plus an `operational`
+  rollup — never inferred from a connected number, a registered webhook, a positive
+  balance, or an HTTP 200 alone. `integration_health.py`'s `whatsapp_integration_health`
+  now delegates to this mechanism instead of its own, separately-computed judgment (was:
+  `is_active`/`is_verified`/raw failure counts — could disagree with this endpoint for the
+  same clinic; now there is exactly one place this decision is made). Incorporates the
+  2026-12-09 live-provider evidence directly: direct Meta payment-method lookup is never
+  used as a signal (confirmed unreliable live); Meta error code `131042` is the one
+  confirmed funding/eligibility signal, applied with most-recent-evidence-wins so a later
+  success supersedes it, mirroring the live rejected→succeeded sequence exactly.
+  `funding_configuration`/`display_name` stay `unknown` by construction — no invented
+  Kapso API calls. New pluggable `organization_quota_provider_registry` (mirrors
+  `notifications.channels.registry.ChannelRegistry`'s shape) is the clean integration
+  contract for `whatsapp-platform-admin`'s own quota work — defaults to `not_applicable`,
+  no quota logic lives in this module. See the module `CLAUDE.md`'s "Connection readiness"
+  section for the full design.
+
+  **Real gap found and fixed as a direct consequence of building this**:
+  `KapsoService.upsert_settings` never set `connection_status`, despite
+  `WhatsappKapsoSettings`'s own docstring documenting that a self-managed clinic "goes
+  straight from unconfigured to connected" on a valid `PUT /settings` — every self-managed
+  row sat at `'unconfigured'` forever. Fixed at the source; `wak_0005` backfills
+  pre-existing rows. 20 new tests (`tests/modules/whatsapp_kapso/test_readiness.py`)
+  covering every invariant above plus the backfill fix; full module suite (139 tests) +
+  `test_integration_health.py` + both structural guards pass with zero regressions.
+
+  **Phase 2 final-acceptance audit, same day**: four further genuine defects found and
+  fixed — status-aware evidence ordering (`_ts`, so a message's stale `sent_at` can never
+  outrank its real, later failure time); a real pre-existing non-regression bug in
+  `NotificationGateway.record_delivery_status` itself (its `failed` branch could silently
+  regress an already-`delivered`/`read` message — fixed in `notifications`, see that
+  module's own CHANGELOG); per-dimension evidence-freshness windows
+  (`EVIDENCE_FRESHNESS_DAYS`) replacing one shared 7-day constant; and redaction of raw
+  provider error text / the raw Kapso customer id from `/readiness`'s own response. New
+  composite index `notif_0014` keeps the mechanism's queries index-backed. 11 more tests
+  added (31 total in `test_readiness.py`) + 4 in `test_notifications_gateway.py`. Full
+  details in the module `CLAUDE.md`'s "Phase 2 final-acceptance audit" section.
+
 - fix: **WhatsApp "fully managed" mandate, Phase 1** — `KAPSO_API_KEY`/
   `KAPSO_WEBHOOK_SECRET`/`KAPSO_WEBHOOK_BASE_URL` were completely absent
   from both `docker-compose.prod.yml` and `docker-compose.coolify.yml`'s

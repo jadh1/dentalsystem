@@ -17,6 +17,7 @@ Routes at `/api/v1/whatsapp_kapso/`:
 | POST | `/templates/sync` | `whatsapp_kapso.settings.write` |
 | POST | `/templates/map` | `whatsapp_kapso.settings.write` |
 | POST | `/test` | `whatsapp_kapso.settings.write` |
+| GET | `/readiness` | `whatsapp_kapso.settings.read` |
 | POST | `/webhook` | **PUBLIC** — per-clinic HMAC signature |
 
 ## Dependencies
@@ -277,6 +278,161 @@ Full writeup and test list: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` 
 
 Full writeup: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` (WhatsApp/Kapso multi-org
 investigation, 2026-12-07 pass).
+
+## Connection readiness (`readiness.py`, Phase 2 — "fully managed WhatsApp" mandate, 2026-12-09)
+
+`GET /readiness` answers "is this clinic's WhatsApp actually operational" from real,
+evidence-backed signals — never from configuration alone. Mandatory invariant, stated
+directly in `readiness.py`'s own docstring: **a connected number, a registered webhook, a
+positive Kapso balance, or an HTTP 200 from Kapso's `/messages` endpoint must never by
+themselves prove operational readiness.**
+
+Every dimension reports one of six states (`ReadinessState`): `configured` (structurally
+set up, no outcome evidence yet), `verified` (confirmed by real evidence), `degraded`
+(working evidence exists but is mixed/partial/stale), `blocked` (the most recent signal is
+a known provider-reported hard block), `unknown` (no supported signal exists, or no
+evidence either way), `not_applicable`. Eleven dimensions: `connection`, `ownership`,
+`webhook_registration`, `outbound_evidence`, `inbound_evidence`, `payment_eligibility`,
+`templates`, `provider_availability`, `funding_configuration`, `display_name`,
+`organization_quota` — plus an `operational` rollup and its `operational_detail`.
+
+**Why `outbound_evidence` reaching `verified` is already complete proof the webhook
+pipeline works**: it requires a `delivered`/`read` status on a real `CommunicationMessage`
+row, which can only be set by `NotificationGateway.record_delivery_status` — which can only
+run from a staged, signature-verified `/webhook` delivery this backend actually received.
+This is the direct answer to "do not claim that successful Meta/Kapso messaging proves
+successful Dentisflow backend webhook processing" (2026-12-09 instruction): a send being
+accepted by Kapso (`sent`) is NOT the same claim, and reports as `configured`, not
+`verified`, specifically because acceptance alone proves nothing about this backend ever
+hearing back. `inbound_evidence` is the same proof for patient-initiated messages, but its
+absence never gates `operational` — a one-way-reminder clinic may legitimately never
+receive a reply.
+
+**Funding/payment eligibility, grounded in live evidence, not invented APIs**: direct Meta
+payment-method lookup is deliberately never used as a signal anywhere in this module — the
+2026-12-09 live investigation found it reporting "no payment method" immediately before (and
+after) a Kapso-funded send succeeded, with no corresponding change on Meta's side. Kapso
+also exposes no confirmed, documented REST signal for funding configuration to an API-key
+holder as of this investigation, so `funding_configuration` and `display_name` stay
+`unknown` by construction — never inferred from anything else, per the explicit instruction
+not to assume missing information means failure. `payment_eligibility` is instead derived
+from real send outcomes with a most-recent-evidence-wins rule: the one Meta error code this
+investigation has live confirmed evidence for, `131042`, is treated as `blocked` only until
+a more recent successful delivery supersedes it — exactly mirroring the live sequence
+(rejected → funding activated → succeeded, no payment-method change visible). Extend
+`_KNOWN_PAYMENT_ELIGIBILITY_ERROR_CODES` only from a similarly confirmed, documented code —
+never a guess or a broad text pattern.
+
+**Evidence freshness — one documented per-dimension policy table (`EVIDENCE_FRESHNESS_DAYS`),
+not one constant reused everywhere**: `outbound_evidence`/`payment_eligibility`/
+`provider_availability` share the tightest window (7 days, matching `NotificationService
+.message_counts_by_status`'s existing B24 convention) because live delivery and billing
+health can change within hours — a funding lapse, an account restriction. `inbound_evidence`
+gets 30 days (a one-way-reminder clinic may legitimately go weeks without a patient reply —
+low inbound volume isn't a health signal the way low outbound success is, and this window
+only affects the reported `stale` flag, never `operational`). `templates` gets 90 days —
+Meta template approval doesn't time-decay; a short window would mislabel a long-stable,
+simply-unsynced-recently template as stale for no real reason. The point of keeping these
+separate rather than one shared number: a months-old successful send can't silently keep
+reporting `verified` forever on the *time-sensitive* dimensions specifically, without
+punishing the genuinely slow-changing ones (templates, inbound-reply cadence) for not
+matching that same clock. A scheduled health check never needs to send a new message to
+find any of this out — it only re-reads already-recorded real traffic data.
+
+**Organization-quota integration contract — the worktree boundary, enforced by code
+structure, not just convention**: `organization_quota_provider_registry` is a tiny registry
+(mirrors `notifications.channels.registry.ChannelRegistry`'s exact shape — idempotent
+`register()`, safe default when nothing has registered) that the dedicated
+`whatsapp-platform-admin` work is expected to call from its own module's `on_activate()`,
+exactly like `KapsoAdapter` registering into `channel_registry`. Until it does,
+`organization_quota` always reports `not_applicable` with an explicit "not yet available"
+detail — never a fabricated pass or fail. **No quota logic lives in this module** — per-clinic
+webhook secret isolation, platform RBAC, and organization quota enforcement itself remain
+exclusively that worktree's to build; this file only defines the seam they plug into.
+
+**Deliberately not required for `operational`**: a non-blocking `degraded`
+`provider_availability` (transport-level Kapso failures — DNS/TCP/timeout, detected via
+`client.py`'s own `"HTTP error talking to Kapso"` error-formatting prefix, distinct from a
+provider-returned HTTP 4xx/5xx) never gates the rollup on its own; only `blocked` does.
+`templates` only gates `operational` when `blocked` (synced but zero approved) — `unknown`
+(never synced) does not block, since a clinic might only ever send free-form session
+messages.
+
+**A real, pre-existing gap this investigation found and fixed as a direct consequence of
+building this mechanism**: `WhatsappKapsoSettings`'s own docstring documents "a self-managed
+clinic goes straight from unconfigured to connected once PUT /settings is called with valid
+values," but `KapsoService.upsert_settings` never actually set `connection_status` — every
+self-managed row sat at its `'unconfigured'` default forever, even while fully configured
+and actively sending. Fixed at the source in `service.py`; `wak_0005` backfills existing rows
+written before the fix. `readiness.py`'s own `_connection_status`/`_webhook_registration_status`
+additionally never key off `connection_status` for a self-managed row at all — `phone_number_id`
+presence is the one signal every write path (the fixed `upsert_settings`, a test fixture, an
+admin script) sets consistently, so relying on it is defense in depth, not a workaround for a
+gap that's now fixed at the source.
+
+**Known limitation, explicitly not addressed by this phase**: `provider_availability` and
+`payment_eligibility` are derived only from this clinic's own last ~20 outbound messages —
+there is no cross-clinic Kapso-outage detection, and a clinic that has never sent anything
+reports `unknown` for both, correctly, but unhelpfully for a brand-new connection. Also not
+built: any UI surfacing this endpoint (Phase 7, doctor-facing UI simplification, per the
+mandate's own phase split) and any alerting on a `blocked`/`degraded` transition (Phase 6,
+monitoring/reconciliation).
+
+### Phase 2 final-acceptance audit (2026-12-09) — real defects found and fixed, not patches
+
+A dedicated review pass against this mechanism found and fixed four genuine, root-cause
+issues (not just confirmed the design):
+
+1. **Status-aware evidence ordering (`_ts`)**: the original fallback chain
+   (`read_at or delivered_at or sent_at or updated_at`) could pick a message's stale,
+   now-superseded `sent_at` instead of the moment it actually failed, for any message that
+   was first `sent` and only later `failed` via an async webhook (`record_delivery_status`'s
+   `failed` branch sets no dedicated timestamp of its own, only touches `updated_at`).
+   This could misorder a genuinely newer failure as older evidence than an intervening
+   success. Fixed: `_ts` now keys off the message's *current* `status`, picking the one
+   timestamp that actually corresponds to that outcome.
+2. **A real pre-existing bug in `NotificationGateway.record_delivery_status` itself** (not
+   this module's own code, but found via this audit): its `failed` branch had zero
+   protection against regressing an already-`delivered`/`read` message — unlike `delivered`,
+   which already refuses to undo `read`. A stale/delayed/out-of-order `failed` webhook could
+   silently flip a message's status backward. Fixed at the source (`notifications/gateway.py`);
+   see that module's own CHANGELOG.
+3. **Per-dimension evidence freshness (`EVIDENCE_FRESHNESS_DAYS`)**: replaced a single
+   7-day constant reused for every dimension with a documented table — `templates` (90
+   days, Meta approval doesn't time-decay) and `inbound_evidence` (30 days, low reply
+   volume isn't a health signal) no longer share the tight 7-day window that
+   `outbound_evidence`/`payment_eligibility`/`provider_availability` correctly keep, so a
+   historical success can't borrow a more lenient window than the dimension it's actually
+   evidencing.
+4. **Response-surface redaction**: raw provider `error_message` text and the raw
+   `kapso_customer_id` were removed from `/readiness`'s own response bodies — both are
+   already correctly exposed (or not) under other permissions
+   (`notifications.logs.read`, and `/settings`'s `has_kapso_customer` boolean-only choice);
+   duplicating them here would have exposed data to any role granted
+   `whatsapp_kapso.settings.read` without those other permissions. The raw text is now only
+   `logger.debug`-logged server-side.
+
+Also addressed, confirmed already correct by construction (no code change needed, each
+proven by a dedicated test): the full truth table (every non-`configured`/`verified`
+`connection`/`webhook_registration` state — `unknown`, `blocked`, `not_applicable`,
+`degraded` — correctly keeps `operational` False); `organization_quota`'s unregistered
+default now logs an observable warning (once per process) so "no provider registered" is
+never silently indistinguishable from "verified clear"; `funding_configuration` and
+`payment_eligibility` never cross-contaminate (a verified delivery only ever proves the
+latter); and a new composite index (`notif_0014`,
+`idx_communication_messages_channel_direction` on `communication_messages`) keeps this
+mechanism's per-clinic queries index-backed rather than scanning past a clinic's other-
+channel traffic.
+
+**Phase 2 status, precisely**: Implementation — COMPLETE. Automated verification — PASSED
+(31 tests in `test_readiness.py`, 4 new tests in `test_notifications_gateway.py`;
+full regression across `whatsapp_kapso` + `test_integration_health.py` +
+`test_notifications_gateway.py` + `sms_gateway`/`notifications` module suites + both
+structural guards + alembic model-parity/roundtrip/boot-upgrade checks: 302 passed, 5
+deselected, 0 failed; lint/format clean). Live application-
+level verification — PENDING (no production topology to observe real Kapso traffic against).
+External dependency verification (Kapso's actual API surface for funding/display-name,
+beyond what this investigation already confirmed does not exist) — PENDING.
 
 ## Related ADRs
 

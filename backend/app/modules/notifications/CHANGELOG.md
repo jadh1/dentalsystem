@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix: `NotificationGateway.record_delivery_status`'s `failed` branch had no
+  protection against regressing a message that already reached `delivered`/
+  `read` — unlike the `delivered` branch, which already refuses to undo
+  `read`. A stale, delayed, or out-of-order `failed` webhook arriving after
+  a message's real, later outcome was already recorded could silently flip
+  its status backward. Found during `whatsapp_kapso`'s Phase 2 connection-
+  readiness audit (payment-evidence ordering review); fixed by extending the
+  same non-regression principle `delivered` already had to `failed`. 4 new
+  regression tests in `tests/test_notifications_gateway.py`.
+- perf: new composite index `idx_communication_messages_channel_direction`
+  (`clinic_id`, `channel`, `direction`, `created_at`; migration `notif_0014`)
+  — `whatsapp_kapso`'s readiness mechanism queries the most recent rows for
+  one clinic+channel+direction, which previously only had `clinic_id` alone
+  to narrow the scan.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - feat: B24 unified cross-channel integration health view —

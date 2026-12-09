@@ -44,6 +44,16 @@ uninstall.
 - Webhook: `X-Webhook-Signature` = HMAC-SHA256(raw body); tenant key
   `phone_number_id`.
 
+## Connection readiness
+
+`GET /readiness` (added 2026-12-09, Phase 2 of the "fully managed WhatsApp"
+mandate) returns an evidence-backed, multi-dimension breakdown of whether a
+clinic's WhatsApp connection is actually operational — never inferred from a
+connected number, a registered webhook, or an HTTP 200 from Kapso alone. See
+`readiness.py`'s own module docstring and the module `CLAUDE.md`'s
+"Connection readiness" section for the full state vocabulary and what
+backs each dimension.
+
 ## Constraints
 
 Proactive sends require an approved template (HSM); free-form only inside the

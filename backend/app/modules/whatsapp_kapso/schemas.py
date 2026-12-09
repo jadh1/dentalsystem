@@ -75,3 +75,39 @@ class KapsoTestRequest(BaseModel):
     to_number: str = Field(..., max_length=32)
     template_name: str = Field(..., max_length=200)
     language: str = Field(default="es", max_length=10)
+
+
+class KapsoReadinessDimension(BaseModel):
+    """One evidence-backed dimension of :mod:`readiness`'s authoritative
+    assessment — never a bare boolean. See that module's own docstring
+    for exactly what each state means and what evidence backs it."""
+
+    state: str
+    detail: str
+    evidence_at: datetime | None = None
+    stale: bool = False
+
+
+class KapsoReadinessResponse(BaseModel):
+    """The full Phase 2 connection-readiness breakdown for this clinic.
+
+    ``operational`` is the single rollup field a simple UI can show as a
+    headline — but it is never computed from configuration alone (a
+    connected number, a registered webhook, or an HTTP 200 from Kapso),
+    only from real evidence this backend observed itself. Every other
+    field explains exactly which signal contributed what.
+    """
+
+    connection: KapsoReadinessDimension
+    ownership: KapsoReadinessDimension
+    webhook_registration: KapsoReadinessDimension
+    outbound_evidence: KapsoReadinessDimension
+    inbound_evidence: KapsoReadinessDimension
+    payment_eligibility: KapsoReadinessDimension
+    templates: KapsoReadinessDimension
+    provider_availability: KapsoReadinessDimension
+    funding_configuration: KapsoReadinessDimension
+    display_name: KapsoReadinessDimension
+    organization_quota: KapsoReadinessDimension
+    operational: bool
+    operational_detail: str

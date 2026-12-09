@@ -4689,3 +4689,176 @@ following immediately after this entry — Task 4 closure, module-inventory nuan
 package.json risk flag, RBAC finding broadened, Organization fields corrected, es-ES count corrected, all
 Stage A-E items cross-checked against today's evidence). Nothing committed as part of this reconciliation
 pass itself — it is documentation-only, per explicit mandate.
+
+## Q.67 — "Fully managed WhatsApp" mandate: Phase 1 (webhook infrastructure) committed, Phase 2
+(authoritative connection-readiness mechanism) implemented and verified, 2026-12-09
+
+Separate from Tasks 1-5 and the Q.66 reconciliation — a new 9-phase product mandate, explicitly
+sequential, one phase reported and authorized before the next begins.
+
+### Phase 1 — webhook infrastructure repair (committed `132a5963`)
+
+Root-cause defect: `KAPSO_API_KEY`/`KAPSO_WEBHOOK_SECRET`/`KAPSO_WEBHOOK_BASE_URL` were completely
+absent from both `docker-compose.prod.yml` and `docker-compose.coolify.yml`'s backend `environment:`
+blocks — central WhatsApp onboarding's automatic webhook registration was structurally unreachable in
+production no matter what an operator configured in `.env`/Coolify. Fixed: forwarded in both (optional
+`${VAR:-}` form), documented in both `.env*.example` files, a single-point `KAPSO_WEBHOOK_BASE_URL`
+validator added to `config.py` (empty or real `https://` only — deliberately does NOT pattern-match
+tunnel-provider hostnames, which would be brittle and prove nothing about durability anyway; see Q.67's
+Phase 2 entry below for where that question actually belongs), and the `stage_platform_event` duplicate-
+delivery branch's missing `logger.info` call added (its own docstring already claimed duplicates are
+"logged precisely"). Two new structural guards: `test_whatsapp_kapso_compose_wiring.py` (same shape as
+the pre-existing `test_copilot_compose_wiring.py`), `test_kapso_webhook_base_url_config.py`. Verified:
+114 whatsapp_kapso + structural-guard tests, 48 config/compose tests, lint/format clean. Conflict-checked
+(read-only) against the `whatsapp-platform-admin` worktree's own design doc before committing — their
+planned per-clinic webhook-secret fix keeps `KAPSO_WEBHOOK_SECRET` as the correct central secret for
+`/platform-webhook` either way; this change is a prerequisite underneath that work, not a competing one.
+
+**Status, precisely** (per explicit instruction not to overstate): Implementation — COMPLETE. Automated
+verification — PASSED. Production infrastructure verification — PENDING (no Caddy/production stack
+running in this dev-only environment; real public-internet webhook delivery to a deployed instance has
+not been observed). Full phase closure — PENDING LIVE VERIFICATION. The 2026-12-09 live Meta/Kapso send
+evidence (below) does NOT by itself prove this backend's webhook endpoint correctly receives or
+processes anything — that remains a distinct, open claim.
+
+### Phase 2 — authoritative connection-readiness mechanism
+
+New module `backend/app/modules/whatsapp_kapso/readiness.py` + `GET /readiness`. Composes eleven
+independently evidence-backed dimensions (`connection`, `ownership`, `webhook_registration`,
+`outbound_evidence`, `inbound_evidence`, `payment_eligibility`, `templates`, `provider_availability`,
+`funding_configuration`, `display_name`, `organization_quota`) into one `operational` rollup — never
+inferred from a connected number, a registered webhook, a positive Kapso balance, or an HTTP 200 from
+Kapso alone, per explicit instruction. `integration_health.py`'s existing `whatsapp_integration_health`
+now delegates to this mechanism instead of its own separately-computed judgment (`is_active`/
+`is_verified`/raw counts) — closing a real "duplicated readiness calculation" risk the mandate explicitly
+warned about, confirmed via the full pre-existing `test_integration_health.py` suite still passing
+unchanged against the new logic.
+
+**Why `outbound_evidence` reaching `verified` already proves backend webhook processing, without
+conflating it with Meta/Kapso-side success**: it requires a real `delivered`/`read` status on a
+`CommunicationMessage` row, settable only by `NotificationGateway.record_delivery_status`, callable only
+from a staged, signature-verified `/webhook` delivery this backend itself received. A provider-accepted
+send (`sent`, HTTP 200) reports the weaker `configured` state instead — acceptance is explicitly
+documented in-code as proving nothing about delivery or about this backend ever hearing back.
+
+**Funding/payment eligibility, incorporating the 2026-12-09 live evidence directly**: Kapso-managed
+funding was activated; a billable utility message was initially rejected with Meta error 131042; a
+subsequent send with the same approved template succeeded (sent, delivered, read) with no new payment
+card added; Meta's own direct payment-method lookup had separately reported no payment method despite
+the attached Kapso credit line. Conclusion encoded directly in the mechanism: direct Meta payment-method
+lookup is never used as a signal anywhere in this module (confirmed unreliable, not assumed). Error code
+`131042` is the one confirmed funding/eligibility signal, applied with a most-recent-evidence-wins rule —
+a `blocked` verdict is only ever the most recent signal, automatically superseded by a later successful
+delivery, exactly mirroring the live rejected→activated→succeeded sequence. `funding_configuration` and
+`display_name` stay `unknown` by construction (no invented Kapso API calls — none confirmed to exist for
+either) — never silently read as failure, per explicit instruction. Evidence freshness is tracked on
+every timestamped dimension (`stale` flag, 7-day window matching the existing B24 convention), so a
+months-old success can't indefinitely mask a newer problem — no scheduled check ever sends a new message
+to find out; it only re-reads already-recorded real traffic.
+
+**Organization-quota integration contract, not an implementation**: `organization_quota_provider_registry`
+(mirrors `notifications.channels.registry.ChannelRegistry`'s exact shape) is the clean seam the
+`whatsapp-platform-admin` worktree's own quota work plugs into — defaults to `not_applicable` until
+registered, verified by a test double proving a registered `blocked` provider actually gates the
+`operational` rollup. No quota logic, no webhook-secret isolation, and no platform RBAC exist anywhere in
+this module — worktree boundaries fully respected, confirmed by reading (not modifying) that worktree's
+own design doc before this work began.
+
+**One real, pre-existing gap found and fixed as a direct consequence of building this** (not a Phase 2
+goal in itself, but the kind of thing this mandate's "verify, don't assume" instruction exists to catch):
+`WhatsappKapsoSettings`'s own docstring documents a self-managed clinic going "straight from unconfigured
+to connected once PUT /settings is called with valid values" — `KapsoService.upsert_settings` never
+actually did this. Every self-managed row's `connection_status` sat at its `'unconfigured'` default
+forever, even while fully configured and sending (surfaced directly to the frontend admin UI via
+`KapsoSettingsResponse.connection_status`). Fixed at the source; migration `wak_0005` backfills rows
+written before the fix, applied and confirmed clean against the dev DB. `readiness.py`'s own connection/
+webhook dimensions additionally never key off `connection_status` for a self-managed row at all —
+`phone_number_id` presence is the one signal every write path sets consistently, so this is defense in
+depth on top of the source fix, not a workaround for it.
+
+**Verification**: 20 new tests (`tests/modules/whatsapp_kapso/test_readiness.py`) — every invariant above
+individually proven (connected-alone insufficient, sent-only is `configured` not `verified`, newer
+failure supersedes older success and vice versa for both outbound evidence and payment eligibility,
+funding/display-name always `unknown`, transport failures `degraded` not `blocked`, templates `blocked`
+only with zero approved, inbound absence never blocks, staleness flagged, quota registry default and
+override both proven). Full module regression: 139 passed (whatsapp_kapso + `test_integration_health.py`
++ both structural recurrence guards), 1 deselected, 0 failed. Lint/format clean on every touched/new
+file.
+
+**Not committed yet** (pending explicit authorization per standing instruction): Phase 2's files sit
+alongside Phase 1 in the working tree, not yet separated into their own commit.
+
+**Documents updated this pass**: this ledger (`Q.67`); module `CLAUDE.md` + `CHANGELOG.md` (both the
+Phase 1 and Phase 2 sections); `docs/technical/whatsapp_kapso/overview.md` + `permissions.md`.
+
+## Q.68 — Phase 2 final-acceptance audit: four genuine defects found and fixed, not a rubber stamp
+
+Directed review against 8 specific questions before authorizing Phase 2's commit. Four real,
+root-cause-fixed issues, not cosmetic:
+
+1. **Status-aware evidence ordering**: `readiness.py`'s `_ts()` originally fell back through
+   `read_at or delivered_at or sent_at or updated_at` regardless of the message's actual current
+   status. A message first `sent` and only later `failed` (an async webhook, which sets no
+   dedicated timestamp of its own — only `updated_at`) could be mis-ordered by its stale,
+   now-irrelevant `sent_at`, potentially making a genuinely newer failure look older than an
+   intervening success. Fixed: `_ts()` now keys off current `status`, picking the timestamp that
+   actually corresponds to that outcome (`sent_at` for `sent`, `delivered_at` for `delivered`,
+   `updated_at` for `failed`).
+2. **A real, independent defect found in `notifications/gateway.py`** (outside `whatsapp_kapso`
+   entirely, surfaced only because this audit specifically asked about delayed/out-of-order
+   webhook ordering): `NotificationGateway.record_delivery_status`'s `failed` branch had zero
+   protection against regressing an already-`delivered`/`read` message — the `delivered` branch
+   already refuses to undo `read`, but `failed` was never given the same guard. A stale/delayed/
+   out-of-order `failed` webhook could silently flip a message's status backward. Fixed at the
+   source; 4 new tests in `test_notifications_gateway.py` (this protects every channel through
+   this gateway, not just WhatsApp).
+3. **One shared 7-day freshness constant → a documented per-dimension table**
+   (`EVIDENCE_FRESHNESS_DAYS`): `outbound_evidence`/`payment_eligibility`/`provider_availability`
+   keep the tight 7-day window (these change within hours); `templates` gets 90 days (Meta
+   approval doesn't time-decay) and `inbound_evidence` gets 30 days (low patient-reply volume
+   isn't a health signal) — so the historically successful but slow-changing dimensions can't
+   quietly inherit a staleness label meant for the fast-changing ones, and vice versa.
+4. **Response-surface redaction**: `/readiness` was echoing raw Kapso/Meta `error_message` text
+   (potentially provider-echoed request content) and the raw `kapso_customer_id` in its own
+   response body, under `whatsapp_kapso.settings.read` — a permission that doesn't necessarily
+   imply `notifications.logs.read` (where the raw error text is already correctly gated) or
+   match `/settings`'s own deliberate choice to expose only a boolean (`has_kapso_customer`).
+   Both redacted; the raw error text is now `logger.debug`-logged server-side only.
+
+**Confirmed already correct by construction** (verified by new dedicated tests, no code change
+needed): the full truth table — every non-`configured`/`verified` `connection`/
+`webhook_registration` state (`unknown`, `blocked`, `not_applicable`, `degraded`) correctly keeps
+`operational` False; `funding_configuration` never cross-contaminates with `payment_eligibility`
+(a verified delivery only ever proves the latter); tenant isolation (one clinic's evidence never
+leaks into another's computation); and `GET /readiness`'s authorization (`whatsapp_kapso.settings
+.read` + `get_clinic_context`, same as `/settings`) and response contract.
+
+**Organization-quota "silent bypass" concern**: the unregistered-provider default
+(`not_applicable`) is correct and must stay — this module has no enforcement to offer, and
+claiming otherwise would be the invented capability the mandate explicitly forbids. What was
+missing was *observability*: `_UnavailableQuotaProvider.check()` now logs a one-time warning per
+process the first time it's invoked, so "no quota enforcement is wired into readiness" is a
+discoverable operational fact, never a silent default that could be mistaken for "verified clear."
+
+**Query-cost audit**: new composite index `idx_communication_messages_channel_direction`
+(migration `notif_0014`, `communication_messages(clinic_id, channel, direction, created_at)`) —
+previously only `clinic_id` narrowed `readiness.py`'s per-clinic queries, meaning a clinic with
+heavy non-WhatsApp traffic would scan past many non-matching rows before accumulating a `LIMIT`
+worth of matches. Added to both the migration and the SQLAlchemy model (`notifications/models.py`),
+parity-checked against `test_alembic_model_parity.py`.
+
+**Verification**: 11 new tests in `test_readiness.py` (31 total) + 4 in `test_notifications_
+gateway.py`, each tied to one of the 8 directed checks. Full regression: `whatsapp_kapso` +
+`test_integration_health.py` + `test_notifications_gateway.py` + `sms_gateway`/`notifications`
+module suites + `test_tenant_scope_convention.py` + `test_row_lock_populate_existing.py` +
+`test_alembic_model_parity.py`/`test_alembic_roundtrip.py`/`test_boot_upgrade_roundtrip.py` — 302
+passed, 5 deselected, 0 failed. Lint/format clean on every touched file. Migrations `wak_0005` and
+`notif_0014` both applied cleanly against the dev DB.
+
+**Phase 2 status, now final**: Implementation — COMPLETE. Automated verification — PASSED. Live
+application-level verification (real production topology, real Kapso traffic) — PENDING. External
+dependency verification (confirming Kapso's actual API surface for funding/display-name beyond
+what this investigation found doesn't exist) — PENDING.
+
+**Documents updated this pass**: this ledger (`Q.68`); module `CLAUDE.md` (new "Phase 2
+final-acceptance audit" subsection) + `CHANGELOG.md`; `notifications/CHANGELOG.md`.

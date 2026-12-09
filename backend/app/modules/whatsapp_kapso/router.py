@@ -23,9 +23,12 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
+from .readiness import DimensionStatus, get_readiness
 from .schemas import (
     KapsoOnboardRequest,
     KapsoOnboardResponse,
+    KapsoReadinessDimension,
+    KapsoReadinessResponse,
     KapsoSettingsResponse,
     KapsoSettingsUpdate,
     KapsoTemplateMapRequest,
@@ -124,6 +127,45 @@ async def update_settings(
 ) -> ApiResponse[KapsoSettingsResponse]:
     settings = await KapsoService.upsert_settings(db, ctx.clinic_id, data.model_dump())
     return ApiResponse(data=_settings_response(settings))
+
+
+def _dimension_response(status_: DimensionStatus) -> KapsoReadinessDimension:
+    return KapsoReadinessDimension(
+        state=status_.state.value,
+        detail=status_.detail,
+        evidence_at=status_.evidence_at,
+        stale=status_.stale,
+    )
+
+
+@router.get("/readiness", response_model=ApiResponse[KapsoReadinessResponse])
+async def readiness(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoReadinessResponse]:
+    """Authoritative WhatsApp connection-readiness breakdown for this
+    clinic (Phase 2). See ``readiness.py``'s module docstring for exactly
+    what evidence backs each dimension — none of them are inferred from
+    configuration alone."""
+    result = await get_readiness(db, ctx.clinic_id, ctx.organization_id)
+    return ApiResponse(
+        data=KapsoReadinessResponse(
+            connection=_dimension_response(result.connection),
+            ownership=_dimension_response(result.ownership),
+            webhook_registration=_dimension_response(result.webhook_registration),
+            outbound_evidence=_dimension_response(result.outbound_evidence),
+            inbound_evidence=_dimension_response(result.inbound_evidence),
+            payment_eligibility=_dimension_response(result.payment_eligibility),
+            templates=_dimension_response(result.templates),
+            provider_availability=_dimension_response(result.provider_availability),
+            funding_configuration=_dimension_response(result.funding_configuration),
+            display_name=_dimension_response(result.display_name),
+            organization_quota=_dimension_response(result.organization_quota),
+            operational=result.operational,
+            operational_detail=result.operational_detail,
+        )
+    )
 
 
 @router.post("/onboard", response_model=ApiResponse[KapsoOnboardResponse])
