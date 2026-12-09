@@ -47,7 +47,8 @@
       "prescription_cancelled": "Rezept storniert",
       "staff_attendance_clocked": "Zeiterfassung des Personals",
       "treasury_transferred": "Mittelübertragung",
-      "treasury_corrected": "Mittelkorrektur"
+      "treasury_corrected": "Mittelkorrektur",
+      "organization_settings_updated": "Organisationseinstellungen aktualisiert"
     }
   }
 }

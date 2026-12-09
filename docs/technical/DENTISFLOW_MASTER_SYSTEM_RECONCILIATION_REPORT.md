@@ -3816,3 +3816,371 @@ authorized to make that claim, and only after Task 15 actually lands.
 
 **Documents updated this pass**: this ledger (`Q.58`); `patients/CLAUDE.md`,
 `migration_import/CLAUDE.md`, `notifications/CLAUDE.md`, `integrations/CLAUDE.md`.
+
+## Q.59 — Full Outstanding Work reconciliation: branding/white-label moved to Stage E, two
+disconnected-functionality items re-investigated with real git history, date/time architecture
+re-verified against the live schema, dependency status reconciled — 2026-12-08
+
+**Read-only investigation and documentation reconciliation only.** No application code, dependency
+manifest, migration, or deployment configuration was touched in this pass. Nothing was committed.
+Two sequential, single-at-a-time sub-agent investigations fed this entry — their full findings are
+preserved in the Outstanding Work artifact's rewritten items and summarized below; this entry does
+not re-derive them from scratch.
+
+**1. Branding/white-labeling reclassified, per explicit product decision.** Everything related to
+white-labeling, branding customization, and commercial expansion is deferred to the final stage;
+essential clinic identification/legal/operational settings stay in core scope. Two items moved from
+Stage C ("mandatory core functionality") to Stage E: **Professional branding controls** (color-swatch
+→ curated palette) and **Brand-color propagation + preview** (`brand_color` to PDFs/login/header) —
+both were being tracked as if mandatory-but-unauthorized core work; they are commercial
+customization, not core-system repair. Same requirement IDs (`Brand`) preserved, nothing renamed or
+lost. **Confirmed explicitly in-scope, not moved**: the Stage A "Brand-color field grid alignment"
+item (`ClinicInfoPage.vue`'s 2-col grid) — this is layout consistency, not a white-label expansion,
+and stays a Stage A repair. **Confirmed explicitly in-scope, not moved**: Clinic Information
+restructuring, Billing & Tax settings, Regional configuration + org-inheritance, and Google Maps
+location links — all essential operational/legal functionality, not branding. Stage C: 18 → 16
+items. Stage E: 6 → 8 items.
+
+**2. Calendar Cal.1-6 — distinction reconfirmed, nothing re-scoped.** Per explicit instruction: these
+six items (country-holiday retrieval/caching, calendar-native reminders, proactive reconnection
+alerts) remain correctly classified as deferred feature expansion, sequenced after core repair — but
+the existing Google/Microsoft dual-provider calendar sync engine itself (simultaneous connections,
+appointment sync, rescheduling, cancellation, reassignment, OAuth refresh/retry, duplicate
+prevention, patient-data privacy) is **not** part of that deferred list and stays in the current
+repair-and-verification scope (Stage D's live-provider verification). The Outstanding Work artifact's
+existing family-sub note already stated this correctly (confirmed, not newly discovered) — reworded
+this pass to make the distinction unmissable per explicit instruction, IDs/status otherwise
+unchanged.
+
+**3. `TreatmentMultiSelector.vue` — investigated via full git archaeology, not auto-removed.**
+Previously tracked as "fully built, fully wired, zero consumers anywhere — remove." Real investigation
+(this repo's visible history is squashed into one `8d492b00 Initial commit`, so a `git log --all
+-S"MultiSelector"` pickaxe search across the whole repo, not just the file, recovered the actual
+usage history) found a **mixed** picture, not simple dead code:
+- Its *original* purpose (bulk catalog-pick on the appointment form, introduced `dc836abc`) is
+  genuinely obsolete — replaced with full functional parity by `PlannedTreatmentSelector.vue` as part
+  of a deliberate, documented architecture shift (treatment-plan module becoming the appointment hub).
+- The *same day* it was first replaced there, `c35848b8` gave it a **second** purpose: bulk-adding
+  several unrelated catalog treatments to a treatment plan in one sitting, with a running total, via
+  a dedicated modal on `treatment-plans/[id].vue`. That modal — and the capability — was deleted a few
+  hours later, same day, by `c3922f36` ("Improve clinical tab UX and unify treatment plan views"),
+  with **no replacement** and no ADR/doc recording the removal as intentional.
+- Today's actual add-treatment path (`PlanDetailView.vue` → odontogram `TreatmentBar.vue`) is strictly
+  one-item-at-a-time (`selectedCatalogItemId: string | null`, not an array) — there is no bulk/batch
+  add flow anywhere in the current UI, and no bulk backend endpoint
+  (`treatment_plan/router.py` only has single-item `POST /treatment-plans/{plan_id}/items`).
+- Confirmed zero other references repo-wide (component tag usage included — Nuxt auto-registers
+  `~/components`, so a missed-import case was specifically ruled out, not assumed away).
+
+**Verdict: not simple dead code — an accidentally-dropped capability (bulk catalog-add to a treatment
+plan) bundled with a genuinely-superseded one (the appointment-form use case).** Not authorized to
+delete or restore. Product decision needed: is today's one-at-a-time odontogram flow an accepted
+replacement for bulk-adding global (non-tooth) treatments, or should that capability return (this file
+is a ready-made starting point if so, same prop/emit shape the old modal used).
+
+**4. `rolesWrite` — investigated, confirmed genuinely inert, one real side-effect found.** Defined
+alongside `rolesRead` before this repo's visible history begins; never wired to anything client-side
+in any recoverable history — unlike `TreatmentMultiSelector`, this is not a regression, since it never
+had a consumer to lose. Backend independently enforces `admin.roles.write` on every mutation route
+(`router_roles.py:323,373,435,470`), confirmed by file/line. **One real, previously-undocumented,
+minor UX rough edge found while investigating**: `RolesPage.vue` has zero permission-conditioned
+`v-if` anywhere in 428 lines — a staff member who can view but not write roles sees fully clickable
+create/edit/delete-role buttons that the backend will 403 if clicked. Two independent, non-exclusive
+options: remove the dead constant, and/or finally wire it into `RolesPage.vue` to hide those controls
+for view-only users (never implemented, not something that regressed).
+
+**5. Date/time architecture — re-verified against the live schema/code, not from the 2026-12-07
+memory of it.** Confirmed directly: `Organization` has zero config fields beyond `name` (deliberate
+current scope — the same finding this ledger already recorded at line ~2567, independently
+reconfirmed); `Clinic.timezone` (IANA string, `NOT NULL`) is the *only* timezone field anywhere in the
+system today, so "Organization-level authoritative, Clinic inherits" is new construction, not a
+repair of a broken inheritance mechanism — there is nothing yet to inherit from. Storage is confirmed
+`TIMESTAMPTZ`/DST-safe (`zoneinfo`/`Intl`, no manual offset math found) everywhere checked — **which
+instant/hour is shown is never wrong**, reconfirming the 2026-12-07 claim independently rather than
+trusting it. What's newly surfaced this pass, with exact citations in the Outstanding Work artifact:
+- **~95 ad hoc `toLocaleDateString`/`toLocaleString`/`toLocaleTimeString` call sites today, up from
+  the previously-recorded 67** (codebase growth since the 2026-12-07 baseline, not a measurement
+  error) — all following UI language, none reading a clinic-level display preference, because none
+  exists to read. One page (`verifactu/producer.vue`) hardcodes `'es-ES'` regardless of anything else
+  — a third, worse pattern than "follows UI language."
+- **Five independent backend re-implementations** of "safe-resolve `Clinic.timezone`"
+  (`core/utils/dates.py`, `agenda/tz.py`, `payment_gateways/service.py`, `copilot/tasks.py`,
+  `staff_attendance/service.py`), split across two different fallback defaults (UTC vs.
+  `Europe/Madrid`) — confirmed used inconsistently even inside the `notifications` module itself
+  (`tasks.py` imports the Madrid-fallback helper, `gateway.py` imports the UTC-fallback one). Latent,
+  not observed misbehaving (the column is `NOT NULL` in practice), but exactly the kind of duplicated,
+  competing mechanism the standing policy says not to leave in place.
+- Four PDF generators (`billing`, `budget`, `documents`, `purchase_orders`) each hand-roll the
+  identical 3-line zone-resolution pattern instead of calling the one shared helper that already
+  exists.
+- `AppointmentMobileTimeline.vue`/`AppointmentMobileDaySummary.vue`'s `hour12: false` reconfirmed as
+  the *only* two occurrences repo-wide (no undiscovered third site) — both files untouched since the
+  repo's initial commit, so the original *why* is not recoverable from history.
+- A real, if minor and editable (not a silent override), browser-timezone influence: `setup.vue`'s
+  new-clinic wizard pre-fills its timezone field from the browser's guessed zone/country ahead of a
+  UTC fallback.
+
+**Three inheritance options presented, none chosen** (per explicit instruction not to assume
+clinic-level overrides are required, and to present the existing architecture + options first): (1)
+`Organization.timezone` as real, required, authoritative storage, with `Clinic.timezone` either
+removed (a real migration — 29+ backend read sites) or kept as an optional per-location override
+falling back to it; (2) keep `Clinic.timezone` as the only stored value, with "Organization Settings"
+a UI-only concept that bulk-writes it across every clinic in the org; (3) hybrid —
+`Organization.timezone` consumed only once, at clinic-creation time, to pre-fill the new
+`Clinic.timezone` (mirroring how `country_presets.py` already pre-fills Asia/Beirut for Lebanon
+today), with no runtime inheritance resolution needed afterward. The product's stated default
+(Asia/Beirut) is already satisfied today via that Lebanon signup preset, independent of which option
+is eventually chosen. Proposed display default (12-hour, e.g. "1:30 PM") still needs the
+Organization-authority decision settled first, since the eventual display-format composable's
+config source depends on it.
+
+**6. Dependency status reconciled against the actual repository, not the stale 78/69 baseline.**
+Backend: 9 of 11 originally-identified vulnerable packages remediated (Family 1 + Family 2, both
+re-verified 2026-12-08 — installed container versions match `uv.lock` exactly, zero drift); remaining
+2 (`ecdsa`, `python-jose`) confirmed unreachable, exception cards still pending your sign-off.
+`openpyxl` (Task 15 of the patient-import plan, §Q.58) added cleanly — zero known vulnerabilities.
+Frontend: the Q.57-committed state (59/69 resolved, `nuxt` pinned back to `4.4.2` as a documented,
+approval-pending trade-off) is unchanged and correct. **New, time-sensitive finding**: a separate,
+uncommitted session is right now re-attempting exactly the forward upgrade Q.57 deferred (`nuxt`→
+4.7.1, `vitest`→^4.1.0, `@nuxtjs/i18n`→^10.8.0, `@nuxt/ui`→4.6.0) — verified directly against the
+container that this attempt is **partially applied and internally inconsistent**: `node_modules` has
+`@nuxt/ui` already upgraded to 4.6.0, but `nuxt`/`vitest`/`@nuxtjs/i18n` are still the old installed
+versions, not yet matching the new `package.json` declaration. Not safe to build, typecheck, or run
+the frontend suite against this tree until that session finishes and either commits or reverts. This
+pass did not interfere with it, touch `package.json`/`package-lock.json`, or start a competing
+upgrade attempt.
+
+**Classification applied** (per explicit instruction, every item re-checked, not only the five
+examples above): existing defects/architectural weaknesses → Stage A (width/layout, date/time,
+dependency remediation, storage/backup, accessibility, structural guards); disconnected/potentially-
+obsolete functionality requiring investigation → `TreatmentMultiSelector.vue`/`rolesWrite` (this
+entry); new functional enhancement, not yet authorized → Stage C (AI governance, Clinic Information
+essentials, Calendar Cal.1-6); security/production-hardening → Stage B; existing functionality
+awaiting verification / external configuration blocker → Stage D (live-provider verification,
+real-device/screen-reader pass, immutable-commit regression, license sign-off, key rotation); future
+white-labeling/commercial expansion → Stage E (now including the 2 moved branding items). No item
+was found to warrant "rejected with documented justification" this pass beyond the pre-existing
+"Confirmed not justified" (async-search consolidation) and "awaiting authorization" framings already
+on record.
+
+**Not implementing anything from this pass.** Every finding above is investigation and
+reconciliation only, per explicit instruction — proceeding to implementation requires separate,
+explicit authorization, item by item.
+
+**Documents updated this pass**: this ledger (`Q.59`); the Outstanding Work artifact (branding moved
+to Stage E, date/time family rewritten, `TreatmentMultiSelector.vue`/`rolesWrite` items rewritten,
+dependency item split and updated, masthead/policy banner refreshed). Changes are on disk,
+**intentionally left uncommitted** per explicit instruction — nothing in this pass has been
+committed or pushed.
+
+## Q.60 — Product decisions applied to the Q.59 reconciliation; stale/contradictory doc claims
+corrected; next implementation task specified — 2026-12-08, still no code changes
+
+**Still documentation-only.** No application code, dependency manifest, migration, or deployment
+config touched. Nothing committed. This entry records decisions the product owner made in response
+to Q.59's investigation, applies them to the Outstanding Work artifact, and specifies the single next
+implementation task — authorization to actually build it is separate and not granted by this entry.
+
+**Decisions made:**
+1. **Dependency stability**: do not interfere with the other terminal's in-flight Nuxt/Vitest/i18n/
+   Nuxt UI upgrade; do not start a competing remediation attempt. Once it finishes, establish the
+   stable checkpoint fresh (new vulnerability scan + installed-version/lockfile verification +
+   complete regression evidence), not by re-asserting Q.59's numbers. `ecdsa`/`python-jose` exception
+   sign-off now requires a documented compensating control and a recurrence-prevention test in
+   addition to the reachability evidence Q.59 already established — neither exists yet, so these
+   remain unapproved.
+2. **Organization timezone: Option 1 selected.** Real, authoritative `Organization.timezone`;
+   default Asia/Beirut; `Clinic` inherits by default with an optional explicit override for
+   multi-timezone organizations, designed as true inheritance (no duplicated authoritative config).
+   Default display: 12-hour time, DD/MM/YYYY dates, configurable per organization. Existing
+   TIMESTAMPTZ storage, DST handling, and wall-clock conversion (`clinicNow`/`parseWallClock`)
+   preserved as-is. The ~95 frontend call sites, 5 duplicated backend helpers, 4 PDF
+   implementations, the `setup.vue` browser-timezone influence, and the 2 hardcoded-24h components
+   are to be treated as one coherent program — no isolated patches, no competing mechanisms.
+3. **`TreatmentMultiSelector.vue`: restore the capability, not the component as-is.** Integrate its
+   bulk-add-to-plan functionality into the current authoritative treatment-plan architecture
+   (`PlanDetailView.vue`), coexisting with the odontogram's one-at-a-time `TreatmentBar` flow rather
+   than replacing or duplicating it. Not a revert to the old modal/architecture.
+4. **`rolesWrite`/RBAC: scope widened.** The unauthorized-looking write controls on `RolesPage.vue`
+   are a genuine UX defect, not cosmetic-and-done. Investigate frontend/backend permission
+   consistency across every module and every mutation control, not just that one page. Backend
+   remains the authoritative security boundary throughout (this is a UX-correctness repair, not a
+   security fix); reuse the existing `usePermissions().can(PERMISSIONS.x.y)` mechanism everywhere —
+   no second gating pattern.
+5. **Deferred functionality, reconfirmed**: Calendar Cal.1-6, advanced branding/white-labeling, SaaS
+   owner dashboard, subscriptions, commercial expansion, and supervised-agent activation (B12) all
+   stay deferred. "Staff leave" scope is tracked separately as a future functional enhancement
+   requiring review — not placed in Stage C or E by guesswork. Existing calendar sync and WhatsApp
+   functionality (including the now-confirmed-complete Kapso central-credential architecture, §Q.52/
+   §Q.54) stay in current core-system repair-and-verification scope.
+
+**Documentation corrected in the Outstanding Work artifact, per explicit instruction:**
+- Stage A's stage-sub previously claimed "no external blocker, no pending decision" — false as of
+  Q.59's own findings; corrected to state decisions were pending and are now made.
+- Stage B's CI-blocking-policy item quoted the stale "78 backend CVEs, 69 frontend" figure — corrected
+  to point at Stage A's reconciled, current counts instead of repeating the stale number a second
+  time in the document.
+- The "Recommended first implementation task" callout was recommending the `UInput` width audit —
+  already resolved 2026-12-07. Replaced with the actual program sequencing and the real next task
+  (Organization-timezone backend foundation), full scope/dependencies/risks/acceptance criteria
+  included in the artifact.
+- The patient-import Excel item said "NOT yet closed" — stale as of this plan's own Task 15/16
+  completion (10/10 Task 16 tests passing, full suite 3246 passed). Corrected: all six §Q.56 findings
+  now implemented and verified, held uncommitted pending separate commit authorization (Task 17).
+- Kapso central-credential architecture (§Q.52 backend, §Q.54 frontend) was previously untracked in
+  the artifact entirely — added as complete, with its three genuine residual items (live E2E of the
+  centralized path, `KAPSO_WEBHOOK_BASE_URL` operator config, usage/quota tracking) explicitly
+  separated from the closed work.
+- Legacy "35/52 core roadmap items" / "15/20 UI/UX items" / "Phases closed 3,4 of 6" figures
+  explicitly labeled as unaudited this pass, not re-asserted as current.
+- Active-vs-deferred and rejected-vs-outstanding boundaries re-checked: no additional
+  "rejected with documented justification" items found beyond the pre-existing async-search-
+  consolidation entry; branding/white-label boundary already corrected in Q.59 holds.
+
+**The exact next implementation task** (full spec in the artifact's "Implementation plan" callout,
+not repeated verbatim here): **Organization-level timezone, backend foundation.** Add
+`Organization.timezone` (required, Asia/Beirut default); `Clinic.timezone` becomes an optional
+override falling back to it (kept, not removed — 29+ existing read sites are unaffected); consolidate
+the five duplicated backend helpers into one shared resolver; point the four PDF generators at it;
+migrate with a before/after effective-timezone-equality test proving no existing clinic's resolved
+timezone changes. Backend-only, independent of the in-flight frontend upgrade and the blocked
+dependency checkpoint. A new structural convention test (mirroring
+`test_tenant_scope_convention.py`) is the recurrence-prevention mechanism, enforcing that no second
+ad-hoc timezone-resolution helper gets introduced later.
+
+**Not started.** Per explicit instruction: no application-code changes until the dependency-
+remediation session finishes and this implementation plan has been reviewed and separately
+authorized. Sequential-agent discipline (one investigation at a time, never parallel) was followed
+throughout this pass and the prior one — no concurrent sub-agents were run.
+
+**Documents updated this pass**: this ledger (`Q.60`); the Outstanding Work artifact (decisions
+applied, stale claims corrected, implementation-plan callout added). Still uncommitted, per explicit
+instruction — no commits, pushes, merges, or interference with other active sessions.
+
+## Q.61 — Core System Implementation and Permanent Repair Mandate: organization-level date/time
+backend foundation, IMPLEMENTED and verified — 2026-12-08/09, still uncommitted
+
+**Real implementation, not documentation.** Executed under the explicit implementation-authorization
+mandate (binding "once-for-all" standard: eliminate root causes, repair the whole defect family, one
+authoritative mechanism per responsibility, preserve existing working behavior, structural
+recurrence prevention, no temporary patches). Preflight confirmed: worktree `patient-import-data-
+integrity`'s 20 commits already merged to `main` (§Q.58/59); the dedicated `whatsapp-platform-admin`
+worktree and the other terminal's frontend dependency-remediation work were left untouched throughout
+(verified via `git status`/`git worktree list` before and after). Nothing committed, pushed, merged,
+or deployed — per the mandate's explicit standing instruction, still awaiting separate authorization.
+
+**Root cause.** Before this program, `Clinic.timezone` was the sole, NOT-NULL authoritative timezone
+column (default `Europe/Madrid`), with no `Organization`-level setting at all. At least **9**
+independent call sites (not the originally-estimated 5) each reimplemented their own "read
+`Clinic.timezone` with some fallback" logic, with 3 different, mutually conflicting fallback values
+across them — exactly the "no single authoritative mechanism" defect class the mandate requires
+closing permanently, not patching locally.
+
+**What was built:**
+1. **Model** (`core/auth/models.py`): `Organization.timezone` (NOT NULL, default `Asia/Beirut`),
+   `.date_format` (default `DD/MM/YYYY`), `.time_format` (default `12h`) — real, authoritative,
+   Option 1 as decided in §Q.60. `Clinic.timezone` changed to nullable with no default (optional
+   override; NULL = inherit).
+2. **Migration** (`alembic/versions/0018_organization_timezone_authority.py`): backfills all four
+   organization shapes (zero clinics, one clinic, multiple agreeing clinics, multiple disagreeing
+   clinics) without ever silently changing any existing clinic's *effective* resolved timezone. A
+   real ordering bug (the backfill tried to null `clinics.timezone` before the column's NOT NULL
+   constraint was relaxed) was caught by this program's own new migration test — not by inspection —
+   and fixed. `tests/test_organization_timezone_migration.py` (`alembic_roundtrip`-marked, drives
+   real `alembic upgrade`/`downgrade`/`upgrade` via subprocess against live Postgres) proves
+   before/after effective-timezone equality across all four shapes: **1 passed**. Also applied to the
+   real dev database directly and confirmed existing demo/QA clinic data preserved correctly.
+3. **One authoritative resolver** (`core/utils/dates.py`): `effective_timezone(clinic)` (sync,
+   requires `clinic.organization` eager-loaded) and `effective_clinic_timezone(db, clinic_id)`
+   (async, queries fresh), plus `clinic_zone_for`/`clinic_today_for`/`clinic_day_bounds_for`/
+   `as_utc`. Every one of the 9 real duplicated call sites (`agenda/tz.py`, `payment_gateways/
+   service.py`, `copilot/tasks.py` and `copilot/events.py`, `staff_attendance/service.py`,
+   `treasury/service.py`, `leads/recall_routing.py`, `schedules/services/clinic_hours.py`, plus the
+   4 PDF generators' own `ZoneInfo(clinic.timezone or "UTC")` copies in `billing/pdf.py`, `budget/
+   pdf.py`, `documents/pdf.py`, `purchase_orders/pdf.py`) now calls into this one module; the 3
+   conflicting fallback values were unified onto `UTC`. Every router/task/service feeding a PDF
+   generator or the resolver now eager-loads `Clinic.organization` (`get_clinic_context` itself,
+   plus 7 individual `db.get(Clinic, ...)` call sites across billing/budget/documents/
+   purchase_orders/notifications).
+4. **Backend API contract** (`core/auth/router_organizations.py`): `GET`/`PUT /organizations/
+   regional-settings` — organization-level timezone/date_format/time_format, gated by
+   `require_org_permission("admin.organizations.{read,write}")` against `OrganizationContext` (never
+   clinic-level RBAC; independently verified, see below), with a validated IANA-timezone field
+   validator and an empty-string-rejected guard (organization timezone is mandatory, unlike a
+   clinic's optional override). Audit logging via a new `EventType.ORGANIZATION_SETTINGS_UPDATED`,
+   transactionally published (`db=db`) with a before/after diff payload.
+5. **`ClinicMetadataResponse`** (`core/auth/schemas.py`) gained `timezone_override`/
+   `timezone_inherited` fields via a `model_validator(mode="before")`, so the clinic-settings UI can
+   show and clear an override without a second endpoint.
+6. **Activity-journal extension** (genuinely new finding, not pre-planned): the journal was
+   clinic-only by construction (NOT-NULL `clinic_id`, clinic-scoped RBAC) — subscribing it to an
+   organization-level event with no clinic broke on the very first test run (`NoResultFound`/"payload
+   without valid clinic_id — skipped"). Fixed properly, not bypassed: `clinic_id` is now nullable, a
+   new nullable `organization_id` FK was added with a `ck_activity_journal_scope` CHECK enforcing
+   exactly one of the two per row (migration `ajr_0002_organization_scope.py`), the transactional
+   handler resolves either, and the frontend `JOURNAL_EVENT_TYPES` dropdown + all 11 locale files were
+   updated to match (`test_event_registry_parity.py`, the module's own pre-existing structural guard,
+   caught the omission and now passes).
+7. **Structural recurrence-prevention test** (`tests/test_timezone_resolver_convention.py`, mirroring
+   `test_tenant_scope_convention.py`): an AST-based scan failing CI if any future `.timezone`
+   attribute read on a Clinic/Organization-shaped object appears outside the resolver and outside an
+   explicit, individually-justified allowlist (11 entries, each with a one-line reason — e.g. the
+   resolver itself, the two sanctioned raw-column write/read paths, the two bulk-COALESCE background
+   jobs, calendar_sync's unrelated always-UTC-default label). A second raw-SQL-text scan was added
+   after independent review (below) found the AST check's blind spot.
+8. **Timezone-change behavior verification** (`tests/test_organization_timezone_change_behavior.py`,
+   6 tests): proves changing an organization's timezone never retroactively shifts an already-stored
+   absolute instant (appointments, staff-attendance punches, treasury ledger entries all re-read
+   unchanged after the change), while every live resolution point (recurring-schedule timezone
+   lookup, the budget/treatment-plan background-job bulk query, a brand-new wall-clock punch) picks up
+   the new value immediately — proving none of the 9 consolidated call sites cache a timezone across
+   a change.
+
+**Independent review finding, fixed before closure.** A fresh-context review agent (sequential, per
+the mandate — no parallel sub-agents run) found one real, concrete defect the implementation had
+missed: `copilot/events.py::_end_of_local_day` (the next-clinic-local-midnight TTL for
+`appointment.cancelled` nudges) still ran its own raw `text("SELECT timezone FROM clinics ...")` with
+a local `UTC` fallback — invisible to the AST-based convention test because it's a raw SQL string, not
+a Python attribute read. For any clinic now inheriting its organization's timezone (the common
+post-migration case), nudge expiry would have silently computed against UTC instead of the clinic's
+real effective timezone. Fixed to call `clinic_zone_for(db, clinic_id)`; the convention test was
+extended with a second, text-based scan for this exact shape and verified (by deliberately
+reintroducing the bug in a scratch copy) to actually fail on it, not just pass vacuously. The review
+also traced one other `AttributeError` risk (`budget/public_router.py`'s public signed-PDF download
+feeding a column-limited raw SQL `Row` into the PDF generator) and confirmed it is **pre-existing**,
+not introduced by this program — the old code had the identical unguarded access — so it is logged
+here as a newly-identified pre-existing defect for separate triage, not fixed under this program's
+scope.
+
+**Tests, exact counts.** New test files: `test_organization_timezone_migration.py` (1), `test_
+organization_regional_settings.py` (8), `test_organization_timezone_change_behavior.py` (6), `test_
+timezone_resolver_convention.py` (3) — 18 new tests, all passing. Full backend regression, run twice
+(before and after the independent-review fix): **3263 passed, 2 failed, 2 skipped, 63 deselected**
+both times — the 2 failures are the pre-existing `whatsapp_kapso` structural-convention failures
+(`test_row_lock_populate_existing.py`, `test_tenant_scope_convention.py`), confirmed via `git status`/
+`git log` to be untouched by this program and already present in a prior merged commit, not a
+regression introduced here. Zero new failures across both full runs.
+
+**Explicitly not done, by design (per the mandate's own sequencing):**
+- §5, the frontend half of this program (~95 call sites, the browser-timezone leak in `setup.vue`,
+  the 2 hardcoded-24h components) — deferred until the other terminal's Nuxt/Vitest dependency work
+  finishes and the frontend environment is verified stable, per the mandate's explicit instruction
+  not to run frontend verification against the currently-inconsistent environment.
+- Google/Microsoft calendar sync was verified structurally safe (stores/reads only `TIMESTAMPTZ`
+  instants, zero `ZoneInfo`/timezone call sites of its own) rather than given a dedicated behavior
+  test — confirmed by grep, documented in the change-behavior test file's own docstring.
+- `budget/public_router.py`'s pre-existing `AttributeError` risk (found incidentally above) — not
+  fixed, logged for separate triage; out of this program's declared scope.
+- Nothing committed, pushed, merged, or deployed.
+
+**Recommended next task**: per §Q.60/§6's already-approved sequencing, the next backend-eligible item
+is **patient-import closure** (commit the already-implemented, already-tested Tasks 13-16 work held
+uncommitted since §Q.58/59) — it has no dependency on the frontend environment and was already fully
+verified. The frontend half of the date/time program (§5) should follow once the other terminal's
+dependency remediation is confirmed stable. Both require separate explicit authorization before any
+commit, per standing instruction.
+
+**Documents updated this pass**: this ledger (`Q.61`); the Outstanding Work artifact (program marked
+backend-complete with exact evidence, the one pre-existing `budget/public_router.py` defect logged as
+a new item, next-task recommendation updated). Still uncommitted — no commits, pushes, merges, or
+interference with other active sessions.

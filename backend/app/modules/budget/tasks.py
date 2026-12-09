@@ -17,9 +17,9 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, Organization
 from app.core.utils.dates import clinic_today
 from app.database import async_session_maker
 
@@ -42,8 +42,21 @@ async def _list_clinics() -> list[UUID]:
 
 
 async def _list_clinics_with_settings() -> list[tuple[UUID, dict, str]]:
+    # 2026-12-08: effective (org-inherited-or-overridden) timezone,
+    # resolved in bulk — same COALESCE logic effective_clinic_timezone()
+    # does per-clinic, done once here instead of N indexed round trips.
     async with async_session_maker() as db:
-        rows = (await db.execute(select(Clinic.id, Clinic.settings, Clinic.timezone))).all()
+        rows = (
+            await db.execute(
+                select(
+                    Clinic.id,
+                    Clinic.settings,
+                    func.coalesce(Clinic.timezone, Organization.timezone, "UTC").label(
+                        "timezone"
+                    ),
+                ).outerjoin(Organization, Organization.id == Clinic.organization_id)
+            )
+        ).all()
     return [(row.id, row.settings or {}, row.timezone) for row in rows]
 
 

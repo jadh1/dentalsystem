@@ -47,7 +47,8 @@
       "prescription_cancelled": "Receita cancelada",
       "staff_attendance_clocked": "Registo de ponto do funcionário",
       "treasury_transferred": "Transferência de tesouraria",
-      "treasury_corrected": "Correção de tesouraria"
+      "treasury_corrected": "Correção de tesouraria",
+      "organization_settings_updated": "Configurações da organização atualizadas"
     }
   }
 }

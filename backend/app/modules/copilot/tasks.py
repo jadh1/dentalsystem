@@ -23,7 +23,7 @@ import logging
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -38,6 +38,7 @@ from app.core.auth.models import ClinicMembership, User
 from app.core.auth.rbac import granted_permissions_for
 from app.core.events import event_bus
 from app.core.events.types import EventType
+from app.core.utils.dates import clinic_zone_for
 from app.database import async_session_maker
 
 from .bridge import COPILOT_GUARDRAILS
@@ -80,12 +81,13 @@ async def _clinic_name(db: AsyncSession, clinic_id: UUID) -> str:
 
 
 async def _clinic_tz(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
-    """Clinic IANA timezone (``clinics.timezone``), UTC on miss."""
-    name = await db.scalar(text("SELECT timezone FROM clinics WHERE id = :id"), {"id": clinic_id})
-    try:
-        return ZoneInfo(name) if name else ZoneInfo("UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo("UTC")
+    """Clinic's effective IANA timezone (org-inherited-or-overridden).
+
+    2026-12-08: redirected to the shared resolver — was its own raw-SQL
+    copy reading only ``clinics.timezone``, which no longer tells the
+    whole story once that column became an optional override.
+    """
+    return await clinic_zone_for(db, clinic_id)
 
 
 class _AlreadyClaimed:

@@ -2,10 +2,18 @@
 
 import re
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 # A staff login address. `EmailStr` lowercases only the domain, and the local
 # part is case-insensitive at every provider a clinic uses, so it is stored and
@@ -14,8 +22,16 @@ StaffEmail = Annotated[EmailStr, AfterValidator(str.lower)]
 
 
 def _validate_iana_timezone(value: str | None) -> str | None:
-    """Reject anything that isn't a valid IANA timezone id."""
-    if value is None:
+    """Reject anything that isn't a valid IANA timezone id.
+
+    An empty string passes through as-is (not coerced to ``None`` here)
+    so the router's own ``data.timezone or None`` clear-the-field
+    convention — same one ``legal_name``/``brand_color``/``logo`` use —
+    can still distinguish "not sent" from "explicitly cleared": relevant
+    since 2026-12-08, where clearing a ``Clinic.timezone`` override
+    reverts that clinic to inheriting ``Organization.timezone``.
+    """
+    if value is None or value == "":
         return value
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -150,11 +166,42 @@ class ClinicMetadataResponse(BaseModel):
     logo: str | None = None
     brand_color: str | None = None
     timezone: str
+    # 2026-12-08 (date/time architecture program): the raw per-clinic
+    # override (None when inheriting) and an explicit inheritance flag,
+    # alongside `timezone` (above), which always carries the *effective*
+    # resolved value — a client can show "inherited from organization"
+    # vs. "explicit override" without separately resolving the org itself.
+    timezone_override: str | None = None
+    timezone_inherited: bool = True
     currency: str
     settings: dict
     cabinets: list[_ClinicCabinetBrief]
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _resolve_effective_timezone(cls, data: Any) -> Any:
+        """``Clinic.timezone`` is an optional override since 2026-12-08
+        (NULL means "inherit the organization's setting") — but this API
+        response always returns a real, usable timezone string, same
+        contract as before. Runs before Pydantic's own ``from_attributes``
+        extraction, so it must build the dict itself rather than mutate
+        the ORM instance; a dict input (already resolved by the caller,
+        or a second validation pass) passes through untouched.
+        """
+        if isinstance(data, dict):
+            return data
+        from app.core.utils.dates import effective_timezone
+
+        derived = {"timezone_override", "timezone_inherited"}
+        return {
+            field: getattr(data, field) for field in cls.model_fields if field not in derived
+        } | {
+            "timezone": effective_timezone(data),
+            "timezone_override": data.timezone,
+            "timezone_inherited": data.timezone is None,
+        }
 
 
 class ClinicSearchResult(BaseModel):

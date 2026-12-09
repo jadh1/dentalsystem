@@ -12,7 +12,8 @@ class ActivityJournalEntryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    clinic_id: UUID
+    clinic_id: UUID | None = None
+    organization_id: UUID | None = None
     event_type: str
     actor_id: UUID | None = None
     patient_id: UUID | None = None

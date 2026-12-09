@@ -9,14 +9,14 @@ offloaded to a worker thread via ``asyncio.to_thread``.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import datetime
 from html import escape
 from io import BytesIO
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo
 
 from app.config import settings
 from app.core.pdf_branding import logo_html as _shared_logo_html
+from app.core.utils.dates import clinic_zone, effective_timezone
 
 if TYPE_CHECKING:
     from app.core.auth.models import Clinic
@@ -495,10 +495,7 @@ class DocumentPDFService:
         header = DocumentPDFService._letterhead(clinic)
 
         doc_title = labels.get(document.document_type, document.document_type)
-        try:
-            clinic_tz = ZoneInfo(clinic.timezone or "UTC")
-        except (KeyError, ValueError):
-            clinic_tz = UTC
+        clinic_tz = clinic_zone(effective_timezone(clinic))
         issued_at = datetime.now(clinic_tz).strftime("%d/%m/%Y %H:%M")
 
         patient_name = ""

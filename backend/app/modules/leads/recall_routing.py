@@ -14,12 +14,13 @@ from __future__ import annotations
 import logging
 from datetime import UTC, date, datetime
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.core.utils.dates import clinic_zone_for
 from app.modules.patients.models import Patient
 from app.modules.recalls.service import RecallService
 
@@ -138,32 +139,23 @@ def _merged_note(existing_note: str | None, note: str) -> str | None:
     return f"{existing_note}{_NOTE_SEPARATOR}{note}"
 
 
-def _safe_zone(name: str | None) -> ZoneInfo:
-    """Resolve an IANA id defensively — a hand-edited tz must not 500 intake."""
-    try:
-        return ZoneInfo(name) if name else ZoneInfo("UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        logger.warning("leads: invalid clinic timezone %r; falling back to UTC", name)
-        return ZoneInfo("UTC")
-
-
 async def _clinic_context(db: AsyncSession, clinic_id: UUID) -> tuple[ZoneInfo, str]:
-    """``(timezone, communication language)`` for a clinic, in one read.
+    """``(timezone, communication language)`` for a clinic, in one read
+    for the language (``clinics.settings``) plus the shared resolver for
+    the effective (org-inherited-or-overridden) timezone.
 
-    Both live on the core ``Clinic`` row — ``clinics.timezone`` and
-    ``clinics.settings["communication_language"]`` — so neither needs a
-    cross-module import. Deliberately local rather than importing
-    ``agenda.tz`` (timezone) or ``notifications.service`` (language): neither
-    module is in this module's ``manifest.depends``, and
-    ``tests/test_module_isolation.py`` fails a stealth cross-module import.
-    Same shape as ``copilot/tasks.py::_clinic_tz``.
+    2026-12-08: the timezone half redirected to ``core.utils.dates`` —
+    was its own local copy reading only ``clinics.timezone``, which no
+    longer tells the whole story once that column became an optional
+    override. Still no cross-module import for the language half:
+    ``core.utils`` is core (every module may depend on it), unlike
+    ``agenda.tz``/``notifications.service``, which are siblings this
+    module's ``manifest.depends`` deliberately excludes.
     """
-    row = (
-        await db.execute(select(Clinic.timezone, Clinic.settings).where(Clinic.id == clinic_id))
-    ).first()
-    tz_name, settings = row if row is not None else (None, None)
+    settings = await db.scalar(select(Clinic.settings).where(Clinic.id == clinic_id))
     language = str((settings or {}).get("communication_language") or "")
-    return _safe_zone(tz_name), (language if language in _IDENTITY_LABELS else _FALLBACK_LOCALE)
+    tz = await clinic_zone_for(db, clinic_id)
+    return tz, (language if language in _IDENTITY_LABELS else _FALLBACK_LOCALE)
 
 
 def _local_day(tz: ZoneInfo, now: datetime | None = None) -> date:

@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.pdf_locales import PDF_LOCALE_PATTERN
@@ -163,7 +164,7 @@ async def download_purchase_order_pdf(
 
     from app.core.auth.models import Clinic
 
-    clinic = await db.get(Clinic, ctx.clinic_id)
+    clinic = await db.get(Clinic, ctx.clinic_id, options=[selectinload(Clinic.organization)])
     pdf_bytes = await PurchaseOrderPDFService.generate_pdf(response, clinic, locale)
 
     filename = f"purchase_order_{order_id}.pdf"

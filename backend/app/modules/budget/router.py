@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.events import event_bus
@@ -784,7 +785,7 @@ async def download_budget_pdf(
     # Get clinic for branding
     from app.core.auth.models import Clinic
 
-    clinic = await db.get(Clinic, ctx.clinic_id)
+    clinic = await db.get(Clinic, ctx.clinic_id, options=[selectinload(Clinic.organization)])
 
     pdf_bytes = await BudgetPDFService.generate_pdf(
         budget,
@@ -838,7 +839,7 @@ async def download_signed_budget_pdf(
 
     from app.core.auth.models import Clinic
 
-    clinic = await db.get(Clinic, ctx.clinic_id)
+    clinic = await db.get(Clinic, ctx.clinic_id, options=[selectinload(Clinic.organization)])
     pdf_bytes = await BudgetPDFService.generate_pdf(
         budget,
         clinic,
@@ -911,7 +912,7 @@ async def preview_budget_pdf(
     # Get clinic for branding
     from app.core.auth.models import Clinic
 
-    clinic = await db.get(Clinic, ctx.clinic_id)
+    clinic = await db.get(Clinic, ctx.clinic_id, options=[selectinload(Clinic.organization)])
 
     pdf_bytes = await BudgetPDFService.generate_pdf(
         budget,

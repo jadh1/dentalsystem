@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from fastapi import status as http_status
@@ -20,12 +20,10 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic
 from app.core.events import EventType, event_bus
+from app.core.utils.dates import as_utc, clinic_zone_for
 
 from .models import TreasuryAccount, TreasuryEntry
-
-DEFAULT_TIMEZONE = "Europe/Madrid"
 
 # Tolerance for device clock skew on manual timestamps. Anything further
 # ahead of now is a typo — same house rule as staff_attendance.
@@ -42,24 +40,19 @@ _SIGN = {
 
 class TreasuryService:
     @staticmethod
-    async def _clinic_zone(db: AsyncSession, clinic_id: UUID):
-        """Clinic-local zone (house rule: naive datetimes are clinic wall-clock).
+    async def _clinic_zone(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
+        """Clinic-local, effective (org-inherited-or-overridden) zone.
 
-        Same semantics as ``agenda/tz.py`` without taking an agenda
-        dependency — mirrors the staff_attendance precedent.
+        2026-12-08: redirected to the shared resolver — was its own
+        direct ``Clinic.timezone`` read, which no longer tells the
+        whole story once that column became an optional override.
         """
-        result = await db.execute(select(Clinic.timezone).where(Clinic.id == clinic_id))
-        try:
-            return ZoneInfo(result.scalar_one_or_none() or DEFAULT_TIMEZONE)
-        except ZoneInfoNotFoundError:
-            return ZoneInfo(DEFAULT_TIMEZONE)
+        return await clinic_zone_for(db, clinic_id)
 
     @staticmethod
-    def _as_utc(at: datetime, tz) -> datetime:
+    def _as_utc(at: datetime, tz: ZoneInfo) -> datetime:
         """Naive → attach clinic tz; aware → keep instant. Always UTC."""
-        if at.tzinfo is None:
-            at = at.replace(tzinfo=tz)
-        return at.astimezone(UTC)
+        return as_utc(at, tz)
 
     @staticmethod
     async def list_accounts(db: AsyncSession, clinic_id: UUID) -> list[TreasuryAccount]:

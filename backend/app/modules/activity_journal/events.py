@@ -86,11 +86,13 @@ def make_handler(event_type_value: str):
 
     async def _record(data: dict, db: AsyncSession) -> None:
         clinic_id = _uuid_or_none(data.get("clinic_id"))
-        if clinic_id is None:
-            # A journal row without a clinic cannot be scoped or isolated;
-            # skip instead of crashing the publisher's business operation.
+        organization_id = _uuid_or_none(data.get("organization_id")) if clinic_id is None else None
+        if clinic_id is None and organization_id is None:
+            # A journal row must be scoped to exactly one tenant; skip
+            # instead of crashing the publisher's business operation.
             logger.warning(
-                "activity_journal: %s payload without valid clinic_id — skipped",
+                "activity_journal: %s payload without a valid clinic_id or "
+                "organization_id — skipped",
                 event_type_value,
             )
             return
@@ -119,6 +121,7 @@ def make_handler(event_type_value: str):
         db.add(
             ActivityJournalEntry(
                 clinic_id=clinic_id,
+                organization_id=organization_id,
                 event_type=event_type_value,
                 actor_id=actor_id,
                 patient_id=patient_id,

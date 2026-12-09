@@ -38,12 +38,39 @@ class Organization(Base, TimestampMixin):
     ``core/auth/router.py: setup()``) — never a separate, visible setup
     step, per the requirement that a single-location organization must
     work without unnecessary configuration.
+
+    2026-12-08 (date/time architecture program, product decision — Option
+    1): the authoritative source for regional display configuration.
+    ``timezone`` is the one place "what timezone is this organization in"
+    is stored; ``Clinic.timezone`` (below) is now an *optional* override,
+    never a second independent authoritative value — see
+    ``core/utils/dates.py``'s ``effective_timezone``/
+    ``effective_clinic_timezone`` for the one resolver every consumer
+    must go through. ``date_format``/``time_format`` have no per-clinic
+    override today (not requested) — every clinic in an organization
+    shares its display format.
     """
 
     __tablename__ = "organizations"
 
     id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(200))
+    # IANA timezone id. Authoritative — Clinic.timezone is the optional
+    # override, never a competing authoritative value. Default matches
+    # the pre-existing Lebanon signup preset (country_presets.py), now
+    # promoted to the organization-level default for every new org.
+    timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, server_default="Asia/Beirut"
+    )
+    # "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD" — validated at the schema
+    # layer (schemas.py), not by a DB constraint (same convention as
+    # Clinic.timezone, which also relies on application-level IANA
+    # validation rather than a CHECK).
+    date_format: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default="DD/MM/YYYY"
+    )
+    # "12h" | "24h".
+    time_format: Mapped[str] = mapped_column(String(3), nullable=False, server_default="12h")
 
     locations: Mapped[list["Clinic"]] = relationship(back_populates="organization")
 
@@ -117,12 +144,16 @@ class Clinic(Base, TimestampMixin):
     # module can read for an accent color, instead of each email
     # template/PDF generator hardcoding its own blue.
     brand_color: Mapped[str | None] = mapped_column(String(7), default=None)
-    # IANA timezone id (e.g. "Europe/Madrid"). Single source of truth
-    # for any module that needs local-time semantics — schedules,
-    # reports, future billing date-windows, etc.
-    timezone: Mapped[str] = mapped_column(
-        String(64), nullable=False, server_default="Europe/Madrid"
-    )
+    # IANA timezone id. 2026-12-08: now an OPTIONAL override of the
+    # organization's authoritative ``Organization.timezone`` (Option 1),
+    # not a second independent authoritative value — NULL means "inherit
+    # the organization's setting", not "unset/invalid". Exists for
+    # organizations operating across different geographical timezones.
+    # Never read directly — every consumer must go through
+    # ``core/utils/dates.py``'s ``effective_timezone``/
+    # ``effective_clinic_timezone`` resolver, which falls back to the
+    # organization's value when this is NULL.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     # ISO 4217 currency code. Single source of truth for any module
     # that renders money — budgets, invoices, catalog, reports.
     currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="EUR")

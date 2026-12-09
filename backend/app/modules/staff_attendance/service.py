@@ -9,19 +9,18 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from fastapi import status as http_status
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic, ClinicMembership, User
+from app.core.auth.models import ClinicMembership, User
 from app.core.events import EventType, event_bus
+from app.core.utils.dates import as_utc, clinic_zone_for
 
 from .models import AttendanceEvent
-
-DEFAULT_TIMEZONE = "Europe/Madrid"
 
 # Tolerance for device clock skew on manual punches. Anything further
 # ahead of now is a typo (e.g. an `out` dated 2030 that would answer 409
@@ -32,23 +31,18 @@ CLOCK_SKEW = timedelta(minutes=5)
 class AttendanceService:
     @staticmethod
     async def _clinic_zone(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
-        """Clinic-local zone (house rule: naive datetimes are clinic wall-clock).
+        """Clinic-local, effective (org-inherited-or-overridden) zone.
 
-        Same semantics as ``agenda/tz.py`` without taking an agenda
-        dependency (schedules precedent: low coupling over reuse).
+        2026-12-08: redirected to the shared resolver — was its own
+        direct ``Clinic.timezone`` read, which no longer tells the
+        whole story once that column became an optional override.
         """
-        result = await db.execute(select(Clinic.timezone).where(Clinic.id == clinic_id))
-        try:
-            return ZoneInfo(result.scalar_one_or_none() or DEFAULT_TIMEZONE)
-        except ZoneInfoNotFoundError:
-            return ZoneInfo(DEFAULT_TIMEZONE)
+        return await clinic_zone_for(db, clinic_id)
 
     @staticmethod
     def _as_utc(at: datetime, tz: ZoneInfo) -> datetime:
         """Naive → attach clinic tz; aware → keep instant. Always UTC."""
-        if at.tzinfo is None:
-            at = at.replace(tzinfo=tz)
-        return at.astimezone(UTC)
+        return as_utc(at, tz)
 
     @staticmethod
     async def _day_bounds_utc(

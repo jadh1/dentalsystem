@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.dates import effective_timezone
 from app.database import get_db
 
 from .checkin import (
@@ -72,7 +73,7 @@ def _localize(response: AppointmentResponse, ctx: ClinicContext) -> AppointmentR
     instant consumers (``new Date()`` on the dashboard) then both render
     the hour the receptionist picked. Audit timestamps stay UTC.
     """
-    tz = safe_zone(ctx.clinic.timezone)
+    tz = safe_zone(effective_timezone(ctx.clinic))
     response.start_time = response.start_time.astimezone(tz)
     response.end_time = response.end_time.astimezone(tz)
     return response
@@ -495,7 +496,7 @@ async def get_kanban_day(
     ),
 ) -> ApiResponse[KanbanDaySnapshot]:
     """Return the professionals strip state for the kanban board."""
-    target_date = target or datetime.now(safe_zone(ctx.clinic.timezone)).date()
+    target_date = target or datetime.now(safe_zone(effective_timezone(ctx.clinic))).date()
     data = await KanbanDayService.snapshot(db, ctx.clinic_id, target_date)
     return ApiResponse(data=KanbanDaySnapshot(**data))
 

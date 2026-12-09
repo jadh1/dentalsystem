@@ -12,6 +12,7 @@ from app.config import settings
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
+from app.core.utils.dates import clinic_zone, effective_timezone
 
 if TYPE_CHECKING:
     from app.core.auth.models import Clinic
@@ -179,10 +180,7 @@ class BudgetPDFService:
         # Printed timestamps belong to the clinic, not to the server: the
         # columns are timestamptz (UTC) and the footer is "now" (#204, fixed
         # in billing/pdf.py at the time and missed here).
-        try:
-            clinic_tz = ZoneInfo(clinic.timezone or "UTC")
-        except (KeyError, ValueError):
-            clinic_tz = UTC
+        clinic_tz = clinic_zone(effective_timezone(clinic))
         created_at_str = budget.created_at.astimezone(clinic_tz).strftime("%d/%m/%Y")
         generated_at = datetime.now(clinic_tz).strftime("%d/%m/%Y %H:%M")
 

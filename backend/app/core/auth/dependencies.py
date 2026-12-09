@@ -146,11 +146,18 @@ async def get_clinic_context(
     """
     # Get user's clinic memberships; eager-load cabinets so downstream
     # ClinicResponse.model_validate doesn't trigger async lazy loads.
+    # 2026-12-08: also eager-load organization — effective_timezone()
+    # (core/utils/dates.py) needs clinic.organization loaded to resolve
+    # the org-inherited timezone synchronously from an already-fetched
+    # ClinicContext, without a second async round trip at every call site.
     from app.core.auth.models import Clinic as ClinicModel
 
     result = await db.execute(
         select(ClinicMembership)
-        .options(selectinload(ClinicMembership.clinic).selectinload(ClinicModel.cabinets))
+        .options(
+            selectinload(ClinicMembership.clinic).selectinload(ClinicModel.cabinets),
+            selectinload(ClinicMembership.clinic).selectinload(ClinicModel.organization),
+        )
         .where(ClinicMembership.user_id == current_user.id)
     )
     memberships = result.scalars().all()

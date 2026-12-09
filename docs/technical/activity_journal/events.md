@@ -25,6 +25,8 @@ re-run it whenever adding events.
 | `document.*` | `generated` |
 | `prescription.*` | `issued`, `cancelled` |
 | `staff_attendance.*` | `clocked` |
+| `treasury.*` | `transferred`, `corrected` |
+| `organization.*` | `settings_updated` (org-level config changes — e.g. regional/timezone settings, date/time architecture program; the publisher at `router_organizations.py` passes `db=db`). Rows for this namespace have `organization_id` set and `clinic_id` NULL — the only event family scoped that way (see `ck_activity_journal_scope` in `models.py`). |
 
 ## Deliberately NOT subscribed
 

@@ -13,13 +13,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth.models import Clinic
+from app.core.utils.dates import clinic_zone_for as _get_clinic_tz
 from app.modules.patients.models import Patient
 from app.modules.payments.models import Payment, Refund
 from app.modules.payments.service import PaymentService
@@ -50,26 +49,11 @@ def new_idempotency_key() -> str:
 
 
 # Clinic-timezone resolution for booking a captured payment on the
-# clinic's own calendar date (not the capture instant's UTC date) —
-# mirrors agenda.tz.safe_zone/get_clinic_tz exactly. Duplicated locally
-# rather than cross-imported: agenda is not in this module's
-# manifest.depends, and every other module needing clinic-local dates
-# (schedules.ClinicHoursService, billing/verifactu's PDF footers)
-# resolves ``Clinic.timezone`` the same way rather than reaching across
-# a module boundary for it.
-_DEFAULT_TIMEZONE = "Europe/Madrid"
-
-
-def _safe_zone(tz_name: str | None) -> ZoneInfo:
-    try:
-        return ZoneInfo(tz_name or _DEFAULT_TIMEZONE)
-    except ZoneInfoNotFoundError:
-        return ZoneInfo(_DEFAULT_TIMEZONE)
-
-
-async def _get_clinic_tz(db: AsyncSession, clinic_id: UUID) -> ZoneInfo:
-    result = await db.execute(select(Clinic.timezone).where(Clinic.id == clinic_id))
-    return _safe_zone(result.scalar_one_or_none())
+# clinic's own calendar date (not the capture instant's UTC date).
+# 2026-12-08: was duplicated locally here (agenda is not in this
+# module's manifest.depends) — now imports the shared resolver from
+# ``core.utils.dates`` instead, which is core and not subject to that
+# restriction. See ``_get_clinic_tz`` usage below.
 
 
 class PaymentRequestService:

@@ -47,7 +47,8 @@
       "prescription_cancelled": "नुस्खा रद्द हुआ",
       "staff_attendance_clocked": "कर्मचारी उपस्थिति दर्ज हुई",
       "treasury_transferred": "कोष हस्तांतरण",
-      "treasury_corrected": "कोष सुधार"
+      "treasury_corrected": "कोष सुधार",
+      "organization_settings_updated": "संगठन सेटिंग्स अपडेट की गई"
     }
   }
 }

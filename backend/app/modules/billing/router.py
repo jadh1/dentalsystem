@@ -8,11 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.pdf_locales import PDF_LOCALE_PATTERN
 from app.core.schemas import ApiResponse, PaginatedApiResponse
-from app.core.utils.dates import clinic_today
+from app.core.utils.dates import clinic_today, effective_timezone
 from app.database import get_db
 from app.modules.budget.service import lookup_linked_plan
 from app.modules.payments.schemas import PaymentResponse
@@ -676,7 +677,7 @@ async def issue_invoice(
             ctx.user_id,
             issue_date=data.issue_date,
             hook_callback=hook_callback,
-            today=clinic_today(ctx.clinic.timezone),
+            today=clinic_today(effective_timezone(ctx.clinic)),
         )
 
         # For credit notes, execute the credit note hook after issue
@@ -1069,7 +1070,7 @@ async def download_invoice_pdf(
     # Get clinic for branding
     from app.core.auth.models import Clinic
 
-    clinic = await db.get(Clinic, ctx.clinic_id)
+    clinic = await db.get(Clinic, ctx.clinic_id, options=[selectinload(Clinic.organization)])
 
     from .hooks import BillingHookRegistry
     from .pdf import InvoicePDFService
@@ -1123,7 +1124,7 @@ async def preview_invoice_pdf(
     # Get clinic for branding
     from app.core.auth.models import Clinic
 
-    clinic = await db.get(Clinic, ctx.clinic_id)
+    clinic = await db.get(Clinic, ctx.clinic_id, options=[selectinload(Clinic.organization)])
 
     from .hooks import BillingHookRegistry
     from .pdf import InvoicePDFService

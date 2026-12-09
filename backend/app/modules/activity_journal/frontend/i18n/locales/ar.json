@@ -49,7 +49,8 @@
       "prescription_cancelled": "إلغاء وصفة طبية",
       "staff_attendance_clocked": "تسجيل حضور الموظف",
       "treasury_transferred": "تحويل خزينة",
-      "treasury_corrected": "تصحيح خزينة"
+      "treasury_corrected": "تصحيح خزينة",
+      "organization_settings_updated": "تم تحديث إعدادات المؤسسة"
     }
   }
 }

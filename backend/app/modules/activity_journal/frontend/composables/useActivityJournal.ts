@@ -1,6 +1,7 @@
 export interface JournalEntry {
   id: string
-  clinic_id: string
+  clinic_id?: string | null
+  organization_id?: string | null
   event_type: string
   actor_id?: string | null
   patient_id?: string | null
@@ -57,7 +58,8 @@ export const JOURNAL_EVENT_TYPES = [
   'prescription.cancelled',
   'staff_attendance.clocked',
   'treasury.transferred',
-  'treasury.corrected'
+  'treasury.corrected',
+  'organization.settings_updated'
 ] as const
 
 /**

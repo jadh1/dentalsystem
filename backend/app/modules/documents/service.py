@@ -13,6 +13,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.core.events import event_bus
@@ -201,7 +202,7 @@ class DocumentService:
         """
         from app.core.auth.models import Clinic
 
-        clinic = await db.get(Clinic, clinic_id)
+        clinic = await db.get(Clinic, clinic_id, options=[selectinload(Clinic.organization)])
         patient = await PatientService.get_patient(db, clinic_id, doc.patient_id)
         issued_by = ""
         if doc.created_by is not None:
