@@ -151,6 +151,51 @@ async def list_templates(api_key: str, business_account_id: str) -> list[dict]:
     return data.get("data", [])
 
 
+async def create_message_template(
+    api_key: str,
+    business_account_id: str,
+    *,
+    name: str,
+    language: str,
+    category: str,
+    body_text: str,
+    parameter_names: list[str],
+    examples: dict[str, str],
+) -> dict:
+    """POST a new UTILITY/MARKETING/AUTHENTICATION message template to
+    one WABA for Meta's review. Confirmed against Kapso's own API
+    reference (2026-12-09, ``api/meta/whatsapp/templates/
+    create-or-update-message-template``): ``name``/``language``/
+    ``category``/``components`` required; omitting ``hsm_id`` means
+    create (never update) — this function never passes one, so it can
+    never silently edit an existing template out from under it. NAMED
+    parameter format requires an ``example`` value per parameter.
+    """
+    data = await _post(
+        api_key,
+        f"{KAPSO_BASE}/{business_account_id}/message_templates",
+        {
+            "name": name,
+            "language": language,
+            "category": category,
+            "parameter_format": "NAMED",
+            "components": [
+                {
+                    "type": "BODY",
+                    "text": body_text,
+                    "example": {
+                        "body_text_named_params": [
+                            {"param_name": param, "example": examples[param]}
+                            for param in parameter_names
+                        ]
+                    },
+                }
+            ],
+        },
+    )
+    return data
+
+
 async def list_customers(api_key: str, *, external_customer_id: str) -> dict | None:
     """Find a platform customer by our own external_customer_id.
 

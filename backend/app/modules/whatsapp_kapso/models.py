@@ -97,6 +97,14 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
     setup_link_expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )
+    # Phase 4: set once KapsoService.auto_provision_newly_connected has
+    # processed this clinic (regardless of each individual template's
+    # outcome) — the automatic-provisioning sweep's own "already handled
+    # this clinic" marker, so a connected clinic is only ever
+    # auto-triggered once. Null means never attempted.
+    templates_auto_provisioned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -138,7 +146,17 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
 
 
 class WhatsappKapsoTemplate(Base, TimestampMixin):
-    """Cache of the clinic's Meta templates synced from Kapso (for the picker)."""
+    """Cache of the clinic's Meta templates synced from Kapso (for the picker).
+
+    Phase 4 ("fully managed WhatsApp" mandate) extends this same cache —
+    deliberately not a second table — with provisioning-tracking columns
+    for templates ``KapsoService.provision_templates_for_clinic`` submits
+    from ``template_registry.TEMPLATE_REGISTRY``. A row with
+    ``registry_notification_type IS NULL`` is organic (synced from Meta
+    but not something this registry manages — e.g. an operator's own
+    hand-created template, or ``qa_appointment_test``) and is never
+    touched by provisioning.
+    """
 
     __tablename__ = "whatsapp_kapso_templates"
 
@@ -150,6 +168,19 @@ class WhatsappKapsoTemplate(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20))  # approved | pending | rejected
     category: Mapped[str | None] = mapped_column(String(50), default=None)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Meta's own template id (e.g. "992498590232013") — tracked so a
+    # specific submission can be looked up/audited directly, independent
+    # of the (clinic_id, name, language) triple this table already keys on.
+    provider_template_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    # Meta's own rejection reason text, when status == 'rejected'. Never
+    # populated for any other status — see purge_processed_inbound_events
+    # for the retention precedent this module already follows elsewhere
+    # (the row itself persists; only sensitive free text ever gets cleared).
+    rejection_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Set only for a row this registry actually submitted/adopted — NULL
+    # for an organic template (synced from Meta but not registry-managed).
+    registry_notification_type: Mapped[str | None] = mapped_column(String(100), default=None)
+    registry_version: Mapped[int | None] = mapped_column(Integer, default=None)
 
     clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
 

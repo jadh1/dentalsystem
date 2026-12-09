@@ -169,6 +169,14 @@ class Settings(BaseSettings):
     # registration during central onboarding is skipped with a clear error,
     # never silently pointed at an unreachable localhost URL.
     KAPSO_WEBHOOK_BASE_URL: str = ""
+    # Phase 4 ("fully managed WhatsApp" mandate): KapsoService
+    # .provision_templates_for_clinic is fully implemented and tested, but
+    # this flag gates whether _on_phone_number_created (and the dropped-
+    # webhook recovery path) actually CALLS it once a clinic's onboarding
+    # completes. False by default and must stay False until live template
+    # submission is explicitly authorized for a real deployment — the
+    # mechanism existing in code is not itself that authorization.
+    WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES: bool = False
 
     # Testing
     TESTING: bool = False

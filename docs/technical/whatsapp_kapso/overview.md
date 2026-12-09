@@ -66,6 +66,16 @@ setup link expired or failed without a webhook ever arriving. See the module
 Kapso's API does and does not support here, including why a true
 WABA-preserving migration from another provider is not implemented.
 
+## Template provisioning
+
+`template_registry.py` (Phase 4, 2026-12-09) is the authoritative source of every
+WhatsApp template Dentisflow defines — English/French/Arabic, one per applicable
+notification type. `KapsoService.provision_templates_for_clinic` discovers-or-creates
+each against one clinic's own WABA, never resubmitting an already-matching approved
+template and never touching a conflicting or organic one (e.g. `qa_appointment_test`).
+See the module `CLAUDE.md`'s "Authoritative multilingual template provisioning" section
+for the full design, including why automatic provisioning is wired but inert by default.
+
 ## Constraints
 
 Proactive sends require an approved template (HSM); free-form only inside the

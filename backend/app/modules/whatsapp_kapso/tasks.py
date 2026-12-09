@@ -74,6 +74,25 @@ async def reconcile_whatsapp_kapso_onboarding() -> None:
         logger.error("whatsapp_kapso onboarding-reconciliation tick failed: %s", exc, exc_info=True)
 
 
+async def auto_provision_whatsapp_kapso_templates() -> None:
+    """Scheduled tick: provision registry templates for any clinic newly
+    connected since the last tick (see ``KapsoService
+    .auto_provision_newly_connected``'s own docstring — a no-op whenever
+    ``WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`` is off, the default).
+    Same isolation contract as every other job in this file."""
+    from .service import KapsoService
+
+    try:
+        async with async_session_maker() as db:
+            processed = await KapsoService.auto_provision_newly_connected(db)
+            if processed:
+                logger.info(
+                    "whatsapp_kapso auto-provisioning tick processed %d clinic(s)", processed
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("whatsapp_kapso auto-provisioning tick failed: %s", exc, exc_info=True)
+
+
 async def purge_whatsapp_kapso_inbound_events() -> None:
     """Scheduled tick: redact raw payloads on old, fully-processed staged
     events (see ``KapsoService.purge_processed_inbound_events`` for the

@@ -83,6 +83,7 @@ class WhatsappKapsoModule(BaseModule):
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
         from .tasks import (
+            auto_provision_whatsapp_kapso_templates,
             process_staged_whatsapp_events,
             process_staged_whatsapp_platform_events,
             purge_whatsapp_kapso_inbound_events,
@@ -117,6 +118,13 @@ class WhatsappKapsoModule(BaseModule):
                 trigger="interval",
                 trigger_args={"minutes": 15},
                 name="Reconcile onboarding sessions whose setup link expired/failed without a webhook (every 15min)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_auto_provision_templates",
+                func=auto_provision_whatsapp_kapso_templates,
+                trigger="interval",
+                trigger_args={"minutes": 15},
+                name="Auto-provision registry templates for newly-connected clinics (every 15min; no-op unless WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES=true)",
             ),
         ]
 

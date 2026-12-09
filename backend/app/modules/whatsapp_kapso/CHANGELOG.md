@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 4** — authoritative multilingual
+  template provisioning. New `template_registry.py`: one versioned
+  `NotificationTemplateSpec` per applicable notification type (all 14
+  `PATIENT_NOTIFICATION_TYPES`; the 5 staff-only types correctly excluded), each in
+  English/French/Arabic, classified `UTILITY` per Meta's category guidance. Confirmed
+  directly against Kapso's own API reference before writing any code: template creation
+  endpoint shape, the three Meta category values, and the exact language codes
+  (`en_US`/`fr`/`ar`). New `KapsoService.provision_templates_for_clinic`: discovers-or-
+  creates each (type, locale) pair against one clinic's own WABA — adopts an existing
+  exact content/category match without resubmitting, flags a same-name-different-content
+  conflict without ever overwriting it, resumable after a partial/interrupted run, and
+  duplicate-submission-safe under real concurrency (two genuine concurrent sessions
+  tested, not simulated). Extends the existing `WhatsappKapsoTemplate` cache (not a new
+  table) with `provider_template_id`/`rejection_reason`/`registry_notification_type`/
+  `registry_version` (`wak_0007`) — integrates with Phase 2's readiness mechanism by
+  construction, since both read/write the same table. `qa_appointment_test` (the one real
+  live-approved production template) is preserved untouched, proven by a dedicated test.
+  New `KapsoAdapter._template_context`: filters a template send's context down to exactly
+  the registry's declared parameters before building the Kapso payload — both a PII-
+  minimization requirement (never send a medication name for `prescription_issued`, never
+  send a list-shaped field Meta's NAMED format can't represent anyway) and a real
+  correctness fix found while building this (every context key was previously forwarded
+  as a named parameter regardless of what the approved template actually declared, risking
+  Meta's own parameter-validation rejecting a send with an undeclared extra). Automatic
+  provisioning after onboarding is real and wired (`auto_provision_newly_connected`, a
+  15-minute sweep, same shape as `reconcile_pending_onboarding`) but gated by
+  `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` (`config.py`, default `False`) — explicitly
+  "do not submit live templates yet." Automatic approval-driven activation and scheduled
+  approval reconciliation are deliberately left for Phase 5, not duplicated here. 25 new
+  tests (`test_template_provisioning.py`).
+
 - feat: **WhatsApp "fully managed" mandate, Phase 3** — onboarding lifecycle. Audited
   Kapso's actual multi-tenant setup-link API against current documentation: it supports
   exactly two connection types (`dedicated`, `coexistence`) — no "migration" type exists.

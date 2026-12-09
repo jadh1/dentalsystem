@@ -5018,3 +5018,93 @@ Live second-customer onboarding — BLOCKED by Kapso Free-plan capacity, not att
 **Documents updated this pass**: this ledger (`Q.70`); module `CLAUDE.md` (updated "Onboarding
 lifecycle" section + new "Phase 3 final-acceptance pass" subsection) + `CHANGELOG.md`; new
 `docs/checklists/whatsapp-existing-number-assisted-onboarding.md`.
+
+## Q.71 — Phase 4: authoritative multilingual WhatsApp template provisioning
+
+### Audit before any code
+
+Confirmed directly against Kapso's own API reference (`docs.kapso.ai/api/meta/whatsapp/templates/
+create-or-update-message-template`) and Meta's own template-categorization/supported-languages
+docs: the create endpoint's exact shape (`name`/`language`/`category`/`components`,
+`parameter_format: NAMED` with a required example per parameter, omitting `hsm_id` to always
+create rather than update); the three real Meta categories (`AUTHENTICATION`/`MARKETING`/
+`UTILITY`); the three confirmed language codes this phase needed (`en_US`/`fr`/`ar`). Separately
+confirmed by reading the actual codebase, not assumed: no existing table defines template CONTENT
+anywhere — `notifications.NotificationTemplate` only maps a notification type to a clinic-chosen
+Meta template name, and `whatsapp_kapso.WhatsappKapsoTemplate` is a read-only sync cache of
+whatever already exists on Meta. A genuinely new registry was the correct, non-duplicative call.
+A forked sub-investigation extracted the exact real `enqueue()` context-dict keys for all 14
+patient-facing notification types directly from `handlers.py`/`tasks.py`, confirming several
+(`budget_sent`, `invoice_sent`, `prescription_issued`) carry list-shaped fields
+(`treatments`/`items`/`medications`) that Meta's NAMED parameter format cannot represent as scalars
+regardless of PII policy.
+
+### What was built
+
+- `template_registry.py`: 14 `NotificationTemplateSpec` entries (every `PATIENT_NOTIFICATION_TYPES`
+  value; all 5 staff-only types correctly excluded — every staff send is email-only per
+  `notifications/CLAUDE.md`), each in English/French/Arabic, all classified `UTILITY` (each follows
+  up on an action already taken; the data model still expresses all three Meta categories, not just
+  the one used). PII minimization enforced structurally: no spec references a list-shaped context
+  key at all, and `prescription_issued` deliberately never names a medication (a specific drug name
+  in a fixed template can itself reveal a diagnosis).
+- `KapsoAdapter._template_context` (new, in `adapter.py`): filters a template send's real context
+  down to exactly a matched spec's declared parameters before building the Kapso payload. This is
+  also a genuine, independently-necessary correctness fix found while building this feature: before
+  it, `build_named_components` forwarded EVERY context key as a named WhatsApp parameter regardless
+  of what the approved template on Meta's side actually declared — both over-exposure and a real
+  risk of Meta's own parameter-validation rejecting the send. Falls through to today's unfiltered
+  behavior for any `template_key` the registry doesn't know about (an admin-mapped custom
+  template), so nothing already working is silently changed.
+- `KapsoService.provision_templates_for_clinic` / `_provision_one`: discover-or-create per
+  (notification_type, locale) pair against one clinic's own WABA. Three outcomes: `adopted` (an
+  existing template's category and normalized body text match exactly — reused, no resubmission),
+  `created` (genuinely new), `conflict` (same name+language, different content — e.g. an operator's
+  own hand-written template — left completely untouched, logged for investigation). Resumable:
+  each pair checks the existing cache (and, failing that, Meta directly) before ever creating
+  anything, so a prior partial/interrupted run picks up exactly where it stopped. Duplicate
+  submission under genuine concurrency is handled via the table's own unique constraint plus an
+  `IntegrityError`-catch-and-re-read (the same idiom `record_inbound_reply` already uses) — proven
+  with two real concurrent sessions via `asyncio.gather`, not a simulated single-session race.
+- `WhatsappKapsoTemplate` extended (not duplicated) with `provider_template_id`/`rejection_reason`/
+  `registry_notification_type`/`registry_version`; `WhatsappKapsoSettings` gains
+  `templates_auto_provisioned_at` (migration `wak_0007`, applied cleanly). A row with
+  `registry_notification_type IS NULL` is organic and never touched — proven directly against the
+  one real production template, `qa_appointment_test` (template_id `992498590232013`), which a
+  dedicated test confirms provisioning leaves completely untouched.
+- Phase 2 readiness integration is structural, not a new code path: provisioning writes into the
+  exact table `readiness.py`'s `_templates_status` already reads, proven by a test that provisions
+  one template and confirms `readiness.templates` reports `verified` with zero changes to
+  `readiness.py` itself.
+- `KapsoService.auto_provision_newly_connected`: a 15-minute scheduled sweep (mirrors
+  `reconcile_pending_onboarding`'s own shape — deliberately NOT a direct call inside
+  `_on_phone_number_created`, which always runs inside a caller-owned nested `SAVEPOINT` that
+  `provision_templates_for_clinic`'s own internal commit would improperly end early) for clinics
+  newly `connected` and never yet attempted. Gated by `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`
+  (`config.py`, default `False`) — **this flag staying off is this phase's "do not submit live
+  templates yet,"** not a missing feature; the mechanism itself is fully real and tested.
+- Explicitly NOT built, left as a clean contract for Phase 5: automatic approval-driven activation
+  and scheduled approval-status reconciliation. This phase only tracks state; mapping a notification
+  type to a template for live sending still goes through the existing, unchanged `POST /templates/map`.
+
+### Verification
+
+25 new tests (`test_template_provisioning.py`): registry self-validation (full coverage/exclusion
+of patient/staff types, category/locale/placeholder checks, no list-shaped parameter anywhere,
+the medication-name exclusion), adapter parameter filtering (both filtered and backward-compatible
+unfiltered cases), the Kapso client payload shape, every provisioning outcome (create-all,
+adopt-existing, conflict, `qa_appointment_test` preservation, resumability, genuine concurrency),
+the full `auto_provision_newly_connected` matrix, and the Phase 2 readiness-integration proof. Full
+regression: `whatsapp_kapso` + `notifications` module suites + `test_integration_health.py` + both
+structural guards + alembic model parity + scheduled jobs + `test_notifications_gateway.py` +
+env-key tests — 379 passed, 2 deselected, 0 failed. Lint/format clean. Migration `wak_0007` applied
+cleanly against the dev DB.
+
+**Phase 4 status**: Implementation — COMPLETE. Automated verification — PASSED. Live template
+submission — NOT ATTEMPTED (every test mocks the Kapso client entirely;
+`WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` defaults off), per explicit instruction. Not committed
+yet — pending authorization, same pattern as every phase so far.
+
+**Documents updated this pass**: this ledger (`Q.71`); module `CLAUDE.md` (new "Authoritative
+multilingual template provisioning" section) + `CHANGELOG.md`; `docs/technical/whatsapp_kapso/
+overview.md`.

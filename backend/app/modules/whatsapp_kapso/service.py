@@ -238,6 +238,332 @@ class KapsoService:
             channel="whatsapp",
         )
 
+    # ------------------------------------------------------------------ #
+    # Template provisioning (Phase 4 — "fully managed WhatsApp" mandate).
+    # Turns template_registry.TEMPLATE_REGISTRY into real submissions
+    # against one clinic's own WABA, discovering and reusing an already-
+    # matching approved/pending template before ever creating a new one.
+    # Deliberately does NOT activate anything (map a notification type to
+    # a template for live sending) — that is explicitly Phase 5's
+    # "automatic approval-driven activation" responsibility; this only
+    # tracks provisioning state in the existing WhatsappKapsoTemplate
+    # cache, the same table sync_templates/readiness.py already read.
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _body_matches(raw_components: list[dict] | None, expected_body: str) -> bool:
+        """Normalized comparison (collapsed whitespace) — Meta/Kapso may
+        reformat incidental whitespace without changing meaning, and this
+        must not misreport a genuine content match as a conflict."""
+        if not raw_components:
+            return False
+        body_component = next(
+            (c for c in raw_components if c.get("type", "").upper() == "BODY"), None
+        )
+        if body_component is None:
+            return False
+        actual = " ".join((body_component.get("text") or "").split())
+        expected = " ".join(expected_body.split())
+        return actual == expected
+
+    @staticmethod
+    async def _upsert_template_cache(
+        db: AsyncSession,
+        clinic_id: UUID,
+        *,
+        name: str,
+        language: str,
+        status: str,
+        category: str | None,
+        provider_template_id: str | None,
+        rejection_reason: str | None,
+        registry_notification_type: str | None,
+        registry_version: int | None,
+    ) -> WhatsappKapsoTemplate:
+        row = (
+            await db.execute(
+                select(WhatsappKapsoTemplate).where(
+                    WhatsappKapsoTemplate.clinic_id == clinic_id,
+                    WhatsappKapsoTemplate.name == name,
+                    WhatsappKapsoTemplate.language == language,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = WhatsappKapsoTemplate(clinic_id=clinic_id, name=name, language=language)
+            db.add(row)
+        row.status = status
+        row.category = category
+        row.synced_at = datetime.now(UTC)
+        row.provider_template_id = provider_template_id
+        row.rejection_reason = rejection_reason
+        row.registry_notification_type = registry_notification_type
+        row.registry_version = registry_version
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Concurrent provisioning run (another request/tick) created
+            # the exact same (clinic_id, name, language) row first — this
+            # is the "prevent duplicate submissions under concurrency"
+            # guarantee's backstop, same idiom as
+            # NotificationGateway.record_inbound_reply's dedup_key race.
+            await db.rollback()
+            existing = (
+                await db.execute(
+                    select(WhatsappKapsoTemplate).where(
+                        WhatsappKapsoTemplate.clinic_id == clinic_id,
+                        WhatsappKapsoTemplate.name == name,
+                        WhatsappKapsoTemplate.language == language,
+                    )
+                )
+            ).scalar_one()
+            return existing
+        return row
+
+    @staticmethod
+    async def _provision_one(
+        db: AsyncSession,
+        clinic_id: UUID,
+        business_account_id: str,
+        api_key: str,
+        spec,
+        locale: str,
+    ) -> tuple[str, WhatsappKapsoTemplate | None]:
+        """Returns ``(outcome, row)``. ``outcome`` is one of: ``'adopted'``
+        (an already-matching template exists, reused — nothing submitted),
+        ``'created'`` (a genuinely new submission), ``'conflict'`` (a
+        template with this name+language exists but its content doesn't
+        match the registry — never overwritten, never duplicated),
+        ``'failed'`` (the create call itself failed)."""
+        from . import template_registry
+
+        meta_language = template_registry.LOCALE_TO_META_LANGUAGE[locale]
+        body = spec.bodies[locale]
+
+        # Fast path: our own cache already has this exact registry
+        # version provisioned - nothing to do, no API call at all.
+        cached = (
+            await db.execute(
+                select(WhatsappKapsoTemplate).where(
+                    WhatsappKapsoTemplate.clinic_id == clinic_id,
+                    WhatsappKapsoTemplate.name == spec.notification_type,
+                    WhatsappKapsoTemplate.language == meta_language,
+                )
+            )
+        ).scalar_one_or_none()
+        if (
+            cached is not None
+            and cached.registry_notification_type == spec.notification_type
+            and cached.registry_version == spec.version
+        ):
+            return "adopted", cached
+
+        # Ask Meta (via Kapso) directly for the authoritative current
+        # state - catches a template created by another session/process
+        # this cache doesn't know about yet, and is what actually
+        # verifies content/category/parameter-format match, not just
+        # name+language.
+        raw_templates = await client.list_templates(api_key, business_account_id)
+        raw_match = next(
+            (
+                t
+                for t in raw_templates
+                if t.get("name") == spec.notification_type and t.get("language") == meta_language
+            ),
+            None,
+        )
+
+        if raw_match is not None:
+            content_matches = raw_match.get(
+                "category"
+            ) == spec.category and KapsoService._body_matches(raw_match.get("components"), body)
+            if content_matches:
+                row = await KapsoService._upsert_template_cache(
+                    db,
+                    clinic_id,
+                    name=spec.notification_type,
+                    language=meta_language,
+                    status=(raw_match.get("status") or "").lower(),
+                    category=raw_match.get("category"),
+                    provider_template_id=raw_match.get("id"),
+                    rejection_reason=raw_match.get("rejected_reason"),
+                    registry_notification_type=spec.notification_type,
+                    registry_version=spec.version,
+                )
+                return "adopted", row
+            # Same (name, language) but different content/category — a
+            # real conflict (e.g. an operator's own hand-edited template
+            # occupying this slot). Never overwritten, never duplicated;
+            # recorded as organic (registry fields left None) so it's
+            # never mistaken for a registry-managed row, and logged for
+            # operator visibility.
+            logger.error(
+                "whatsapp_kapso template provisioning: clinic %s already has a "
+                "'%s'/%s template that does not match the registry definition "
+                "(category=%s) - not touching it",
+                clinic_id,
+                spec.notification_type,
+                meta_language,
+                raw_match.get("category"),
+            )
+            return "conflict", None
+
+        # Genuinely new - create it.
+        try:
+            created = await client.create_message_template(
+                api_key,
+                business_account_id,
+                name=spec.notification_type,
+                language=meta_language,
+                category=spec.category,
+                body_text=body,
+                parameter_names=list(spec.parameters),
+                examples=spec.examples(locale),
+            )
+        except client.KapsoError as exc:
+            logger.error(
+                "whatsapp_kapso template provisioning failed for clinic %s (%s/%s): %s",
+                clinic_id,
+                spec.notification_type,
+                meta_language,
+                exc,
+            )
+            return "failed", None
+
+        row = await KapsoService._upsert_template_cache(
+            db,
+            clinic_id,
+            name=spec.notification_type,
+            language=meta_language,
+            status=(created.get("status") or "pending").lower(),
+            category=spec.category,
+            provider_template_id=created.get("id"),
+            rejection_reason=None,
+            registry_notification_type=spec.notification_type,
+            registry_version=spec.version,
+        )
+        return "created", row
+
+    @staticmethod
+    async def provision_templates_for_clinic(
+        db: AsyncSession, clinic_id: UUID
+    ) -> dict[str, str]:
+        """Provision every applicable registry template, every supported
+        language, for one clinic's own WABA. Returns ``{"notification_
+        type:locale": outcome}`` (see ``_provision_one``'s docstring for
+        the outcome vocabulary) — resumable by construction: each
+        (type, locale) pair is independently discovered-or-created, so a
+        prior partial run (crash, timeout) is picked up exactly where it
+        left off on the next call, never re-submitting what already
+        succeeded.
+        """
+        from . import template_registry
+
+        settings_row = await KapsoService.get_settings(db, clinic_id)
+        if settings_row is None or not settings_row.business_account_id:
+            raise KapsoNotConfiguredError(
+                "cannot provision templates: no business_account_id configured for this clinic"
+            )
+        api_key, _ = KapsoService.resolve_credentials(settings_row)
+
+        results: dict[str, str] = {}
+        for spec in template_registry.TEMPLATE_REGISTRY:
+            for locale in template_registry.SUPPORTED_LOCALES:
+                outcome, _ = await KapsoService._provision_one(
+                    db, clinic_id, settings_row.business_account_id, api_key, spec, locale
+                )
+                results[f"{spec.notification_type}:{locale}"] = outcome
+        await db.commit()
+        return results
+
+    @staticmethod
+    async def auto_provision_newly_connected(db: AsyncSession, limit: int = 20) -> int:
+        """"Design provisioning to run automatically following successful
+        customer onboarding" — a scheduled sweep, not a hook wired
+        directly into ``_on_phone_number_created``: that function always
+        runs inside a caller-owned nested transaction (a staged-event
+        ``SAVEPOINT``), and ``provision_templates_for_clinic`` commits on
+        its own, which would improperly end that outer transaction scope
+        early. A sweep sidesteps this cleanly and is itself the standard,
+        already-used shape in this module for "react to a state
+        transition eventually, safely" (mirrors
+        ``reconcile_pending_onboarding``).
+
+        Gated by ``settings.WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES``
+        (default ``False``) — returns 0 immediately otherwise. **This
+        flag staying off is this phase's "do not submit live templates
+        yet."** The mechanism below is fully real and tested; nothing
+        about this function pretends otherwise.
+
+        Eligibility: ``connection_status == 'connected'`` (a phone number
+        actually exists to own a WABA's templates) with a
+        ``business_account_id`` on file, not yet attempted
+        (``templates_auto_provisioned_at IS NULL``) — attempted exactly
+        once per clinic, regardless of each individual template's
+        outcome, so a persistently-failing clinic doesn't retry every
+        tick forever (its status stays visible via the readiness
+        mechanism's own ``templates`` dimension).
+        """
+        if not settings.WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES:
+            return 0
+        candidate_ids = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoSettings.id)
+                    .where(
+                        WhatsappKapsoSettings.connection_status == "connected",
+                        WhatsappKapsoSettings.business_account_id.is_not(None),
+                        WhatsappKapsoSettings.templates_auto_provisioned_at.is_(None),
+                    )
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not candidate_ids:
+            return 0
+
+        processed = 0
+        for settings_id in candidate_ids:
+            row = (
+                await db.execute(
+                    select(WhatsappKapsoSettings)
+                    .where(WhatsappKapsoSettings.id == settings_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+            if (
+                row is None
+                or row.templates_auto_provisioned_at is not None
+                or row.connection_status != "connected"
+            ):
+                continue  # resolved/disconnected concurrently
+            clinic_id = row.clinic_id
+            try:
+                await KapsoService.provision_templates_for_clinic(db, clinic_id)
+            except Exception as exc:  # noqa: BLE001 — isolate one clinic's failure
+                logger.error(
+                    "whatsapp_kapso auto-provisioning failed for clinic %s: %s",
+                    clinic_id,
+                    exc,
+                    exc_info=True,
+                )
+            # Plain UPDATE by primary key, not the ORM instance above —
+            # provision_templates_for_clinic's own commit just expired
+            # it, and re-touching an expired attribute mid-async-session
+            # is the exact MissingGreenlet footgun this module has hit
+            # before (see _dispatch_platform_event's own docstring).
+            await db.execute(
+                update(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == settings_id)
+                .values(templates_auto_provisioned_at=datetime.now(UTC))
+            )
+            await db.commit()
+            processed += 1
+        return processed
+
     @staticmethod
     async def test_connection(
         db: AsyncSession, clinic_id: UUID, to_number: str, template_name: str, language: str = "es"
