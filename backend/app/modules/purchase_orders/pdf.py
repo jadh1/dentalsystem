@@ -10,6 +10,7 @@ from io import BytesIO
 from typing import TYPE_CHECKING
 
 from app.config import settings
+from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
@@ -317,6 +318,7 @@ class PurchaseOrderPDFService:
 
     @staticmethod
     async def generate_pdf(response: dict, clinic: Clinic, locale: str = "es") -> bytes:
+        _assert_real_clinic_or_none(clinic)
         html = PurchaseOrderPDFService._generate_html(response, clinic, locale)
         return await asyncio.to_thread(PurchaseOrderPDFService._html_to_pdf, html)
 

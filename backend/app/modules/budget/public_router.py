@@ -443,25 +443,26 @@ async def download_public_signed_budget_pdf(
         db, budget.clinic_id, budget.id, include_items=True
     )
 
-    from sqlalchemy import text as _text
+    # 2026-12-09: a real Clinic ORM instance (organization eager-loaded),
+    # not a raw query row — the same contract every other PDF-generation
+    # call site uses. The prior raw-SQL row here duck-typed just enough
+    # (name/address/phone/email/settings) to pass silently and then crash
+    # deep inside generate_pdf() the moment it needed effective_timezone()
+    # (which reads clinic.timezone and clinic.organization — neither
+    # present on a row selecting a fixed column list).
+    from sqlalchemy.orm import selectinload
 
-    clinic_row = (
-        await db.execute(
-            _text(
-                "SELECT id, name, address, phone, email, settings, tax_id, legal_name "
-                "FROM clinics WHERE id = :id"
-            ),
-            {"id": budget.clinic_id},
-        )
-    ).first()
+    from app.core.auth.models import Clinic
+
+    clinic = await db.get(Clinic, budget.clinic_id, options=[selectinload(Clinic.organization)])
     clinic_settings = (
-        clinic_row.settings if clinic_row and isinstance(clinic_row.settings, dict) else {}
+        clinic.settings if clinic and isinstance(clinic.settings, dict) else {}
     ) or {}
     locale = str(clinic_settings.get("communication_language") or "es")
 
     pdf_bytes = await BudgetPDFService.generate_pdf(
         full_budget,
-        clinic_row,
+        clinic,
         is_preview=False,
         locale=locale,
         signature=signature,

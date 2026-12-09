@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from babel.numbers import format_decimal as _babel_format_decimal
 
 from app.config import settings
+from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
@@ -87,6 +88,7 @@ class InvoicePDFService:
         Returns:
             PDF content as bytes
         """
+        _assert_real_clinic_or_none(clinic)
         # Generate HTML content. ``total_paid`` / ``balance_due`` are
         # computed by callers (billing service) since they are no longer
         # stored on Invoice.

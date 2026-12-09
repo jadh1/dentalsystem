@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from app.config import settings
+from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
@@ -73,6 +74,7 @@ class BudgetPDFService:
         Returns:
             PDF content as bytes
         """
+        _assert_real_clinic_or_none(clinic)
         # Generate HTML content
         html_content = BudgetPDFService._generate_html(
             budget, clinic, is_preview, locale, signature

@@ -15,6 +15,7 @@ from io import BytesIO
 from typing import TYPE_CHECKING
 
 from app.config import settings
+from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.utils.dates import clinic_zone, effective_timezone
 
@@ -390,6 +391,7 @@ class DocumentPDFService:
         issued_by: str = "",
     ) -> asyncio.Future[bytes]:
         """Render the document to PDF bytes off the event loop."""
+        _assert_real_clinic_or_none(clinic)
         return asyncio.to_thread(
             DocumentPDFService._generate_pdf,
             document,
