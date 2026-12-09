@@ -23,10 +23,21 @@ from app.core.integrations.types import IntegrationHealthStatus
 from app.modules.notifications.service import NotificationService
 
 from .readiness import ReadinessState, get_readiness
+from .service import KapsoService
 
 
 async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> IntegrationHealthStatus:
     counts = await NotificationService.message_counts_by_status(db, clinic_id, "whatsapp")
+    # Phase 6 (monitoring): merge in dead-lettered-event counts alongside
+    # the existing message-status counts — same free-form "channel's own
+    # vocabulary" contract (IntegrationHealthStatus.counts), not a second
+    # mechanism. Only merged in when non-zero, so a clinic with no
+    # dead-lettered rows (the overwhelming majority) keeps today's exact
+    # ``counts or None`` collapse behaviour for "no activity to report".
+    dead_letter_counts = {
+        k: v for k, v in (await KapsoService.count_dead_lettered_events(db, clinic_id)).items() if v
+    }
+    counts = {**counts, **dead_letter_counts}
     last_activity_at = await NotificationService.last_message_at(db, clinic_id, "whatsapp")
     # organization_id isn't needed for this summary view (organization_quota
     # only affects the ``operational`` rollup's own blockers list, already
@@ -50,9 +61,16 @@ async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> Inte
     ):
         state = "error"
         detail = readiness.operational_detail
-    elif readiness.operational:
+    elif readiness.operational and not dead_letter_counts:
         state = "ok"
         detail = readiness.operational_detail
+    elif readiness.operational:
+        # Operational by every gating signal, but a dead-lettered event
+        # exists (see event_processing_health, deliberately non-gating —
+        # Phase 6). Surfaced as "degraded" rather than silently "ok" so
+        # it isn't invisible on the unified health view.
+        state = "degraded"
+        detail = readiness.event_processing_health.detail
     else:
         state = "degraded"
         detail = readiness.operational_detail

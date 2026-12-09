@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 6** — monitoring. Closes the
+  dead-lettered-event visibility gap flagged (not built) during Phases 1/2: new
+  `KapsoService.count_dead_lettered_events` (tenant-scoped counts of
+  `WhatsappKapsoInboundEvent`/`WhatsappKapsoPlatformEvent` rows that exhausted
+  `max_attempts`), a new non-gating `event_processing_health` readiness dimension, and a
+  merge into `integration_health`'s existing free-form `counts` dict (an otherwise-`ok`
+  clinic with a dead-lettered event now reports `degraded`). Detection/visibility only —
+  no new retry logic (the existing pollers/Phase 3 reconciliation already own recovery)
+  and no alerting/escalation (platform RBAC territory, not touched). 10 new tests
+  (`test_monitoring_phase6.py`). See module `CLAUDE.md` for the full write-up.
+
 - feat: **WhatsApp "fully managed" mandate, Phase 5** — approval-driven activation +
   scheduled approval reconciliation. New `KapsoService
   .sync_and_activate_registry_templates` (scheduled every 30min): re-syncs every clinic

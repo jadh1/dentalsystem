@@ -5172,3 +5172,54 @@ client entirely).
 
 **Documents updated this pass**: this ledger (`Q.72`); module `CLAUDE.md` (new "Approval-driven
 activation" section) + `CHANGELOG.md`.
+
+## Q.73 — Phase 6: monitoring — dead-lettered-event visibility
+
+### The gap, flagged but not built during Phases 1/2
+
+`process_staged_platform_events` (and the matching inbound-event poller) correctly stop
+retrying a row once `attempts >= max_attempts` — permanent, by design. Until now nothing
+surfaced that fact anywhere: a clinic's `phone_number.created` webhook could dead-letter
+permanently and the clinic would sit silently stuck at `connection_status='pending'` with
+zero visible signal for up to 30 days, until `reconcile_pending_onboarding`'s setup-link-
+expiry sweep happened to notice via a completely different path. This phase closes that one
+visibility gap only — no new retry/recovery logic (the existing pollers and Phase 3's
+reconciliation already own recovery) and no alerting/escalation (platform RBAC territory,
+the dedicated `whatsapp-platform-admin` worktree's exclusive scope, not touched here).
+
+### What was built
+
+- `KapsoService.count_dead_lettered_events(db, clinic_id)` — tenant-scoped counts of
+  `WhatsappKapsoInboundEvent`/`WhatsappKapsoPlatformEvent` rows where
+  `status == 'failed' and attempts >= max_attempts`.
+- `readiness.py`'s twelfth dimension, `event_processing_health` — `VERIFIED` with nothing
+  dead-lettered, `BLOCKED` (exact counts in `detail`) otherwise. Deliberately excluded from
+  `_rollup`'s blockers: one dead-lettered inbound message among a healthy stream doesn't mean
+  the integration is down, and `connection`/`webhook_registration` already independently
+  reflect the case where a dead-lettered `phone_number.created` event actually matters
+  (a clinic that never got connected). Visibility, not a new operational gate.
+- `integration_health.py` merges the same counts into the existing, already free-form
+  `IntegrationHealthStatus.counts` dict — only when non-zero, preserving the pre-existing
+  `counts or None` collapse for the overwhelming majority of clinics with nothing
+  dead-lettered. An otherwise-`operational` clinic with a dead-lettered event now reports
+  `degraded` instead of silently `ok`.
+- `/whatsapp_kapso/readiness` response schema gained the matching field.
+
+### Verification
+
+10 new tests (`test_monitoring_phase6.py`): dead-letter counting correctly excludes still-
+retryable (`attempts < max_attempts`) and succeeded rows; tenant isolation; the new dimension
+never gates `operational` by itself (an otherwise-fully-healthy clinic with a dead-lettered
+event still reports `operational is True`); `integration_health`'s zero-count omission and
+non-zero degrade behavior; the `/readiness` endpoint exposes the field end-to-end. Full
+regression: `whatsapp_kapso` + `notifications` module suites + `test_integration_health.py` +
+both scheduled-jobs suites + alembic model parity — 353 passed, 2 deselected, 0 failed.
+Lint/format clean on every touched file. No schema migration needed — purely computed from
+existing columns.
+
+**Phase 6 status**: Implementation — COMPLETE. Automated verification — PASSED. Live
+confirmation on a real dashboard with a real dead-lettered row — NOT ATTEMPTED (no live Kapso
+webhook traffic was generated this session).
+
+**Documents updated this pass**: this ledger (`Q.73`); module `CLAUDE.md` (new "Monitoring"
+section) + `CHANGELOG.md`.

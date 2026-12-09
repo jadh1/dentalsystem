@@ -160,6 +160,7 @@ class WhatsappReadiness:
     funding_configuration: DimensionStatus
     display_name: DimensionStatus
     organization_quota: DimensionStatus
+    event_processing_health: DimensionStatus
     operational: bool
     operational_detail: str
 
@@ -586,6 +587,43 @@ async def _templates_status(db: AsyncSession, clinic_id: UUID) -> DimensionStatu
     )
 
 
+def _event_processing_health_status(counts: dict[str, int]) -> DimensionStatus:
+    """Phase 6 (monitoring): surfaces permanently-failed staged webhook
+    rows (dead-lettered past ``max_attempts``) for this clinic.
+
+    Deliberately NOT a blocker for ``operational`` (see ``_rollup``): one
+    dead-lettered inbound message among a healthy stream of others
+    doesn't mean the integration is down, and a dead-lettered
+    ``phone_number.created`` platform event only matters for a clinic
+    that isn't already connected — the ``connection``/``webhook_
+    registration`` dimensions already independently reflect that case.
+    This dimension exists purely so a stuck/failed row is visible
+    *before* a human has to go digging in the database to find it.
+    """
+    dead_inbound = counts.get("dead_lettered_inbound_events", 0)
+    dead_platform = counts.get("dead_lettered_platform_events", 0)
+    if dead_inbound == 0 and dead_platform == 0:
+        return DimensionStatus(
+            ReadinessState.VERIFIED,
+            "No permanently-failed webhook events are on record for this clinic.",
+        )
+    parts = []
+    if dead_platform:
+        parts.append(
+            f"{dead_platform} onboarding/account platform event(s) permanently failed "
+            "processing after exhausting all retries"
+        )
+    if dead_inbound:
+        parts.append(
+            f"{dead_inbound} inbound message event(s) permanently failed processing "
+            "after exhausting all retries"
+        )
+    return DimensionStatus(
+        ReadinessState.BLOCKED,
+        "; ".join(parts) + " — needs operator investigation (not auto-retried).",
+    )
+
+
 def _funding_configuration_status() -> DimensionStatus:
     return DimensionStatus(
         ReadinessState.UNKNOWN,
@@ -665,6 +703,8 @@ async def get_readiness(
     provider_availability = _provider_availability_status(rows)
     funding_configuration = _funding_configuration_status()
     display_name = _display_name_status()
+    dead_letter_counts = await KapsoService.count_dead_lettered_events(db, clinic_id)
+    event_processing_health = _event_processing_health_status(dead_letter_counts)
 
     if organization_id is not None:
         organization_quota = await organization_quota_provider_registry.provider.check(
@@ -698,6 +738,7 @@ async def get_readiness(
         funding_configuration=funding_configuration,
         display_name=display_name,
         organization_quota=organization_quota,
+        event_processing_health=event_processing_health,
         operational=operational,
         operational_detail=operational_detail,
     )

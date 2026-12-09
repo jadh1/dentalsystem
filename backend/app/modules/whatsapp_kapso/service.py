@@ -1801,6 +1801,46 @@ class KapsoService:
             row.connection_status = "connected"
             row.is_active = True
 
+    @staticmethod
+    async def count_dead_lettered_events(db: AsyncSession, clinic_id: UUID) -> dict[str, int]:
+        """Counts of this clinic's permanently-failed staged webhook rows.
+
+        "Phase 6 — monitoring" gap flagged (not built) during Phases 1/2:
+        a row that exhausts ``max_attempts`` in ``process_staged_platform_events``/
+        the inbound-event poller is correctly never retried again, but
+        until now nothing surfaced that fact anywhere — a clinic's
+        ``phone_number.created`` webhook could dead-letter permanently and
+        the clinic would sit silently stuck at ``connection_status=
+        'pending'`` with no visible signal for up to 30 days (until
+        :meth:`reconcile_pending_onboarding`'s setup-link-expiry sweep
+        happens to notice). This is read-only visibility — detection, not
+        auto-recovery or alerting/escalation (the latter needs platform
+        RBAC to know who to notify, which is the dedicated
+        whatsapp-platform-admin worktree's exclusive territory).
+        """
+        dead_inbound = await db.scalar(
+            select(func.count())
+            .select_from(WhatsappKapsoInboundEvent)
+            .where(
+                WhatsappKapsoInboundEvent.clinic_id == clinic_id,
+                WhatsappKapsoInboundEvent.status == "failed",
+                WhatsappKapsoInboundEvent.attempts >= WhatsappKapsoInboundEvent.max_attempts,
+            )
+        )
+        dead_platform = await db.scalar(
+            select(func.count())
+            .select_from(WhatsappKapsoPlatformEvent)
+            .where(
+                WhatsappKapsoPlatformEvent.clinic_id == clinic_id,
+                WhatsappKapsoPlatformEvent.status == "failed",
+                WhatsappKapsoPlatformEvent.attempts >= WhatsappKapsoPlatformEvent.max_attempts,
+            )
+        )
+        return {
+            "dead_lettered_inbound_events": dead_inbound or 0,
+            "dead_lettered_platform_events": dead_platform or 0,
+        }
+
 
 _PLATFORM_EVENT_HANDLERS = {
     "whatsapp.phone_number.created": KapsoService._on_phone_number_created,

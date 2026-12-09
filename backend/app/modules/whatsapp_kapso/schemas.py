@@ -121,5 +121,6 @@ class KapsoReadinessResponse(BaseModel):
     funding_configuration: KapsoReadinessDimension
     display_name: KapsoReadinessDimension
     organization_quota: KapsoReadinessDimension
+    event_processing_health: KapsoReadinessDimension
     operational: bool
     operational_detail: str

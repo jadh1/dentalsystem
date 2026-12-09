@@ -163,6 +163,7 @@ async def readiness(
             funding_configuration=_dimension_response(result.funding_configuration),
             display_name=_dimension_response(result.display_name),
             organization_quota=_dimension_response(result.organization_quota),
+            event_processing_health=_dimension_response(result.event_processing_health),
             operational=result.operational,
             operational_detail=result.operational_detail,
         )

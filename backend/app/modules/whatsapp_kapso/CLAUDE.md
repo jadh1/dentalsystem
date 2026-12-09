@@ -809,6 +809,60 @@ needed — this phase only reads/writes existing columns.
 reconciliation against a real Meta-approved template — NOT ATTEMPTED (every test mocks the
 Kapso client entirely).
 
+## Monitoring (Phase 6 — "fully managed WhatsApp" mandate, 2026-12-09)
+
+### The gap, flagged but not built during Phases 1/2
+
+`process_staged_platform_events` (and the matching inbound-event poller) correctly stop
+retrying a row once `attempts >= max_attempts` — that row is permanently dead-lettered, by
+design. But until now nothing surfaced that fact anywhere: a clinic's `phone_number.created`
+webhook could dead-letter permanently and the clinic would sit silently stuck at
+`connection_status='pending'` with zero visible signal for up to 30 days, until
+`reconcile_pending_onboarding`'s setup-link-expiry sweep happened to notice via a completely
+different path (`list_phone_numbers`). This phase closes that one visibility gap — detection
+only, no new retry/recovery logic (the existing pollers and Phase 3's reconciliation already
+own recovery) and no alerting/escalation (that needs platform RBAC to know who to notify —
+the dedicated `whatsapp-platform-admin` worktree's exclusive territory, not touched here).
+
+### What was built
+
+- `KapsoService.count_dead_lettered_events(db, clinic_id)` — counts
+  `WhatsappKapsoInboundEvent`/`WhatsappKapsoPlatformEvent` rows for this clinic where
+  `status == 'failed' and attempts >= max_attempts`. Tenant-scoped; read-only.
+- `readiness.py` gained a twelfth dimension, `event_processing_health` — `VERIFIED` when
+  nothing is dead-lettered, `BLOCKED` (with the exact counts in its `detail`) otherwise.
+  Deliberately **not** added to `_rollup`'s blockers list: one dead-lettered inbound message
+  among a healthy stream doesn't mean the integration is down, and a dead-lettered
+  `phone_number.created` event only matters for a clinic that isn't already connected — the
+  `connection`/`webhook_registration` dimensions already independently reflect that case. This
+  is visibility, not a new operational gate.
+- `integration_health.py` merges the same counts into the existing, already free-form
+  `IntegrationHealthStatus.counts` dict (documented as "the channel's own vocabulary" —
+  no second contract introduced) — only when non-zero, so a clinic with nothing dead-lettered
+  (the overwhelming majority) keeps the exact pre-Phase-6 `counts or None` collapse behaviour.
+  An otherwise-`operational` clinic with a dead-lettered event now reports `state="degraded"`
+  instead of silently `"ok"`.
+- `/whatsapp_kapso/readiness`'s response schema gained the matching `event_processing_health`
+  field.
+
+### Verification
+
+10 new tests (`test_monitoring_phase6.py`): dead-letter counting excludes still-retryable rows
+(`attempts < max_attempts`) and succeeded rows; tenant isolation; the new dimension reports
+`VERIFIED`/`BLOCKED` correctly and never gates `operational` by itself (constructed an
+otherwise-fully-healthy clinic with a dead-lettered event and asserted `operational is True`);
+`integration_health` omits the new keys when zero (regression guard against the
+`counts or None` collapse breaking) and degrades an otherwise-`ok` clinic when they're
+non-zero; the `/readiness` endpoint exposes the new field end-to-end. Full regression:
+`whatsapp_kapso` + `notifications` module suites + `test_integration_health.py` + both
+scheduled-jobs suites + alembic model parity — 353 passed, 2 deselected, 0 failed. Lint/format
+clean on every file this phase touched. No schema migration needed — purely computed from
+existing columns.
+
+**Phase 6 status**: Implementation — COMPLETE. Automated verification — PASSED. Live
+confirmation that a real dead-lettered row renders correctly on a live dashboard — NOT
+ATTEMPTED (no live Kapso webhook traffic was generated this session).
+
 ## Related ADRs
 
 - `docs/adr/0016-channel-adapter-architecture.md`
