@@ -4184,3 +4184,207 @@ commit, per standing instruction.
 backend-complete with exact evidence, the one pre-existing `budget/public_router.py` defect logged as
 a new item, next-task recommendation updated). Still uncommitted — no commits, pushes, merges, or
 interference with other active sessions.
+
+## Q.62 — Core System Implementation and Permanent Repair Mandate (continued): patient-import and
+date/time backend COMMITTED locally; budget public-PDF defect family IN PROGRESS, not complete —
+2026-12-09, accurate status snapshot per explicit request
+
+**Why this entry exists.** The product owner asked directly: what is FULLY done vs. partial, and is
+the documentation actually in sync with the real codebase state — not a summary from memory. This
+entry is that recheck, done by inspecting `git log`, running the actual test suite, and reading the
+current diffs, not by re-asserting Q.61's language unchanged.
+
+**Task 1 — patient-import plan Tasks 13-16: FULLY DONE, COMMITTED.** Commit `a61f5b22` (local `main`,
+not pushed). Preflight (`git status`/`git worktree list`/`git log`) confirmed the only uncommitted
+patient-import content left was Task 16's Excel-equivalent verification tests + a one-line
+`patients/CLAUDE.md` doc update — the Task 15 Excel *feature* itself was already committed earlier
+(`3d640e6e`). Staged exactly those 2 files (no blanket `git add`); confirmed
+`frontend/tests/patients/patientCsvImport.test.ts`'s unrelated modification belongs to the other
+terminal's vitest-upgrade work and was left untouched. 10/10 tests pass. This closes the patient-import
+plan's own Task 17.
+
+**Task 2 — organization-timezone backend foundation: FULLY DONE, COMMITTED.** Commit `f43f125d` (local
+`main`, not pushed). Every acceptance criterion was re-verified with **fresh, direct evidence** before
+committing, not assumed from Q.61's prior run:
+- Migration upgrade/downgrade/re-upgrade: re-ran `test_organization_timezone_migration.py` clean, **and**
+  separately queried the real dev database directly — 3 pre-existing organizations, each correctly
+  backfilled (2 single-clinic orgs had their clinic's own prior timezone promoted to the org level;
+  those clinics now correctly read `NULL`/inheriting).
+- Direct nullable-`Clinic.timezone`-consumer compatibility: grepped every Pydantic schema in the
+  codebase for a non-`Optional` `timezone: str` field: found two beyond `ClinicMetadataResponse`
+  (`schedules/schemas.py`'s `ClinicHoursResponse` and `AvailabilityResponse`) and traced both back to
+  `ClinicHoursService.get_clinic_timezone`/`AvailabilityService.resolve`, already resolver-backed —
+  confirmed safe, not assumed.
+- API authorization and tenant isolation: added a **new** direct cross-tenant test for
+  `/organizations/regional-settings` specifically (`test_regional_settings_tenant_isolation_across_organizations`)
+  rather than relying on `get_organization_context`'s isolation being "probably fine because it's reused
+  elsewhere" — a member of org A gets 200 for org A, 403 for org B on both GET and PUT, org B's row is
+  provably unaffected.
+19 tests (not 18 — the new cross-tenant test added one more) across 4 files; full backend regression
+run twice before committing: **3264 passed, 2 failed** (same pre-existing `whatsapp_kapso` failures,
+confirmed via `git log` to predate this work), **2 skipped**, zero new failures. The frontend half of
+this program remains explicitly NOT done, gated on the other terminal's dependency work.
+
+**Task 3 — budget public-signed-PDF data-contract defect family: IN PROGRESS, NOT COMPLETE.**
+
+Root cause, confirmed by tracing the real route-to-service contract: `BudgetPDFService.generate_pdf`
+(and the sibling `InvoicePDFService`/`DocumentPDFService`/`PurchaseOrderPDFService`) all require a real
+`Clinic` ORM instance with `.organization` eager-loaded, because `effective_timezone(clinic)` reads
+`clinic.timezone` then `clinic.organization`. Every authenticated PDF-download endpoint across all four
+modules already supplies that correctly (`db.get(Clinic, clinic_id, options=[selectinload(Clinic.organization)])`).
+Exactly two call sites in `budget` instead built a raw `text("SELECT ... FROM clinics WHERE id = :id")`
+`Row` — a duck-typed object that passes silently into `generate_pdf` and then fails the moment it
+reaches `.timezone`/`.organization`: `public_router.py::download_public_signed_budget_pdf` (the
+patient-facing public signed-PDF download — unhandled, a real 500 today) and
+`workflow.py::accept_budget`'s best-effort `document_hash` computation (swallowed by a broad
+`except Exception`, so it fails *silently* — `document_hash` is just never set). Grepped the other
+three PDF services' every caller (billing ×2, documents, purchase_orders) — confirmed none share this
+defect; it is isolated to these two `budget` call sites.
+
+**Fixed so far**: both call sites rewritten to fetch a real `Clinic` ORM instance
+(`db.get(Clinic, budget.clinic_id, options=[selectinload(Clinic.organization)])`), identical to every
+other PDF-download call site. Added one shared contract guard,
+`app.core.pdf_branding.assert_real_clinic_or_none`, mirroring the module's existing precedent
+(`logo_html`, the one other cross-PDF-service helper) rather than four separate copies — raises a clear
+`TypeError` immediately if a future caller in *any* of the four PDF services passes anything other than
+`None` or a real `Clinic` instance, instead of failing deep inside HTML rendering. Wired into all four
+services' public entry points (`BudgetPDFService.generate_pdf`, `InvoicePDFService.generate_pdf`,
+`DocumentPDFService.async_generate_pdf`, `PurchaseOrderPDFService.generate_pdf`).
+
+**Verified so far**: the existing regression suite most affected by these two files — 114 tests across
+`test_budget.py` (including `test_accept_budget`, which exercises the exact `workflow.py` code path
+touched), `test_budget_reminder_notifications.py`, `test_budget_number_lock.py`,
+`test_budget_scheduler_coordination.py`, `test_plan_budget_lifecycle.py`,
+`billing/test_invoice_from_budget.py`, `billing/test_backfill_on_account_budget_target.py`,
+`notifications/test_budget_treatments.py`, and `test_public_route_scoping.py` (the existing public-link
+suite, including its own accept/reject-via-public-link tests) — all 114 pass.
+
+**Explicitly NOT done yet — do not read the above as closure**:
+- No dedicated regression test for the actual defect exists yet. `grep` across the whole test suite
+  found **zero** prior coverage of the `/public/budgets/{token}/pdf/signed` endpoint at all — that gap
+  is exactly how this shipped undetected the first time, and the 114-test pass above only proves no
+  *regression*, not that the fix works end-to-end. Still required, per the mandate, before this task
+  can close: valid-download verified against real generated PDF bytes (not a mocked response),
+  invalid/expired/unauthorized-token rejection, cross-token access prevention, organization-inherited
+  timezone, an explicit clinic-level override, and a direct test of the new `TypeError` guard.
+- Not yet run: a full backend regression with these changes in.
+- Not yet committed.
+- `budget/public_router.py::get_public_budget_meta`'s own separate raw-SQL clinic lookup (lines ~196-208)
+  and `workflow.py::_resolve_clinic_settings`'s raw-SQL lookup were inspected and confirmed **not** part
+  of this defect family — neither feeds a PDF generator or calls `effective_timezone`, both stay as-is
+  (no unnecessary change).
+
+**Task 4 (WhatsApp `whatsapp_kapso` failure investigation) and Task 5 (sequential independent backend
+repairs — dependency security recurrence tests, row-claim-lock structural guard, outbox-bypass
+prevention, approval-queue activation convention, object-storage backup/restore): NOT STARTED.**
+
+**Documents updated this pass**: this ledger (`Q.62`); the Outstanding Work artifact (Stage A's
+date/time item corrected from "implemented, still uncommitted" to "implemented and committed locally,
+not pushed"; patient-import item corrected the same way; the budget public-PDF defect item corrected
+from "newly found, not yet fixed" to "fix in progress, not complete — see this entry for the exact
+remaining gap"). Local commits exist for Tasks 1-2 only; nothing pushed, merged, or deployed; Task 3 has
+no commit yet.
+
+## Q.63 — Task 3 test suite complete (10/10, regression guard independently verified); backend
+dependency-license audit (E8) run read-only; one stale Stage A claim corrected — 2026-12-09
+
+**Task 3 progress, still not committed.** Since Q.62: wrote the dedicated regression test file
+(`tests/test_budget_public_signed_pdf.py`, 10 tests, all passing) that Q.62 flagged as the real
+remaining gap — a valid download verified against actual generated PDF bytes (`%PDF-` magic header,
+not a mocked response) under both an organization-inherited and an explicit clinic-level timezone; 404
+for an unknown/not-yet-accepted token; 401 for a missing cookie and for a cookie forged from a
+different budget's token (the cross-link isolation property `budget/CLAUDE.md` already documents);
+`workflow.py`'s `document_hash` fix verified directly against a real `BudgetSignature` row; and the new
+`assert_real_clinic_or_none` guard verified to actually raise `TypeError` on both `budget`'s and
+`billing`'s PDF service, plus verified to still accept `None`. The guard's recurrence-prevention value
+was independently confirmed, not assumed: the original raw-SQL bug was deliberately reintroduced in a
+scratch copy of `public_router.py` and the test suite caught it immediately (and, separately, so did the
+guard itself, surfacing a clearer `TypeError` than the original unhandled `AttributeError` would have).
+**Still open**: a full backend regression run with every Task 3 change included was started and is the
+last gate before committing; not yet committed.
+
+**Dependency-license audit (E8), backend half — DONE, read-only.** Ran `pip-licenses` via an ephemeral
+`uvx` invocation against the real installed environment (`uvx pip-licenses --python /opt/venv/bin/python`)
+— confirmed this touches neither `pyproject.toml` nor `uv.lock`, a pure read-only scan. 7 packages carry
+a copyleft/weak-copyleft license: `certifi` (MPL-2.0, data-only root-cert bundle), `psycopg`/
+`psycopg-binary`/`psycopg-pool` (LGPL-3.0-only, ordinary dynamically-imported DB driver), `py-vapid`/
+`pywebpush` (MPL-2.0, ordinary library use), `pyphen` (triple-licensed GPLv2+/LGPLv2+/MPL-1.1, the
+MPL/LGPL election is available). Engineering's read: all 7 are the standard "use as a library, don't
+modify, don't statically link" case, not a license-compatibility problem for a commercial app under the
+normal interpretation — but per this item's own stated division of labor, the actual sign-off is a legal
+judgment call for the product owner, not an engineering self-approval. **Frontend half deliberately not
+run**: `license-checker` would run through `npx` against `frontend/node_modules`, and this program has
+stood off all frontend tooling throughout because another session's dependency-upgrade work is still
+mid-flight there — same standing caution as every other frontend-adjacent decision in this program, not
+a new one.
+
+**One stale Stage A claim corrected, per direct request to recheck it.** The "Brand-color field grid
+alignment" item (claiming `ClinicInfoPage.vue`'s brand-color row "isn't in the same 2-col grid as its
+siblings") was rechecked directly against the current code and found imprecise: the field is a native
+`<input type="color">` swatch paired with a short hex `UInput` (not text-only), sitting in a full-width
+row consistent with its actual siblings `legal_name` and `logo` — neither of which is in a 2-col grid
+either, so there is no real misalignment relative to them. Backend already validates the value as a real
+hex color (`field_validator`, max length 7, rejects anything non-hex with a 422) — no data-integrity gap
+either. Corrected in the artifact rather than carried forward silently. The one genuine, already-tracked
+gap in this area is Stage E's "brand-color propagation + preview" (the color reaches email HTML only,
+never the 5 PDF generators, login page, or any in-app preview) — that item is accurate and unchanged.
+
+**Documents updated this pass**: this ledger (`Q.63`); the Outstanding Work artifact (Task 3's test-suite
+completion reflected in both the Stage A item and the "exact next task" callout; the E8 audit item split
+into backend-done/frontend-deferred; the brand-color item corrected). Nothing committed, pushed, or
+merged. Task 3 still has no commit — the full regression run remains the last gate.
+
+## Q.64 — Scripted rollback (Stage B) implemented and locally verified while waiting on Task 3's
+regression; one real bug found and fixed in the release workflow's own generated instructions —
+2026-12-09
+
+**Why this is here, not under Task 3/4/5.** Per explicit instruction, time waiting on Task 3's full
+regression run was spent on independently-tracked, genuinely low-effort Stage B items — not on Task 4/5,
+which stay blocked behind Task 3 per the standing sequencing rule. This item (`"Scripted rollback"`,
+Stage B) was picked because, unlike image signing/SBOM (which need a real tag push through
+`release.yml` to get any verification at all — not authorized right now), its logic is fully testable
+locally without touching the registry, a real tag, or any authorization boundary.
+
+**Built**: `scripts/rollback-prod.sh` — given a target version, re-points
+`DENTISFLOW_BACKEND_IMAGE`/`DENTISFLOW_FRONTEND_IMAGE` in `.env` at that tag (deriving the registry/
+namespace from the operator's own already-configured value, never hardcoded), backs up `.env` first,
+rewrites only those two lines (every other line, including comments and customization, untouched), then
+`docker compose pull` + `up -d`. Mirrors this repo's own existing safety convention
+(`scripts/reset-db.sh`'s resolve-the-real-target-and-require-typed-confirmation pattern): prints the
+exact before/after image refs and requires the operator to re-type the target version to proceed, with a
+`ROLLBACK_CONFIRM=<version>` non-interactive escape hatch for runbook/alerting use.
+
+**Verified, fully and honestly tiered** (no step here is claimed at a higher tier than it actually
+reached): (1) **Local, fully verified**: the version-string parsing, the registry/namespace derivation
+from an existing image ref, and the `.env` line-rewrite (via `awk`, preserving every other line) were
+exercised directly against a scratch `.env` built from the real `.env.prod.example` fields and confirmed
+byte-correct. (2) **Local, fully verified with a stub**: the complete script was run end-to-end against
+a fake `docker` shim recording its arguments — confirmed the exact right `pull`/`up -d` invocations fire,
+confirmed the backup file is created before any mutation, and confirmed every error path (missing
+`.env`, missing `docker-compose.prod.yml`, wrong `ROLLBACK_CONFIRM`, no argument, a typed-wrong
+interactive abort) exits 1 with no `.env` mutation, while the happy path exits 0. (3) **Not reachable
+right now, stated plainly rather than skipped silently**: a real `docker compose pull` against a real
+GHCR tag — this needs actual published images and production-equivalent infrastructure neither available
+nor authorized here (same tier gap as live-provider verification elsewhere in this ledger).
+
+**One real, adjacent bug found and fixed while researching this**: `release.yml`'s auto-generated
+GitHub Release install instructions told operators to "set `DENTISFLOW_VERSION=$VERSION` to pin this
+release" — but no such variable exists anywhere in `docker-compose.prod.yml` or `.env.prod.example`.
+The actual pinning mechanism is `DENTISFLOW_BACKEND_IMAGE`/`DENTISFLOW_FRONTEND_IMAGE`, each a complete
+image reference including the tag (the compose file already fails `up` immediately if either is unset).
+Every past and future generated release's install notes were giving operators an instruction that does
+nothing. Fixed to generate the two real variable names with the correct tag, and added a "Rolling back"
+section pointing at the new script. Verified by extracting and running the exact `bash` logic from the
+`run:` block locally with representative values — confirmed the generated Markdown renders correctly —
+and separately confirmed the edited workflow YAML still parses (`yaml.safe_load`). **Not CI-verified**:
+same reachability gap as above, this only runs for real on an actual tag push.
+
+**New operator documentation**: `docs/workflows/rollback.md` (mirrors the existing
+`docs/workflows/backup-restore.md`'s tone/audience), explicitly scoping what the script does **not**
+cover (database migrations are not reversed by an image rollback; object storage is unaffected either
+way) so an operator doesn't over-trust it for a migration-shaped problem.
+
+**Documents updated this pass**: this ledger (`Q.64`); the Outstanding Work artifact (Stage B's
+"Scripted rollback" item marked done with this evidence). Nothing committed — grouped with the other
+small Stage B/D items done while waiting, to be committed together once Task 3 closes and its own commit
+discipline (file-by-file, no blanket `git add`) is applied to this batch too.

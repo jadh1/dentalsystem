@@ -165,9 +165,15 @@ jobs:
           fi
           # These three are pulled from main, not from $TAG: a backfilled
           # release predates them, and they are operational files whose
-          # latest version is the one you want. DENTISFLOW_VERSION in .env
-          # is what pins the release you actually run.
+          # latest version is the one you want. What actually pins the
+          # release you run is DENTISFLOW_BACKEND_IMAGE /
+          # DENTISFLOW_FRONTEND_IMAGE in .env — each a complete image
+          # reference including the tag (docker-compose.prod.yml fails
+          # immediately if either is unset; there is no separate
+          # DENTISFLOW_VERSION variable — an earlier version of these
+          # notes referenced one that was never real).
           RAW="https://raw.githubusercontent.com/${{ github.repository }}/main"
+          REPO_IMG="ghcr.io/${{ github.repository }}"
           {
             echo ""
             echo "## Install"
@@ -179,11 +185,19 @@ jobs:
             echo "# set PUBLIC_URL, POSTGRES_PASSWORD, SECRET_KEY"
             echo "# BUDGET_PUBLIC_SECRET_KEY: openssl rand -hex 32"
             echo "# AGENDA_PUBLIC_SECRET_KEY: openssl rand -hex 32"
-            echo "# and DENTISFLOW_VERSION=$VERSION to pin this release, then:"
+            echo "# set these two to pin this exact release:"
+            echo "# DENTISFLOW_BACKEND_IMAGE=${REPO_IMG}-backend:$VERSION"
+            echo "# DENTISFLOW_FRONTEND_IMAGE=${REPO_IMG}-frontend:$VERSION"
             echo "docker compose -f docker-compose.prod.yml up -d"
             echo '```'
             echo ""
-            echo "Images (amd64 + arm64): \`ghcr.io/${{ github.repository }}-backend:$VERSION\` · \`ghcr.io/${{ github.repository }}-frontend:$VERSION\`"
+            echo "Images (amd64 + arm64): \`${REPO_IMG}-backend:$VERSION\` · \`${REPO_IMG}-frontend:$VERSION\`"
+            echo ""
+            echo "## Rolling back"
+            echo ""
+            echo "\`curl -O $RAW/scripts/rollback-prod.sh && chmod +x rollback-prod.sh\`, then"
+            echo "\`./rollback-prod.sh <previous-version>\` from the same directory as"
+            echo "\`docker-compose.prod.yml\`/\`.env\`."
           } >> notes.md
 
       - name: Publish the release
