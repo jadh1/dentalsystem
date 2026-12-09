@@ -53,7 +53,11 @@ async def test_onboard_creates_new_customer_when_none_exists(db_session, test_cl
     async def fake_create_setup_link(api_key, customer_id, **kw):
         calls["setup_link"] += 1
         assert customer_id == "cus_new"
-        return {"url": "https://setup.kapso.ai/s/abc"}
+        return {
+            "id": "link_abc",
+            "url": "https://setup.kapso.ai/s/abc",
+            "expires_at": "2026-12-20T00:00:00Z",
+        }
 
     monkeypatch.setattr(kapso_client, "list_customers", fake_list_customers)
     monkeypatch.setattr(kapso_client, "create_customer", fake_create_customer)
@@ -86,7 +90,11 @@ async def test_onboard_reconciles_existing_kapso_customer_without_recreating(
 
     async def fake_create_setup_link(api_key, customer_id, **kw):
         assert customer_id == "cus_recovered"
-        return {"url": "https://setup.kapso.ai/s/recovered"}
+        return {
+            "id": "link_recovered",
+            "url": "https://setup.kapso.ai/s/recovered",
+            "expires_at": "2026-12-20T00:00:00Z",
+        }
 
     monkeypatch.setattr(kapso_client, "list_customers", fake_list_customers)
     monkeypatch.setattr(kapso_client, "create_customer", fake_create_customer)
@@ -119,7 +127,11 @@ async def test_onboard_repeated_request_is_idempotent(db_session, test_clinic, m
 
     async def fake_create_setup_link(api_key, customer_id, **kw):
         assert customer_id == "cus_already_pending"
-        return {"url": "https://setup.kapso.ai/s/second-link"}
+        return {
+            "id": "link_second",
+            "url": "https://setup.kapso.ai/s/second-link",
+            "expires_at": "2026-12-20T00:00:00Z",
+        }
 
     monkeypatch.setattr(kapso_client, "list_customers", fail_list)
     monkeypatch.setattr(kapso_client, "create_customer", fail_create)

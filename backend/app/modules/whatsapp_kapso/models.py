@@ -80,6 +80,23 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
     connection_status: Mapped[str] = mapped_column(
         String(20), default="unconfigured", server_default="unconfigured"
     )
+    # Phase 3 (onboarding lifecycle): which of Kapso's two documented setup-
+    # link connection types ('dedicated' | 'coexistence') the clinic's most
+    # recent onboarding attempt requested. Display/audit only — Meta's own
+    # hosted signup flow is what actually enforces it; this never gates any
+    # behavior here. Null for rows onboarded before this column existed.
+    connection_type: Mapped[str | None] = mapped_column(String(20), default=None)
+    # The specific Kapso setup_link this clinic's PENDING onboarding is
+    # waiting on, so the reconciliation job (tasks.py) can poll Kapso's own
+    # GET .../setup_links for one that never reported back via webhook —
+    # exactly the pattern Kapso's own docs recommend ("read the link when
+    # you need to reconcile state or debug a setup that never reported
+    # back"). Cleared once onboarding completes, errors, or is superseded
+    # by a fresh setup link.
+    setup_link_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    setup_link_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)

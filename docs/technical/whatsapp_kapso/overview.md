@@ -54,6 +54,18 @@ connected number, a registered webhook, or an HTTP 200 from Kapso alone. See
 "Connection readiness" section for the full state vocabulary and what
 backs each dimension.
 
+## Onboarding lifecycle
+
+`POST /onboard` (Phase 3, 2026-12-09) accepts a `connection_type` —
+`"dedicated"` (API-only; a new number, or an existing one already released
+elsewhere) or `"coexistence"` (an existing WhatsApp Business App number stays
+usable in the app) — the only two connection types Kapso's multi-tenant
+setup-link API supports. A scheduled job reconciles onboarding sessions whose
+setup link expired or failed without a webhook ever arriving. See the module
+`CLAUDE.md`'s "Onboarding lifecycle" section for the full audit of what
+Kapso's API does and does not support here, including why a true
+WABA-preserving migration from another provider is not implemented.
+
 ## Constraints
 
 Proactive sends require an approved template (HSM); free-form only inside the

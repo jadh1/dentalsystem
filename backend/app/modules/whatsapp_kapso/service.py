@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -39,6 +40,20 @@ _PER_CLINIC_BATCH = 5
 def _parse_ts(value) -> datetime | None:
     try:
         return datetime.fromtimestamp(int(value), tz=UTC)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    """Kapso's platform API (setup links) returns ISO-8601 timestamps —
+    a different wire shape than the webhook payloads' Unix timestamps
+    ``_parse_ts`` above handles. ``None`` for anything unparseable rather
+    than raising: a setup link's expiry tracking is a reconciliation
+    convenience, not load-bearing for onboarding to succeed."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
 
@@ -705,6 +720,18 @@ class KapsoService:
         unique in practice; this is defense in depth, not load-bearing)."""
         return f"{settings.ENVIRONMENT}:{clinic_id}"
 
+    #: The only two connection types Kapso's multi-tenant setup-link API
+    #: actually supports (confirmed against Kapso's own docs, 2026-12-09 —
+    #: docs.kapso.ai/api/platform/v1/setup-links/create-setup-link). There
+    #: is deliberately no third "migration" value: Kapso's documented
+    #: WABA-preserving migration process (docs.kapso.ai/docs/migrate/
+    #: from-another-provider) is explicitly single-tenant, provider-
+    #: initiated embedded signup — a different mechanism this centrally-
+    #: managed, multi-tenant architecture does not use and cannot invoke.
+    #: See the module CLAUDE.md's "Phase 3" section for what this means
+    #: for a clinic with an existing WhatsApp Business Platform number.
+    VALID_CONNECTION_TYPES: ClassVar[tuple[str, ...]] = ("dedicated", "coexistence")
+
     @staticmethod
     async def onboard_clinic(
         db: AsyncSession,
@@ -712,9 +739,18 @@ class KapsoService:
         *,
         success_redirect_url: str | None = None,
         failure_redirect_url: str | None = None,
+        connection_type: str = "dedicated",
     ) -> tuple[WhatsappKapsoSettings, str]:
         """Idempotent: ensure a central Kapso customer exists for this
         clinic, then issue a fresh hosted setup link. Returns (settings, url).
+
+        ``connection_type``: ``"dedicated"`` (API-only — a brand-new
+        number, or an existing number the clinic has already released
+        from any other provider/WhatsApp Business App registration) or
+        ``"coexistence"`` (an existing WhatsApp Business App number stays
+        usable in the app while Kapso also delivers/receives via the
+        API). Validated here, not left to Meta's hosted flow to silently
+        ignore a typo.
 
         Concurrency: the row is locked ``FOR UPDATE`` for the duration of
         customer creation, so two concurrent onboarding requests for the
@@ -730,6 +766,11 @@ class KapsoService:
         create succeeded but before our own commit landed, and makes a
         repeated onboarding request naturally idempotent too.
         """
+        if connection_type not in KapsoService.VALID_CONNECTION_TYPES:
+            raise ValueError(
+                f"connection_type must be one of {KapsoService.VALID_CONNECTION_TYPES}, "
+                f"got {connection_type!r}"
+            )
         if not settings.KAPSO_API_KEY:
             raise KapsoNotConfiguredError(
                 "central onboarding is not available on this deployment "
@@ -779,7 +820,6 @@ class KapsoService:
                 customer_id = created["id"]
 
             row.kapso_customer_id = customer_id
-            row.connection_status = "pending"
             # Durable checkpoint BEFORE the next external call: if
             # create_setup_link fails below, the customer id is never lost
             # or recreated on a retry of this whole method.
@@ -792,8 +832,17 @@ class KapsoService:
             success_redirect_url=success_redirect_url,
             failure_redirect_url=failure_redirect_url,
             meta_billing_mode="partner_managed",
-            allowed_connection_types=["dedicated"],
+            allowed_connection_types=[connection_type],
         )
+        # Set unconditionally on every successful link issuance — not just
+        # the first time a customer is created — so a retry after an
+        # earlier link went 'expired' correctly flips the clinic back to
+        # 'pending' instead of leaving it stuck on the stale terminal state.
+        row.connection_type = connection_type
+        row.connection_status = "pending"
+        row.setup_link_id = link["id"]
+        row.setup_link_expires_at = _parse_iso(link.get("expires_at"))
+        await db.commit()
         return row, link["url"]
 
     @staticmethod
@@ -821,6 +870,215 @@ class KapsoService:
         row.connection_status = "disconnected"
         await db.commit()
         return row
+
+    @staticmethod
+    async def reconcile_pending_onboarding(db: AsyncSession, limit: int = 50) -> int:
+        """Catch an onboarding session that never reported back via
+        webhook — Kapso's own documented reconciliation pattern: "read
+        the link when you need to reconcile state or debug a setup that
+        never reported back" (docs.kapso.ai/docs/platform/setup-links/
+        detect-connection). Only polls rows genuinely due: ``pending``
+        with a tracked ``setup_link_id`` whose ``setup_link_expires_at``
+        has actually passed — never every pending row on every tick.
+
+        Two outcomes:
+
+        1. Kapso reports the link's own ``status`` as ``expired``/
+           ``revoked``, or ``whatsapp_setup_status`` as ``failed`` — the
+           clinic's ``connection_status`` moves to ``'expired'`` so a
+           stale "waiting for the clinic" state doesn't sit forever. The
+           clinic can simply re-onboard afterward (the same Kapso
+           customer is reused, never recreated).
+        2. Kapso reports ``whatsapp_setup_status == 'completed'`` but the
+           ``phone_number.created`` webhook never arrived (dropped,
+           delayed, or lost) — recovered via ``GET .../whatsapp/
+           phone_numbers?customer_id=...`` (confirmed via Kapso's own API
+           reference, 2026-12-09: each entry's ``id``/``phone_number_id``
+           fields are explicitly documented as the real Meta phone-number
+           id — the SAME identifier webhook payloads and
+           ``/{phone_number_id}/messages`` use — a deliberately different,
+           separately-named field from ``internal_id``/a setup link's
+           ``provisioned_phone_number.id``, which this module never
+           treats as interchangeable with it). The ``customer_id`` query
+           filter is itself the ownership/tenant-binding check: Kapso
+           sets it server-side at provisioning time. Recovery reuses
+           ``_on_phone_number_created`` directly — the exact same
+           authoritative code path a real webhook drives, including its
+           own cross-organization collision guard — so there is no
+           second, competing completion mechanism. The row is re-fetched
+           ``FOR UPDATE`` immediately before applying it and rechecked
+           for ``phone_number_id is None``/``connection_status ==
+           'pending'``, so a real webhook winning the race (between this
+           tick's initial scan and the lock) is detected and skipped,
+           never double-applied. Each row's recovery runs in its own
+           ``SAVEPOINT`` (mirrors ``process_staged_platform_events``) so
+           one row's failure can never roll back another's.
+        """
+        if not settings.KAPSO_API_KEY:
+            return 0
+        now = datetime.now(UTC)
+        candidate_ids = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoSettings.id)
+                    .where(
+                        WhatsappKapsoSettings.connection_status == "pending",
+                        WhatsappKapsoSettings.setup_link_id.is_not(None),
+                        WhatsappKapsoSettings.setup_link_expires_at.is_not(None),
+                        WhatsappKapsoSettings.setup_link_expires_at <= now,
+                    )
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not candidate_ids:
+            return 0
+
+        reconciled = 0
+        for settings_id in candidate_ids:
+            row = (
+                await db.execute(
+                    select(WhatsappKapsoSettings).where(WhatsappKapsoSettings.id == settings_id)
+                )
+            ).scalar_one_or_none()
+            if row is None or row.connection_status != "pending" or row.setup_link_id is None:
+                continue  # resolved by something else since the scan above
+
+            try:
+                links = await client.list_setup_links(settings.KAPSO_API_KEY, row.kapso_customer_id)
+            except client.KapsoError as exc:
+                logger.warning(
+                    "whatsapp_kapso onboarding reconciliation: failed to list setup "
+                    "links for clinic %s: %s",
+                    row.clinic_id,
+                    exc,
+                )
+                continue
+            link = next((item for item in links if item.get("id") == row.setup_link_id), None)
+            if link is None:
+                continue
+
+            try:
+                async with db.begin_nested():
+                    if link.get("status") in ("expired", "revoked") or (
+                        link.get("whatsapp_setup_status") == "failed"
+                    ):
+                        applied = await KapsoService._reconcile_expire(db, settings_id)
+                    elif link.get("whatsapp_setup_status") == "completed":
+                        applied = await KapsoService._reconcile_completed_without_webhook(
+                            db, settings_id
+                        )
+                    else:
+                        applied = False
+            except Exception as exc:  # noqa: BLE001 — isolate one poisoned row
+                logger.error(
+                    "whatsapp_kapso onboarding reconciliation failed for clinic %s: %s",
+                    row.clinic_id,
+                    exc,
+                    exc_info=True,
+                )
+                continue
+            if applied:
+                reconciled += 1
+        await db.commit()
+        return reconciled
+
+    @staticmethod
+    async def _reconcile_expire(db: AsyncSession, settings_id: UUID) -> bool:
+        row = (
+            await db.execute(
+                select(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == settings_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None or row.connection_status != "pending":
+            return False  # resolved concurrently (e.g. a webhook won the race)
+        row.connection_status = "expired"
+        row.setup_link_id = None
+        row.setup_link_expires_at = None
+        return True
+
+    @staticmethod
+    async def _reconcile_completed_without_webhook(db: AsyncSession, settings_id: UUID) -> bool:
+        """Dropped-webhook recovery — see ``reconcile_pending_onboarding``'s
+        own docstring for the full identifier-safety reasoning. Re-locks
+        and rechecks immediately before applying, so a real webhook that
+        wins the race against this tick is detected and skipped."""
+        row = (
+            await db.execute(
+                select(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == settings_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None or row.connection_status != "pending" or row.phone_number_id is not None:
+            return False  # resolved concurrently
+
+        numbers = await client.list_phone_numbers(
+            settings.KAPSO_API_KEY, customer_id=row.kapso_customer_id
+        )
+        if not numbers:
+            # Kapso's own "completed" flag can momentarily lead its own
+            # phone-number-listing consistency — not an error, just not
+            # ready yet. Leave pending; the next tick (15 min) tries again.
+            logger.debug(
+                "whatsapp_kapso: clinic %s's setup link is 'completed' but no phone "
+                "number is visible yet for customer %s - will retry next tick",
+                row.clinic_id,
+                row.kapso_customer_id,
+            )
+            return False
+        if len(numbers) > 1:
+            # Genuinely anomalous under this architecture's one-number-
+            # per-customer assumption — investigate, never guess which one.
+            logger.error(
+                "whatsapp_kapso: clinic %s's Kapso customer %s has %d phone numbers - "
+                "expected exactly one. Not auto-resolving; investigate directly.",
+                row.clinic_id,
+                row.kapso_customer_id,
+                len(numbers),
+            )
+            return False
+
+        number = numbers[0]
+        phone_number_id = number.get("id") or number.get("phone_number_id")
+        if not phone_number_id:
+            logger.error(
+                "whatsapp_kapso: clinic %s's recovered phone-number record from Kapso "
+                "has no id/phone_number_id field - cannot recover safely: %r",
+                row.clinic_id,
+                number,
+            )
+            return False
+
+        try:
+            await KapsoService._on_phone_number_created(
+                db,
+                row,
+                {
+                    "phone_number_id": phone_number_id,
+                    "business_account_id": number.get("business_account_id"),
+                    "display_phone_number": number.get("name"),
+                },
+            )
+        except ValueError:
+            # The cross-organization collision guard tripped — a genuine
+            # data problem, not something this reconciliation pass should
+            # paper over. Let the exception surface to the caller's own
+            # per-row isolation/logging.
+            raise
+        logger.info(
+            "whatsapp_kapso onboarding reconciliation: recovered a dropped "
+            "phone_number.created webhook for clinic %s (phone_number_id=%s)",
+            row.clinic_id,
+            phone_number_id,
+        )
+        return True
 
     # ------------------------------------------------------------------ #
     # Central platform webhook: project-level lifecycle events (number
@@ -1050,6 +1308,12 @@ class KapsoService:
             ],
         )
         row.connection_status = "connected"
+        # The setup link that got this clinic here has served its purpose —
+        # clearing it keeps the reconciliation job's query (connection_status
+        # == 'pending') from ever needing to consider a connected row, and
+        # avoids a dangling reference to a now-'used' link.
+        row.setup_link_id = None
+        row.setup_link_expires_at = None
 
     @staticmethod
     async def _on_phone_number_disconnected(

@@ -86,6 +86,7 @@ class WhatsappKapsoModule(BaseModule):
             process_staged_whatsapp_events,
             process_staged_whatsapp_platform_events,
             purge_whatsapp_kapso_inbound_events,
+            reconcile_whatsapp_kapso_onboarding,
         )
 
         return [
@@ -109,6 +110,13 @@ class WhatsappKapsoModule(BaseModule):
                 trigger="cron",
                 trigger_args={"hour": 3, "minute": 0},
                 name="Redact raw payloads on old, processed whatsapp_kapso inbound events (daily 03:00)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_reconcile_onboarding",
+                func=reconcile_whatsapp_kapso_onboarding,
+                trigger="interval",
+                trigger_args={"minutes": 15},
+                name="Reconcile onboarding sessions whose setup link expired/failed without a webhook (every 15min)",
             ),
         ]
 

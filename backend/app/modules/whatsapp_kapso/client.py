@@ -220,6 +220,39 @@ async def create_setup_link(
     return data.get("data") or data
 
 
+async def list_phone_numbers(api_key: str, *, customer_id: str) -> list[dict]:
+    """GET the project's WhatsApp numbers, server-side filtered to one
+    Kapso customer. Confirmed via Kapso's own API reference (2026-12-09,
+    ``api/platform/v1/phone-numbers/list-phone-numbers``): each entry's
+    ``id``/``phone_number_id`` fields are both explicitly documented as
+    "Meta phone number ID" (the same identifier webhook payloads and the
+    ``/{phone_number_id}/messages`` endpoint use) — a DIFFERENT, separate
+    field from ``internal_id`` (Kapso's own config UUID, the same shape
+    as a setup link's ``provisioned_phone_number.id``, which this module
+    deliberately never treats as interchangeable with the Meta id). The
+    ``customer_id`` filter is itself authoritative — Kapso sets it at
+    provisioning time, never something this client supplies to mean
+    anything other than "give me this customer's own number(s)".
+    """
+    data = await _get(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/whatsapp/phone_numbers",
+        params={"customer_id": customer_id},
+    )
+    return data.get("data") or []
+
+
+async def list_setup_links(api_key: str, customer_id: str) -> list[dict]:
+    """GET a customer's setup links — the reconciliation primitive Kapso's
+    own docs recommend: "read the link when you need to reconcile state or
+    debug a setup that never reported back." Each entry carries ``status``
+    (active/used/expired/revoked), ``whatsapp_setup_status`` (pending/
+    processing/completed/failed), and ``expires_at``.
+    """
+    data = await _get(api_key, f"{KAPSO_PLATFORM_BASE}/customers/{customer_id}/setup_links")
+    return data.get("data") or []
+
+
 async def create_number_webhook(
     api_key: str, phone_number_id: str, *, url: str, secret_key: str, events: list[str]
 ) -> dict:

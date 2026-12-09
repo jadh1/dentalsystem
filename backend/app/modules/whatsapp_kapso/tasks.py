@@ -54,6 +54,26 @@ async def process_staged_whatsapp_platform_events() -> None:
         logger.error("whatsapp_kapso platform-event tick failed: %s", exc, exc_info=True)
 
 
+async def reconcile_whatsapp_kapso_onboarding() -> None:
+    """Scheduled tick: catch an onboarding session that never reported
+    back via webhook (see ``KapsoService.reconcile_pending_onboarding``'s
+    own docstring for exactly what this does and does not handle). Same
+    isolation contract as every other job in this file — a tick-level
+    failure is caught and logged, never propagated."""
+    from .service import KapsoService
+
+    try:
+        async with async_session_maker() as db:
+            reconciled = await KapsoService.reconcile_pending_onboarding(db)
+            if reconciled:
+                logger.info(
+                    "whatsapp_kapso onboarding-reconciliation tick updated %d clinic(s)",
+                    reconciled,
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("whatsapp_kapso onboarding-reconciliation tick failed: %s", exc, exc_info=True)
+
+
 async def purge_whatsapp_kapso_inbound_events() -> None:
     """Scheduled tick: redact raw payloads on old, fully-processed staged
     events (see ``KapsoService.purge_processed_inbound_events`` for the

@@ -103,6 +103,7 @@ def _settings_response(settings) -> KapsoSettingsResponse:
         last_template_sync_at=settings.last_template_sync_at if settings else None,
         credential_mode=settings.credential_mode if settings else "unconfigured",
         connection_status=settings.connection_status if settings else "unconfigured",
+        connection_type=settings.connection_type if settings else None,
         has_kapso_customer=bool(settings and settings.kapso_customer_id),
         central_onboarding_available=bool(app_settings.KAPSO_API_KEY),
     )
@@ -187,11 +188,18 @@ async def onboard(
             ctx.clinic_id,
             success_redirect_url=data.success_redirect_url,
             failure_redirect_url=data.failure_redirect_url,
+            connection_type=data.connection_type,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except KapsoNotConfiguredError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return ApiResponse(
-        data=KapsoOnboardResponse(setup_url=setup_url, connection_status=settings.connection_status)
+        data=KapsoOnboardResponse(
+            setup_url=setup_url,
+            connection_status=settings.connection_status,
+            connection_type=settings.connection_type or data.connection_type,
+        )
     )
 
 

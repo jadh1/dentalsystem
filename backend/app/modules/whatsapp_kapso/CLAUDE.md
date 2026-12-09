@@ -434,6 +434,168 @@ level verification — PENDING (no production topology to observe real Kapso tra
 External dependency verification (Kapso's actual API surface for funding/display-name,
 beyond what this investigation already confirmed does not exist) — PENDING.
 
+## Onboarding lifecycle (Phase 3 — "fully managed WhatsApp" mandate, 2026-12-09)
+
+### Audit: what Kapso's multi-tenant setup-link API actually supports
+
+Confirmed directly against Kapso's own current documentation (docs.kapso.ai) before writing
+any code — not assumed:
+
+- **`allowed_connection_types` has exactly two values**: `dedicated` (API-only, up to 1000
+  msg/s, disables WhatsApp Business App access — covers both a brand-new number and an
+  existing number already released from any other registration) and `coexistence` (the
+  WhatsApp Business App stays usable in parallel, fixed at 20 msg/s, some app features
+  disabled). **There is no third "migration" value.**
+- **A true WABA-preserving migration from another BSP (keeping templates/history) is a
+  documented capability — but a different one.** `docs.kapso.ai/docs/migrate/
+  from-another-provider` describes it explicitly as "embedded signup flow — not
+  setup_links; setup_links are explicitly for multi-tenant scenarios." It is
+  provider-initiated, single-tenant, and requires direct dashboard/API actions (disconnect
+  from the old provider, wait ~10 minutes, reconnect via embedded signup, recreate
+  templates on the new WABA unless the same WABA is kept, manually set Kapso as Meta's
+  conversation router). **This mechanism is incompatible with this architecture**: Dentisflow
+  is the multi-tenant "customer" layer over one central Kapso project, with each clinic a
+  Kapso "customer" under it — not a single-tenant Kapso account per clinic. There is no
+  code path through `setup_links` that preserves an existing WABA/templates.
+  - **What this means for a clinic with an existing WhatsApp Business Platform number,
+    stated honestly rather than invented**: the realistic path through this architecture is
+    `dedicated` connection type, same as a brand-new number — but only after the clinic (or
+    Dentisflow, with the clinic's explicit authorization, since this touches a live
+    production number) manually disconnects it from its current provider first (requires
+    direct Meta Business Settings/WhatsApp Manager access, and the old provider's
+    cooperation to revoke any credit line attached to the WABA). This is a **lossy
+    reconnection, not a migration**: a new WABA is created under Dentisflow's central
+    Kapso project, so existing templates do not carry over and need re-approval (Kapso's
+    own docs: "usually within 24 hours"), and there is a messaging downtime window during
+    the switch. **Never present this to a doctor as seamless** — the UI copy (Phase 7) must
+    say exactly this.
+- **Kapso's own docs explicitly warn that onboarding completion does not confirm
+  billing**: "a completed setup link or `meta_billing_mode: 'partner_managed'` does not
+  confirm that Kapso billing was attached" (docs.kapso.ai/docs/platform/setup-links/
+  create-and-configure). This independently confirms Phase 2's design decision —
+  `funding_configuration` staying `unknown` by construction, never derived from onboarding
+  completion — was correct, not just cautious. No "funding configuration verification"
+  step is added to onboarding for this exact, now doubly-confirmed reason.
+- **Capacity**: the Free plan (this deployment's current plan) includes exactly one
+  production WhatsApp number, already occupied by the number this investigation's live
+  evidence verified working. Live onboarding of a genuine second customer is
+  **structurally blocked by provider capacity**, not by anything in this code — report it
+  as such; do not upgrade the plan or disconnect the working number to manufacture a test
+  slot.
+
+### What this phase actually built
+
+- **`connection_type` parameter** on `onboard_clinic`/`POST /onboard`, validated against
+  `KapsoService.VALID_CONNECTION_TYPES = ("dedicated", "coexistence")` — a `ValueError`
+  (400 at the router) for anything else, including a plausible-sounding but unsupported
+  `"migration"`. Defaults to `"dedicated"`, matching every pre-existing call site's
+  behavior exactly (no behavior change for an existing integration that doesn't pass it).
+  Stored on the row (`connection_type` column, `wak_0006`) for audit/display — Meta's own
+  hosted signup flow is what actually enforces the choice; this column never gates
+  anything here.
+- **Setup-link expiry tracking** (`setup_link_id`/`setup_link_expires_at`, `wak_0006`) —
+  captured from `create_setup_link`'s own response on every successful link issuance.
+  Fixed a latent bug while doing this: `connection_status` was previously only set to
+  `'pending'` the *first* time a customer was created, so a clinic retrying after an
+  earlier link had gone stale never got flipped back from a terminal state — now set
+  unconditionally on every successful link issuance.
+- **Abandoned/expired-session reconciliation** (`KapsoService.reconcile_pending_onboarding`,
+  scheduled every 15 minutes via `reconcile_whatsapp_kapso_onboarding` in `tasks.py`) —
+  Kapso's own documented reconciliation pattern: "read the link when you need to reconcile
+  state or debug a setup that never reported back." Polls only rows genuinely due
+  (`connection_status='pending'` AND `setup_link_expires_at` already passed — filtered in
+  SQL, never polling a link still within its window) and flips `connection_status` to the
+  new `'expired'` value when Kapso's own `GET .../setup_links` confirms the link itself is
+  `expired`/`revoked` or `whatsapp_setup_status` is `failed`. A clinic can always simply
+  re-onboard afterward — the same Kapso customer is reused, never recreated.
+  - **The other half of Kapso's own reconciliation guidance — recovering a session whose
+    `whatsapp_setup_status` is `completed` but whose `phone_number.created` webhook never
+    arrived — is now implemented** (`_reconcile_completed_without_webhook`), closed out in
+    the Phase 3 final-acceptance pass (2026-12-09) once the identifier question below was
+    actually resolved against Kapso's own API reference, not left as an open risk:
+    `GET /whatsapp/phone_numbers?customer_id=...` (new `client.list_phone_numbers`) returns
+    each number's `id`/`phone_number_id` fields, both explicitly documented by Kapso as
+    "Meta phone number ID" — the *same* identifier webhook payloads and
+    `/{phone_number_id}/messages` use. This is a genuinely different, separately-named
+    field from `internal_id` (Kapso's own config UUID, the same shape as a setup link's
+    `provisioned_phone_number.id`) — confirming they are NOT interchangeable, and that the
+    real identifier needed for safe recovery is the one `list_phone_numbers` returns, not
+    the setup-link response's own field. The `customer_id` query filter is itself the
+    ownership check (Kapso sets it server-side at provisioning). Recovery reuses
+    `_on_phone_number_created` directly — the exact authoritative completion path a real
+    webhook drives, including its cross-organization collision guard — re-locked and
+    rechecked (`FOR UPDATE`, `connection_status == 'pending'` and `phone_number_id is None`)
+    immediately before applying, so a real webhook winning the race is detected and
+    skipped, never double-applied. A customer reporting more than one phone number (an
+    anomaly under this architecture's one-number-per-customer assumption) is logged, not
+    auto-resolved — never guesses which number is the right one.
+- **`_on_phone_number_created` now clears `setup_link_id`/`setup_link_expires_at`** once a
+  webhook actually completes onboarding, so a connected row is never reconsidered by the
+  reconciliation sweep.
+- New `client.list_setup_links(api_key, customer_id)` — `GET .../customers/{id}/setup_links`.
+
+### Lifecycle checklist, mapped to what already existed vs. what this phase added
+
+| Requirement | Status |
+|---|---|
+| Connection initiation | Already built (`onboard_clinic`) |
+| Secure, expiring onboarding sessions | **New this phase** — `setup_link_expires_at` tracked |
+| Organization and clinic binding | Already built (server-derived `external_customer_id`) |
+| Meta authorization and consent | Handled entirely by Meta's own hosted signup flow |
+| Number verification | Handled entirely by Meta/Kapso's hosted flow |
+| Onboarding completion events | Already built (`whatsapp.phone_number.created` webhook) |
+| Funding configuration verification | **Confirmed not possible** — see audit above; `payment_eligibility` (Phase 2) is the real signal |
+| Webhook registration | Already built (`_on_phone_number_created`) |
+| Connection readiness evaluation | Already built (Phase 2, `readiness.py`) |
+| Abandoned and expired sessions | **New this phase** — `reconcile_pending_onboarding` |
+| Duplicate and out-of-order callbacks | Already built (idempotent on `kapso_event_id`); **dropped/delayed/duplicated/out-of-order completion webhook recovery new this phase** — see below |
+| Safe reconnect and disconnect | Already built (`disconnect_centrally_managed` + customer-id reuse) |
+| Recovery from partial onboarding failures | Already built (search-before-create + row lock); extended this phase to a webhook that never arrived at all, not just a crash mid-request |
+
+### Existing WhatsApp API-number migration — assisted onboarding, not automated migration
+
+Nothing here is automated, and nothing should be built to automate step 1 below without a
+separate, explicit decision. See `docs/checklists/whatsapp-existing-number-assisted-onboarding.md`
+for the full, mandatory-before-attempting checklist (written authorization, informed clinic
+consent, a dated migration assessment). In one sentence: an existing Business Platform number
+moves onto this architecture only via manual external disconnection followed by the ordinary
+`dedicated` connection type — a new WABA, lost templates needing re-approval, a downtime
+window — never presented to a doctor or in product copy as "migration" or "seamless."
+
+### Security re-verification (no gaps found, confirmed not just assumed)
+
+- `_external_customer_id` remains the only source of the Kapso customer id — still
+  server-derived from `clinic_id`, never accepted from a request body. `connection_type`
+  is validated against a closed allowlist, not an identifier of anything.
+- Cross-organization number collision guard (`_on_phone_number_created`) is untouched, and
+  the dropped-webhook recovery path routes through it too — proven directly by a test that
+  constructs a real collision and confirms recovery refuses to apply, not just by
+  inspection.
+- `reconcile_pending_onboarding` is a background sweep, not a request handler — no new
+  frontend-facing trust boundary; each row is still resolved and updated independently by
+  its own `clinic_id`/`kapso_customer_id`. `list_phone_numbers`'s `customer_id` filter is
+  Kapso's own server-side ownership check, not a client-supplied claim.
+- Centralized funding (`meta_billing_mode="partner_managed"`) is requested unconditionally
+  on every setup link regardless of `connection_type` — there is no code path that omits it
+  or falls back to `customer_managed` (Kapso's own default when the field is absent).
+  Locked in by a dedicated regression test, not just read from the source.
+
+### Phase 3 final-acceptance pass (2026-12-09)
+
+Resolved the one open item from the initial Phase 3 report: the dropped-webhook recovery
+path, previously deferred as unsafe, is now implemented (see above) once the identifier
+question was actually investigated and confirmed against Kapso's own API reference rather
+than left as an assumption either way. Added: the assisted-onboarding checklist for an
+existing number (above), the explicit centralized-funding regression test, and 8 more
+reconciliation tests (recovered-success, number-not-yet-visible, duplicated-tick, the real
+out-of-order race, multiple-numbers anomaly, cross-tenant collision).
+
+**Status, precisely**: Implementation — COMPLETE, including the dropped-webhook recovery.
+Automated verification — PASSED. Live application-level verification (a real onboarding
+session, end to end, against production topology) — PENDING, same as every other phase so
+far in this dev-only environment. Live second-customer onboarding specifically — BLOCKED by
+Kapso Free-plan capacity (one number, already occupied), not attempted.
+
 ## Related ADRs
 
 - `docs/adr/0016-channel-adapter-architecture.md`

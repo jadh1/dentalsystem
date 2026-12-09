@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 3** — onboarding lifecycle. Audited
+  Kapso's actual multi-tenant setup-link API against current documentation: it supports
+  exactly two connection types (`dedicated`, `coexistence`) — no "migration" type exists.
+  `onboard_clinic`/`POST /onboard` now accepts a validated `connection_type` (defaults to
+  `dedicated`, unchanged behavior for existing callers), enabling the real,
+  previously-unexposed `coexistence` path for clinics with an existing WhatsApp Business
+  App number. New setup-link expiry tracking (`setup_link_id`/`setup_link_expires_at`,
+  `wak_0006`) feeds a new scheduled reconciliation job
+  (`reconcile_pending_onboarding`, every 15min) that catches a session whose link
+  expired/failed without ever reporting back via webhook — Kapso's own documented
+  reconciliation pattern. Confirmed a true WABA-preserving migration from another BSP is
+  explicitly single-tenant/provider-initiated per Kapso's own docs and incompatible with
+  this multi-tenant architecture — not implemented, documented instead (module `CLAUDE.md`).
+  Also confirmed, straight from Kapso's own docs, that setup-link completion never confirms
+  billing attachment — independently validating Phase 2's `funding_configuration: unknown`
+  design decision. Fixed a latent bug found while building this:
+  `connection_status` was only ever set to `'pending'` on a customer's *first* onboarding
+  attempt, so a retry after an earlier link expired never left its stale terminal state.
+  17 new tests (`test_onboarding_lifecycle_phase3.py`). Live second-customer onboarding is
+  reported as blocked by Kapso Free-plan capacity (one production number, already
+  occupied) — not attempted, not worked around.
+
+  **Final-acceptance pass, same day**: the dropped-webhook recovery previously deferred as
+  unsafe is now implemented. Investigated Kapso's `GET /whatsapp/phone_numbers` API
+  reference directly: its `id`/`phone_number_id` fields are explicitly documented as "Meta
+  phone number ID" — the real identifier webhooks/messaging use — confirmed distinct from
+  `internal_id`/a setup link's `provisioned_phone_number.id`, which are never treated as
+  interchangeable with it. New `client.list_phone_numbers(api_key, customer_id=...)`
+  (server-side `customer_id` filter — Kapso's own ownership check) feeds
+  `_reconcile_completed_without_webhook`, which recovers through
+  `_on_phone_number_created` itself (the same authoritative path a real webhook drives,
+  collision guard included), re-locked and rechecked immediately before applying so a real
+  webhook winning the race is detected and skipped. A customer with more than one reported
+  number (anomalous under this architecture) is logged, never auto-resolved. Added the
+  mandatory assisted-onboarding checklist for an existing number
+  (`docs/checklists/whatsapp-existing-number-assisted-onboarding.md`) and a dedicated
+  regression test locking in that every setup link unconditionally requests
+  `meta_billing_mode="partner_managed"`, regardless of `connection_type`, with no
+  customer-managed fallback path anywhere in the code. 8 more tests (22 total in
+  `test_onboarding_lifecycle_phase3.py`): recovered-success, number-not-yet-visible,
+  duplicated-tick idempotency, the real out-of-order race, multiple-numbers anomaly,
+  cross-tenant collision, and the two centralized-funding regression cases.
+
 - feat: **WhatsApp "fully managed" mandate, Phase 2** — authoritative connection-readiness
   mechanism (`readiness.py`, `GET /readiness`). Eleven evidence-backed dimensions
   (`connection`, `ownership`, `webhook_registration`, `outbound_evidence`,

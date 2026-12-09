@@ -31,8 +31,11 @@ class KapsoSettingsResponse(BaseModel):
     # Central-credential architecture (2026-12-07): 'self_managed' |
     # 'centrally_managed' | 'unconfigured', derived, never a raw credential.
     credential_mode: str
-    # 'unconfigured' | 'pending' | 'connected' | 'error' | 'disconnected'.
+    # 'unconfigured' | 'pending' | 'connected' | 'error' | 'disconnected' | 'expired'.
     connection_status: str
+    # 'dedicated' | 'coexistence' | None (self-managed, or onboarded before
+    # this field existed).
+    connection_type: str | None = None
     # Not a secret (Kapso's own customer id, used only to show the admin
     # this clinic is centrally onboarded) — never the API key/webhook secret.
     has_kapso_customer: bool
@@ -48,11 +51,20 @@ class KapsoOnboardRequest(BaseModel):
     # never this redirect, is what actually marks a clinic connected.
     success_redirect_url: str | None = Field(default=None, max_length=2000)
     failure_redirect_url: str | None = Field(default=None, max_length=2000)
+    # 'dedicated' (API-only — a new number, or an existing one already
+    # released from any other provider/WhatsApp Business App registration)
+    # or 'coexistence' (an existing WhatsApp Business App number stays
+    # usable in the app while Kapso also delivers/receives via the API).
+    # These are the only two values Kapso's multi-tenant setup-link API
+    # supports (confirmed 2026-12-09) — there is no third "migration" type;
+    # see KapsoService.VALID_CONNECTION_TYPES / the module CLAUDE.md.
+    connection_type: str = Field(default="dedicated", max_length=20)
 
 
 class KapsoOnboardResponse(BaseModel):
     setup_url: str = Field(description="Hosted Kapso setup link — open or redirect to this.")
     connection_status: str
+    connection_type: str
 
 
 class KapsoTemplateResponse(BaseModel):
