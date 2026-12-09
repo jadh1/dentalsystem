@@ -4388,3 +4388,304 @@ way) so an operator doesn't over-trust it for a migration-shaped problem.
 "Scripted rollback" item marked done with this evidence). Nothing committed — grouped with the other
 small Stage B/D items done while waiting, to be committed together once Task 3 closes and its own commit
 discipline (file-by-file, no blanket `git add`) is applied to this batch too.
+
+## Q.65 — Task 4 CLOSED (first fully clean full-suite run in this program); comprehensive bidirectional
+reconciliation authorized and begun via sequential agents — first three agents' findings — 2026-12-09
+
+**Task 4 — WhatsApp `whatsapp_kapso` structural-test failures: CLOSED, committed `9ad326f6`.** Coordinated
+with the dedicated `whatsapp-platform-admin` worktree first (confirmed zero overlap — its scope is
+webhook-secret-per-clinic, platform RBAC, org quota; neither touches the two affected code paths). Root
+causes: (1) `test_row_lock_populate_existing.py` — a real bug: `onboard_clinic`'s `FOR UPDATE` lock on
+`WhatsappKapsoSettings` was missing `.execution_options(populate_existing=True)`, the exact defect class
+that test exists to catch (a cached identity-map row would silently defeat the lock's own documented
+purpose). Fixed to match the pattern already used in `billing/service.py` and 3 other modules. (2)
+`test_tenant_scope_convention.py` — a false positive: `stage_platform_event`'s query has no `clinic_id`
+filter because `WhatsappKapsoPlatformEvent.clinic_id` is deliberately nullable (a platform event arrives
+keyed by Kapso's own event id, before any clinic is known — resolved only during later processing, per
+the model's own docstring). Added the missing allowlist entry. **Full backend regression: 3276 passed, 2
+skipped, 0 failed — the first time in this entire program the full suite has returned zero failures.**
+
+**Comprehensive bidirectional reconciliation — now explicitly authorized and underway.** Per explicit
+mandate: verify every DONE classification isn't merely code-existing-but-disconnected/unverified, verify
+every PARTIAL/NOT-STARTED classification isn't actually already satisfied elsewhere (the row-lock guard
+being the mandate's own cited example of exactly this risk), using sequential fresh-context agents (never
+parallel), each grounding every claim in direct repository evidence rather than carrying forward prior
+summaries. Three agents complete so far; synthesized below. Full per-item evidence lives in each agent's
+own report (not reproduced verbatim here — this is the compressed reconciliation, citing the load-bearing
+evidence for each correction).
+
+**Agent 1 — Core architecture + structural guards.** Essentially all of Section A (multi-org/clinic/
+location/department architecture, memberships, tenant isolation, DB-backed RBAC via `RBAC_FROM_DB=True`,
+custom roles, permission enforcement density, RBAC DB/static parity test, module install/uninstall
+lifecycle, event-bus transactional publish (ADR 0019), communication outbox, scheduler row-claim locking,
+imaging atomicity, and a 3-item sample of historical Phase 3/4 closure claims) came back **COMPLETE AND
+VERIFIED** with concrete file/commit evidence. One real nuance, not previously distinguished: **the core
+event bus itself has no durable-redelivery outbox — durability is a per-module pattern** (`notifications`
+has its own `CommunicationMessage` outbox; `patient_timeline` has its own separate
+`PatientTimelineOutbox`). ADR 0019's transactional-publish mechanism is real and correctly described, but
+"event-bus durability" should not be read as "every event is durably redeliverable" — only modules that
+built their own outbox get that property. Reclassifying this nuance as PARTIALLY IMPLEMENTED (scope
+clarification), not a defect.
+
+Of the "3 missing structural guards" **§Q.45** (2026-12-07) originally listed for Stage A: **one already
+existed** — `test_row_lock_populate_existing.py` is a genuine, unconditional, codebase-wide AST scan, not
+absent as §Q.45 and the live artifact both still claimed until today. Its only real gap (the
+`whatsapp_kapso` row-lock above) is now fixed, so this guard is **CLOSED**, not open. The other two
+(communication-outbox bypass prevention, approval-queue activation convention) were independently
+re-confirmed genuinely absent — all 12 existing AST-based structural tests in `backend/tests/` were
+enumerated by name and none covers either. The `jwt.decode(algorithms=...)` structural guard (part of the
+`ecdsa`/`python-jose` exception's required recurrence-prevention test) is also confirmed genuinely absent.
+§Q.45's "3 missing guards" framing is hereby superseded: it is 2 missing, not 3.
+
+**Agent 2 — Clinical, operational, and financial modules (~40 items).** The single most significant
+finding of this reconciliation so far: **the live dev database has 24 modules installed and 36
+uninstalled** (`core_module.state`), confirmed by direct query. Every "uninstalled" module checked
+(`documents`, `imaging_ai`, `imaging_viewer`, `orthodontics`, `periodontogram`, `patient_relationships`,
+`patient_segments`, `telephony`, `staff_attendance`, `treasury`, `expenses`, `accounting_export`, `leads`,
+`medication_catalog`, and others) has real, committed backend models/routers and real frontend consumers
+— **this is the plugin architecture's intended opt-in-install design working as designed, not 36 broken
+features.** But it means every "module exists" claim in prior documentation should be read as
+"code-complete, install-state not asserted" rather than "live and working" unless cross-checked against
+`core_module`. Reclassifying every uninstalled-but-code-complete module's status to **IMPLEMENTED BUT
+DISCONNECTED** (precise meaning: not mounted in the current environment, not a code defect) rather than
+the flat "Done"/implicit-complete framing used previously. Separately found: `medical_reference`,
+`prescriptions`, `contacts`, `lab_orders`, `staff_tasks` are installed **despite** `auto_install: False` in
+their manifests — a manifest/live-state drift (likely manual installs or a seed script), not itself a
+defect, but it means `auto_install` is not a reliable proxy for "is this live" anywhere in future
+documentation — only `core_module.state` is authoritative. Every installed module checked (`patients`,
+`clinical_notes`, `odontogram`, `treatment_plan`, `catalog`, `lab_orders`, `agenda`, `schedules`,
+`recalls`, `staff_tasks`, `budget`, `billing`, `payments`, `reports`, clinic/org settings) came back
+**COMPLETE AND VERIFIED** with real model/router/frontend/test evidence, including confirming the
+budget↔treatment_plan↔billing financial chain is genuinely wired end-to-end (not three disconnected
+modules that happen to share a domain). `recall_reminders` has no API/UI by design (pure event-glue
+module) — confirmed **NOT A DEFECT**, not an oversight.
+
+**Agent 3 — Communications & integrations (email, WhatsApp, calendar, SMS, telephony).** One finding that
+corrects a claim repeated in this conversation's own prior status summaries: **there is no Resend
+integration anywhere in this codebase, and no live Resend send has ever been verified.**
+`backend/app/core/email/providers/` has only `smtp.py` and `console.py` — no `resend.py`. The only
+live/sandbox-verified email path is SMTP-via-Mailpit (`test_email_smtp_mailpit_integration.py`, a real
+Mailpit container). `.env.prod.example` itself states outright: "There is no native Resend... provider."
+A full, entirely unexecuted plan exists at `docs/superpowers/plans/2026-12-02-email-resend-provider.md`
+(every checkbox unchecked). **Correcting the record: "Production Resend integration: Implemented" and
+"Live email-provider verification: Done" (as repeated earlier in this conversation, sourced from an
+externally-pasted status document, not from this codebase) do not hold.** The real, verified state is:
+console + SMTP providers exist and are real; SMTP can point at Resend's own SMTP endpoint today with zero
+new code (documented in `.env.prod.example`) but nobody has done so or verified it; a dedicated Resend API
+provider was planned but never built. Everything else in this agent's scope held up: WhatsApp/Kapso's
+three credential modes, Meta template calls, webhook signature verification (enforced, not just present),
+both-directions messaging, and delivery-receipt idempotency are all real; Google+Microsoft calendar sync
+genuinely supports both providers simultaneously per professional, all 4 sync operations, reassignment,
+OAuth refresh (including each provider's own refresh-token quirk), retry+dedup, and — confirmed
+precisely — the current default event payload never includes any patient-identifying field (only the
+*configurability* to show more detail is unbuilt, not a current leak, a distinction worth preserving
+exactly). SMS has a real provider-abstraction layer but only the logging placeholder provider — no real
+carrier wired, no credentials configured anywhere. Telephony has zero outbound/adapter capability by
+explicit architectural design (vendor adapters are meant to live in their own future community modules).
+Both SMS and Telephony are themselves currently uninstalled in the live dev DB (consistent with Agent 2's
+finding). One small new gap: `KAPSO_WEBHOOK_BASE_URL` is wired into `docker-compose.yml`/`config.py` but
+missing from `.env.example`, so an operator reading only the example file would never discover it exists.
+
+**Still running, sequentially, never in parallel**: AI/Copilot, the remaining dependency-security items,
+and production infrastructure (Section G, I, J) — next. Frontend architecture/UI-UX (read-only source
+inspection only) and mandatory core settings/deferred-functionality reconciliation (Sections H, L, N) are
+queued after that. Final corrected totals and the full status matrix will be published once all agents
+report back — not partially, to avoid presenting an inconsistent intermediate count.
+
+**Agent 4 — AI/Copilot, remaining dependency security, production infrastructure.** AI/Copilot's real
+mechanics (OpenRouter client, provider-default wiring, platform/org-key dual path, token-level accounting,
+the concurrent-budget row lock) all **COMPLETE AND VERIFIED** with direct evidence, exactly matching prior
+claims. The explicitly-deferred financial-governance layer (org enable/disable, $10 allowance, dollar
+accounting, platform-wide cap, automatic usage monitoring) is confirmed genuinely **NOT STARTED** across
+the board — no silent partial-build was hiding anywhere. One precise nuance: automatic usage monitoring
+is PARTIALLY true — the morning digest *is* a real scheduled cron job; the OpenRouter usage-refresh
+endpoint specifically is not (UI-triggered only). Supervised-agent activation (B12) reconfirmed as a
+genuine, intentional deferral, not an abandoned half-build: the approval-queue backend+frontend are real,
+but zero concrete `BaseAgent` subclass exists anywhere, so nothing ever runs in `SUPERVISED` mode by
+construction, not by oversight.
+
+**A new, actionable finding, not previously tracked: `frontend/package.json` currently has an
+UNCOMMITTED edit that reverts the just-closed Nuxt/rolldown regression fix.** `git diff` on that file
+shows it un-pins `nuxt` back to `4.7.1` and removes the `@nuxt/devtools`/`@nuxt/devtools-kit` override
+pins — exactly the combination §Q.57 closed as a confirmed regression — while simultaneously bumping
+`@nuxtjs/i18n` to `^10.8.0` and `vitest`/`@nuxt/test-utils` to `^4.1.0`/`^4.4.0`, two major-version
+migrations CLAUDE.md explicitly scopes as separate, not-yet-started, dedicated items. `node_modules` and
+`package-lock.json` are untouched and still safely on the old, closed-regression-safe versions — so
+nothing is broken *yet* — but the working tree is self-inconsistent, and an `npm install` run against it
+right now would both reopen §Q.57's closed bug and attempt two unreviewed major migrations at once with
+no isolated verification. This is the other terminal's own in-progress work and is being left completely
+untouched per standing instruction; flagging it here as the exact kind of risk that instruction exists to
+prevent, for the product owner's visibility, not as something resolved or acted on.
+
+Dependency-security CI posture (`pip-audit`/`npm audit`, both `continue-on-error: true`) and the
+`jwt.decode(algorithms=...)` structural-test gap both reconfirmed exactly as previously documented, no
+drift. Production infrastructure: `/health`/`/health/ready` confirmed real and appropriately scoped;
+`/health/detailed`, `cosign` signing, and SBOM generation all confirmed genuinely absent (matching Stage
+B's existing tracking, no surprise). `python -m app.cli db backup` confirmed as real, working code (not
+just documentation) — `pg_dump` plus a storage tarball, with retention pruning. The S3/B2 object-storage
+backup gap is confirmed **self-documented in the running code itself** — `db.py` prints an explicit
+runtime warning that S3 media "is NOT in this backup" whenever `STORAGE_BACKEND=s3`, so this is not a
+silent gap, it already tells the operator at the moment of use. The one-replica launch decision is
+confirmed still the only configured topology (`docker-compose.prod.yml` has no scaling/`deploy:` block).
+
+**Still running, sequentially, never in parallel**: frontend architecture/UI-UX (Section H, read-only
+source inspection only — no npm install, no test execution, given the package.json inconsistency above).
+Mandatory core settings/deferred-functionality reconciliation (Sections L, N) queued after that. Final
+corrected totals and the full status matrix will be published once all agents report back.
+
+**Documents updated this pass**: this ledger (`Q.65`). The Outstanding Work artifact update for Task 4's
+closure and these findings follows immediately after this entry. No application code was touched during
+this reconciliation pass itself (Task 4's fix was already committed before this reconciliation began).
+
+## Q.66 — Comprehensive bidirectional reconciliation: all six sequential agents complete, full findings,
+corrected classifications and totals — 2026-12-09
+
+**Methodology.** Six fresh-context agents, dispatched strictly sequentially (one brief overlap between
+agents 5 and 6 occurred due to a dispatch error on this session's part — acknowledged to the product
+owner at the time, no evidence it affected either agent's findings since both were read-only and touched
+disjoint file sets). Each agent was briefed with zero prior-conclusion context and told to ground every
+claim in direct repository evidence — file paths, line numbers, commit hashes, live `core_module.state`
+queries — not in prior documentation. No application code was modified by any agent. Scope: Core
+architecture + structural guards (Agent 1); clinical/operational/financial modules, ~40 items (Agent 2);
+communications/integrations — email/WhatsApp/calendar/SMS/telephony (Agent 3); AI/Copilot, dependency
+security, production infrastructure (Agent 4); frontend architecture/UI-UX, static-source-only (Agent 5);
+mandatory core settings + deferred-functionality boundary check (Agent 6).
+
+### Requirements previously marked DONE, found to need correction
+
+1. **"Production Resend integration: Implemented" / "Live email-provider verification: Done"** — **FALSE
+   as stated.** No Resend provider exists anywhere in the codebase (`backend/app/core/email/providers/`
+   has only `smtp.py` and `console.py`). `.env.prod.example` states outright there is no native Resend
+   provider. The only live/sandbox-verified email path is SMTP-via-Mailpit. A full Resend implementation
+   plan exists, entirely unexecuted (`docs/superpowers/plans/2026-12-02-email-resend-provider.md`, every
+   checkbox unchecked). **Corrected status: Resend = NOT STARTED. Live email verification = SMTP/Mailpit
+   sandbox-verified only.** This claim was carried into this conversation from an externally-pasted status
+   document, not derived from this codebase — the error did not originate in this ledger, but is corrected
+   here since it was repeated in this conversation's own prior turn.
+2. **"Brand-color grid-alignment" (Stage A)** — already corrected in §Q.63: was not a real defect.
+3. **"No structural test enforces the row-claim-lock pattern" (§Q.45, and the live artifact until today)**
+   — **FALSE.** `test_row_lock_populate_existing.py` already existed, unconditional, codebase-wide. Its
+   one real gap (`whatsapp_kapso`) is now fixed (§Q.65/Task 4). §Q.45's "3 missing structural guards" is
+   corrected to 2 (outbox-bypass, approval-queue convention remain genuinely absent; `jwt.decode`
+   algorithm-restriction guard also confirmed absent, a related but separately-tracked gap).
+4. **"Organization has zero configurable fields" (Stage C's regional-configuration item, and multiple
+   earlier ledger passages)** — **FALSE as of 2026-12-09.** `Organization` now has 7 real columns: `id`,
+   `name`, `timezone`, `date_format`, `time_format`, `created_at`, `updated_at` — the 3 regional fields
+   committed this session (`f43f125d`). Still accurate, narrower: no billing/tax/branding block exists on
+   `Organization` — those remain on `Clinic`. Stage C's Clinic-Information item should read "partial
+   regional backend done; frontend consumption and the General/Billing split both still NOT STARTED," not
+   "zero fields."
+5. **"es-ES hardcode — one offender (`verifactu/producer.vue`)"** — **understated.** 7 literal occurrences
+   across 6 files found (`producer.vue` ×3, `PersonalInfoCard.vue`, `medicalSnapshot.ts`, `PatientTimeline.vue`,
+   `BudgetSignatureCard.vue`). 4 of the 6 pick between `'es-ES'`/`'en-US'` based on the current i18n locale
+   (less severe than a true hardcode, since it does vary with locale), but the literal string count claim
+   was wrong. Corrected count: 7, not 1.
+6. **RBAC permission-consistency defect scoped to `RolesPage.vue` alone** — **broader than documented.**
+   `backend/app/modules/recalls/frontend/components/RecallRow.vue` has zero `usePermissions`/`can`/
+   `PERMISSIONS` reference anywhere — its snooze/log-attempt/book-appointment/quick-no-answer mutation
+   buttons are entirely ungated, the same defect family as `RolesPage.vue`, previously undocumented. The
+   already-authorized "application-wide RBAC permission consistency" audit item correctly anticipated this
+   kind of finding — this is evidence feeding that audit, not a new separate item.
+7. **"Event-bus durability repairs" (closed, Phase 3)** — **needs a scope caveat, not a reversal.** ADR
+   0019's transactional-publish mechanism is real and correctly implemented. But there is no durable
+   outbox at the core `event_bus` level itself — durability is a per-module pattern (`notifications` has
+   its own `CommunicationMessage` outbox; `patient_timeline` has a separate, independent
+   `PatientTimelineOutbox`). A module that doesn't build its own outbox gets no durable-redelivery
+   guarantee from the bus alone. Reclassified: PARTIALLY IMPLEMENTED (by design/scope, not a regression).
+
+### Requirements previously marked NOT STARTED or MISSING, found already implemented
+
+1. **Row-claim-lock structural enforcement** — already existed (see above). The mandate's own cited
+   example of exactly this risk category, confirmed real.
+2. **Organization configurable fields** — already exist (see above), just narrower in scope than "every
+   regional/billing field" would imply.
+3. **Phone-input consistency** — already consistent. One shared `PhoneInput.vue` component, used in 14
+   files across host + module layers; zero ad hoc `type="tel"` inputs found anywhere else.
+4. **Responsive/mobile-viewport testing** — a real suite already exists
+   (`frontend/tests/e2e/responsive-rtl.spec.ts`, 134 lines: sidebar collapse behavior at two viewport
+   sizes, plus a separate RTL/Arabic-locale check) — not "untested" as an earlier hypothesis assumed.
+5. **Browser E2E breadth** — 22 distinct spec files exist in `frontend/tests/e2e/` (accessibility, RBAC,
+   custom-role management, CSP, session expiry, concurrent-authorization-change ×3, clinic-switching,
+   setup, two smoke tests, width conventions, invoice/invite/budget modals, periodontogram, payments
+   search, agenda quick-patient-create, settings-modules, responsive-rtl) — broader coverage than "minimal
+   E2E" framing suggested, though module-level `frontend/tests/e2e/` directories (0 found) and full
+   module-by-module E2E remain genuinely absent.
+
+### Partially implemented — exact remaining gaps
+
+| Requirement | What exists | What's missing |
+|---|---|---|
+| Event-bus durability | ADR 0019 transactional publish (real); 2 independent per-module outboxes (`notifications`, `patient_timeline`) | No generic, core-level durable outbox — a third module building its own event-driven side effect gets no redelivery guarantee unless it builds its own outbox too |
+| Automatic AI usage monitoring | Morning digest IS a real scheduled cron job | `POST /provider-usage/refresh` has no `ScheduledJob` entry anywhere — UI-triggered only |
+| AI dollar accounting | `cost_cents`/`period_cost_cents` columns exist on the schema | Explicitly never incremented in code (v1 design, documented in the function's own docstring) — no token→dollar pricing table exists at all |
+| `KAPSO_WEBHOOK_BASE_URL` | Wired into `docker-compose.yml` + `config.py`, functionally real | Missing from `.env.example` — an operator reading only the example file would never discover it exists |
+| Managed-vs-own-key mode (Copilot) | Functionally both paths work (`has_api_key` surfaced in UI) | No explicit, labeled "mode" field or toggle — the distinction is implicit, not a first-class UI concept |
+| Stage C Clinic Information | Backend regional fields committed | Frontend consumption, General/Billing section split, dedicated Tax section, Google Maps links — all four still NOT STARTED |
+
+### Newly discovered, evidence-backed defects (not previously tracked at all)
+
+1. **`frontend/package.json` has an UNCOMMITTED edit that reverts the just-closed Nuxt/rolldown regression
+   fix (§Q.57) while simultaneously attempting two unreviewed major migrations** (`@nuxtjs/i18n` v9→v10,
+   `vitest`/`@nuxt/test-utils` v3→v4) in one uninstalled, unverified step. `node_modules`/`package-lock.json`
+   are untouched and still safely on the old versions — nothing is broken yet, but an `npm install` against
+   this tree right now would both reopen a closed bug and attempt two unreviewed major bumps simultaneously.
+   This is the other terminal's own in-progress, uncommitted work; left completely untouched per standing
+   instruction. Flagged for the product owner's visibility, not acted on.
+2. **`RecallRow.vue`'s mutation controls have zero RBAC gating** (see above) — a second, previously
+   undocumented instance of the RolesPage.vue defect family.
+3. **Six modules are installed in the live dev DB despite `auto_install: False` in their own manifests**
+   (`medical_reference`, `prescriptions`, `contacts`, `lab_orders`, `staff_tasks`, plus `whatsapp_kapso`
+   noted separately) — a manifest/live-state drift (manual installs or a seed script, not a code defect),
+   but it means `auto_install` flags are not a reliable proxy for "is this live" in any future audit; only
+   `core_module.state` is authoritative.
+4. **36 of 60 total modules are uninstalled in the live dev database** — `documents`, `imaging_ai`,
+   `imaging_viewer`, `orthodontics`, `periodontogram`, `patient_relationships`, `patient_segments`,
+   `telephony`, `staff_attendance`, `treasury`, `expenses`, `accounting_export`, `leads`,
+   `medication_catalog`, `sms_gateway`, and others. **This is the plugin architecture's intended opt-in
+   design working as designed, not 36 broken features** — every one checked has real, committed
+   backend+frontend code and real tests. But it means "N modules exist" claims throughout prior
+   documentation should be read as "code-complete, install-state not asserted," not "live and working,"
+   unless cross-checked against `core_module`.
+5. **`TreatmentMultiSelector.vue` is not just unused in `PlanDetailView` — it has zero references anywhere
+   in the codebase**, not even a stray import. Sharpens (doesn't newly discover) the already-tracked
+   restoration item: this is pure orphaned code today, not partially wired.
+
+### Deferred/rejected functionality — boundary re-confirmed unchanged (not a correction, a check)
+
+Calendar Cal.1-6, brand-color propagation beyond email, custom domains/white-labeling/SaaS
+dashboard/subscriptions, B12 supervised-agent activation, staff-leave management, and the async-search
+consolidation rejection were all re-checked directly against current code and **all still hold exactly as
+previously scoped** — nothing was accidentally implemented, nothing was accidentally dropped from
+tracking. `ProfessionalOverride` (the per-staff counterpart to `ClinicOverride`) was found as additional,
+consistent evidence for the staff-leave deferral (same gap, individual-level).
+
+### Corrected totals
+
+Stage A: **11 open/pending, 9 resolved (20 total)** — already recomputed in §Q.63/this session; Task 4's
+closure and today's agents add no new Stage A item count changes (the `recalls/RecallRow.vue` finding
+feeds the *already-tracked* RBAC-audit item rather than creating a new one, per the mandate's own
+instruction not to double-count one requirement across sections). Stage B: **6 open/pending, 1 resolved
+(7 total)**, unchanged by this pass. Stage C: **16 total** (6 AI governance + 4 Clinic Information + 6
+deferred-calendar, unchanged structurally; Clinic Information's internal description corrected per above,
+same count). Stage D: **11 total**, unchanged. Stage E: **8 total**, unchanged. No item was double-counted
+across stages in this reconciliation — each correction above was mapped to exactly one existing tracked
+item or logged as exactly one new item, not both.
+
+### Could not verify / explicitly left as insufficient evidence
+
+- No test execution occurred anywhere in this reconciliation (backend or frontend) — every finding above
+  is static-source/git-history/live-`core_module`-query confirmed, not execution-confirmed. This matches
+  the mandate's own read-only constraint.
+- Live external verification (real Google/Microsoft OAuth consent completion, a real Meta WhatsApp send, a
+  real SMS carrier send) was not attempted — all remain at "configured, not live-verified" exactly as
+  already tracked in Stage D.
+- Full module-by-module *behavioral* depth (does every one of the ~40 modules' test suites exercise real
+  business logic, not just existence) was sampled, not exhaustively confirmed, per Agent 2's own explicit
+  statement — spot-checked modules were all genuine; the remainder is extrapolated from consistent repo
+  convention, not individually proven.
+
+**Documents updated this pass**: this ledger (`Q.66`); the Outstanding Work artifact (comprehensive update
+following immediately after this entry — Task 4 closure, module-inventory nuance, Resend correction, the
+package.json risk flag, RBAC finding broadened, Organization fields corrected, es-ES count corrected, all
+Stage A-E items cross-checked against today's evidence). Nothing committed as part of this reconciliation
+pass itself — it is documentation-only, per explicit mandate.
