@@ -93,6 +93,32 @@ async def auto_provision_whatsapp_kapso_templates() -> None:
         logger.error("whatsapp_kapso auto-provisioning tick failed: %s", exc, exc_info=True)
 
 
+async def sync_and_activate_whatsapp_kapso_templates() -> None:
+    """Scheduled tick: Phase 5's approval-driven activation + approval
+    reconciliation (see ``KapsoService
+    .sync_and_activate_registry_templates``'s own docstring). Unlike
+    ``auto_provision_whatsapp_kapso_templates``, this one is NOT gated by
+    ``WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`` — it only ever re-syncs
+    and re-mirrors templates that already exist (created either by a
+    human via the pre-existing ``POST /templates/sync`` + manual mapping,
+    or by Phase 4's provisioning once that flag is explicitly turned on);
+    it never submits anything new to Meta, so there is nothing for that
+    flag to gate here. Same isolation contract as every other job in
+    this file."""
+    from .service import KapsoService
+
+    try:
+        async with async_session_maker() as db:
+            processed = await KapsoService.sync_and_activate_registry_templates(db)
+            if processed:
+                logger.debug(
+                    "whatsapp_kapso approval-reconciliation tick processed %d clinic(s)",
+                    processed,
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("whatsapp_kapso approval-reconciliation tick failed: %s", exc, exc_info=True)
+
+
 async def purge_whatsapp_kapso_inbound_events() -> None:
     """Scheduled tick: redact raw payloads on old, fully-processed staged
     events (see ``KapsoService.purge_processed_inbound_events`` for the

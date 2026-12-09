@@ -5108,3 +5108,67 @@ yet — pending authorization, same pattern as every phase so far.
 **Documents updated this pass**: this ledger (`Q.71`); module `CLAUDE.md` (new "Authoritative
 multilingual template provisioning" section) + `CHANGELOG.md`; `docs/technical/whatsapp_kapso/
 overview.md`.
+
+## Q.72 — Phase 5: approval-driven activation + scheduled approval reconciliation
+
+### The one real gate
+
+Confirmed by reading `notifications/gateway.py` directly: `NotificationTemplate
+.provider_template_status == "approved"` is the ONLY thing that decides whether a WhatsApp send
+is actually attempted for a notification type. No new activation concept was invented — Phase 5
+is entirely "keep this one existing field mirrored to Meta's real, current status, automatically."
+
+### What was built
+
+`KapsoService.sync_and_activate_registry_templates` — for every clinic with at least one
+registry-managed template, re-syncs via the existing, unchanged `sync_templates`, then mirrors
+each row's current status into `NotificationTemplate` via the existing, unchanged `map_template`
+(the exact write path `POST /templates/map` already uses). Scheduled every 30 minutes
+(`sync_and_activate_whatsapp_kapso_templates`), isolated per clinic — one clinic's transport
+failure never blocks another's reconciliation, proven with two genuinely separate clinics in one
+test. Works in both directions with zero new gateway code: newly-approved activates; a later
+revocation deactivates.
+
+### Real pre-existing bug found and fixed, independent of anything built this phase
+
+`map_template` compared `WhatsappKapsoTemplate.language` (always a Meta language code, e.g.
+`en_US`) directly against its own `locale` parameter — which the frontend (`KapsoSettingsPage
+.vue`, `mapping.locale` defaulting to `'es'`) and `gateway.py`'s own lookup (`prefs
+.preferred_locale`/`resolve_clinic_communication_locale`) both always use as our *internal*
+2-letter code. French (`fr`), Arabic (`ar`), and Spanish (`es`) happen to be string-identical in
+both code systems — only English (`en` vs `en_US`) actually differs, which is exactly why this
+went unnoticed: `POST /templates/map` had zero tests before this investigation. Every English
+template mapping silently wrote `status='pending'` into `NotificationTemplate` regardless of the
+template's real, possibly-approved status, keeping WhatsApp permanently unavailable for English
+notifications no matter what an admin did. Found as a direct byproduct of building this phase's
+own activation logic — it hit the identical comparison. Fixed by translating through Phase 4's
+own `LOCALE_TO_META_LANGUAGE` table, falling back to the locale unchanged for anything outside the
+three Meta languages this engagement confirmed — zero risk to an already-coincidentally-correct
+manual mapping for any other locale.
+
+### Deliberately not built
+
+No new template submission/creation logic — this phase only ever reads Meta's current state and
+mirrors it, reusing `sync_templates`/`map_template` exactly as they already exist.
+`rejection_reason` (added in Phase 4) stays unpopulated: checked directly against Kapso's own
+documented schema for both the list and get-by-id template endpoints — neither exposes a
+rejection-reason field as of this investigation. Not invented; the column stays for if/when Kapso
+ever surfaces it.
+
+### Verification
+
+10 new tests (`test_template_activation.py`): activate-on-approval (checked against the real
+gateway-facing field), the explicit revoke-deactivates direction, multiple templates per clinic,
+per-clinic failure isolation, a defensive unsupported-language skip, the locale/language inverse-
+mapping check, and three dedicated regression tests for the `map_template` fix (English, Spanish
+regression guard, and the real HTTP endpoint). Full regression: `whatsapp_kapso` + `notifications`
+module suites + `test_integration_health.py` + both structural guards + alembic model parity +
+scheduled jobs + `test_notifications_gateway.py` — 377 passed, 2 deselected, 0 failed. Lint/format
+clean. No schema migration needed.
+
+**Phase 5 status**: Implementation — COMPLETE. Automated verification — PASSED. Live
+reconciliation against a real Meta-approved template — NOT ATTEMPTED (every test mocks the Kapso
+client entirely).
+
+**Documents updated this pass**: this ledger (`Q.72`); module `CLAUDE.md` (new "Approval-driven
+activation" section) + `CHANGELOG.md`.

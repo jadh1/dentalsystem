@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 5** — approval-driven activation +
+  scheduled approval reconciliation. New `KapsoService
+  .sync_and_activate_registry_templates` (scheduled every 30min): re-syncs every clinic
+  with at least one registry-managed template from Meta, then mirrors each one's current
+  status into `NotificationTemplate` via the existing `map_template` write path — the
+  exact, pre-existing field (`provider_template_status == "approved"`) that
+  `notifications/gateway.py`'s own channel-resolution check already gates WhatsApp
+  sending on. Works in both directions automatically: newly-approved activates, a later
+  revocation deactivates, with zero new gateway code.
+
+  **Real pre-existing bug found and fixed**: `map_template` compared
+  `WhatsappKapsoTemplate.language` (always a Meta code like `en_US`) directly against its
+  own `locale` parameter (always our internal 2-letter code, confirmed against the
+  frontend and against `gateway.py`'s own lookup). French/Arabic/Spanish happen to be
+  string-identical in both systems, masking this entirely — only English differs, so
+  every English template mapping silently wrote `status='pending'` regardless of its
+  real approval status. `POST /templates/map` had zero tests before this. Fixed by
+  translating through Phase 4's own `LOCALE_TO_META_LANGUAGE` table, with a fallback to
+  the locale unchanged for anything outside the three Meta languages confirmed this
+  engagement — no risk to an already-coincidentally-correct manual mapping.
+
+  10 new tests (`test_template_activation.py`), including 3 dedicated to the
+  `map_template` fix (English, Spanish regression guard, and the real HTTP endpoint).
+
 - feat: **WhatsApp "fully managed" mandate, Phase 4** — authoritative multilingual
   template provisioning. New `template_registry.py`: one versioned
   `NotificationTemplateSpec` per applicable notification type (all 14

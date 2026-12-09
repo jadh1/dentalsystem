@@ -217,13 +217,41 @@ class KapsoService:
         template_name: str,
     ) -> None:
         """Bind a notification type to a synced template, writing the mapping
-        into notifications via its public seam (the gateway resolves it)."""
+        into notifications via its public seam (the gateway resolves it).
+
+        ``locale`` here is ALWAYS our internal 2-letter code (what the
+        gateway's own channel-resolution actually looks `NotificationTemplate`
+        up by — ``prefs.preferred_locale``/``resolve_clinic_communication_
+        locale``, confirmed directly in gateway.py) — not necessarily the
+        same string Meta's own API uses for ``WhatsappKapsoTemplate
+        .language`` (confirmed English specifically differs: "en" vs
+        "en_US"; French/Arabic/Spanish happen to coincide, which is
+        exactly why this went unnoticed and untested until Phase 5's
+        activation work exercised English directly).
+
+        Real pre-existing defect fixed here, found as a direct byproduct
+        of building Phase 5: this lookup used to compare
+        ``WhatsappKapsoTemplate.language == locale`` with the two values
+        drawn from different code systems — for English specifically it
+        could never match, so mapping an English template always wrote
+        ``status='pending'`` into ``NotificationTemplate`` regardless of
+        the template's real, possibly-approved status, silently keeping
+        WhatsApp unavailable for English notifications no matter what.
+        Translated via the same ``LOCALE_TO_META_LANGUAGE`` table Phase 4
+        already defined — falling back to the locale unchanged for
+        anything outside the three Meta languages this investigation
+        confirmed, so an already-coincidentally-working locale (Spanish,
+        or any other an admin manually mapped) is never affected.
+        """
+        from . import template_registry
+
+        meta_language = template_registry.LOCALE_TO_META_LANGUAGE.get(locale, locale)
         tmpl = (
             await db.execute(
                 select(WhatsappKapsoTemplate).where(
                     WhatsappKapsoTemplate.clinic_id == clinic_id,
                     WhatsappKapsoTemplate.name == template_name,
-                    WhatsappKapsoTemplate.language == locale,
+                    WhatsappKapsoTemplate.language == meta_language,
                 )
             )
         ).scalar_one_or_none()
@@ -475,6 +503,103 @@ class KapsoService:
                 results[f"{spec.notification_type}:{locale}"] = outcome
         await db.commit()
         return results
+
+    # ------------------------------------------------------------------ #
+    # Approval-driven activation + scheduled approval reconciliation
+    # (Phase 5 — "fully managed WhatsApp" mandate). The ONLY real gate
+    # that decides whether a WhatsApp send is actually attempted for a
+    # notification type is ``NotificationTemplate.provider_template_
+    # status == 'approved'`` (notifications/gateway.py's own channel-
+    # resolution check) — this reuses that exact existing gate rather
+    # than inventing a second "is this active" concept. "Activation" is
+    # therefore just: keep that field mirrored to Meta's real, current
+    # status for every registry-managed template, automatically, on a
+    # schedule — through map_template, the same write path POST
+    # /templates/map already uses, so there is no second mapping
+    # mechanism either.
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    async def sync_and_activate_registry_templates(db: AsyncSession, limit: int = 20) -> int:
+        """For every clinic with at least one registry-managed template:
+        re-sync from Meta (``sync_templates`` — unchanged, reused as-is),
+        then mirror each registry-managed row's current status into
+        ``NotificationTemplate`` via ``map_template``. Works in both
+        directions by construction, with no extra branching needed: a
+        template that just became ``approved`` makes WhatsApp viable for
+        that notification type + locale on the very next send attempt
+        (the gateway re-reads the row fresh every time — no caching to
+        invalidate); a previously-approved template Meta later revokes
+        (status reverts to ``pending``/``rejected``) stops WhatsApp being
+        offered the same way, automatically, without new gateway code.
+
+        Returns the number of clinics processed (not the number of
+        templates activated — a clinic with zero status changes this
+        tick still counts, since it was still correctly reconciled).
+        """
+        from . import template_registry
+
+        clinic_ids = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoTemplate.clinic_id)
+                    .where(WhatsappKapsoTemplate.registry_notification_type.is_not(None))
+                    .distinct()
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not clinic_ids:
+            return 0
+
+        processed = 0
+        for clinic_id in clinic_ids:
+            try:
+                await KapsoService.sync_templates(db, clinic_id)
+            except (KapsoNotConfiguredError, ValueError, client.KapsoError) as exc:
+                logger.error(
+                    "whatsapp_kapso approval-reconciliation: sync failed for clinic %s: %s",
+                    clinic_id,
+                    exc,
+                )
+                continue
+
+            # Read every needed scalar up front, into plain Python values —
+            # map_template -> upsert_provider_template commits internally
+            # per call, which expires every ORM instance still held in
+            # this session (SQLAlchemy's default expire_on_commit), not
+            # just the one being written. Re-touching an expired
+            # attribute on a LATER loop iteration's row would trigger a
+            # lazy reload mid-async-session — the exact MissingGreenlet
+            # footgun this module has hit before (see
+            # _dispatch_platform_event's own docstring).
+            registry_rows = (
+                await db.execute(
+                    select(
+                        WhatsappKapsoTemplate.registry_notification_type,
+                        WhatsappKapsoTemplate.language,
+                        WhatsappKapsoTemplate.name,
+                    ).where(
+                        WhatsappKapsoTemplate.clinic_id == clinic_id,
+                        WhatsappKapsoTemplate.registry_notification_type.is_not(None),
+                    )
+                )
+            ).all()
+            for notification_type, meta_language, name in registry_rows:
+                locale = template_registry.META_LANGUAGE_TO_LOCALE.get(meta_language)
+                if locale is None:
+                    continue  # a language outside this phase's 3 — nothing to activate
+                await KapsoService.map_template(
+                    db,
+                    clinic_id,
+                    notification_type=notification_type,
+                    locale=locale,
+                    template_name=name,
+                )
+            processed += 1
+        return processed
 
     @staticmethod
     async def auto_provision_newly_connected(db: AsyncSession, limit: int = 20) -> int:

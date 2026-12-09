@@ -71,6 +71,11 @@ LOCALE_TO_META_LANGUAGE: dict[str, str] = {
     "ar": "ar",
 }
 SUPPORTED_LOCALES: tuple[str, ...] = tuple(LOCALE_TO_META_LANGUAGE)
+#: The reverse lookup Phase 5's approval-reconciliation sweep needs: a
+#: ``WhatsappKapsoTemplate`` row stores Meta's own language code (e.g.
+#: "en_US"); re-activating it through ``KapsoService.map_template``
+#: needs our internal locale code ("en") back.
+META_LANGUAGE_TO_LOCALE: dict[str, str] = {v: k for k, v in LOCALE_TO_META_LANGUAGE.items()}
 
 #: One example value per parameter name, per locale — Meta requires an
 #: example for every named parameter at submission time. Shared across

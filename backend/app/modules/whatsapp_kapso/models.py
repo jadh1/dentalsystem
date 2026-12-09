@@ -172,10 +172,15 @@ class WhatsappKapsoTemplate(Base, TimestampMixin):
     # specific submission can be looked up/audited directly, independent
     # of the (clinic_id, name, language) triple this table already keys on.
     provider_template_id: Mapped[str | None] = mapped_column(String(64), default=None)
-    # Meta's own rejection reason text, when status == 'rejected'. Never
-    # populated for any other status — see purge_processed_inbound_events
-    # for the retention precedent this module already follows elsewhere
-    # (the row itself persists; only sensitive free text ever gets cleared).
+    # Meta's own rejection reason text, when status == 'rejected'. Checked
+    # directly against both Kapso's documented endpoints that could carry
+    # it (list templates, get template by id) — neither exposes a
+    # rejected_reason/quality_score field as of this investigation
+    # (2026-12-09), so this column is currently always None in practice.
+    # Kept (not removed) because Meta's own Graph API does document this
+    # concept elsewhere (rejected_reason enum values like ABUSIVE_CONTENT,
+    # INVALID_FORMAT, ...) — if Kapso's proxy ever surfaces it, there is
+    # already a column to receive it without a new migration.
     rejection_reason: Mapped[str | None] = mapped_column(Text, default=None)
     # Set only for a row this registry actually submitted/adopted — NULL
     # for an organic template (synced from Meta but not registry-managed).

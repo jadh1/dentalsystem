@@ -730,6 +730,85 @@ deselected, 0 failed. Lint/format clean. Migration `wak_0007` applied cleanly.
 template submission — NOT attempted (every test mocks `client`;
 `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` defaults off), per explicit instruction.
 
+## Approval-driven activation + scheduled approval reconciliation (Phase 5 — "fully managed WhatsApp" mandate, 2026-12-09)
+
+### The one real gate, confirmed by reading the gateway, not assumed
+
+`notifications/gateway.py`'s own channel-resolution check (`_resolve_channel`, the `Channel
+.WHATSAPP` branch) is the ONLY thing that decides whether a WhatsApp send is actually
+attempted for a notification type: `NotificationTemplate.provider_template_status ==
+"approved"`. "Activation" is therefore not a new concept — it is keeping that one existing
+field mirrored to Meta's real, current status for every registry-managed template,
+automatically. No second "is this template active" mechanism was built; none was needed.
+
+### What was built
+
+- **`KapsoService.sync_and_activate_registry_templates`**: for every clinic with at least
+  one registry-managed template (`WhatsappKapsoTemplate.registry_notification_type IS NOT
+  NULL`), re-syncs from Meta via the existing, unchanged `sync_templates`, then mirrors each
+  registry-managed row's current status into `NotificationTemplate` via the existing,
+  unchanged `map_template` — the same write path `POST /templates/map` already uses. Works
+  in both directions with no extra branching: a template that just became `approved` makes
+  WhatsApp viable on the very next send attempt (the gateway re-reads fresh every time, no
+  cache to invalidate); a previously-approved template Meta later revokes stops WhatsApp
+  being offered the same way, automatically.
+- **Scheduled, not request-triggered** (`sync_and_activate_whatsapp_kapso_templates`, every
+  30 minutes) — mirrors every other reconciliation job's shape in this module. Isolated
+  per clinic: one clinic's transport failure never blocks another's reconciliation, proven
+  directly with two real clinics in one test.
+- **Not gated by `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`** — this job only ever re-syncs
+  and re-mirrors templates that already exist (created by a human via the pre-existing
+  `/templates/sync` + manual mapping, or by Phase 4's provisioning once that flag is
+  explicitly turned on). It never submits anything new to Meta, so there is nothing for that
+  flag to gate here.
+
+### A real, independently-discovered pre-existing bug, found and fixed
+
+`KapsoService.map_template` (used by the pre-existing, never-before-tested `POST
+/templates/map` admin action) compared `WhatsappKapsoTemplate.language` — always a Meta
+language code (`en_US`/`fr`/`ar`/...) — directly against its own `locale` parameter, which
+the frontend (`KapsoSettingsPage.vue`) always sends as our *internal* 2-letter code
+(`mapping.locale` defaults to `'es'`). Confirmed directly: `gateway.py`'s own lookup uses
+`prefs.preferred_locale`/`resolve_clinic_communication_locale`, always the internal code —
+so a mismatch here means a locale can never resolve to its real status.
+
+**This went unnoticed because French/Arabic/Spanish happen to be string-identical in both
+code systems — only English (`en` vs `en_US`) actually differs.** Every mapping of an
+English template therefore silently wrote `status='pending'` into `NotificationTemplate`
+regardless of the template's real, possibly-`approved` status, keeping WhatsApp permanently
+unavailable for English notifications no matter what an admin did. Found as a direct
+byproduct of building this phase's own activation logic (it hit the exact same comparison).
+Fixed by translating `locale` through the same `template_registry.LOCALE_TO_META_LANGUAGE`
+table Phase 4 already defined, falling back to the locale unchanged for anything outside
+the three Meta languages this investigation confirmed — so any other locale an admin had
+already manually mapped (which was only ever coincidentally correct) is untouched.
+
+### Deliberately NOT built — Phase 4's own stated boundary, honored
+
+No new submission/creation logic — this phase only ever reads Meta's current state and
+mirrors it. `rejection_reason` (added in Phase 4) stays unpopulated: checked directly
+against Kapso's own documented schema for both the list and get-by-id template endpoints —
+neither exposes a rejection-reason field as of this investigation, so there is genuinely
+nothing to read; the column is kept for if/when Kapso's proxy ever surfaces it.
+
+### Verification
+
+10 new tests (`test_template_activation.py`): the core activate-on-approval case (checked
+against the real gateway-facing field, not an internal detail), the explicit revoke-
+deactivates-automatically direction, multiple templates for one clinic, per-clinic failure
+isolation (two genuinely separate clinics), the defensive unsupported-language skip, the
+`LOCALE_TO_META_LANGUAGE`/`META_LANGUAGE_TO_LOCALE` inverse-mapping check, and three
+dedicated regression tests for the `map_template` locale/language bug (English fixed,
+Spanish unaffected, through both the service method and the real HTTP endpoint). Full
+regression: `whatsapp_kapso` + `notifications` module suites + `test_integration_health.py`
++ both structural guards + alembic model parity + scheduled jobs + `test_notifications_
+gateway.py` — 377 passed, 2 deselected, 0 failed. Lint/format clean. No schema migration
+needed — this phase only reads/writes existing columns.
+
+**Phase 5 status**: Implementation — COMPLETE. Automated verification — PASSED. Live
+reconciliation against a real Meta-approved template — NOT ATTEMPTED (every test mocks the
+Kapso client entirely).
+
 ## Related ADRs
 
 - `docs/adr/0016-channel-adapter-architecture.md`
