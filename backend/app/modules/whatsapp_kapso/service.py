@@ -730,6 +730,7 @@ class KapsoService:
                 select(WhatsappKapsoSettings)
                 .where(WhatsappKapsoSettings.clinic_id == clinic_id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if row is None:

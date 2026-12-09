@@ -48,6 +48,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/whatsapp_kapso/service.py",
         "resolve_by_phone_number_id",
     ): "routing lookup before HMAC verification (same pattern as razorpay's clinic_id path segment) — signature gates trust, not this lookup",
+    (
+        "modules/whatsapp_kapso/service.py",
+        "stage_platform_event",
+    ): "platform event keyed by Kapso's own event id; WhatsappKapsoPlatformEvent.clinic_id is nullable by design (resolved to a clinic only during later processing, per the model's own docstring) — same shape as the public_token/bearer-token precedents above",
     # -- internal helper operating on an already clinic-authorized id/object passed by its only caller(s) --
     (
         "modules/agenda/service.py",
