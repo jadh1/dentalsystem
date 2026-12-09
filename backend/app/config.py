@@ -464,6 +464,49 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def _validate_kapso_webhook_base_url(self) -> "Settings":
+        """Normalize/validate KAPSO_WEBHOOK_BASE_URL once, at the single source.
+
+        Empty stays empty (central onboarding's automatic webhook
+        registration is simply skipped — see the field's own docstring).
+        A non-empty value must be a real https:// URL: Kapso's webhook
+        registration call is useless pointed at http:// or at a bare
+        hostname, and failing loudly here — once — means every call site
+        that builds a webhook URL from this value (currently
+        ``service.py``'s ``_on_phone_number_created``) can trust it
+        without its own re-validation. Trailing slashes are stripped so
+        an f-string join never produces a doubled ``//``.
+
+        Deliberately does NOT try to reject "temporary tunnel" URLs
+        (ngrok/Cloudflare Tunnel/localtunnel/...) by pattern-matching known
+        provider hostnames: that would be a brittle, easily-stale allowlist
+        and would wrongly block a legitimate permanent custom domain that
+        happens to look similar, while doing nothing for a tunnel service
+        not yet on the list. A syntactically valid https:// URL does not
+        prove the endpoint behind it is durable — a dev tunnel is a
+        perfectly valid URL right up until it rotates. That durability
+        question is answered by live evidence over time, not by the
+        string's shape: the whatsapp_kapso connection-readiness mechanism
+        (integration_health.py) is the authoritative place that must track
+        actual webhook-delivery health with freshness decay, so a
+        registration that goes stale (tunnel rotated, DNS changed) is
+        surfaced as degraded by real evidence — never inferred up front
+        from what the URL looks like.
+        """
+        value = self.KAPSO_WEBHOOK_BASE_URL.strip()
+        if not value:
+            self.KAPSO_WEBHOOK_BASE_URL = ""
+            return self
+        if not value.startswith("https://"):
+            raise ValueError(
+                "KAPSO_WEBHOOK_BASE_URL must start with https:// (Kapso must "
+                "reach this backend from the public internet), or be left "
+                f"empty to disable automatic webhook registration. Got: {value!r}"
+            )
+        self.KAPSO_WEBHOOK_BASE_URL = value.rstrip("/")
+        return self
+
+    @model_validator(mode="after")
     def _warn_about_unknown_env_keys(self) -> "Settings":
         """Name keys in ``.env`` that look like misspelled app settings.
 

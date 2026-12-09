@@ -262,7 +262,13 @@ on rollback, and reading them afterward for the failure log line crashes with `M
 - **Usage/quota tracking**: Kapso's managed billing doesn't expose per-customer spend — this must
   stay app-side (count `communication_messages` per clinic) and is not yet built.
 - **`KAPSO_WEBHOOK_BASE_URL`**: required for automatic number-webhook registration to work at all;
-  empty on any deployment that hasn't set it (this dev session uses an ngrok tunnel URL).
+  empty on any deployment that hasn't set it (this dev session uses an ngrok tunnel URL). As of
+  the "fully managed WhatsApp" mandate's Phase 1 (2026-12-08/09), this and `KAPSO_API_KEY`/
+  `KAPSO_WEBHOOK_SECRET` are forwarded by both `docker-compose.prod.yml` and
+  `docker-compose.coolify.yml` (previously absent from both — see this module's CHANGELOG), and
+  the value itself is validated once in `app/config.py` (must be empty or a real `https://` URL).
+  An operator still has to actually set it for their deployment; nothing here makes it default to
+  anything derived from `PUBLIC_URL`/`BACKEND_FQDN` (deliberate — see `config.py`'s own comment).
 - Live E2E of the *centralized* path specifically (vs. the per-clinic-key path already verified
   2026-12-07 for Lion Tech/QA clinic) has not been run — doing so needs a second real organization,
   per the master ledger's own "do not fabricate live verification" standard.

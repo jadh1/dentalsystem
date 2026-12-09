@@ -101,6 +101,20 @@ services:
       # reachable from the container). Leave empty for the provider's
       # built-in default.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      # WhatsApp (Kapso) central-credential integration. All three are
+      # optional — the module works without them (self-managed clinics
+      # supply their own key/secret) — but centralized onboarding and
+      # automatic webhook registration are silently unreachable if these
+      # are set in .env but never forwarded here, which was the case
+      # before this line existed. KAPSO_WEBHOOK_BASE_URL is deliberately
+      # independent from PUBLIC_URL above (see core/config.py's own
+      # comment): it is this backend's own externally-reachable address,
+      # which Caddy puts PUBLIC_URL in front of but is not guaranteed to
+      # equal it in every topology — normally the same host in this
+      # single-Caddy-origin deployment, e.g. "${PUBLIC_URL}".
+      KAPSO_API_KEY: ${KAPSO_API_KEY:-}
+      KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
+      KAPSO_WEBHOOK_BASE_URL: ${KAPSO_WEBHOOK_BASE_URL:-}
       # Seeds the demo clinic on first boot. Leave at 0 for a real clinic.
       SEED_ON_STARTUP: ${SEED_ON_STARTUP:-0}
       SEED_LANG: ${SEED_LANG:-es}

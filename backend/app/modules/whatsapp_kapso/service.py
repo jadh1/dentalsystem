@@ -866,7 +866,12 @@ class KapsoService:
             )
         ).scalar_one_or_none()
         if existing:
-            return None  # duplicate delivery — already staged, nothing new to do
+            logger.info(
+                "platform webhook event %s (%s) already staged, skipping duplicate delivery",
+                event_id,
+                event_type,
+            )
+            return None
 
         event = WhatsappKapsoPlatformEvent(
             kapso_event_id=event_id,

@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+- fix: **WhatsApp "fully managed" mandate, Phase 1** — `KAPSO_API_KEY`/
+  `KAPSO_WEBHOOK_SECRET`/`KAPSO_WEBHOOK_BASE_URL` were completely absent
+  from both `docker-compose.prod.yml` and `docker-compose.coolify.yml`'s
+  backend `environment:` blocks, so central onboarding's automatic
+  webhook registration (`_on_phone_number_created`) was structurally
+  unreachable in production regardless of what an operator set in
+  `.env`/Coolify. Now forwarded in both (optional `${VAR:-}` form — a
+  missing key only disables central onboarding, self-managed clinics are
+  unaffected), documented in `.env.example`/`.env.prod.example`, and
+  guarded by `tests/test_whatsapp_kapso_compose_wiring.py` (same shape as
+  `test_copilot_compose_wiring.py`). Added a single-point
+  `KAPSO_WEBHOOK_BASE_URL` validator in `app/config.py` (must be empty or
+  a real `https://` URL, trailing slash stripped) so every call site that
+  builds a webhook URL from it can trust the value without its own
+  re-validation (`tests/test_kapso_webhook_base_url_config.py`). Also
+  added the `logger.info` call `stage_platform_event`'s duplicate-delivery
+  branch was missing — its own docstring already claimed duplicates are
+  "logged precisely," but nothing was actually logged there.
+
+  Conflict check against `whatsapp-platform-admin`'s design doc
+  (`docs/superpowers/specs/2026-12-08-platform-admin-whatsapp-quota-design.md`,
+  read-only): their planned §8.2 fix (per-clinic random message-webhook
+  secrets, replacing the shared `KAPSO_WEBHOOK_SECRET` for that one call)
+  explicitly keeps `KAPSO_WEBHOOK_SECRET` as the correct central value for
+  `/platform-webhook` signature verification either way. This change only
+  gets that (and `KAPSO_API_KEY`/`KAPSO_WEBHOOK_BASE_URL`) to actually
+  reach the container — a prerequisite underneath their fix, not a
+  competing implementation of it. Per-clinic webhook secret isolation
+  itself is untouched here, still exclusively theirs to build.
+
+  **Phase 1 status**: Implementation — COMPLETE. Automated verification —
+  PASSED (114 whatsapp_kapso + structural-guard tests, 48 config/compose
+  tests, lint/format clean). Production infrastructure verification —
+  PENDING (no Caddy/production stack running in this environment; real
+  public-internet webhook delivery to a deployed instance has not been
+  observed). Full phase closure — PENDING LIVE VERIFICATION. A successful
+  Meta/Kapso-side message send (the 2026-12-09 live evidence) does NOT by
+  itself prove this backend's webhook endpoint correctly receives or
+  processes anything — that is a distinct, still-unverified claim.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `KapsoSettingsPage.vue`'s notification-type/template-mapping/test-template `USelect`s (inside a 3-col grid) were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.
