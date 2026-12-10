@@ -723,3 +723,41 @@ class OrganizationEmailQuotaReservation(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
+
+
+class OrganizationEmailDomain(Base, TimestampMixin):
+    """An organization's custom sending domain, verified via Resend's
+    Domains API (SUB-K task 1).
+
+    ``hostname`` is unique **globally**, not scoped to
+    ``organization_id`` — the mandatory correction: a second
+    organization must never be able to even create a local row for a
+    hostname another organization already holds, regardless of that
+    first row's verification status. This is enforced at the database
+    layer, not merely checked in application code, so there is no
+    check-then-insert race.
+
+    ``status`` has six values: Resend itself reports
+    ``not_started``/``pending``/``verified``/``failed``; ``creating``
+    and ``deleting`` are local-only transient states Task 3's
+    recoverable create/delete flow uses between writing the local row
+    and the Resend API call actually completing — Resend never reports
+    either of those two.
+
+    ``last_checked_at`` is the one field `EmailService` (Task 7) and
+    the monitoring sweep (Task 5) both read to decide whether a
+    ``verified`` status is still trustworthy — a status that hasn't
+    been reconfirmed recently is treated the same as unverified at send
+    time, never assumed to still hold.
+    """
+
+    __tablename__ = "organization_email_domains"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    resend_domain_id: Mapped[str | None] = mapped_column(String(100), default=None)
+    hostname: Mapped[str] = mapped_column(String(255), unique=True)
+    region: Mapped[str] = mapped_column(String(50), default="us-east-1")
+    status: Mapped[str] = mapped_column(String(20), default="not_started")
+    dns_records: Mapped[dict] = mapped_column(JSONB, default=dict)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
