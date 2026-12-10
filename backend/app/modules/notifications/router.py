@@ -8,14 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import (
     ClinicContext,
+    PlatformContext,
     get_clinic_context,
     get_current_user,
+    get_platform_context,
     require_permission,
+    require_platform_permission,
 )
+from app.core.auth.models import Organization
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
 from .gateway import NotificationGateway
+from .models import OrganizationEmailQuota
 from .schemas import (
     ChannelAvailabilityResponse,
     ClinicNotificationSettingsResponse,
@@ -31,6 +36,8 @@ from .schemas import (
     ManualSendResponse,
     NotificationPreferenceResponse,
     NotificationPreferenceUpdate,
+    PlatformEmailQuotaResponse,
+    PlatformEmailQuotaUpdate,
     PushSubscribeTokenCreate,
     PushSubscribeTokenResponse,
     PushSubscriptionCreate,
@@ -46,6 +53,100 @@ from .schemas import (
 from .service import NotificationService, budget_treatments_context
 
 router = APIRouter()
+
+
+@router.get(
+    "/platform/email-quota/organizations/{organization_id}",
+    response_model=ApiResponse[PlatformEmailQuotaResponse],
+)
+async def get_platform_email_quota(
+    organization_id: UUID,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.email_quota.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformEmailQuotaResponse]:
+    """SUB-J task 5: platform-scoped, mirroring
+    ``whatsapp_kapso``'s own ``platform.whatsapp_quota.*``-gated
+    endpoints exactly. Touches only ``OrganizationEmailQuota`` — never
+    reachable via ``require_org_permission``."""
+    org = await db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+
+    quota = await db.get(OrganizationEmailQuota, organization_id)
+    if quota is None:
+        quota = OrganizationEmailQuota(
+            organization_id=organization_id,
+            period_start=_first_of_this_month(),
+        )
+        db.add(quota)
+        await db.flush()
+        await db.commit()
+
+    return ApiResponse(
+        data=PlatformEmailQuotaResponse(
+            organization_id=organization_id,
+            organization_name=org.name,
+            monthly_allowance_override=quota.monthly_allowance_override,
+            is_unlimited=quota.is_unlimited,
+            bonus_allowance_this_period=quota.bonus_allowance_this_period,
+            custom_domains_enabled=quota.custom_domains_enabled,
+            max_domains=quota.max_domains,
+            period_start=quota.period_start,
+            emails_sent_this_period=quota.emails_sent_this_period,
+        )
+    )
+
+
+@router.put(
+    "/platform/email-quota/organizations/{organization_id}",
+    response_model=ApiResponse[PlatformEmailQuotaResponse],
+)
+async def update_platform_email_quota(
+    organization_id: UUID,
+    data: PlatformEmailQuotaUpdate,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.email_quota.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformEmailQuotaResponse]:
+    org = await db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+
+    quota = await db.get(OrganizationEmailQuota, organization_id)
+    if quota is None:
+        quota = OrganizationEmailQuota(
+            organization_id=organization_id,
+            period_start=_first_of_this_month(),
+        )
+        db.add(quota)
+        await db.flush()
+
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(quota, key, value)
+
+    await db.commit()
+    await db.refresh(quota)
+
+    return ApiResponse(
+        data=PlatformEmailQuotaResponse(
+            organization_id=organization_id,
+            organization_name=org.name,
+            monthly_allowance_override=quota.monthly_allowance_override,
+            is_unlimited=quota.is_unlimited,
+            bonus_allowance_this_period=quota.bonus_allowance_this_period,
+            custom_domains_enabled=quota.custom_domains_enabled,
+            max_domains=quota.max_domains,
+            period_start=quota.period_start,
+            emails_sent_this_period=quota.emails_sent_this_period,
+        )
+    )
+
+
+def _first_of_this_month():
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).date().replace(day=1)
 
 
 # ============================================================================

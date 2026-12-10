@@ -1,7 +1,7 @@
 """Notifications module Pydantic schemas."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -537,3 +537,79 @@ class PushSubscribed(BaseModel):
     """Minimal redeem receipt — no ids leak to the token holder."""
 
     subscribed: bool = True
+
+
+# ============================================================================
+# Organization Email Settings / Platform Email Quota Schemas (SUB-J task 5)
+# ============================================================================
+
+
+class OrganizationEmailSettingsResponse(BaseModel):
+    """Org-editable identity + SMTP-override policy only.
+
+    Structurally carries no quota/allowance field (Review Focus #1) and
+    never serializes the raw password — only ``has_smtp_password``.
+    """
+
+    from_name: str | None
+    from_email: str | None
+    reply_to: str | None
+    smtp_provider: str | None
+    smtp_host: str | None
+    smtp_port: int
+    smtp_username: str | None
+    has_smtp_password: bool
+    smtp_use_tls: bool
+    smtp_use_ssl: bool
+    allow_clinic_smtp_override: bool
+
+    model_config = {"from_attributes": True}
+
+
+class OrganizationEmailSettingsUpdate(BaseModel):
+    """Partial update — every field optional, applied via
+    ``model_dump(exclude_unset=True)`` so an omitted field is left
+    unchanged, not reset to its default. Deliberately has no
+    quota/allowance field at all — the structural guarantee behind
+    Review Focus #1, not merely a permission check."""
+
+    from_name: str | None = Field(default=None, max_length=200)
+    from_email: EmailStr | None = None
+    reply_to: EmailStr | None = None
+    smtp_provider: str | None = Field(default=None, max_length=50)
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int | None = Field(default=None, ge=1, le=65535)
+    smtp_username: str | None = Field(default=None, max_length=255)
+    smtp_password: str | None = Field(default=None)  # plaintext in, encrypted before storage
+    smtp_use_tls: bool | None = None
+    smtp_use_ssl: bool | None = None
+    allow_clinic_smtp_override: bool | None = None
+
+
+class PlatformEmailQuotaResponse(BaseModel):
+    """Platform-controlled entitlement — never org-editable."""
+
+    organization_id: UUID
+    organization_name: str
+    monthly_allowance_override: int | None
+    is_unlimited: bool
+    bonus_allowance_this_period: int
+    custom_domains_enabled: bool
+    max_domains: int
+    period_start: date
+    emails_sent_this_period: int
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformEmailQuotaUpdate(BaseModel):
+    """Platform-admin-only write. Omitted fields are left unchanged
+    (``model_fields_set``-driven, mirroring
+    ``PlatformOrganizationQuotaUpdate``'s own convention for the
+    sibling WhatsApp quota endpoint)."""
+
+    monthly_allowance_override: int | None = Field(default=None, ge=0)
+    is_unlimited: bool | None = None
+    bonus_allowance_this_period: int | None = Field(default=None, ge=0)
+    custom_domains_enabled: bool | None = None
+    max_domains: int | None = Field(default=None, ge=0)

@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 TEMPLATES_DIR = Path(__file__).parent.parent.parent.parent / "templates" / "email"
 
 
-def _is_allowed_sender_domain(from_email: str) -> bool:
+def is_allowed_sender_domain(from_email: str) -> bool:
     """SUB-J task 4: domain-gated organization sender identity.
 
     SUB-K (domain verification) has not shipped yet, so there is no
@@ -395,7 +395,7 @@ class EmailService:
         if org_settings is None or org_settings.smtp_host or not org_settings.from_email:
             return None
 
-        if not _is_allowed_sender_domain(org_settings.from_email):
+        if not is_allowed_sender_domain(org_settings.from_email):
             logger.warning(
                 f"Organization {organization_id} sender identity rejected: "
                 "from_email domain is not the platform's own sending domain "

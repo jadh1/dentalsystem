@@ -140,6 +140,7 @@ class NotificationsModule(BaseModule):
         from fastapi import APIRouter
 
         from .public_router import public_router, resend_webhook_router
+        from .router_organizations import router as organizations_router
 
         # Compose authenticated + public sub-routers under one mount.
         # Public endpoints sit under ``/public/push/...`` and carry no
@@ -147,10 +148,17 @@ class NotificationsModule(BaseModule):
         # public_router precedent). ``resend_webhook_router`` is a
         # sibling public router (SUB-A task 3) at a plain ``/public``
         # prefix — signature-verified, not token-bound.
+        # ``organizations_router`` (SUB-J task 5) lands at
+        # ``/organizations/email-settings`` under this module's own
+        # ``/api/v1/notifications`` prefix — a bare
+        # ``/api/v1/organizations/...`` path is not reachable from
+        # inside a module (the loader always prefixes the whole module
+        # router with ``/api/v1/<module name>``).
         combined = APIRouter()
         combined.include_router(router)
         combined.include_router(public_router)
         combined.include_router(resend_webhook_router)
+        combined.include_router(organizations_router)
         return combined
 
     def get_tools(self) -> list:

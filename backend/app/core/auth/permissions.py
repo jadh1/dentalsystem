@@ -60,6 +60,18 @@ CORE_PERMISSIONS: Final[list[str]] = [
     "platform.whatsapp_quota.read",
     "platform.whatsapp_quota.write",
     "platform.whatsapp_usage.read",
+    # Organization-level email configuration hierarchy (SUB-J, 2026-12-11).
+    # org_email_settings.* is organization-scoped (ORG_ROLE_PERMISSIONS'
+    # org_admin wildcard already covers it — ADR 0048's org resolver does
+    # no manifest merging, so this lives here, not in the notifications
+    # module's own get_permissions(), which only feeds the clinic-scope
+    # resolver). platform.email_quota.* mirrors platform.whatsapp_quota.*
+    # exactly — the entitlement table an organization's own role can
+    # never write to.
+    "org_email_settings.read",
+    "org_email_settings.write",
+    "platform.email_quota.read",
+    "platform.email_quota.write",
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",
@@ -114,6 +126,8 @@ PLATFORM_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
         "platform.whatsapp_quota.read",
         "platform.whatsapp_quota.write",
         "platform.whatsapp_usage.read",
+        "platform.email_quota.read",
+        "platform.email_quota.write",
     ],
 }
 
