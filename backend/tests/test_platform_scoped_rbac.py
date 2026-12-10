@@ -364,20 +364,27 @@ async def test_platform_owner_can_grant_update_and_revoke_a_platform_admin(
     logs = (
         (
             await db_session.execute(
-                select(PlatformAuditLog)
-                .where(PlatformAuditLog.actor_user_id == owner.id)
-                .order_by(PlatformAuditLog.created_at)
+                select(PlatformAuditLog).where(PlatformAuditLog.actor_user_id == owner.id)
             )
         )
         .scalars()
         .all()
     )
+    # Not asserted by relative ordering: PlatformAuditLog has no
+    # monotonic sequence column, and TimestampMixin's created_at is a
+    # per-transaction now() — three same-test writes can tie at that
+    # granularity, making ORDER BY created_at alone an unreliable total
+    # order (confirmed: this assertion genuinely flaked once under the
+    # exact same three calls). Each action's own row-count and target is
+    # the real claim this test proves, independent of arrival order.
     actions = [log.action for log in logs]
-    assert actions == [
-        "platform.admins.grant",
-        "platform.admins.role_change",
-        "platform.admins.revoke",
-    ]
+    assert sorted(actions) == sorted(
+        [
+            "platform.admins.grant",
+            "platform.admins.role_change",
+            "platform.admins.revoke",
+        ]
+    )
 
 
 @pytest.mark.asyncio
