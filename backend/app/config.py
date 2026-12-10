@@ -315,6 +315,27 @@ class Settings(BaseSettings):
     # `RESEND_TEST_RECIPIENT_ALLOWLIST=`.
     RESEND_TEST_RECIPIENT_ALLOWLIST: list[str] = []
 
+    # Extensible, retirable versioned credential keyring (SUB-J task 3,
+    # `app/core/email/encryption.py`). Adding a new key version is an
+    # env var edit, never a code change: `EMAIL_ENCRYPTION_KEYRING=
+    # '{"2": "...", "3": "..."}'` (JSON object, matching this project's
+    # existing list-field convention above), keyed by the integer
+    # version `encrypt_password`'s `v{N}:` prefix carries. Version 1 is
+    # never looked up here — it always derives from `SECRET_KEY`
+    # directly, the pre-existing scheme, so a brand-new deployment never
+    # needs this var set at all.
+    EMAIL_ENCRYPTION_KEYRING: dict[int, SecretStr] = {}
+    # Which keyring entry new `encrypt_password` calls use. Defaults to
+    # 1 (the pre-existing scheme) so a deployment that never touches
+    # this feature is unaffected.
+    EMAIL_ENCRYPTION_KEY_CURRENT_VERSION: int = 1
+    # A version in this list makes `decrypt_password` raise
+    # `RetiredKeyError` instead of succeeding — retirement is a
+    # deliberate, auditable cutover an operator flips only after running
+    # `app/cli/reencrypt_email_credentials.py`, never a passive side
+    # effect of adding a new key.
+    EMAIL_ENCRYPTION_RETIRED_VERSIONS: list[int] = []
+
     # Default sender. The address has no real-world default (see
     # DENTISFLOW_PRODUCT_NAME below and _validate_email_from_address):
     # "noreply@dentisflow.com" belonged to a different operator's real,
