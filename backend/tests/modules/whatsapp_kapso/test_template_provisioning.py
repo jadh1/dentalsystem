@@ -519,7 +519,17 @@ async def test_provision_concurrent_duplicate_creation_is_handled(test_clinic, m
     complete without crashing and leave exactly one row behind (the DB's
     own unique constraint is the real backstop; _upsert_template_cache's
     IntegrityError catch is what turns that into a clean outcome instead
-    of an unhandled exception)."""
+    of an unhandled exception).
+
+    Synchronized with a real asyncio.Event barrier inside fake_create,
+    not a fixed sleep — both calls are guaranteed to have arrived before
+    either is released, making the race at _upsert_template_cache's
+    INSERT deterministic regardless of system timing/scheduling (a prior
+    version of this test used asyncio.sleep(0.05) to "widen the window,"
+    which was timing-dependent by construction; replaced during the
+    platform administration foundation's Stage 5 verification pass,
+    2026-12-10, after confirming it was empirically stable but
+    theoretically fragile)."""
     import asyncio
 
     from app.database import async_session_maker
@@ -534,13 +544,21 @@ async def test_provision_concurrent_duplicate_creation_is_handled(test_clinic, m
         return []
 
     create_count = {"n": 0}
+    # Genuine synchronization, not a fixed sleep: both concurrent calls
+    # must actually arrive here before either is released, so the race
+    # at _upsert_template_cache's INSERT is deterministic regardless of
+    # system timing/load, rather than depending on a sleep duration
+    # happening to outlast scheduling jitter.
+    both_arrived = asyncio.Event()
+    arrival_count = {"n": 0}
 
     async def fake_create(api_key, business_account_id, **kw):
         create_count["n"] += 1
-        # Widen the window between "decided to create" and "recorded it"
-        # so both concurrent calls are reliably past list_templates
-        # before either writes its row.
-        await asyncio.sleep(0.05)
+        arrival_count["n"] += 1
+        if arrival_count["n"] >= 2:
+            both_arrived.set()
+        else:
+            await both_arrived.wait()
         return {
             "id": f"tpl_race_{create_count['n']}",
             "status": "PENDING",

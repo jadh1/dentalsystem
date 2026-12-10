@@ -130,10 +130,21 @@ def test_against_a_real_connection_with_a_real_pending_row() -> None:
             clinic_id = __import__("uuid").uuid4()
             row_id = __import__("uuid").uuid4()
             await conn.execute(
-                "INSERT INTO organizations (id, name, created_at, updated_at) "
-                "VALUES ($1, $2, NOW(), NOW())",
+                # timezone/date_format/time_format have been NOT NULL with
+                # no DB-level server_default since migration 0018 (the
+                # date/time architecture program) — this raw INSERT never
+                # went through the ORM, so it needs them supplied
+                # explicitly (found during the platform administration
+                # foundation's Stage 5 verification, 2026-12-10; unrelated
+                # to that work itself).
+                "INSERT INTO organizations "
+                "(id, name, timezone, date_format, time_format, created_at, updated_at) "
+                "VALUES ($1, $2, $3, $4, $5, NOW(), NOW())",
                 org_id,
                 "RollbackUnitTest Org",
+                "Asia/Beirut",
+                "DD/MM/YYYY",
+                "12h",
             )
             await conn.execute(
                 "INSERT INTO clinics (id, name, tax_id, settings, organization_id, "

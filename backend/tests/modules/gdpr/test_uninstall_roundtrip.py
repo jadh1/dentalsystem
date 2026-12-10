@@ -131,14 +131,22 @@ def test_gdpr_0002_reconciles_duplicate_actives() -> None:
     other_org_id = uuid.uuid4()
 
     async def _setup() -> None:
+        # timezone/date_format/time_format have been NOT NULL with no
+        # DB-level server_default since migration 0018 (the date/time
+        # architecture program) — these raw INSERTs never go through the
+        # ORM, so they need the three columns supplied explicitly (found
+        # during the platform administration foundation's Stage 5
+        # verification, 2026-12-10; unrelated to that work itself).
         await _execute_async(
-            "INSERT INTO organizations (id, name, created_at, updated_at) "
-            "VALUES ($1, 'Mig Org', now(), now())",
+            "INSERT INTO organizations (id, name, timezone, date_format, time_format, "
+            "created_at, updated_at) VALUES ($1, 'Mig Org', 'Asia/Beirut', 'DD/MM/YYYY', "
+            "'12h', now(), now())",
             org_id,
         )
         await _execute_async(
-            "INSERT INTO organizations (id, name, created_at, updated_at) "
-            "VALUES ($1, 'Other Mig Org', now(), now())",
+            "INSERT INTO organizations (id, name, timezone, date_format, time_format, "
+            "created_at, updated_at) VALUES ($1, 'Other Mig Org', 'Asia/Beirut', "
+            "'DD/MM/YYYY', '12h', now(), now())",
             other_org_id,
         )
         await _execute_async(
@@ -259,9 +267,11 @@ def test_gdpr_0004_canonicalizes_stored_purposes() -> None:
     consent_org_id = uuid.uuid4()
 
     async def _setup() -> None:
+        # Same NOT-NULL-since-0018 fix as the setup above.
         await _execute_async(
-            "INSERT INTO organizations (id, name, created_at, updated_at) "
-            "VALUES ($1, 'Consent Org', now(), now())",
+            "INSERT INTO organizations (id, name, timezone, date_format, time_format, "
+            "created_at, updated_at) VALUES ($1, 'Consent Org', 'Asia/Beirut', "
+            "'DD/MM/YYYY', '12h', now(), now())",
             consent_org_id,
         )
         await _execute_async(

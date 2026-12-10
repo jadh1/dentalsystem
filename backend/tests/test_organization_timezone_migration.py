@@ -54,6 +54,31 @@ async def _run(coro):
         await conn.close()
 
 
+async def _drop_public_schema_async() -> None:
+    conn = await asyncpg.connect(_dsn())
+    try:
+        rows = await conn.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+        for row in rows:
+            await conn.execute(f'DROP TABLE IF EXISTS "{row["tablename"]}" CASCADE')
+    finally:
+        await conn.close()
+
+
+def _drop_public_schema() -> None:
+    """Same drop-and-rebuild workaround as test_alembic_roundtrip.py's
+    ONE_WAY_REVISIONS handling: a plain ``alembic downgrade base`` walks
+    every branch, including clinical_notes' cn_0002, whose downgrade is
+    deliberately unimplemented (pre-prod, a documented one-way wall) —
+    it aborts the whole command whenever that branch has already been
+    upgraded past cn_0001 by anything else sharing this database. Found
+    during the platform administration foundation's Stage 5
+    verification, 2026-12-10 (order/history-dependent — passed in
+    isolation, failed once run alongside other alembic_roundtrip tests
+    that upgrade every branch to heads first); unrelated to that work
+    itself."""
+    asyncio.run(_drop_public_schema_async())
+
+
 def _seed_pre_migration_data() -> dict[str, uuid.UUID]:
     """Four organizations covering every shape the migration must handle:
     zero clinics, one clinic, several agreeing, several disagreeing."""
@@ -142,7 +167,8 @@ def _org_settings(org_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[str, str, s
 
 def test_organization_timezone_migration_preserves_effective_timezones_and_roundtrips() -> None:
     try:
-        _alembic("downgrade", "base")
+        _drop_public_schema()
+        _alembic("stamp", "base")
         _alembic("upgrade", _PRE)
 
         ids = _seed_pre_migration_data()

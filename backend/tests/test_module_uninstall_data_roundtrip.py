@@ -52,8 +52,15 @@ async def _seed_clinic_hours_row(clinic_id) -> None:
 
         org_id = _uuid.uuid4()
         await conn.execute(
-            "INSERT INTO organizations (id, name, created_at, updated_at) "
-            "VALUES ($1, $2, NOW(), NOW()) ON CONFLICT (id) DO NOTHING",
+            # timezone/date_format/time_format have been NOT NULL with no
+            # DB-level server_default since migration 0018 (the
+            # date/time architecture program) — found during the
+            # platform administration foundation's Stage 5
+            # verification, 2026-12-10; unrelated to that work itself.
+            "INSERT INTO organizations "
+            "(id, name, timezone, date_format, time_format, created_at, updated_at) "
+            "VALUES ($1, $2, 'Asia/Beirut', 'DD/MM/YYYY', '12h', NOW(), NOW()) "
+            "ON CONFLICT (id) DO NOTHING",
             org_id,
             "BackupTest Org",
         )

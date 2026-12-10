@@ -2,8 +2,17 @@
 
 Mirrors expenses/patient_relationships: install -> uninstall -> reinstall
 must drop ONLY the activity_journal table and leave every other module
-untouched. The module owns a single revision (ajr_0001), so the
-branch-scoped downgrade target is ``activity_journal@-1``. Marked
+untouched. The module now owns two revisions (ajr_0001, ajr_0002 — the
+latter added by commit f43f125d, "organization-level timezone
+authority"), so the correct branch-scoped downgrade target is
+``activity_journal@base`` (every revision in this branch undone), not a
+single relative step. Confirmed during the platform administration
+foundation's Stage 5 verification (2026-12-10): the stale ``@-1`` target
+only undid ajr_0002, leaving ajr_0001's own table behind — a genuine,
+previously-undiscovered gap in this module's own removability guarantee,
+masked until now by ajr_0002's own separately-fixed missing depends_on
+(see that migration file) preventing this test from ever reaching its
+downgrade assertion at all on a fresh database. Marked
 ``alembic_roundtrip`` and excluded from the default pytest run.
 """
 
@@ -63,7 +72,7 @@ def test_activity_journal_uninstall_roundtrip_is_branch_scoped() -> None:
     )
     baseline_other = before - JOURNAL_TABLES
 
-    _alembic("downgrade", "activity_journal@-1")
+    _alembic("downgrade", "activity_journal@base")
     after_down = _list_tables()
     assert JOURNAL_TABLES.isdisjoint(after_down), (
         f"journal table survived downgrade: {JOURNAL_TABLES & after_down}"

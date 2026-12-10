@@ -18,7 +18,14 @@ from alembic import op
 revision = "ajr_0002"
 down_revision = "ajr_0001"
 branch_labels = None
-depends_on = None
+# Adds a cross-branch FK to organizations.id — depends_on forces the core
+# migration that creates that table to run first on a fresh database.
+# Without this, `alembic upgrade heads` can interleave activity_journal's
+# branch ahead of core's and fail with "relation organizations does not
+# exist" (confirmed reproducible on a fresh DB; found during the platform
+# administration foundation's Stage 5 verification, 2026-12-10 — unrelated
+# to that work itself, fixed here as its own root-cause repair).
+depends_on = "0011"
 
 
 def upgrade() -> None:

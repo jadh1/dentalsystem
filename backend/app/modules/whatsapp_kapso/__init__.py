@@ -36,12 +36,19 @@ if TYPE_CHECKING:
     from app.core.integrations.types import IntegrationHealthStatus
     from app.core.plugins.base import ModuleContext
 
-# Table names exercised by the round-trip uninstall test.
+# Table names exercised by the round-trip uninstall test. Kept in sync
+# with that test's own local copy (tests/modules/whatsapp_kapso/
+# test_uninstall_roundtrip.py) by hand — not imported from here, since
+# nothing currently does; both found stale (missing tables added by
+# later migrations) during the platform administration foundation's
+# Stage 5 verification, 2026-12-10.
 KAPSO_TABLES = {
     "whatsapp_kapso_settings",
     "whatsapp_kapso_templates",
     "whatsapp_kapso_inbound_events",
     "whatsapp_contact_identities",
+    "whatsapp_kapso_platform_events",
+    "whatsapp_kapso_organization_quotas",
 }
 
 
