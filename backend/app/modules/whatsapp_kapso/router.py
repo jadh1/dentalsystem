@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from limits import parse as parse_rate_limit
@@ -17,7 +19,15 @@ from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
-from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.auth.dependencies import (
+    ClinicContext,
+    PlatformContext,
+    get_clinic_context,
+    get_platform_context,
+    require_permission,
+    require_platform_permission,
+)
+from app.core.auth.models import Organization
 from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse
 from app.database import get_db
@@ -25,6 +35,7 @@ from app.modules.notifications.gateway import NotificationGateway
 
 from .readiness import DimensionStatus, ReadinessState, derive_doctor_facing_status, get_readiness
 from .schemas import (
+    ClinicWhatsappQuotaResponse,
     KapsoAssistedOnboardingResponse,
     KapsoConnectionResponse,
     KapsoOnboardRequest,
@@ -37,8 +48,18 @@ from .schemas import (
     KapsoTemplateMapRequest,
     KapsoTemplateResponse,
     KapsoTestRequest,
+    PlatformOrganizationQuotaResponse,
+    PlatformOrganizationQuotaUpdate,
+    PlatformQuotaDefaultResponse,
+    PlatformQuotaDefaultUpdate,
+    PlatformWhatsappUsageResponse,
 )
-from .service import KapsoNotConfiguredError, KapsoService, _parse_ts
+from .service import (
+    KapsoNotConfiguredError,
+    KapsoService,
+    OrganizationWhatsappQuotaAdmin,
+    _parse_ts,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -290,6 +311,169 @@ async def disconnect_central(
     except KapsoNotConfiguredError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return ApiResponse(data=await _connection_response(db, ctx))
+
+
+@router.get("/quota", response_model=ApiResponse[ClinicWhatsappQuotaResponse])
+async def get_organization_quota(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[ClinicWhatsappQuotaResponse]:
+    """Platform administration foundation, Stage 3: the caller's own
+    organization's current WhatsApp allowance/usage. No platform
+    permission needed — a clinic can always see its own organization's
+    own numbers (design §9.4)."""
+    if ctx.organization_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This clinic has no organization_id — refusing to report quota "
+            "(data integrity violation).",
+        )
+    view = await OrganizationWhatsappQuotaAdmin.clinic_view(db, ctx.organization_id)
+    return ApiResponse(data=ClinicWhatsappQuotaResponse(**view))
+
+
+@router.get(
+    "/platform/quota/default",
+    response_model=ApiResponse[PlatformQuotaDefaultResponse],
+)
+async def get_platform_quota_default(
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.whatsapp_quota.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformQuotaDefaultResponse]:
+    amount = await OrganizationWhatsappQuotaAdmin.get_platform_default(db)
+    return ApiResponse(data=PlatformQuotaDefaultResponse(amount=amount))
+
+
+@router.put(
+    "/platform/quota/default",
+    response_model=ApiResponse[PlatformQuotaDefaultResponse],
+)
+async def set_platform_quota_default(
+    data: PlatformQuotaDefaultUpdate,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.whatsapp_quota.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformQuotaDefaultResponse]:
+    """Runtime-editable, no restart — read fresh on every check, so this
+    takes effect on the very next quota check, in the same process."""
+    amount = await OrganizationWhatsappQuotaAdmin.set_platform_default(
+        db, data.amount, actor_user_id=ctx.user_id
+    )
+    return ApiResponse(data=PlatformQuotaDefaultResponse(amount=amount))
+
+
+@router.get(
+    "/platform/quota/organizations",
+    response_model=ApiResponse[list[PlatformOrganizationQuotaResponse]],
+)
+async def list_platform_organization_quotas(
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.whatsapp_quota.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[PlatformOrganizationQuotaResponse]]:
+    """Read-only — deliberately never lazy-creates a quota row just from
+    being listed (unlike the single-organization view/update endpoints
+    below, which intentionally initialize one). An organization with no
+    row yet reports the current platform default as its effective
+    allowance, matching what its first send would actually apply."""
+    default = await OrganizationWhatsappQuotaAdmin.get_platform_default(db)
+    result = []
+    for org, quota in await OrganizationWhatsappQuotaAdmin.list_organizations(db):
+        if quota is None:
+            result.append(
+                PlatformOrganizationQuotaResponse(
+                    organization_id=org.id,
+                    organization_name=org.name,
+                    monthly_allowance_override=None,
+                    is_unlimited=False,
+                    bonus_allowance_this_period=0,
+                    effective_allowance=default,
+                    centrally_managed_messages_used=0,
+                    self_managed_messages_used=0,
+                    period_start=datetime.now(UTC).date().replace(day=1),
+                )
+            )
+            continue
+        effective = (
+            None
+            if quota.is_unlimited
+            else (quota.monthly_allowance_override or default) + quota.bonus_allowance_this_period
+        )
+        result.append(
+            PlatformOrganizationQuotaResponse(
+                organization_id=org.id,
+                organization_name=org.name,
+                monthly_allowance_override=quota.monthly_allowance_override,
+                is_unlimited=quota.is_unlimited,
+                bonus_allowance_this_period=quota.bonus_allowance_this_period,
+                effective_allowance=effective,
+                centrally_managed_messages_used=quota.centrally_managed_messages_used,
+                self_managed_messages_used=quota.self_managed_messages_used,
+                period_start=quota.period_start,
+            )
+        )
+    return ApiResponse(data=result)
+
+
+@router.put(
+    "/platform/quota/organizations/{organization_id}",
+    response_model=ApiResponse[PlatformOrganizationQuotaResponse],
+)
+async def update_platform_organization_quota(
+    organization_id: UUID,
+    data: PlatformOrganizationQuotaUpdate,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.whatsapp_quota.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformOrganizationQuotaResponse]:
+    org = await db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+
+    set_fields = data.model_fields_set
+    quota = await OrganizationWhatsappQuotaAdmin.set_organization_override(
+        db,
+        organization_id,
+        monthly_allowance_override=data.monthly_allowance_override,
+        is_unlimited=data.is_unlimited,
+        bonus_allowance_this_period=data.bonus_allowance_this_period,
+        set_fields=set_fields,
+        actor_user_id=ctx.user_id,
+    )
+    effective = await OrganizationWhatsappQuotaAdmin.effective_allowance_for_display(db, quota)
+    return ApiResponse(
+        data=PlatformOrganizationQuotaResponse(
+            organization_id=organization_id,
+            organization_name=org.name,
+            monthly_allowance_override=quota.monthly_allowance_override,
+            is_unlimited=quota.is_unlimited,
+            bonus_allowance_this_period=quota.bonus_allowance_this_period,
+            effective_allowance=effective,
+            centrally_managed_messages_used=quota.centrally_managed_messages_used,
+            self_managed_messages_used=quota.self_managed_messages_used,
+            period_start=quota.period_start,
+        )
+    )
+
+
+@router.get(
+    "/platform/usage",
+    response_model=ApiResponse[PlatformWhatsappUsageResponse],
+)
+async def get_platform_whatsapp_usage(
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.whatsapp_usage.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformWhatsappUsageResponse]:
+    """Platform-wide totals across every organization's own counters.
+    Kapso's own project-level billing/usage figures (confirmed in the
+    design as needing live-API verification before exposing here) are
+    not yet added — this reports Dentisflow's own authoritative counts
+    only, never a fabricated or guessed provider number."""
+    totals = await OrganizationWhatsappQuotaAdmin.usage_totals(db)
+    return ApiResponse(data=PlatformWhatsappUsageResponse(**totals))
 
 
 @router.post("/templates/sync", response_model=ApiResponse[list[KapsoTemplateResponse]])

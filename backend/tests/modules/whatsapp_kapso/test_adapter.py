@@ -1,12 +1,31 @@
 """KapsoAdapter unit tests (Kapso HTTP mocked)."""
 
+from uuid import uuid4
+
 import pytest
 
+from app.core.auth.models import Organization
 from app.core.email.encryption import encrypt_password
 from app.modules.notifications.channels import Channel, OutboundMessage, SendStatus
 from app.modules.whatsapp_kapso import client as kapso_client
 from app.modules.whatsapp_kapso.adapter import KapsoAdapter
 from app.modules.whatsapp_kapso.models import WhatsappKapsoSettings
+
+
+async def _give_organization(db, clinic):
+    """``test_clinic`` (conftest.py) is built with no ``Organization`` at
+    all — a deliberate, documented gap in the *test fixture* only (real
+    clinics are never without one, migration 0011). The adapter's
+    organization-integrity fail-closed check (platform administration
+    foundation, Stage 3) correctly refuses to send for a clinic with no
+    ``organization_id`` — a real send test needs a realistic, org-backed
+    clinic to actually exercise the send path, not the fail-closed one."""
+    org = Organization(id=uuid4(), name="Adapter Test Org")
+    db.add(org)
+    await db.flush()
+    clinic.organization_id = org.id
+    await db.commit()
+    return org
 
 
 async def _settings(db, clinic_id):
@@ -38,6 +57,7 @@ def _msg(clinic_id, *, kind="template", **kw):
 
 @pytest.mark.asyncio
 async def test_template_send_returns_wamid(db_session, test_clinic, monkeypatch):
+    await _give_organization(db_session, test_clinic)
     await _settings(db_session, test_clinic.id)
     captured = {}
 
@@ -57,6 +77,7 @@ async def test_template_send_returns_wamid(db_session, test_clinic, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_session_text_send(db_session, test_clinic, monkeypatch):
+    await _give_organization(db_session, test_clinic)
     await _settings(db_session, test_clinic.id)
 
     async def fake_send(api_key, pnid, payload):
@@ -73,6 +94,7 @@ async def test_session_text_send(db_session, test_clinic, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_kapso_error_maps_to_failed(db_session, test_clinic, monkeypatch):
+    await _give_organization(db_session, test_clinic)
     await _settings(db_session, test_clinic.id)
 
     async def boom(*a, **k):

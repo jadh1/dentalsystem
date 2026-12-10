@@ -1,6 +1,7 @@
 """whatsapp_kapso Pydantic schemas. Secrets are never returned."""
 
-from datetime import datetime
+from datetime import date, datetime
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -91,6 +92,58 @@ class KapsoConnectionResponse(BaseModel):
 
 class KapsoAssistedOnboardingResponse(BaseModel):
     requested_at: datetime
+
+
+class ClinicWhatsappQuotaResponse(BaseModel):
+    """``GET /whatsapp_kapso/quota`` — platform administration foundation,
+    Stage 3. The caller's own organization's current allowance/usage —
+    no platform permission needed to see your own organization's own
+    numbers (design §9.4)."""
+
+    organization_id: UUID
+    is_unlimited: bool
+    allowance: int | None = Field(description="None when is_unlimited is true.")
+    used: int
+    remaining: int | None = Field(description="None when is_unlimited is true.")
+    period_start: date
+
+
+class PlatformQuotaDefaultResponse(BaseModel):
+    amount: int
+
+
+class PlatformQuotaDefaultUpdate(BaseModel):
+    amount: int = Field(gt=0)
+
+
+class PlatformOrganizationQuotaResponse(BaseModel):
+    organization_id: UUID
+    organization_name: str
+    monthly_allowance_override: int | None
+    is_unlimited: bool
+    bonus_allowance_this_period: int
+    effective_allowance: int | None = Field(description="None when is_unlimited is true.")
+    centrally_managed_messages_used: int
+    self_managed_messages_used: int
+    period_start: date
+
+
+class PlatformOrganizationQuotaUpdate(BaseModel):
+    """All-optional + ``exclude_unset`` (same convention as
+    ``OrganizationRegionalSettingsUpdate``) — a platform admin PUTs only
+    the field they changed. ``monthly_allowance_override: null`` clears
+    an override back to the platform default."""
+
+    monthly_allowance_override: int | None = None
+    is_unlimited: bool | None = None
+    bonus_allowance_this_period: int | None = None
+
+
+class PlatformWhatsappUsageResponse(BaseModel):
+    period_start: date
+    total_centrally_managed_messages_used: int
+    total_self_managed_messages_used: int
+    organizations_with_usage: int
 
 
 class KapsoOnboardRequest(BaseModel):

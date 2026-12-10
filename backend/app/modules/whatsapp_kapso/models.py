@@ -5,13 +5,14 @@ project-wide ``app.core.email.encryption`` util. Tables live on the module's
 own Alembic branch so uninstall drops them cleanly.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -363,9 +364,7 @@ class WhatsappKapsoPlatformEvent(Base, TimestampMixin):
     clinic: Mapped["Clinic | None"] = relationship(foreign_keys=[clinic_id])
 
     __table_args__ = (
-        Index(
-            "uq_whatsapp_kapso_platform_events_event_id", "kapso_event_id", unique=True
-        ),
+        Index("uq_whatsapp_kapso_platform_events_event_id", "kapso_event_id", unique=True),
         Index("idx_whatsapp_kapso_platform_events_clinic", "clinic_id"),
         Index(
             "idx_whatsapp_kapso_platform_events_poll",
@@ -374,3 +373,51 @@ class WhatsappKapsoPlatformEvent(Base, TimestampMixin):
             postgresql_where=text("status IN ('pending', 'failed')"),
         ),
     )
+
+
+class WhatsappOrganizationQuota(Base, TimestampMixin):
+    """Organization-level WhatsApp sending allowance (platform
+    administration foundation, Stage 3, 2026-12-10).
+
+    One row per organization, created lazily on first send attempt
+    (mirrors ``CopilotSettings.get_or_create``'s own lazy-create shape —
+    no backfill migration needed, no row for an organization that has
+    never sent a centrally-managed WhatsApp message). ``organization_id``
+    is the primary key — there is exactly one quota row per organization,
+    never per clinic, since the central Kapso account's allowance is a
+    per-organization commercial concept, not a per-clinic one.
+
+    ``monthly_allowance_override``/``is_unlimited``/
+    ``bonus_allowance_this_period`` are platform-admin-editable (see
+    ``router_platform.py``'s quota endpoints, Stage 4); the two usage
+    counters are written ONLY by
+    ``service.OrganizationWhatsappQuotaGuard`` under its row lock — never
+    by a request handler directly. ``is_unlimited`` takes precedence over
+    any numeric value when both are set. Effective monthly limit when not
+    unlimited: ``(monthly_allowance_override if not None else the
+    platform default) + bonus_allowance_this_period``.
+    """
+
+    __tablename__ = "whatsapp_kapso_organization_quotas"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    # NULL = use the current platform default (PlatformSetting
+    # "whatsapp_kapso.default_monthly_quota", read fresh on every check,
+    # no caching). Non-NULL permanently overrides it for this
+    # organization until changed again.
+    monthly_allowance_override: Mapped[int | None] = mapped_column(Integer, default=None)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # One-off top-up on top of whichever allowance applies THIS period
+    # only — reset to 0 on rollover, distinct from a permanent override.
+    bonus_allowance_this_period: Mapped[int] = mapped_column(Integer, default=0)
+
+    period_start: Mapped[date] = mapped_column(Date)
+    # Enforced counter — only sends where the clinic's
+    # WhatsappKapsoSettings.credential_mode == "centrally_managed"
+    # (resolve_credentials fell back to the central KAPSO_API_KEY).
+    centrally_managed_messages_used: Mapped[int] = mapped_column(Integer, default=0)
+    # Tracked, never enforced — credential_mode == "self_managed". Kept
+    # on the same row (not a second table) because both counters share
+    # the identical lock/rollover lifecycle; splitting them would only
+    # buy two tables that always get locked/rolled together.
+    self_managed_messages_used: Mapped[int] = mapped_column(Integer, default=0)

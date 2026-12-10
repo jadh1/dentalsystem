@@ -27,7 +27,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, Organization
 from app.core.email.encryption import encrypt_password
 from app.modules.notifications.channels import Channel, SendStatus, channel_registry
 from app.modules.notifications.gateway import NotificationGateway, _backoff_seconds
@@ -123,7 +123,18 @@ async def _kapso_settings(db: AsyncSession, clinic_id) -> WhatsappKapsoSettings:
 
 
 @pytest.mark.asyncio
-async def test_adapter_maps_429_with_valid_retry_after(db_session: AsyncSession, test_patient):
+async def test_adapter_maps_429_with_valid_retry_after(
+    db_session: AsyncSession, test_patient, test_clinic
+):
+    # test_clinic (conftest.py) has no Organization at all — give it one
+    # so this send actually exercises the send path, not the adapter's
+    # organization-integrity fail-closed check (Stage 3).
+    org = Organization(id=uuid4(), name="Retry Test Org")
+    db_session.add(org)
+    await db_session.flush()
+    test_clinic.organization_id = org.id
+    await db_session.commit()
+
     await _kapso_settings(db_session, test_patient.clinic_id)
     adapter = KapsoAdapter()
     from app.modules.notifications.channels import OutboundMessage

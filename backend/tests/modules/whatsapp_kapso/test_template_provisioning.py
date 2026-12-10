@@ -9,10 +9,12 @@ instruction not to submit live templates in this phase.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 
 from app.config import settings
+from app.core.auth.models import Organization
 from app.core.email.encryption import encrypt_password
 from app.modules.whatsapp_kapso import client as kapso_client
 from app.modules.whatsapp_kapso import template_registry
@@ -24,6 +26,19 @@ from app.modules.whatsapp_kapso.service import KapsoNotConfiguredError, KapsoSer
 def _central_config(monkeypatch):
     monkeypatch.setattr(settings, "KAPSO_API_KEY", "central-api-key")
     monkeypatch.setattr(settings, "ENVIRONMENT", "test")
+
+
+async def _give_organization(db, clinic):
+    """``test_clinic`` (conftest.py) is built with no ``Organization`` at
+    all — see ``test_adapter.py``'s identical helper for the full
+    rationale (platform administration foundation, Stage 3's
+    organization-integrity fail-closed check)."""
+    org = Organization(id=uuid4(), name="Template Provisioning Test Org")
+    db.add(org)
+    await db.flush()
+    clinic.organization_id = org.id
+    await db.commit()
+    return org
 
 
 def _self_managed_row(clinic_id, *, business_account_id="BAID-1", phone_number_id="PNID-1"):
@@ -126,6 +141,7 @@ async def test_adapter_filters_context_to_registry_parameters(db_session, test_c
     from app.modules.notifications.channels import Channel, OutboundMessage
     from app.modules.whatsapp_kapso.adapter import KapsoAdapter
 
+    await _give_organization(db_session, test_clinic)
     db_session.add(_self_managed_row(test_clinic.id))
     await db_session.commit()
     captured = {}
@@ -163,6 +179,7 @@ async def test_adapter_does_not_filter_an_unregistered_template_key(
     from app.modules.notifications.channels import Channel, OutboundMessage
     from app.modules.whatsapp_kapso.adapter import KapsoAdapter
 
+    await _give_organization(db_session, test_clinic)
     db_session.add(_self_managed_row(test_clinic.id))
     await db_session.commit()
     captured = {}

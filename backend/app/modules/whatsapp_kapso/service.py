@@ -9,13 +9,14 @@ import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.auth.models import Organization, PlatformAuditLog, PlatformSetting
 from app.core.email.encryption import decrypt_password, encrypt_password
 from app.modules.notifications.gateway import NotificationGateway
 from app.modules.notifications.service import NotificationService
@@ -27,6 +28,7 @@ from .models import (
     WhatsappKapsoPlatformEvent,
     WhatsappKapsoSettings,
     WhatsappKapsoTemplate,
+    WhatsappOrganizationQuota,
 )
 
 logger = logging.getLogger(__name__)
@@ -495,9 +497,7 @@ class KapsoService:
         return "created", row
 
     @staticmethod
-    async def provision_templates_for_clinic(
-        db: AsyncSession, clinic_id: UUID
-    ) -> dict[str, str]:
+    async def provision_templates_for_clinic(db: AsyncSession, clinic_id: UUID) -> dict[str, str]:
         """Provision every applicable registry template, every supported
         language, for one clinic's own WABA. Returns ``{"notification_
         type:locale": outcome}`` (see ``_provision_one``'s docstring for
@@ -625,7 +625,7 @@ class KapsoService:
 
     @staticmethod
     async def auto_provision_newly_connected(db: AsyncSession, limit: int = 20) -> int:
-        """"Design provisioning to run automatically following successful
+        """ "Design provisioning to run automatically following successful
         customer onboarding" — a scheduled sweep, not a hook wired
         directly into ``_on_phone_number_created``: that function always
         runs inside a caller-owned nested transaction (a staged-event
@@ -2055,6 +2055,299 @@ class KapsoService:
             "dead_lettered_inbound_events": dead_inbound or 0,
             "dead_lettered_platform_events": dead_platform or 0,
         }
+
+
+#: Platform setting key read by :class:`OrganizationWhatsappQuotaGuard`.
+#: A platform admin edits this via ``PUT /platform/whatsapp/quota/default``
+#: (Stage 4) — read fresh on every check, no caching, so an edit is live
+#: on the very next request with no restart (same "unconditionally
+#: DB-backed" posture ``rbac.py`` already committed to post Q.25.4/Q.27).
+QUOTA_DEFAULT_SETTING_KEY = "whatsapp_kapso.default_monthly_quota"
+#: Used only when no ``PlatformSetting`` row exists yet — the product
+#: default before any platform admin has ever touched the setting, not a
+#: silently-hardcoded commercial allowance: a platform admin can change
+#: it at any time via the key above, and this constant only ever governs
+#: the gap between a fresh deployment and that first edit.
+_DEFAULT_MONTHLY_ALLOWANCE = 200
+
+
+class OrganizationWhatsappQuotaGuard:
+    """Row-locked organization-level WhatsApp send quota (platform
+    administration foundation, Stage 3, 2026-12-10). Mirrors
+    ``copilot.service.ClinicBudgetGuard`` exactly — same reasoning, same
+    ``SELECT ... FOR UPDATE`` shape: a plain read-then-increment lets two
+    concurrent sends for the same organization both pass the check
+    before either commits. The lock is held across the Kapso send call
+    (the same accepted trade-off Copilot already made for its own
+    provider round-trip) so a failed send can be reconciled — not
+    counted — inside the same transaction that would have recorded a
+    success.
+
+    ``credential_mode='self_managed'`` always returns ``True`` (tracked,
+    never enforced) but still increments ``self_managed_messages_used``
+    under the same lock, for an accurate, race-free count.
+    ``credential_mode='centrally_managed'`` checks the effective limit;
+    under the limit, increments ``centrally_managed_messages_used`` and
+    returns ``True``; at or over the limit, returns ``False`` WITHOUT
+    incrementing (reserve-on-success only — see :meth:`record_failure`).
+    ``'unconfigured'`` never reaches this guard at all — the adapter
+    already refuses to send with no settings row, same as before this
+    stage.
+    """
+
+    @staticmethod
+    async def _get_or_create_row(
+        db: AsyncSession, organization_id: UUID
+    ) -> WhatsappOrganizationQuota:
+        row = await db.get(WhatsappOrganizationQuota, organization_id, with_for_update=True)
+        if row is None:
+            row = WhatsappOrganizationQuota(
+                organization_id=organization_id,
+                period_start=datetime.now(UTC).date().replace(day=1),
+            )
+            db.add(row)
+            try:
+                await db.flush()
+            except IntegrityError:
+                # Lost a create race against a concurrent first-send for
+                # this same organization — the same idiom
+                # CopilotSettingsService.get_or_create already uses for
+                # the identical shape of race. Re-fetch under the lock
+                # this time so the winner's row (and lock) is what we
+                # actually use.
+                await db.rollback()
+                row = await db.get(WhatsappOrganizationQuota, organization_id, with_for_update=True)
+                if row is None:
+                    raise
+        return OrganizationWhatsappQuotaGuard._roll_period(row)
+
+    @staticmethod
+    def _roll_period(row: WhatsappOrganizationQuota) -> WhatsappOrganizationQuota:
+        """Reset the period's counters when the calendar month has
+        changed — lazy-on-read, same shape as
+        ``CopilotSettingsService._roll_period``, no cron dependency."""
+        first_of_month = datetime.now(UTC).date().replace(day=1)
+        if row.period_start != first_of_month:
+            row.period_start = first_of_month
+            row.centrally_managed_messages_used = 0
+            row.self_managed_messages_used = 0
+            row.bonus_allowance_this_period = 0
+        return row
+
+    @staticmethod
+    async def _platform_default_allowance(db: AsyncSession) -> int:
+        setting = await db.get(PlatformSetting, QUOTA_DEFAULT_SETTING_KEY)
+        if setting is None:
+            return _DEFAULT_MONTHLY_ALLOWANCE
+        try:
+            return int(setting.value["amount"])
+        except (KeyError, TypeError, ValueError):
+            return _DEFAULT_MONTHLY_ALLOWANCE
+
+    @staticmethod
+    async def _effective_limit(db: AsyncSession, row: WhatsappOrganizationQuota) -> int | None:
+        """``None`` means unlimited."""
+        if row.is_unlimited:
+            return None
+        base = (
+            row.monthly_allowance_override
+            if row.monthly_allowance_override is not None
+            else await OrganizationWhatsappQuotaGuard._platform_default_allowance(db)
+        )
+        return base + row.bonus_allowance_this_period
+
+    @staticmethod
+    async def check_and_reserve(
+        db: AsyncSession, organization_id: UUID, credential_mode: str
+    ) -> bool:
+        row = await OrganizationWhatsappQuotaGuard._get_or_create_row(db, organization_id)
+
+        if credential_mode == "self_managed":
+            row.self_managed_messages_used += 1
+            return True
+
+        limit = await OrganizationWhatsappQuotaGuard._effective_limit(db, row)
+        if limit is not None and row.centrally_managed_messages_used >= limit:
+            return False
+        row.centrally_managed_messages_used += 1
+        return True
+
+    @staticmethod
+    async def record_failure(db: AsyncSession, organization_id: UUID, credential_mode: str) -> None:
+        """Called when ``check_and_reserve`` returned ``True`` but the
+        Kapso API call itself then failed — decrements the counter it
+        just incremented, under the same lock, so a failed send never
+        permanently consumes quota it didn't actually use. Kapso doesn't
+        bill a rejected/failed send, so neither does this guard."""
+        row = await db.get(WhatsappOrganizationQuota, organization_id, with_for_update=True)
+        if row is None:
+            return
+        if credential_mode == "self_managed":
+            row.self_managed_messages_used = max(0, row.self_managed_messages_used - 1)
+        else:
+            row.centrally_managed_messages_used = max(0, row.centrally_managed_messages_used - 1)
+
+
+class OrganizationWhatsappQuotaAdmin:
+    """Read/write operations behind the platform-admin WhatsApp-quota
+    endpoints (``platform.whatsapp_quota.*``/``platform.whatsapp_usage.read``)
+    — deliberately separate from :class:`OrganizationWhatsappQuotaGuard`,
+    which only ever enforces; this class only ever reports/administers.
+    Every write here commits its own transaction and records a
+    :class:`PlatformAuditLog` row — these are called directly from
+    ``router.py``, not from inside another transaction's scope."""
+
+    @staticmethod
+    async def get_platform_default(db: AsyncSession) -> int:
+        return await OrganizationWhatsappQuotaGuard._platform_default_allowance(db)
+
+    @staticmethod
+    async def set_platform_default(db: AsyncSession, amount: int, *, actor_user_id: UUID) -> int:
+        existing = await db.get(PlatformSetting, QUOTA_DEFAULT_SETTING_KEY)
+        old_amount = await OrganizationWhatsappQuotaGuard._platform_default_allowance(db)
+        if existing is None:
+            db.add(
+                PlatformSetting(
+                    key=QUOTA_DEFAULT_SETTING_KEY,
+                    value={"amount": amount},
+                    updated_by_user_id=actor_user_id,
+                )
+            )
+        else:
+            existing.value = {"amount": amount}
+            existing.updated_by_user_id = actor_user_id
+        db.add(
+            PlatformAuditLog(
+                id=uuid4(),
+                actor_user_id=actor_user_id,
+                action="whatsapp_quota.default.set",
+                details={"old": old_amount, "new": amount},
+            )
+        )
+        await db.commit()
+        return amount
+
+    @staticmethod
+    async def list_organizations(
+        db: AsyncSession,
+    ) -> list[tuple[Organization, WhatsappOrganizationQuota | None]]:
+        rows = (
+            await db.execute(
+                select(Organization, WhatsappOrganizationQuota).outerjoin(
+                    WhatsappOrganizationQuota,
+                    WhatsappOrganizationQuota.organization_id == Organization.id,
+                )
+            )
+        ).all()
+        return [(org, quota) for org, quota in rows]
+
+    @staticmethod
+    async def effective_allowance_for_display(
+        db: AsyncSession, quota: WhatsappOrganizationQuota | None
+    ) -> int | None:
+        """``None`` means unlimited. A ``None`` ``quota`` row (never
+        created — this organization has never sent a centrally-managed
+        message) reports the current platform default, matching what
+        ``check_and_reserve`` would actually apply on its first send.
+        Read-only — never creates a row, unlike :meth:`OrganizationWhatsappQuotaGuard
+        .admin_view`, so the bulk listing endpoint stays side-effect-free."""
+        if quota is None:
+            return await OrganizationWhatsappQuotaGuard._platform_default_allowance(db)
+        if quota.is_unlimited:
+            return None
+        base = (
+            quota.monthly_allowance_override
+            if quota.monthly_allowance_override is not None
+            else await OrganizationWhatsappQuotaGuard._platform_default_allowance(db)
+        )
+        return base + quota.bonus_allowance_this_period
+
+    @staticmethod
+    async def usage_totals(db: AsyncSession) -> dict:
+        rows = (await db.execute(select(WhatsappOrganizationQuota))).scalars().all()
+        total_central = sum(r.centrally_managed_messages_used for r in rows)
+        total_self = sum(r.self_managed_messages_used for r in rows)
+        with_usage = sum(1 for r in rows if r.centrally_managed_messages_used > 0)
+        period_start = rows[0].period_start if rows else datetime.now(UTC).date().replace(day=1)
+        return {
+            "period_start": period_start,
+            "total_centrally_managed_messages_used": total_central,
+            "total_self_managed_messages_used": total_self,
+            "organizations_with_usage": with_usage,
+        }
+
+    @staticmethod
+    async def clinic_view(db: AsyncSession, organization_id: UUID) -> dict:
+        """``GET /whatsapp_kapso/quota``'s own data — the caller's own
+        organization's current allowance/usage, no platform permission
+        needed (design §9.4). Goes through the same lazy-create/rollover
+        path a real send would (``OrganizationWhatsappQuotaGuard
+        ._get_or_create_row``) so this never shows a stale pre-rollover
+        count. Commits — the lazy-create is a real write, same as any
+        other first-read-creates-a-row shape in this codebase
+        (``CopilotSettingsService.get_or_create``)."""
+        row = await OrganizationWhatsappQuotaGuard._get_or_create_row(db, organization_id)
+        limit = await OrganizationWhatsappQuotaGuard._effective_limit(db, row)
+        remaining = None if limit is None else max(0, limit - row.centrally_managed_messages_used)
+        await db.commit()
+        return {
+            "organization_id": organization_id,
+            "is_unlimited": row.is_unlimited,
+            "allowance": limit,
+            "used": row.centrally_managed_messages_used,
+            "remaining": remaining,
+            "period_start": row.period_start,
+        }
+
+    @staticmethod
+    async def set_organization_override(
+        db: AsyncSession,
+        organization_id: UUID,
+        *,
+        monthly_allowance_override: int | None,
+        is_unlimited: bool | None,
+        bonus_allowance_this_period: int | None,
+        set_fields: set[str],
+        actor_user_id: UUID,
+    ) -> WhatsappOrganizationQuota:
+        """Apply a platform admin's edit to one organization's quota row
+        (lazy-creating it if this is the first override ever set),
+        writing a ``PlatformAuditLog`` row with before/after values in
+        the same transaction — the concrete mechanism behind "auditable
+        administrative allowance changes." Only fields actually present
+        in ``set_fields`` (the request's own ``model_fields_set``) are
+        changed — ``monthly_allowance_override: null`` explicitly clears
+        an override back to the platform default, distinct from "field
+        omitted, leave unchanged.\""""
+        row = await OrganizationWhatsappQuotaGuard._get_or_create_row(db, organization_id)
+        before = {
+            "monthly_allowance_override": row.monthly_allowance_override,
+            "is_unlimited": row.is_unlimited,
+            "bonus_allowance_this_period": row.bonus_allowance_this_period,
+        }
+        if "monthly_allowance_override" in set_fields:
+            row.monthly_allowance_override = monthly_allowance_override
+        if "is_unlimited" in set_fields:
+            row.is_unlimited = bool(is_unlimited)
+        if "bonus_allowance_this_period" in set_fields:
+            row.bonus_allowance_this_period = bonus_allowance_this_period or 0
+        after = {
+            "monthly_allowance_override": row.monthly_allowance_override,
+            "is_unlimited": row.is_unlimited,
+            "bonus_allowance_this_period": row.bonus_allowance_this_period,
+        }
+        db.add(
+            PlatformAuditLog(
+                id=uuid4(),
+                actor_user_id=actor_user_id,
+                action="whatsapp_quota.organization.set",
+                target_organization_id=organization_id,
+                details={"before": before, "after": after},
+            )
+        )
+        await db.commit()
+        await db.refresh(row)
+        return row
 
 
 _PLATFORM_EVENT_HANDLERS = {
