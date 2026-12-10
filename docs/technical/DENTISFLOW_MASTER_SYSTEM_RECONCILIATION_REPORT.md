@@ -5477,3 +5477,108 @@ broader regression pass; Stages 3-5 (organization quota enforcement, Phase 1-7 c
 wiring, comprehensive verification) have not started. No merge into `main`, no live Kapso
 registration change, and no change to the `patient-import-data-integrity` worktree at any point in
 this pass.
+
+## Q.78 — Platform administration foundation, Stages 2-5: committed and comprehensively verified; Phase 8 plan pending approval
+
+**Stage 2 committed** (`ac9ceee2`, doc follow-up `c3d3a0a0`) — superseding `Q.77`'s "not yet
+committed" note: the broader RBAC/organization/auth/admin-lockout regression (266 passed) came
+back clean, so the platform-RBAC foundation landed as reported there.
+
+**Stage 3 — organization-level WhatsApp quota (committed `b5f1b8ec`)**: `WhatsappOrganizationQuota`
+(`wak_0010`) + `OrganizationWhatsappQuotaGuard.check_and_reserve`/`record_failure`, mirroring
+`copilot.ClinicBudgetGuard`'s exact row-lock shape — atomic under concurrency (verified with 10
+genuinely concurrent sends against a 5-message allowance: exactly 5 succeed, exactly 5 fail, final
+counter exact), self-managed tracked but never enforced, a failed Kapso call reconciles its own
+reservation rather than over-counting, lazy monthly rollover, a platform-wide default
+(`PlatformSetting`, runtime-editable) overridable per organization. Wired into
+`KapsoAdapter.send()` with the organization-integrity fail-closed check the design specified (a
+clinic with `organization_id IS NULL` — a real production-schema invariant violation — refuses to
+send outright rather than silently bypassing quota). New HTTP surface:
+`GET /whatsapp_kapso/quota` (clinic-safe), `GET/PUT /platform/quota/default`,
+`GET /platform/quota/organizations`, `PUT .../organizations/{id}`, `GET /platform/usage` — all
+gated by the `platform.whatsapp_quota.*`/`whatsapp_usage.read` permissions Stage 2 seeded, every
+mutation audited.
+
+**A genuine regression found and fixed in the same stage**: wiring the organization-integrity
+fail-closed check into the real `KapsoAdapter.send()` broke 6 pre-existing adapter tests
+(`test_adapter.py` ×3, `test_retry_after.py` ×1, `test_template_provisioning.py` ×2) that all relied
+on `test_clinic`'s own documented fixture gap (`conftest.py`: built with no `Organization` at all —
+never a realistic production state per migration 0011's `NOT NULL`). Fixed at the root: each test
+now attaches a real `Organization` before sending, so it exercises the actual send path rather than
+tripping the new (correct) fail-closed check. 15 new quota tests + the 3 fixed files: 264 passed, 0
+failed in the `whatsapp_kapso` suite.
+
+**Stage 4 — wiring into Phases 1-7 (committed `1a97d18c`)**: `RealOrganizationQuotaProvider`
+registered into `readiness.organization_quota_provider_registry` from `on_activate()` (reset on
+uninstall), closing the seam `Q.68`'s Phase 2 work left deliberately inert. The registry's own
+`check(db, organization_id)` interface had no clinic/credential-mode context at all — widened to
+`check(db, organization_id, credential_mode)` (the one call site already had `settings` in scope)
+specifically to prevent a real escalation risk: `readiness._rollup` treats `organization_quota ==
+BLOCKED` as an unconditional blocker regardless of which clinic is asking, so a self-managed
+clinic's sends (never actually gated by any allowance) could have been wrongly stopped by its own
+organization's unrelated centrally-managed exhaustion. Confirmed via a dedicated adversarial test
+constructing exactly that scenario. Read-only by design — no row lock, no lazy-create, so a
+readiness/connection poll never contends with a real send's own lock. `_quota_response`
+(`router.py`) now returns real `allowance`/`used`/`remaining`/`reset_at` for a centrally-managed
+clinic via the Stage 3 `OrganizationWhatsappQuotaAdmin.clinic_view` — never fabricated for
+self-managed (no allowance concept exists for it at all). One typed numeric contract
+(`KapsoQuotaResponse`), never overloaded onto `DimensionStatus`; no duplicated counter — the
+provider, the connection endpoint, and the enforcement guard all read the one row. The existing
+Phase 7 frontend (`KapsoSettingsPage.vue`, `useKapsoConnection.ts`) needed **zero code changes** —
+it already branched on `quota.available` and rendered real numbers when present, exactly as
+designed in Phase 7; confirmed by reading, not assumed. 7 new integration tests; fixed 2
+pre-existing tests that had locked in the old always-inert placeholder contract. 271 passed, 0
+failed.
+
+**Stage 5 — comprehensive verification (fix committed `36212475`)**:
+- **Migration graph/upgrade/downgrade**: all three new migrations (`wak_0009`, `wak_0010`, core
+  `0019`) round-tripped cleanly (downgrade then re-upgrade, each verified individually against its
+  own exact revision id to avoid the multi-head ambiguity a bare `downgrade -1` has on this
+  codebase's many independent module branches) with no data loss and `seed_rbac()` correctly
+  self-healing the platform roles' permission grants afterward.
+- **A genuine test flake found and root-caused, not dismissed**: a newly-added adversarial test
+  (`test_platform_owner_can_grant_update_and_revoke_a_platform_admin`) asserted three
+  `PlatformAuditLog` rows in strict insertion order via `ORDER BY created_at` alone. Reproduced
+  once in a combined run, not reproducible across 7 subsequent isolated/combined reruns — the real
+  cause: `PlatformAuditLog` has no monotonic sequence column, and `TimestampMixin.created_at` is a
+  per-transaction `now()`, which three same-test writes can tie at that granularity under the right
+  timing. Fixed by asserting the action multiset (the test's actual claim) instead of relative
+  order — the correct fix given no ordering column exists, not a weakened assertion.
+- **Two previously-flagged pre-existing anomalies, investigated to actual root cause, neither
+  dismissed, neither fixed under this authorization** (both confirmed unrelated to any
+  platform-admin stage — none of `wak_0009`/`wak_0010`/`0019` touch `organizations` or
+  `activity_journal_entries`):
+  1. `tests/test_alembic_model_parity.py::test_migrated_schema_matches_the_models` and
+     `tests/test_alembic_roundtrip.py::test_upgrade_downgrade_upgrade_is_schema_stable` both fail
+     identically on a fresh-DB `alembic upgrade heads` run: `UndefinedTableError: relation
+     "organizations" does not exist` while
+     `app/modules/activity_journal/migrations/versions/ajr_0002_organization_scope.py` tries to add
+     a `FOREIGN KEY (organization_id) REFERENCES organizations (id)`. Root cause, confirmed by
+     direct reading: that migration's own `depends_on = None` — it adds a cross-branch FK to a core
+     table without declaring the Alembic-level `depends_on` relationship that would force the core
+     organization-foundation migration to run first when branches interleave on a fresh database.
+     Recommended fix (not applied here, out of this authorization's scope — a different module's
+     migration): set `depends_on = "0011"` (or whichever core revision actually creates
+     `organizations`) in `ajr_0002`, as its own separately-scoped change.
+  2. `tests/modules/whatsapp_kapso/test_template_provisioning.py::test_provision_concurrent_duplicate_creation_is_handled`
+     uses a fixed `asyncio.sleep(0.05)` to widen a race window instead of genuine synchronization —
+     confirmed empirically stable across this session's repeated runs (8/8, plus every full-suite
+     run), so it is not currently causing any failures, but it is timing-dependent by construction
+     and could in principle flake under adverse scheduling. The underlying application code's real
+     backstop (a DB unique constraint + `IntegrityError` catch in `_upsert_template_cache`) is
+     correct and timing-independent; only the test's own race-widening technique is fragile. Not
+     rewritten here (Phase 4's own test, unrelated to this authorization) — flagged for a future
+     dedicated pass using the genuine two-session-lock pattern this session's own Stage 1
+     concurrency test already established as the house style.
+- **Full final regression, this pass**: `test_platform_scoped_rbac.py` + `test_organization_scoped_rbac.py`
+  + `test_admin_lockout_concurrency.py` + the entire `whatsapp_kapso` module suite +
+  `notifications` module suite + `test_integration_health.py` + both scheduled-jobs suites +
+  `test_alembic_branches.py` — **453 passed, 0 failed** (plus the three alembic-branch-discovery
+  tests deselected by the pre-existing `alembic_roundtrip` marker gate, covered separately above).
+
+**Phase 8 integration plan — prepared, awaiting explicit approval, no merge/push/deploy taken**:
+see the conversation record for the full plan delivered to the product owner (migration ordering,
+verification gates already passed, rollback strategy, and explicit confirmation that no live Kapso
+registration, no production data, and no other worktree were touched at any point across Stages
+0-5). Standing authorization boundary unchanged throughout: sequential, one stage at a time, every
+change isolated to this worktree, nothing merged into `main` without separate explicit sign-off.
