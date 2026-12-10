@@ -3816,3 +3816,67 @@ authorized to make that claim, and only after Task 15 actually lands.
 
 **Documents updated this pass**: this ledger (`Q.58`); `patients/CLAUDE.md`,
 `migration_import/CLAUDE.md`, `notifications/CLAUDE.md`, `integrations/CLAUDE.md`.
+
+## Q.59 — Platform administration RBAC foundation + organization-level WhatsApp quota: explicitly authorized, design approved, 2026-12-08
+
+**Scope note**: documentation of an authorization decision and an approved design, not an
+implementation record — no code/schema/config/credential has been written or committed as of this
+entry. Recorded precisely, per the standing instruction, so a future pass cannot mistake this
+authorization's boundary.
+
+**What was authorized, directly by the product owner in conversation, Stage C**: two items,
+narrowly scoped to each other's dependency:
+
+1. **Platform administration RBAC foundation** — a third role scope (`platform`), sibling to
+   `clinic`/`organization` (ADR 0048's own extension mechanism applied a second time), with
+   `platform_owner`/`platform_admin` system roles, strict non-mixing with clinic/organization
+   scope in both directions, and zero implicit grant into clinical/patient data. Scoped *only* to
+   what item 2 needs — not a general-purpose admin capability.
+2. **Organization-level WhatsApp quota** — a configurable (default 200/month, runtime-adjustable,
+   no restart) message allowance per `Organization`, enforced only for clinics whose
+   `WhatsappKapsoSettings.credential_mode == "centrally_managed"` (the central onboarding this
+   depends on is `Q.52`'s already-shipped work, itself separately authorized and built — not
+   re-authorized or reopened by this entry).
+
+**What was explicitly NOT authorized by this decision — named here so proximity is never mistaken
+for authorization**:
+- The AI-budget governance program (`Q.45`'s Stage C list; `copilot/CLAUDE.md`'s own "Standing
+  deferral") — structurally similar (shared-key funding, organization-level allowance, platform
+  cap) but a different provider, different numbers, and a separate decision this conversation did
+  not make. The platform RBAC foundation above is generic enough to be reused by that program
+  later (e.g. a `platform.ai_budget.*` permission alongside `platform.whatsapp_quota.*`), but
+  reusability is not authorization.
+- The full SaaS-owner dashboard (`Q.45`'s Stage E) — only the minimal admin surface the two items
+  above need ships; no broader dashboard.
+
+**A real, already-shipped defect found and decided during this pass, not yet fixed**:
+`Q.52`'s `_on_phone_number_created` registers every centrally-managed clinic's per-number
+*message* webhook (patient replies, delivery/read receipts) with the single shared
+`KAPSO_WEBHOOK_SECRET`, not a secret generated per clinic. Verified live against Kapso's actual
+API (`list_whatsapp_webhooks`, `create_whatsapp_webhook`'s schema) that independent per-number
+secrets are supported — two such registrations already coexist with different secrets. The
+product owner decided: **fix it to per-clinic secrets**, not accept the shared-secret exposure.
+This is a small, additive change to already-shipped code (generate-and-register at
+`_on_phone_number_created`, store into the clinic's own `webhook_secret_encrypted` — zero change
+to `verify_signature`/`resolve_credentials`), not yet implemented as of this entry.
+
+**Also found this pass**: the design was drafted for roughly half a session inside
+`.claude/worktrees/patient-import-data-integrity` — a worktree for an unrelated task, already
+fully merged into `main` — while a second, concurrent session built `Q.52` directly on `main` the
+entire time, undetected until a routine coordination check (`git log --all`) surfaced the
+divergence. Work was moved to a fresh worktree (`whatsapp-platform-admin`) branched from `main`'s
+exact tip once discovered, rather than continuing against a stale base. No code collision resulted
+— the design document itself was the only artifact in flight — but this is recorded as a process
+gap: the coordination check should run *before* extended design work begins in a worktree, not
+discovered midway through.
+
+**Design document**: `docs/superpowers/specs/2026-12-08-platform-admin-whatsapp-quota-design.md`
+— full architecture, security model, migration strategy, and verification plan. Approved by the
+product owner with three technical questions resolved against verified Kapso API/docs evidence
+(message-webhook secret support, `setup_attempt`/`phone_number.created` event contract — though
+the latter is now superseded by `Q.52`'s already-shipped implementation, see the design doc's §8)
+and one fail-closed behavior confirmed (organization-integrity violation handling). Ready for
+`superpowers:writing-plans`; no implementation has started.
+
+**Documents updated this pass**: this ledger (`Q.59`); root `CLAUDE.md` (one paragraph naming
+exactly what's authorized, distinguished from what remains deferred).

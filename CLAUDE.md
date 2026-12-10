@@ -44,6 +44,15 @@ expansion, explicitly deferred) — see the Outstanding Work artifact and
 Do not start a Stage C or Stage E item on your own initiative; both require explicit authorization
 first, independent of how straightforward the work looks.
 
+**Explicitly authorized, 2026-12-08** (product owner, direct conversation — see master ledger
+§Q.59): the platform administration RBAC foundation and organization-level WhatsApp quota
+enforcement, scoped narrowly to what those two need — design:
+`docs/superpowers/specs/2026-12-08-platform-admin-whatsapp-quota-design.md`. The centralized
+WhatsApp onboarding this depends on was separately authorized and is already built (`Q.52`). This
+authorization does **not** extend to the AI-budget governance program (`copilot/CLAUDE.md`'s own
+"Standing deferral," structurally similar but a different provider and a different decision) or
+to the full SaaS-owner dashboard — both remain Stage C/E, not yet authorized.
+
 ---
 
 ## When adding X, do Y (agent checklists)
