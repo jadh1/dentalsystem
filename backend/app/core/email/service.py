@@ -29,6 +29,27 @@ logger = logging.getLogger(__name__)
 TEMPLATES_DIR = Path(__file__).parent.parent.parent.parent / "templates" / "email"
 
 
+def _is_allowed_sender_domain(from_email: str) -> bool:
+    """SUB-J task 4: domain-gated organization sender identity.
+
+    SUB-K (domain verification) has not shipped yet, so there is no
+    ``OrganizationEmailDomain`` table to check a verified custom domain
+    against — the platform's own ``RESEND_SENDING_DOMAIN`` is therefore
+    the *only* domain an organization's custom ``from_email`` may use.
+    An org may still customize the local part and display name
+    (``billing@{platform-domain}``, from_name ``"Acme Dental"``), just
+    never the domain itself. A missing/empty ``RESEND_SENDING_DOMAIN``
+    (not yet configured) means nothing can ever pass this gate — never
+    silently allowed.
+    """
+    from app.config import settings as app_settings
+
+    platform_domain = app_settings.RESEND_SENDING_DOMAIN.strip().lower()
+    if not platform_domain or "@" not in from_email:
+        return False
+    return from_email.rsplit("@", 1)[-1].strip().lower() == platform_domain
+
+
 class EmailAvailability(StrEnum):
     """The one authoritative classification of "can this clinic send email
     right now, and through what", shared by channel-availability checks
@@ -211,25 +232,37 @@ class EmailService:
         )
         settings = result.scalar_one_or_none()
 
+        # SUB-J task 4: the clinic's organization, if any — resolves the
+        # new org tier inserted between the clinic row and the global
+        # default. A clinic with no organization (nullable at the ORM
+        # level for test-fixture convenience, per Clinic's own docstring)
+        # behaves exactly as if no org tier existed at all.
+        organization_id = await self._clinic_organization_id(db, clinic_id)
+
         if not settings or not settings.is_active:
             # No override (or an administrator deactivated one without
-            # deleting it) — the deployment's global default is the
-            # *authorized* fallback, not a bug. Distinct from DISABLED.
-            return EmailAvailability.GLOBAL_FALLBACK, None
+            # deleting it) — consult the org tier before falling to the
+            # deployment's global default.
+            return await self._resolve_org_or_global(db, organization_id)
 
         if settings.provider == "disabled":
             # Email explicitly disabled for this clinic. Never falls back
-            # to global — that silent fallback was the A1 bug.
+            # to global or the org tier — that silent fallback was the A1
+            # bug; the org tier never overrides an explicit clinic opt-out.
             logger.info(f"Email disabled for clinic {clinic_id}")
             return EmailAvailability.DISABLED, None
 
         if settings.provider == "console":
+            if not await self._clinic_smtp_override_allowed(db, organization_id):
+                return await self._resolve_org_or_global(db, organization_id)
             return EmailAvailability.AVAILABLE, ConsoleProvider()
 
         if settings.provider == "smtp" and not settings.host:
             # Clinic selected SMTP but never finished configuring it.
-            # Never falls back to global — that would send from a
-            # different, unexpected identity than the clinic set up.
+            # Never falls back to global or the org tier — that would
+            # send from a different, unexpected identity than the clinic
+            # set up. The org tier is never consulted for an explicitly
+            # broken clinic config.
             logger.warning(
                 f"Clinic {clinic_id} has an incomplete SMTP configuration "
                 "(provider=smtp, no host) — email will not be sent, and "
@@ -238,6 +271,9 @@ class EmailService:
             return EmailAvailability.INVALID_CONFIG, None
 
         if settings.provider == "smtp" and settings.host:
+            if not await self._clinic_smtp_override_allowed(db, organization_id):
+                return await self._resolve_org_or_global(db, organization_id)
+
             # Decrypt password if set
             password = None
             if settings.password_encrypted:
@@ -258,6 +294,116 @@ class EmailService:
         # authorized "no override" case. Never silently uses global.
         logger.warning(f"Clinic {clinic_id} has an unrecognized email provider value")
         return EmailAvailability.INVALID_CONFIG, None
+
+    @staticmethod
+    async def _clinic_organization_id(db: AsyncSession, clinic_id: UUID) -> UUID | None:
+        from sqlalchemy import select
+
+        from app.core.auth.models import Clinic
+
+        return await db.scalar(select(Clinic.organization_id).where(Clinic.id == clinic_id))
+
+    @staticmethod
+    async def _clinic_smtp_override_allowed(db: AsyncSession, organization_id: UUID | None) -> bool:
+        """Whether a clinic under ``organization_id`` may keep using its
+        own ``ClinicSmtpSettings`` row. ``True`` when there is no
+        organization, or the organization has no settings row yet — "no
+        policy exists yet" is never treated as an implicit disable."""
+        if organization_id is None:
+            return True
+
+        from sqlalchemy import select
+
+        from app.modules.notifications.models import OrganizationEmailSettings
+
+        org_settings = await db.scalar(
+            select(OrganizationEmailSettings).where(
+                OrganizationEmailSettings.organization_id == organization_id
+            )
+        )
+        if org_settings is None:
+            return True
+        return org_settings.allow_clinic_smtp_override
+
+    async def _resolve_org_or_global(
+        self, db: AsyncSession, organization_id: UUID | None
+    ) -> tuple[EmailAvailability, EmailProvider | None]:
+        """The org tier itself — consulted whenever the clinic row is
+        absent/inactive, or its override has been disabled by the
+        organization. ``None`` organization (no org tier at all) behaves
+        exactly as the pre-SUB-J GLOBAL_FALLBACK return (Review Focus #5)."""
+        if organization_id is None:
+            return EmailAvailability.GLOBAL_FALLBACK, None
+
+        from sqlalchemy import select
+
+        from app.config import settings as app_settings
+        from app.core.email.encryption import decrypt_password
+        from app.modules.notifications.models import OrganizationEmailSettings
+
+        org_settings = await db.scalar(
+            select(OrganizationEmailSettings).where(
+                OrganizationEmailSettings.organization_id == organization_id
+            )
+        )
+        if org_settings is None or not org_settings.smtp_host:
+            # Org absent, or identity-only (no SMTP of its own): the org's
+            # from_name/from_email/reply_to — if any — are applied by
+            # send() itself, gated by the domain rule; availability stays
+            # GLOBAL_FALLBACK either way.
+            return EmailAvailability.GLOBAL_FALLBACK, None
+
+        password = None
+        if org_settings.smtp_password_encrypted:
+            password = decrypt_password(org_settings.smtp_password_encrypted)
+
+        return EmailAvailability.AVAILABLE, SMTPProvider(
+            host=org_settings.smtp_host,
+            port=org_settings.smtp_port,
+            username=org_settings.smtp_username,
+            password=password,
+            use_tls=org_settings.smtp_use_tls,
+            use_ssl=org_settings.smtp_use_ssl,
+            default_from_email=org_settings.from_email or "",
+            default_from_name=org_settings.from_name or app_settings.EMAIL_FROM_NAME,
+        )
+
+    async def _org_sender_identity_for_global_fallback(
+        self, db: AsyncSession, clinic_id: UUID
+    ) -> tuple[str | None, str, str | None] | None:
+        """The identity-only case of the resolution matrix: an org with
+        no SMTP of its own but its own sender identity. Returns
+        ``(from_name, from_email, reply_to)`` or ``None`` when no such
+        identity applies — including when it exists but fails the
+        domain gate (defense-in-depth: enforced again here even though
+        Task 5's write boundary is the primary enforcement point, so a
+        row written before that validation existed can never result in
+        sending from an unauthorized domain)."""
+        organization_id = await self._clinic_organization_id(db, clinic_id)
+        if organization_id is None:
+            return None
+
+        from sqlalchemy import select
+
+        from app.modules.notifications.models import OrganizationEmailSettings
+
+        org_settings = await db.scalar(
+            select(OrganizationEmailSettings).where(
+                OrganizationEmailSettings.organization_id == organization_id
+            )
+        )
+        if org_settings is None or org_settings.smtp_host or not org_settings.from_email:
+            return None
+
+        if not _is_allowed_sender_domain(org_settings.from_email):
+            logger.warning(
+                f"Organization {organization_id} sender identity rejected: "
+                "from_email domain is not the platform's own sending domain "
+                "and no verified custom domain exists."
+            )
+            return None
+
+        return org_settings.from_name, org_settings.from_email, org_settings.reply_to
 
     async def describe_availability(self, db: AsyncSession, clinic_id: UUID) -> EmailAvailability:
         """Classification only, for callers that don't need a provider:
@@ -387,8 +533,21 @@ class EmailService:
             if availability is EmailAvailability.AVAILABLE and clinic_provider is not None:
                 provider = clinic_provider
                 logger.info(f"Using clinic-specific email provider for clinic {clinic_id}")
-            # GLOBAL_FALLBACK: provider stays the global default — the
-            # authorized case, unchanged from today.
+            elif availability is EmailAvailability.GLOBAL_FALLBACK:
+                # SUB-J task 4: the identity-only row of the resolution
+                # matrix — the global provider is still used to actually
+                # send, but an organization with its own sender identity
+                # (and no SMTP of its own) may still customize who it's
+                # sent as, gated by the domain rule.
+                org_identity = await self._org_sender_identity_for_global_fallback(db, clinic_id)
+                if org_identity is not None:
+                    org_from_name, org_from_email, org_reply_to = org_identity
+                    if not message.from_email:
+                        message.from_email = org_from_email
+                    if not message.from_name:
+                        message.from_name = org_from_name
+                    if not message.reply_to and org_reply_to:
+                        message.reply_to = org_reply_to
 
         # Apply default from address if not set
         if not message.from_email:
