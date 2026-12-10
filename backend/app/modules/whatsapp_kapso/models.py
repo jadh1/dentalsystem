@@ -121,6 +121,19 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
     assisted_onboarding_requested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )
+    # Platform-admin foundation (Stage 1, per-clinic webhook secret
+    # isolation, 2026-12-10): Kapso's own id for this clinic's number-
+    # scoped message-webhook registration, returned by
+    # ``create_number_webhook`` and required by the PATCH-based rotation
+    # endpoint (confirmed: Kapso's update-webhook API needs both
+    # phone_number_id and webhook_id as path parameters, there is no
+    # update-by-phone-number-alone call). Doubles as the idempotency
+    # signal in ``_on_phone_number_created``: once set, a duplicate/
+    # retried completion event skips re-registering (and re-generating a
+    # secret for) a number that already has one. Null for every row
+    # connected before this column existed, and for every self-managed
+    # row (which never calls ``create_number_webhook`` at all).
+    webhook_id: Mapped[str | None] = mapped_column(String(128), default=None)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)

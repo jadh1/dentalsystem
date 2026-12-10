@@ -136,6 +136,20 @@ async def _get(api_key: str, url: str, params: dict | None = None) -> dict:
     return resp.json()
 
 
+async def _patch(api_key: str, url: str, payload: dict) -> dict:
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.patch(
+                url,
+                headers={"X-API-Key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+    except httpx.HTTPError as exc:
+        raise KapsoError(f"HTTP error talking to Kapso: {exc}") from exc
+    _raise_for_status(resp)
+    return resp.json()
+
+
 async def send_message(api_key: str, phone_number_id: str, payload: dict) -> dict:
     """POST a message. Returns the parsed response (``messages[0].id`` = wamid)."""
     return await _post(api_key, f"{KAPSO_BASE}/{phone_number_id}/messages", payload)
@@ -316,5 +330,23 @@ async def create_number_webhook(
                 "active": True,
             }
         },
+    )
+    return data.get("data") or data
+
+
+async def update_number_webhook(
+    api_key: str, phone_number_id: str, webhook_id: str, *, secret_key: str
+) -> dict:
+    """PATCH an existing number-scoped webhook's ``secret_key`` — the
+    rotation primitive. Confirmed via Kapso's own docs: the update-
+    webhook endpoint requires both ``phone_number_id`` and the webhook's
+    own ``webhook_id`` as path parameters — there is no update-by-
+    phone-number-alone call, which is why ``webhook_id`` must already be
+    on record (captured from ``create_number_webhook``'s own response)
+    before this can ever be called."""
+    data = await _patch(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/whatsapp/phone_numbers/{phone_number_id}/webhooks/{webhook_id}",
+        {"whatsapp_webhook": {"secret_key": secret_key}},
     )
     return data.get("data") or data

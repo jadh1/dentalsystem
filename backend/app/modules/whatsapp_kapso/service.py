@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 from uuid import UUID
@@ -89,12 +90,33 @@ class KapsoService:
                 )
             return api_key, webhook_secret
         if mode == "centrally_managed":
-            if not settings.KAPSO_API_KEY or not settings.KAPSO_WEBHOOK_SECRET:
+            if not settings.KAPSO_API_KEY:
                 raise KapsoNotConfiguredError(
-                    "clinic is centrally managed but KAPSO_API_KEY/KAPSO_WEBHOOK_SECRET "
-                    "are not configured on this deployment"
+                    "clinic is centrally managed but KAPSO_API_KEY is not configured "
+                    "on this deployment"
                 )
-            return settings.KAPSO_API_KEY, settings.KAPSO_WEBHOOK_SECRET
+            # Platform administration foundation, Stage 1 (per-clinic
+            # webhook secret isolation, 2026-12-10): a row onboarded after
+            # this fix carries its own generated secret in the same
+            # webhook_secret_encrypted column a self-managed row already
+            # uses for its own — prefer it. A row connected before this
+            # fix (webhook_secret_encrypted still NULL) falls back to the
+            # shared KAPSO_WEBHOOK_SECRET exactly as before: this keeps
+            # every already-working production registration verifying
+            # correctly without a forced, live re-registration — closing
+            # that gap for an already-connected clinic is a deliberate,
+            # separate, explicitly-authorized action
+            # (rotate_centrally_managed_webhook_secret), never automatic.
+            if kapso_settings.webhook_secret_encrypted:
+                webhook_secret = decrypt_password(kapso_settings.webhook_secret_encrypted)
+            else:
+                webhook_secret = settings.KAPSO_WEBHOOK_SECRET
+            if not webhook_secret:
+                raise KapsoNotConfiguredError(
+                    "clinic is centrally managed but no webhook secret is available "
+                    "(neither a per-clinic secret nor KAPSO_WEBHOOK_SECRET)"
+                )
+            return settings.KAPSO_API_KEY, webhook_secret
         raise KapsoNotConfiguredError("whatsapp_kapso not configured for this clinic")
 
     @staticmethod
@@ -1317,11 +1339,90 @@ class KapsoService:
         row.business_account_id = None
         row.display_phone_number = None
         row.verified_business_name = None
+        # Stage 1 (per-clinic webhook secret isolation, 2026-12-10): clear
+        # the old registration's bookkeeping too, not just the number —
+        # otherwise _on_phone_number_created's own idempotency check
+        # ("webhook_id already set ⇒ skip re-registering") would wrongly
+        # skip registering a *fresh* webhook/secret for whatever number
+        # this clinic connects next after reconnecting. The old
+        # registration on Kapso's own side is untouched by this (same as
+        # the number itself) — only this row's local bookkeeping resets.
+        row.webhook_id = None
+        row.webhook_secret_encrypted = None
         row.is_active = False
         row.is_verified = False
         row.connection_status = "disconnected"
         await db.commit()
         return row
+
+    @staticmethod
+    async def rotate_centrally_managed_webhook_secret(db: AsyncSession, clinic_id: UUID) -> None:
+        """Platform administration foundation, Stage 1 (per-clinic
+        webhook secret isolation, 2026-12-10): generate a fresh secret
+        for a centrally-managed clinic's existing number-scoped webhook
+        and re-register it with Kapso via the PATCH rotation endpoint.
+
+        This is the explicit, separately-authorized action the per-
+        clinic-secret fix's own backward-compatible fallback
+        (``resolve_credentials``, see its docstring) deliberately leaves
+        for a clinic connected before this fix existed — never triggered
+        automatically by anything in this module. It touches a live
+        Kapso webhook registration; callers must hold their own explicit
+        authorization before invoking it, same as any other live-
+        provider-mutating action in this module.
+        """
+        row = await KapsoService.get_settings(db, clinic_id)
+        if row is None or row.credential_mode != "centrally_managed":
+            raise KapsoNotConfiguredError("this clinic has no centrally-managed connection")
+        if not row.phone_number_id or not row.webhook_id:
+            raise ValueError(
+                "this clinic has no existing webhook registration to rotate — "
+                "it connects (and registers one for the first time) through the "
+                "ordinary onboarding flow instead"
+            )
+        new_secret = secrets.token_urlsafe(32)
+        await client.update_number_webhook(
+            settings.KAPSO_API_KEY,
+            row.phone_number_id,
+            row.webhook_id,
+            secret_key=new_secret,
+        )
+        row.webhook_secret_encrypted = encrypt_password(new_secret)
+        await db.commit()
+
+    @staticmethod
+    async def list_clinics_needing_webhook_secret_rotation(db: AsyncSession) -> list[UUID]:
+        """The migration strategy for existing shared-secret connections
+        (Stage 1, per-clinic webhook secret isolation, 2026-12-10):
+        every centrally-managed, already-connected clinic whose row still
+        has no per-clinic secret of its own (``webhook_secret_encrypted
+        IS NULL``) — i.e. still verifying against the shared
+        ``KAPSO_WEBHOOK_SECRET`` via ``resolve_credentials``'s fallback.
+
+        Deliberately read-only and NOT wired into ``get_scheduled_jobs``
+        — per the standing instruction not to modify a live Kapso
+        webhook registration without explicit authorization, closing
+        this gap for an already-connected clinic is a deliberate,
+        one-at-a-time, explicitly-authorized action
+        (``rotate_centrally_managed_webhook_secret`` per clinic id this
+        returns), never an automatic sweep. Clinics connected after the
+        Stage 1 fix already have their own secret and never appear here.
+        """
+        rows = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoSettings.clinic_id).where(
+                        WhatsappKapsoSettings.kapso_customer_id.is_not(None),
+                        WhatsappKapsoSettings.phone_number_id.is_not(None),
+                        WhatsappKapsoSettings.webhook_id.is_not(None),
+                        WhatsappKapsoSettings.webhook_secret_encrypted.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return list(rows)
 
     @staticmethod
     async def request_assisted_onboarding(db: AsyncSession, clinic_id: UUID) -> datetime:
@@ -1823,19 +1924,55 @@ class KapsoService:
                 row.kapso_customer_id, phone_number_id
             )
 
-        await client.create_number_webhook(
-            settings.KAPSO_API_KEY,
-            phone_number_id,
-            url=f"{settings.KAPSO_WEBHOOK_BASE_URL}/api/v1/whatsapp_kapso/webhook",
-            secret_key=settings.KAPSO_WEBHOOK_SECRET,
-            events=[
-                "whatsapp.message.received",
-                "whatsapp.message.sent",
-                "whatsapp.message.delivered",
-                "whatsapp.message.read",
-                "whatsapp.message.failed",
-            ],
-        )
+        # Platform administration foundation, Stage 1 (per-clinic webhook
+        # secret isolation, 2026-12-10): skip re-registering an already-
+        # registered number. Without this, a duplicate/retried
+        # phone_number.created completion event (Kapso's own webhook
+        # retry, or this function reused by the dropped-webhook
+        # reconciliation path) would call create_number_webhook again —
+        # Kapso's API creates rather than upserts, so a second call risks
+        # a second live registration with a *different* freshly-generated
+        # secret, silently orphaning the first. webhook_id existing is
+        # the authoritative "already done" signal; it is only ever set
+        # right after a successful registration below.
+        #
+        # Re-lock and recheck immediately before deciding: the caller
+        # (process_staged_platform_events) resolves `row` via a plain,
+        # unlocked SELECT, so two distinct staged events for the same
+        # clinic (a genuinely duplicate delivery under a different event
+        # id, or this function reused concurrently by the dropped-webhook
+        # reconciliation path) could otherwise both observe
+        # `webhook_id is None` and each register a *different* secret —
+        # exactly the corruption this fix must not introduce. Mirrors
+        # `_reconcile_completed_without_webhook`'s own re-lock-and-
+        # recheck discipline. Same session/transaction, same primary
+        # key ⇒ SQLAlchemy's identity map returns this same `row`
+        # object, now with the lock held and freshly re-read.
+        row = (
+            await db.execute(
+                select(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == row.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        if not row.webhook_id:
+            webhook_secret = secrets.token_urlsafe(32)
+            webhook = await client.create_number_webhook(
+                settings.KAPSO_API_KEY,
+                phone_number_id,
+                url=f"{settings.KAPSO_WEBHOOK_BASE_URL}/api/v1/whatsapp_kapso/webhook",
+                secret_key=webhook_secret,
+                events=[
+                    "whatsapp.message.received",
+                    "whatsapp.message.sent",
+                    "whatsapp.message.delivered",
+                    "whatsapp.message.read",
+                    "whatsapp.message.failed",
+                ],
+            )
+            row.webhook_id = webhook.get("id")
+            row.webhook_secret_encrypted = encrypt_password(webhook_secret)
         row.connection_status = "connected"
         # The setup link that got this clinic here has served its purpose —
         # clearing it keeps the reconciliation job's query (connection_status
