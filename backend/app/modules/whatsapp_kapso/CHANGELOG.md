@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat: **Platform administration foundation, Stage 1** — per-clinic webhook secret
+  isolation. `_on_phone_number_created` now generates a fresh random secret per clinic
+  at registration time instead of reusing the single shared `KAPSO_WEBHOOK_SECRET` for
+  every centrally-managed clinic's message webhook; `resolve_credentials` prefers a
+  centrally-managed row's own stored secret, with a backward-compatible fallback.
+  New `webhook_id` column (`wak_0009`, needed by Kapso's rotation endpoint) plus
+  `rotate_centrally_managed_webhook_secret`/`list_clinics_needing_webhook_secret_rotation`.
+  A re-lock-and-recheck guard (mirroring `_reconcile_completed_without_webhook`) closes a
+  new concurrency hazard the fix itself could have introduced. 13 new tests. The sibling
+  platform-RBAC and organization-quota work this stage's own authorization also covers
+  lives in `app/core/auth/` (ADR 0051) — not in this module.
+
 - feat: **WhatsApp "fully managed" mandate, Phase 7** — doctor-facing connection
   experience. New clinic-safe `GET /whatsapp_kapso/connection` contract (never a raw
   provider identifier/credential) backed by `readiness.derive_doctor_facing_status`, a

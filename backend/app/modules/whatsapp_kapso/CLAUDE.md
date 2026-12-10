@@ -279,6 +279,14 @@ Full writeup and test list: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` 
 Full writeup: `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` (WhatsApp/Kapso multi-org
 investigation, 2026-12-07 pass).
 
+**Resolved, 2026-12-10 (platform administration foundation, Stage 1):** the per-clinic
+message-webhook secret gap this section originally left open above is closed —
+`_on_phone_number_created` now generates and registers a fresh secret per clinic instead
+of the single shared `KAPSO_WEBHOOK_SECRET`. See this module's `CHANGELOG.md` and ADR 0051
+for the full record; the sibling platform-RBAC/organization-quota work the same
+authorization covers lives in `app/core/auth/`, not here — this module has no platform or
+quota logic of its own (see `organization_quota_provider_registry` below).
+
 ## Connection readiness (`readiness.py`, Phase 2 — "fully managed WhatsApp" mandate, 2026-12-09)
 
 `GET /readiness` answers "is this clinic's WhatsApp actually operational" from real,
