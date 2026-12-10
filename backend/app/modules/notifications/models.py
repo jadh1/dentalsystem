@@ -11,13 +11,14 @@ Generalized from email-only to a channel-agnostic gateway:
   channel per clinic (no secrets — those live in the vendor module).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal, get_args
 from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -618,3 +619,78 @@ class EmailSuppression(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
+
+
+class OrganizationEmailSettings(Base, TimestampMixin):
+    """Organization-level email identity and SMTP-override policy
+    (SUB-J task 1, org-editable half of the split).
+
+    Deliberately carries no quota, allowance, or usage field — that is
+    the structural fix for Review Focus #1 (an org admin must not be
+    able to grant itself quota by writing a field that doesn't exist on
+    this table, not merely be blocked by a permission check).
+    Platform-controlled entitlements live on the separate
+    ``OrganizationEmailQuota`` table instead. ``organization_id`` is the
+    primary key — one row per organization, lazily created on first
+    write (no row is the default/unconfigured state, same convention as
+    ``WhatsappOrganizationQuota``).
+
+    ``smtp_password_encrypted`` reuses the one authoritative keyring
+    this plan extends (Task 3) — never a second encryption scheme.
+    ``active_domain_id`` has no FK constraint yet; SUB-K's own migration
+    adds it once ``OrganizationEmailDomain`` exists.
+    """
+
+    __tablename__ = "organization_email_settings"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    from_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    from_email: Mapped[str | None] = mapped_column(String(255), default=None)
+    reply_to: Mapped[str | None] = mapped_column(String(255), default=None)
+    smtp_provider: Mapped[str | None] = mapped_column(String(50), default=None)
+    smtp_host: Mapped[str | None] = mapped_column(String(255), default=None)
+    smtp_port: Mapped[int] = mapped_column(Integer, default=587)
+    smtp_username: Mapped[str | None] = mapped_column(String(255), default=None)
+    smtp_password_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
+    smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    smtp_use_ssl: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Whether a clinic under this organization may keep using its own
+    # ClinicSmtpSettings row. Defaults True: an organization that never
+    # touches this feature changes nothing about any existing clinic's
+    # behavior (Review Focus #5).
+    allow_clinic_smtp_override: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
+    # No FK yet — added by SUB-K's migration once OrganizationEmailDomain exists.
+    active_domain_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+
+
+class OrganizationEmailQuota(Base, TimestampMixin):
+    """Organization-level email sending allowance (SUB-J task 1,
+    platform-controlled half of the split).
+
+    Mirrors ``WhatsappOrganizationQuota``'s exact shape and lazy-create
+    convention. Reachable only via platform-scoped endpoints
+    (``notifications/router.py``'s ``platform.email_quota.*``-gated
+    routes, Task 5) — never via ``require_org_permission``. Usage
+    counters (``emails_sent_this_period``) are written only by
+    ``OrganizationEmailQuotaGuard`` under its row lock (Task 6), never
+    by a request handler directly. ``is_unlimited`` takes precedence
+    over any numeric value when both are set.
+    """
+
+    __tablename__ = "organization_email_quotas"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    monthly_allowance_override: Mapped[int | None] = mapped_column(Integer, default=None)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    bonus_allowance_this_period: Mapped[int] = mapped_column(Integer, default=0)
+    # Platform entitlement gating SUB-K's custom-domain feature — kept
+    # here (not on OrganizationEmailSettings) since it is platform-
+    # controlled, not org-editable.
+    custom_domains_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    max_domains: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    period_start: Mapped[date] = mapped_column(Date)
+    emails_sent_this_period: Mapped[int] = mapped_column(Integer, default=0)
