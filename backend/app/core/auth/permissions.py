@@ -51,6 +51,15 @@ CORE_PERMISSIONS: Final[list[str]] = [
     # ADR 0048 §4's explicit non-goal).
     "admin.organizations.read",
     "admin.organizations.write",
+    # Platform membership management (platform administration foundation,
+    # 2026-12-10) — gates router_platform.py's admin-provisioning
+    # endpoints. Granted to platform_owner only via its "*" wildcard in
+    # PLATFORM_ROLE_PERMISSIONS, deliberately absent from
+    # platform_admin's own grant list — see that dict's own comment.
+    "platform.admins.manage",
+    "platform.whatsapp_quota.read",
+    "platform.whatsapp_quota.write",
+    "platform.whatsapp_usage.read",
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",
@@ -81,6 +90,31 @@ ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
 ORG_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
     "org_admin": ["*"],
     "org_reporting_viewer": ["reports.organization.read"],
+}
+
+#: Platform-scoped role -> core-permission grants (platform administration
+#: foundation, 2026-12-10, extending ADR 0048's pattern a third time). A
+#: disjoint map from both :data:`ROLE_PERMISSIONS` and
+#: :data:`ORG_ROLE_PERMISSIONS` — resolved only by the platform-scoped
+#: resolver functions in ``rbac.py`` (``scope='platform'`` roles), never
+#: merged into a clinic or organization role's grant set. Exactly two
+#: platform-system roles ship this increment, per the explicit scoping
+#: note (no organization-custom platform roles — there is exactly one
+#: platform).
+#:
+#: ``platform_admin`` deliberately does NOT list ``platform.admins.manage``
+#: — the concrete mechanism behind "a delegated admin cannot provision or
+#: revoke other platform admins, or touch platform RBAC itself": the
+#: permission that would let them do so simply isn't in their grant set,
+#: checked by the same ``permission_matches`` wildcard logic every other
+#: role already uses.
+PLATFORM_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
+    "platform_owner": ["*"],
+    "platform_admin": [
+        "platform.whatsapp_quota.read",
+        "platform.whatsapp_quota.write",
+        "platform.whatsapp_usage.read",
+    ],
 }
 
 

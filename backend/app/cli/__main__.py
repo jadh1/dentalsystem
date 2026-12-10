@@ -8,6 +8,7 @@ import sys
 
 from . import db as db_cli
 from . import modules as modules_cli
+from . import platform as platform_cli
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     modules_cli.register(sub)
     db_cli.register(sub)
+    platform_cli.register(sub)
     return parser
 
 

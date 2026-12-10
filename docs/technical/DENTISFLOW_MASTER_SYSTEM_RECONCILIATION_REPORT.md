@@ -5406,3 +5406,74 @@ and one fail-closed behavior confirmed (organization-integrity violation handlin
 
 **Documents updated this pass**: this ledger (`Q.76`); root `CLAUDE.md` (one paragraph naming
 exactly what's authorized, distinguished from what remains deferred).
+
+## Q.77 — Platform administration foundation, Stages 0-2: reconciliation, per-clinic webhook secrets, platform RBAC scope
+
+**Full 6-stage authorization issued** (product owner, same conversation as `Q.76`'s design
+approval): build the platform-admin foundation inside the dedicated `whatsapp-platform-admin`
+worktree, stage by stage, with explicit sign-off gates before any merge into `main`. This entry
+covers Stages 0-2; Stages 3-5 (organization quota, Phase 1-7 compatibility wiring, comprehensive
+verification) are tracked separately and not yet started as of this entry.
+
+**Stage 0 — reconcile the outdated design (committed `729ab770`, `d95c2464`)**: the worktree was
+17+ commits behind `main` with its own uncommitted design-doc edits. Merged non-destructively
+(commit-then-merge, one real conflict in this ledger's own end-of-file section resolved by
+renumbering rather than discarding either side — this entry continues that same ledger). Confirmed
+the design doc's own migration numbering was already stale by the time of this pass: core's real
+head is `0018` (not the design's assumed `0018`... correction, confirmed `0019` is the next free
+number since `0018` itself landed first — see below), `whatsapp_kapso`'s real head is `wak_0008`.
+Also caught and corrected one stale factual claim in the approved design itself: it asserted "zero
+change to `resolve_credentials`" would be needed for the webhook-secret fix; direct reading of the
+actual current code proved this false — `resolve_credentials` never read a per-clinic secret for a
+centrally-managed row at all before this work.
+
+**Stage 1 — per-clinic webhook secret isolation (committed `df7ebcf9`)**: closed the real security
+defect `Q.76` flagged (every centrally-managed clinic's message webhook sharing one
+`KAPSO_WEBHOOK_SECRET`). `resolve_credentials` now prefers a centrally-managed row's own
+`webhook_secret_encrypted` over the shared constant, with a backward-compatible fallback for
+legacy rows; `_on_phone_number_created` generates a fresh `secrets.token_urlsafe(32)` secret per
+clinic at registration time and stores it the same way a self-managed clinic's own `/settings`
+write already does. A genuine new concurrency hazard this fix itself could have introduced (two
+racing registrations generating two different secrets for the same clinic) was closed with a
+re-lock-and-recheck pattern mirroring the existing `_reconcile_completed_without_webhook`
+precedent exactly, verified with a real two-session concurrency test, not a timing-dependent one.
+Migration `wak_0009` (nullable `webhook_id` tracking, needed because Kapso's rotation endpoint
+requires it as a path parameter). 13 new tests. No live Kapso webhook registration was modified —
+this only changes what secret is generated and stored for a connection going forward.
+
+**Stage 2 — platform RBAC foundation (migration `0019`, not committed as of this entry)**: a third
+`Role.scope` value, `'platform'`, applying ADR 0048's own organization-scope extension mechanism a
+second time — never a new authorization engine. `PlatformMembership` (no tenant FK — there is
+exactly one platform, `user_id` unique), `PlatformAuditLog` (append-only), `PlatformSetting`
+(generic key/value, first consumer is Stage 3's quota default) land in the same migration.
+`platform_owner` (`"*"`) and `platform_admin` (WhatsApp-quota-only permissions, explicitly
+excluding `platform.admins.manage`) are the only two rows that will ever carry `scope='platform'`.
+Resolver/context/dependency siblings (`_load_platform_role`, `PlatformContext`,
+`require_platform_permission`) mirror the organization-scope ones exactly. `_refuse_if_last_
+platform_owner` mirrors the existing clinic/organization admin-lockout guards' `FOR UPDATE` shape.
+The chicken-and-egg first-owner problem is resolved the same way comparable systems bootstrap
+their first superuser: `python -m app.cli platform grant-owner <email>`, ops-DB-access tier only,
+never exposed over HTTP — doubles as the break-glass recovery path. Minimal admin surface only
+(`GET /platform/me`, `GET/POST/PUT/DELETE /platform/admins`) — no SaaS owner dashboard, no
+AI-budget governance, both explicitly out of scope for this authorization.
+
+**Numbering corrections against the stale design document**: the design named this "ADR 0049" and
+migration "0018" — both were free when drafted but taken by other work that landed on `main`
+first (`0049-entitlement-licensing-foundation.md`; core migration `0018` organization-timezone-
+authority). Used the actual next-free numbers instead (`docs/adr/0051-platform-administration-
+scope.md`, migration `0019`) — recorded here so a future reader isn't misled by the design
+document's own numbering.
+
+**Verification, Stage 2**: new migration applied cleanly against the isolated `wpa-verify`
+verification stack (confirmed via direct `\d` inspection of all three new tables and the two
+seeded roles); 17 new adversarial/parity/lockout/revocation tests
+(`tests/test_platform_scoped_rbac.py`, mirroring `test_organization_scoped_rbac.py`'s own
+structure) — all passing, including a real two-connection concurrent-demotion race test. Ruff
+clean on every file this stage touched. Broader regression (RBAC/organization/auth/admin-lockout/
+roles across the whole suite) in progress as of this entry.
+
+**Not yet done**: Stage 2 is implemented and locally verified but not yet committed, pending the
+broader regression pass; Stages 3-5 (organization quota enforcement, Phase 1-7 compatibility
+wiring, comprehensive verification) have not started. No merge into `main`, no live Kapso
+registration change, and no change to the `patient-import-data-integrity` worktree at any point in
+this pass.

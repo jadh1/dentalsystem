@@ -37,7 +37,12 @@ from .models import (
     Role,
     RolePermission,
 )
-from .permissions import CORE_PERMISSIONS, ORG_ROLE_PERMISSIONS, ROLE_PERMISSIONS
+from .permissions import (
+    CORE_PERMISSIONS,
+    ORG_ROLE_PERMISSIONS,
+    PLATFORM_ROLE_PERMISSIONS,
+    ROLE_PERMISSIONS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +96,32 @@ async def _ensure_org_system_roles(db: AsyncSession) -> dict[str, Role]:
                 name=name,
                 is_system=True,
                 scope="organization",
+            )
+            db.add(role)
+            by_name[name] = role
+    await db.flush()
+    return by_name
+
+
+async def _ensure_platform_system_roles(db: AsyncSession) -> dict[str, Role]:
+    """The 2 platform-system roles (platform administration foundation,
+    2026-12-10) — sibling of :func:`_ensure_org_system_roles`, scoped to
+    ``scope='platform'`` instead of organization. Normally these already
+    exist (migration ``0019`` seeds the rows directly, since a migration
+    can't import application code); this only creates them when missing
+    — e.g. a test schema built via ``Base.metadata.create_all()``, which
+    never runs migrations at all."""
+    existing = (await db.execute(select(Role).where(Role.scope == "platform"))).scalars().all()
+    by_name = {r.name: r for r in existing}
+    for name in PLATFORM_ROLE_PERMISSIONS:
+        if name not in by_name:
+            role = Role(
+                id=uuid4(),
+                clinic_id=None,
+                organization_id=None,
+                name=name,
+                is_system=True,
+                scope="platform",
             )
             db.add(role)
             by_name[name] = role
@@ -184,6 +215,14 @@ def _computed_org_grant_set(role: str) -> list[str]:
     return list(ORG_ROLE_PERMISSIONS.get(role, ()))
 
 
+def _computed_platform_grant_set(role: str) -> list[str]:
+    """Grant set for a platform-system role (platform administration
+    foundation, 2026-12-10): just :data:`PLATFORM_ROLE_PERMISSIONS` — no
+    manifest merging, same reasoning as :func:`_computed_org_grant_set`.
+    No module declares a platform-scoped grant either."""
+    return list(PLATFORM_ROLE_PERMISSIONS.get(role, ()))
+
+
 async def _reconcile_role(
     db: AsyncSession,
     role: Role,
@@ -243,19 +282,24 @@ async def seed_rbac(db: AsyncSession) -> None:
 
     roles = await _ensure_system_roles(db)
     org_roles = await _ensure_org_system_roles(db)
+    platform_roles = await _ensure_platform_system_roles(db)
     found = await _catalogue(db, roles)
 
     for role in roles.values():
         await _reconcile_role(db, role, found, _computed_grant_set(role.name))
     for role in org_roles.values():
         await _reconcile_role(db, role, found, _computed_org_grant_set(role.name))
+    for role in platform_roles.values():
+        await _reconcile_role(db, role, found, _computed_platform_grant_set(role.name))
 
     await db.commit()
     invalidate_rbac_cache()
 
     logger.info(
-        "RBAC seeded: %d permission rows, %d system roles, %d organization-system roles",
+        "RBAC seeded: %d permission rows, %d system roles, %d organization-system roles, "
+        "%d platform-system roles",
         len(found),
         len(roles),
         len(org_roles),
+        len(platform_roles),
     )

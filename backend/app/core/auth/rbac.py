@@ -256,3 +256,65 @@ async def has_permission_for_org(
     :func:`has_permission_for`, unconditionally DB-backed — see module
     docstring above."""
     return await has_permission_in_org(db, organization_id, role_name, permission)
+
+
+# ============================================================================
+# Platform-scoped resolution (platform administration foundation,
+# 2026-12-10, extending ADR 0048's pattern a third time)
+#
+# Siblings of the organization functions above, not a fork: same
+# Permission/RolePermission tables, same permission_matches wildcard
+# logic, unconditionally DB-backed with no process-local cache. The only
+# difference from the organization resolver: there is no tenant id to
+# scope by at all (``Role.scope == 'platform'`` alone identifies the
+# row — there is exactly one platform), and no clinic-override-equivalent
+# layer, same as the organization resolver has none.
+#
+# Explicit non-goal, load-bearing for the privilege-escalation guarantee:
+# a ClinicMembership or OrganizationMembership — including a clinic
+# `admin` or `org_admin` wildcard role — must never satisfy
+# has_permission_for_platform, and a PlatformMembership — including
+# `platform_owner`'s wildcard — must never satisfy has_permission_for or
+# has_permission_for_org. There is no code path here that reads from
+# ClinicMembership/OrganizationMembership, and none in the clinic/org
+# resolvers above that reads from PlatformMembership — three disjoint
+# Role subsets, three disjoint membership tables, zero fallback between
+# them. Proven by adversarial tests, not just by this comment.
+# ============================================================================
+
+
+async def _load_platform_role(db: AsyncSession, role_name: str) -> Role | None:
+    stmt = select(Role).where(Role.name == role_name, Role.scope == "platform")
+    return (await db.execute(stmt)).scalars().first()
+
+
+async def resolve_granted_permissions_for_platform(db: AsyncSession, role_name: str) -> set[str]:
+    """Platform-scoped sibling of :func:`resolve_granted_permissions_for_org`.
+
+    No tenant id to scope by (there is exactly one platform) and no
+    override-equivalent layer (same as the organization resolver) — the
+    role's own ``role_permissions`` rows are the final answer."""
+    role = await _load_platform_role(db, role_name)
+    if role is None:
+        return set()
+    return await _role_granted_permissions(db, role)
+
+
+async def has_permission_in_platform(db: AsyncSession, role_name: str, permission: str) -> bool:
+    """True if a platform membership with ``role_name`` holds
+    ``permission`` (wildcards honoured)."""
+    granted = await resolve_granted_permissions_for_platform(db, role_name)
+    if "*" in granted:
+        return True
+    return any(permission_matches(permission, g) for g in granted)
+
+
+async def granted_permissions_for_platform(db: AsyncSession, role_name: str) -> list[str]:
+    """Effective permission codes for a platform-scoped role."""
+    return sorted(await resolve_granted_permissions_for_platform(db, role_name))
+
+
+async def has_permission_for_platform(db: AsyncSession, role_name: str, permission: str) -> bool:
+    """Single-permission check for ``require_platform_permission``. Same
+    contract as :func:`has_permission_for_org`, unconditionally DB-backed."""
+    return await has_permission_in_platform(db, role_name, permission)

@@ -21,6 +21,7 @@ from app.core.auth.router import limiter
 from app.core.auth.router import router as auth_router
 from app.core.auth.router_departments import router as departments_router
 from app.core.auth.router_organizations import router as organizations_router
+from app.core.auth.router_platform import router as platform_router
 from app.core.auth.router_roles import router as roles_router
 from app.core.log_context import (
     new_request_id,
@@ -273,6 +274,7 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(roles_router, prefix="/api/v1")
 app.include_router(departments_router, prefix="/api/v1")
 app.include_router(organizations_router, prefix="/api/v1")
+app.include_router(platform_router, prefix="/api/v1")
 
 # Mount module management router (install/uninstall/upgrade/restart).
 from app.core.plugins.router import router as modules_router  # noqa: E402

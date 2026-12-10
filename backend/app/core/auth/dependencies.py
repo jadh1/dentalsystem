@@ -13,12 +13,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
-from app.core.auth.rbac import has_permission_for, has_permission_for_org
+from app.core.auth.rbac import (
+    has_permission_for,
+    has_permission_for_org,
+    has_permission_for_platform,
+)
 from app.core.log_context import set_request_context
 from app.database import get_db
 
 from .cookies import ACCESS_COOKIE, CSRF_COOKIE, CSRF_HEADER, SAFE_METHODS
-from .models import Clinic, ClinicMembership, Organization, OrganizationMembership, Role, User
+from .models import (
+    Clinic,
+    ClinicMembership,
+    Organization,
+    OrganizationMembership,
+    PlatformMembership,
+    Role,
+    User,
+)
 from .service import decode_token
 
 # auto_error=False: a missing bearer header is not a 401 by itself any
@@ -298,6 +310,73 @@ def require_org_permission(permission: str) -> Callable:
         db: Annotated[AsyncSession, Depends(get_db)],
     ) -> None:
         if not await has_permission_for_org(db, ctx.organization_id, ctx.role, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission denied: {permission}",
+            )
+
+    return permission_checker
+
+
+class PlatformContext:
+    """Platform-scoped sibling of :class:`OrganizationContext` (platform
+    administration foundation, 2026-12-10). Resolved purely from the
+    caller's :class:`PlatformMembership` — never from
+    :class:`ClinicContext`/:class:`OrganizationContext` or any
+    :class:`ClinicMembership`/:class:`OrganizationMembership` row. No
+    ``*_id`` disambiguation parameter, unlike the clinic/organization
+    contexts: there is exactly one platform, so there is nothing to pick
+    between."""
+
+    def __init__(self, user: User, role: str):
+        self.user = user
+        self.role = role
+        self.user_id = user.id
+
+
+async def get_platform_context(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> PlatformContext:
+    """Get platform context for the current user.
+
+    403 when the caller has no :class:`PlatformMembership` row at all —
+    this is the one place a clinic `admin` or organization `org_admin`
+    wildcard role is deliberately never consulted (ADR 0048 §4's own
+    non-goal, extended a third time): platform administration is not a
+    privilege a tenant role can imply, it is its own disjoint scope.
+    """
+    membership = (
+        await db.execute(
+            select(PlatformMembership).where(PlatformMembership.user_id == current_user.id)
+        )
+    ).scalar_one_or_none()
+    if membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User is not a platform administrator",
+        )
+
+    role_row = await db.get(Role, membership.role_id)
+
+    return PlatformContext(
+        user=current_user,
+        role=role_row.name if role_row is not None else "",
+    )
+
+
+def require_platform_permission(permission: str) -> Callable:
+    """FastAPI dependency factory requiring a specific platform-scoped
+    permission. Same shape as :func:`require_org_permission`, checking
+    :func:`has_permission_for_platform` against :class:`PlatformContext`
+    instead of :class:`OrganizationContext`.
+    """
+
+    async def permission_checker(
+        ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+    ) -> None:
+        if not await has_permission_for_platform(db, ctx.role, permission):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied: {permission}",

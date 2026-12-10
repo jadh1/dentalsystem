@@ -243,6 +243,19 @@ class Role(Base, TimestampMixin):
     five clinic-system roles — see ``rbac.py``'s ``_load_org_role``.
     ``ON DELETE RESTRICT`` on ``organization_id`` mirrors
     ``department_id``'s own rationale.
+
+    ``scope='platform'`` (platform administration foundation, 2026-12-10)
+    adds a **third**, equally orthogonal scope — never a fourth
+    authorization engine, same template ADR 0048 already established for
+    organization. Resolved by the sibling platform functions in
+    ``rbac.py`` (``_load_platform_role``/``has_permission_for_platform``);
+    always ``clinic_id``/``department_id``/``organization_id`` all
+    ``NULL`` (enforced by the three ``ck_roles_platform_scope_excludes_*``
+    constraints below) — there is exactly one platform, so a
+    platform-scoped role is never namespaced under any tenant. Only two
+    rows ever exist (``platform_owner``, ``platform_admin``), seeded
+    directly by migration ``0019`` the same way migration ``0014`` seeded
+    the two organization-system roles.
     """
 
     __tablename__ = "roles"
@@ -280,7 +293,7 @@ class Role(Base, TimestampMixin):
             name="ck_roles_department_requires_custom",
         ),
         CheckConstraint(
-            "scope IN ('clinic', 'organization')",
+            "scope IN ('clinic', 'organization', 'platform')",
             name="ck_roles_scope_valid",
         ),
         # The two scopes never mix on one row (ADR 0048 §1).
@@ -295,6 +308,21 @@ class Role(Base, TimestampMixin):
         CheckConstraint(
             "scope = 'organization' OR organization_id IS NULL",
             name="ck_roles_clinic_scope_excludes_organization",
+        ),
+        # Platform scope never mixes with clinic/department/organization
+        # either (platform administration foundation, 2026-12-10) — same
+        # shape as the three constraints above, one more scope.
+        CheckConstraint(
+            "scope != 'platform' OR clinic_id IS NULL",
+            name="ck_roles_platform_scope_excludes_clinic",
+        ),
+        CheckConstraint(
+            "scope != 'platform' OR department_id IS NULL",
+            name="ck_roles_platform_scope_excludes_department",
+        ),
+        CheckConstraint(
+            "scope != 'platform' OR organization_id IS NULL",
+            name="ck_roles_platform_scope_excludes_organization",
         ),
     )
 
@@ -325,6 +353,73 @@ class OrganizationMembership(Base, TimestampMixin):
     user: Mapped["User"] = relationship(foreign_keys=[user_id])
     organization: Mapped["Organization"] = relationship(foreign_keys=[organization_id])
     role_ref: Mapped["Role"] = relationship(foreign_keys=[role_id])
+
+
+class PlatformMembership(Base, TimestampMixin):
+    """One row per platform administrator (platform administration
+    foundation, 2026-12-10) — the third scope's membership table,
+    structurally a sibling of :class:`OrganizationMembership` but
+    deliberately *not* multiplicity-matched to it: there is exactly one
+    platform, so a membership has no tenant FK at all, and ``user_id`` is
+    unique (a user either administers the platform or doesn't — never
+    two platform roles at once). Resolved only by
+    ``rbac.py``'s ``_load_platform_role``/``has_permission_for_platform``
+    via the sibling :class:`Role` rows with ``scope='platform'`` — never
+    falls back to, or is fallen back to by, :class:`ClinicMembership` or
+    :class:`OrganizationMembership` (see ADR 0049's explicit non-goal)."""
+
+    __tablename__ = "platform_memberships"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    role_id: Mapped[UUID] = mapped_column(ForeignKey("roles.id"), index=True)
+
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])
+    role_ref: Mapped["Role"] = relationship(foreign_keys=[role_id])
+
+
+class PlatformAuditLog(Base, TimestampMixin):
+    """Immutable record of every platform-administrative action
+    (platform administration foundation, 2026-12-10). Mirrors
+    ``AgentAuditLog``/``gdpr.ErasureAuditLog``'s shape: append-only,
+    actor + action + target + before/after details, no update path —
+    ``router_platform.py`` is the only writer, inside the same
+    transaction as the action it's recording, never a best-effort
+    after-the-fact log."""
+
+    __tablename__ = "platform_audit_logs"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    actor_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    action: Mapped[str] = mapped_column(String(100), index=True)
+    target_organization_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True, default=None
+    )
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+    actor: Mapped["User"] = relationship(foreign_keys=[actor_user_id])
+
+
+class PlatformSetting(Base, TimestampMixin):
+    """Generic platform-wide key/value configuration, runtime-editable
+    (platform administration foundation, 2026-12-10). Deliberately a
+    plain key/value table, not a per-feature column on some settings
+    row — the shape (key, value, updated_by) is identical for any future
+    global default (the WhatsApp monthly-quota default this increment
+    seeds, and whatever Stage C/E item needs one next), and a key/value
+    row costs nothing extra to make reusable, unlike a bespoke table
+    would. Read fresh on every check — no caching — so a platform
+    admin's edit is live on the very next request, with no restart, the
+    same "unconditionally DB-backed" posture ``rbac.py`` already
+    committed to post Q.25.4/Q.27."""
+
+    __tablename__ = "platform_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB)
+    updated_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, default=None
+    )
 
 
 class Permission(Base, TimestampMixin):
