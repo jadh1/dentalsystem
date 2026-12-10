@@ -297,6 +297,7 @@ class EmailService:
         message: EmailMessage,
         db: AsyncSession | None = None,
         clinic_id: UUID | None = None,
+        idempotency_key: str | None = None,
     ) -> EmailResult:
         """Send an email message.
 
@@ -304,6 +305,13 @@ class EmailService:
             message: The email message to send.
             db: Database session (required for clinic-specific config).
             clinic_id: Clinic UUID for per-clinic SMTP settings.
+            idempotency_key: SUB-A task 7 — forwarded verbatim to
+                ``provider.send()``. Stable across every retry of the
+                same outbox row (the caller derives it from the row's
+                own id), so a retry after an ambiguous outcome (e.g. a
+                timeout) reuses the identical key instead of looking
+                like a fresh send to a provider that supports idempotent
+                retries.
 
         Returns:
             EmailResult with the status of the operation.
@@ -387,7 +395,7 @@ class EmailService:
             message.from_email = settings.EMAIL_FROM_ADDRESS
             message.from_name = message.from_name or settings.EMAIL_FROM_NAME
 
-        return await provider.send(message)
+        return await provider.send(message, idempotency_key=idempotency_key)
 
     async def send_templated(
         self,
@@ -406,6 +414,7 @@ class EmailService:
         template_text: str | None = None,
         db: AsyncSession | None = None,
         clinic_id: UUID | None = None,
+        idempotency_key: str | None = None,
     ) -> EmailResult:
         """Send an email using a template.
 
@@ -428,6 +437,7 @@ class EmailService:
             template_text: Custom text template content (overrides file template).
             db: Database session (required for clinic-specific config).
             clinic_id: Clinic UUID for per-clinic SMTP settings.
+            idempotency_key: forwarded verbatim to ``send()`` — see its own docstring.
 
         Returns:
             EmailResult with the status of the operation.
@@ -546,7 +556,7 @@ class EmailService:
             bcc=bcc or [],
         )
 
-        return await self.send(message, db=db, clinic_id=clinic_id)
+        return await self.send(message, db=db, clinic_id=clinic_id, idempotency_key=idempotency_key)
 
     def _render_template(
         self,

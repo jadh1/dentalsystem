@@ -47,7 +47,8 @@ class ConsoleProvider(EmailProvider):
     def name(self) -> str:
         return "console"
 
-    async def send(self, message: EmailMessage) -> EmailResult:
+    async def send(self, message: EmailMessage, idempotency_key: str | None = None) -> EmailResult:
+        # idempotency_key: no network call, nothing to deduplicate — ignored.
         """Log the email to the console instead of sending.
 
         In production the full content never reaches the logs: only

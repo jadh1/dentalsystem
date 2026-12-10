@@ -204,6 +204,12 @@ class ResendProvider(EmailProvider):
                 message_id=message_id,
                 error_message=f"Resend request failed: {exc}",
                 provider_metadata={"retryable": True, "reason": "request_error"},
+                # A network-level failure (timeout, connection error) means
+                # we genuinely do not know whether Resend received and
+                # accepted the request before the failure — "ambiguous",
+                # not "transient": a retry here must go through the
+                # idempotent path (Task 7), never a bare fresh send.
+                failure_classification="ambiguous",
             )
 
         if response.status_code == _RATE_LIMIT_STATUS_CODE:
@@ -219,6 +225,7 @@ class ResendProvider(EmailProvider):
                     "status_code": response.status_code,
                     "retry_after": retry_after,
                 },
+                failure_classification="rate_limited",
             )
 
         if response.status_code in _AUTH_FAILURE_STATUS_CODES:
@@ -229,6 +236,11 @@ class ResendProvider(EmailProvider):
                 message_id=message_id,
                 error_message=f"Resend authentication failed (status {response.status_code})",
                 provider_metadata={"retryable": False, "status_code": response.status_code},
+                # 401/403: the exact same request will never succeed by
+                # retrying — a misconfigured/revoked key, not a transient
+                # condition. Stops the outbox from burning retry budget
+                # on it (Task 7).
+                failure_classification="permanent",
             )
 
         if response.status_code >= 400:
@@ -239,6 +251,7 @@ class ResendProvider(EmailProvider):
                 message_id=message_id,
                 error_message=f"Resend returned an error (status {response.status_code})",
                 provider_metadata={"retryable": True, "status_code": response.status_code},
+                failure_classification="transient",
             )
 
         try:

@@ -226,7 +226,8 @@ class SMTPProvider(EmailProvider):
                 error_message=str(e),
             )
 
-    async def send(self, message: EmailMessage) -> EmailResult:
+    async def send(self, message: EmailMessage, idempotency_key: str | None = None) -> EmailResult:
+        # idempotency_key: SMTP has no provider-side idempotency mechanism — ignored.
         """Send an email via SMTP asynchronously.
 
         The actual SMTP communication is done in a thread pool

@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 if TYPE_CHECKING:
@@ -67,6 +67,13 @@ class OutboundMessage:
     to_address: str  # email address or E.164 phone number
     clinic_id: UUID
     template_key: str
+    # SUB-A task 7: the outbox row's own id (CommunicationMessage.id),
+    # stable across every retry of the same row — an adapter that wants
+    # provider-side idempotent retries derives its idempotency key from
+    # this. None only for a call site that never had a persisted outbox
+    # row to begin with (none exist in this codebase today; kept
+    # optional rather than required so adding this field is additive).
+    id: UUID | None = None
     locale: str = "es"
     context: dict = field(default_factory=dict)
     to_name: str | None = None
@@ -101,6 +108,15 @@ class AdapterResult:
     # when present, and falls through to the usual exponential backoff
     # otherwise — no adapter is required to know or care about that detail.
     retry_after_seconds: float | None = None
+    # SUB-A task 7: precise failure classification (mirrors
+    # EmailResult.failure_classification) — read by the gateway's retry
+    # loop to decide HOW to retry, not just whether to. Any adapter may
+    # set this on a FAILED result; one that doesn't (WhatsApp, SMS, Push
+    # today) leaves it None and gets the existing generic backoff
+    # unchanged.
+    failure_classification: (
+        Literal["permanent", "transient", "rate_limited", "ambiguous"] | None
+    ) = None
 
     @property
     def is_sent(self) -> bool:

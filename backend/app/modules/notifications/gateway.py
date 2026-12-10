@@ -672,6 +672,7 @@ class NotificationGateway:
             to_address=msg.to_address,
             clinic_id=msg.clinic_id,
             template_key=msg.template_key,
+            id=msg.id,
             locale=_locale_of(msg),
             context=msg.context_data or {},
             to_name=(msg.context_data or {}).get("patient_name"),
@@ -721,6 +722,14 @@ class NotificationGateway:
                 msg,
                 result.error_message or "send failed",
                 retry_after_seconds=result.retry_after_seconds,
+                # SUB-A task 7: a "permanent" classification (e.g. a
+                # revoked/misconfigured credential) means retrying the
+                # exact same request will never succeed — stop consuming
+                # retry attempts immediately rather than burning the
+                # whole retry budget on a misconfiguration. Any other
+                # classification (including None, every non-email
+                # channel today) keeps the existing backoff unchanged.
+                permanent=(result.failure_classification == "permanent"),
             )
 
     @staticmethod
@@ -730,10 +739,24 @@ class NotificationGateway:
         error: str,
         *,
         retry_after_seconds: float | None = None,
+        permanent: bool = False,
     ) -> None:
         msg.status = "failed"
         msg.error_message = error[:2000]
-        if msg.attempts < msg.max_attempts:
+        if permanent:
+            # SUB-A task 7: a permanent failure (e.g. a revoked/
+            # misconfigured credential) means every remaining attempt
+            # would hit the identical error — exhaust the retry budget
+            # immediately rather than scheduling a next_attempt_at that
+            # would otherwise let dispatch_outbox keep re-selecting this
+            # row on the normal backoff schedule. attempts is clamped to
+            # max_attempts directly (not just leaving next_attempt_at
+            # unset) because dispatch_outbox's own WHERE clause treats a
+            # NULL next_attempt_at as "due now" — only the attempts
+            # ceiling actually excludes the row from re-selection.
+            msg.attempts = msg.max_attempts
+            msg.next_attempt_at = None
+        elif msg.attempts < msg.max_attempts:
             # A provider-suggested delay (e.g. a 429's Retry-After) wins
             # over our own exponential schedule when given; otherwise fall
             # through to the existing backoff unchanged.

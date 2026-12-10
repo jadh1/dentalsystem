@@ -48,6 +48,10 @@ class EmailAdapter:
         )
 
     async def send(self, db: AsyncSession, msg: OutboundMessage) -> AdapterResult:
+        # SUB-A task 7: a stable key derived from the outbox row's own id,
+        # so a retry of this exact row reuses the same idempotency key
+        # every attempt — never a fresh one.
+        idempotency_key = str(msg.id) if msg.id is not None else None
         result = await email_service.send_templated(
             to_email=msg.to_address,
             template_key=msg.template_key,
@@ -59,11 +63,22 @@ class EmailAdapter:
             template_text=msg.body_text,
             db=db,
             clinic_id=msg.clinic_id,
+            idempotency_key=idempotency_key,
         )
+        retry_after_seconds = None
+        if result.provider_metadata:
+            retry_after = result.provider_metadata.get("retry_after")
+            if retry_after is not None:
+                try:
+                    retry_after_seconds = float(retry_after)
+                except (TypeError, ValueError):
+                    retry_after_seconds = None
         return AdapterResult(
             status=_STATUS_MAP.get(result.status, SendStatus.FAILED),
             provider=result.provider,
             provider_message_id=result.message_id,
             error_message=result.error_message,
             sent_at=result.sent_at,
+            retry_after_seconds=retry_after_seconds,
+            failure_classification=result.failure_classification,
         )

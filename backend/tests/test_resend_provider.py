@@ -69,6 +69,7 @@ async def test_send_429_quota_exceeded_is_classified_retryable_not_skipped(respx
     assert result.provider_metadata is not None
     assert result.provider_metadata["retryable"] is True
     assert result.provider_metadata["retry_after"] == "30"
+    assert result.failure_classification == "rate_limited"
 
 
 @pytest.mark.asyncio
@@ -81,6 +82,35 @@ async def test_send_401_auth_failure_is_terminal_not_retryable(respx_mock) -> No
     assert result.status == EmailStatus.FAILED
     assert result.provider_metadata is not None
     assert result.provider_metadata["retryable"] is False
+    assert result.failure_classification == "permanent"
+
+
+@pytest.mark.asyncio
+async def test_send_403_is_also_classified_permanent(respx_mock) -> None:
+    respx_mock.post(RESEND_API_URL).mock(
+        return_value=httpx.Response(403, json={"message": "forbidden"})
+    )
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.failure_classification == "permanent"
+
+
+@pytest.mark.asyncio
+async def test_send_500_is_classified_transient(respx_mock) -> None:
+    respx_mock.post(RESEND_API_URL).mock(return_value=httpx.Response(500, json={"message": "oops"}))
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.status == EmailStatus.FAILED
+    assert result.failure_classification == "transient"
+
+
+@pytest.mark.asyncio
+async def test_send_network_error_is_classified_ambiguous(respx_mock) -> None:
+    respx_mock.post(RESEND_API_URL).mock(side_effect=httpx.ConnectTimeout("timed out"))
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.status == EmailStatus.FAILED
+    assert result.failure_classification == "ambiguous"
 
 
 @pytest.mark.asyncio
