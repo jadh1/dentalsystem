@@ -162,6 +162,7 @@ class NotificationsModule(BaseModule):
         from .tasks import (
             dispatch_outbox,
             process_appointment_reminders,
+            purge_expired_webhook_events_tick,
             reconcile_pending_webhook_events_tick,
             recover_stuck_sending,
         )
@@ -194,6 +195,13 @@ class NotificationsModule(BaseModule):
                 trigger="interval",
                 trigger_args={"minutes": 5},
                 name="Reconcile pending email webhook events (SUB-A task 5, every 5 minutes)",
+            ),
+            ScheduledJob(
+                id="notifications_purge_expired_webhook_events",
+                func=purge_expired_webhook_events_tick,
+                trigger="cron",
+                trigger_args={"hour": 3, "minute": 0},
+                name="Purge expired email webhook events (SUB-A task 9, daily 03:00)",
             ),
         ]
 

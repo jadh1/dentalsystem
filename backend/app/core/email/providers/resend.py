@@ -260,7 +260,11 @@ class ResendProvider(EmailProvider):
             data = {}
         resend_message_id = data.get("id") if isinstance(data, dict) else None
 
-        logger.info(f"Email sent via Resend: {message.subject} to {message.to_email}")
+        # SUB-A task 9: never log the raw recipient address or subject
+        # (CLAUDE.md: no raw patient email addresses or sensitive
+        # subjects in operational logs) — the provider's own message_id
+        # is enough to correlate this send in the logs.
+        logger.info(f"Email sent via Resend (message_id={resend_message_id or message_id})")
         return EmailResult(
             status=EmailStatus.SUCCESS,
             provider=self.name,

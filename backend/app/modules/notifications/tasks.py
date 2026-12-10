@@ -95,6 +95,20 @@ async def reconcile_pending_webhook_events_tick() -> None:
         logger.error("Webhook reconciliation tick failed: %s", exc, exc_info=True)
 
 
+async def purge_expired_webhook_events_tick() -> None:
+    """Scheduled tick: purge EmailWebhookEvent rows past the retention
+    window (SUB-A task 9)."""
+    from app.modules.notifications.webhook_retention import purge_expired_webhook_events
+
+    try:
+        async with async_session_maker() as db:
+            deleted = await purge_expired_webhook_events(db)
+            if deleted:
+                logger.info("Webhook retention tick: purged %d expired event(s)", deleted)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Webhook retention tick failed: %s", exc, exc_info=True)
+
+
 async def recover_stuck_sending() -> None:
     """Scheduled tick: reclaim rows stuck in 'sending' past the crash-
     recovery threshold (bug A2). See ``NotificationGateway
