@@ -1,5 +1,6 @@
 {
   "clinicalNotes": {
+    "title": "క్లినికల్ గమనికలు",
     "types": {
       "administrative": "పరిపాలనా",
       "diagnosis": "రోగనిర్ధారణ",

@@ -52,10 +52,16 @@ guardNoNativeDateInput('duplicate date-range filters no longer use a native date
 // valid_from/valid_until). Same leaf-level swap, same guard shape.
 const PHASE_2_MODULE_FILES = [
   'payments/frontend/components/PaymentCreateModal.vue',
-  'billing/frontend/pages/invoices/new.vue',
+  // Corrected 2026-12-10 (found investigating two unrelated Phase-7
+  // test failures): 'invoices/new.vue' and 'budgets/new.vue' are thin
+  // deep-link wrappers that only render these modals pre-opened — they
+  // have never had a date field of their own since "New invoice"/"New
+  // quote" became modals. The actual due_date/valid_from/valid_until
+  // fields (and their DatePicker usage) live here.
+  'billing/frontend/components/billing/NewInvoiceModal.vue',
   'billing/frontend/pages/invoices/[id]/edit.vue',
   'billing/frontend/pages/invoices/from-budget/[budgetId].vue',
-  'budget/frontend/pages/budgets/new.vue',
+  'budget/frontend/components/budget/NewBudgetModal.vue',
   'budget/frontend/pages/budgets/[id].vue'
 ].map(p => resolve(MODULES_ROOT, p))
 

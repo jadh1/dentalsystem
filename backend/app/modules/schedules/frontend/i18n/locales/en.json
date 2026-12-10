@@ -46,6 +46,7 @@
       "end": "End"
     },
     "overrides": {
+      "title": "Working hours override",
       "startDate": "Start date",
       "endDate": "End date",
       "kind": "Type",

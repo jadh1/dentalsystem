@@ -1,5 +1,6 @@
 {
   "clinicalNotes": {
+    "title": "மருத்துவக் குறிப்புகள்",
     "types": {
       "administrative": "நிர்வாகம்",
       "diagnosis": "நோயறிதல்",

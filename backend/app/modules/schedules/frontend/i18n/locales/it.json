@@ -46,6 +46,7 @@
       "end": "Fine"
     },
     "overrides": {
+      "title": "Eccezione orario di lavoro",
       "startDate": "Data di inizio",
       "endDate": "Data di fine",
       "kind": "Tipo",

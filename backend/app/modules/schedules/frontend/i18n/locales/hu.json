@@ -46,6 +46,7 @@
       "end": "Befejezés"
     },
     "overrides": {
+      "title": "Munkaidő kivétel",
       "startDate": "Kezdő dátum",
       "endDate": "Záró dátum",
       "kind": "Típus",

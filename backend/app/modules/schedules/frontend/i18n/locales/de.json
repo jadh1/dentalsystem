@@ -46,6 +46,7 @@
       "end": "Ende"
     },
     "overrides": {
+      "title": "Ausnahme der Arbeitszeiten",
       "startDate": "Startdatum",
       "endDate": "Enddatum",
       "kind": "Typ",
