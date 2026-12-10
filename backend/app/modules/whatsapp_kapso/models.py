@@ -105,6 +105,22 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
     templates_auto_provisioned_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )
+    # Phase 7 (doctor-facing UI): Meta's own ``verified_name`` for this
+    # number, captured from Kapso's phone-number listing — confirmed
+    # present in that response schema (2026-12-10), distinct from
+    # ``display_phone_number`` (the number itself). Null until the next
+    # successful capture point runs (onboarding completion or
+    # reconciliation) for a given row — never fabricated, never backfilled
+    # by guesswork.
+    verified_business_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    # Phase 7: set when a clinic asks, from the doctor-facing UI, to move
+    # an existing WhatsApp API-provider number onto Dentisflow. Durable
+    # record for an operator to action per docs/checklists/whatsapp-
+    # existing-number-assisted-onboarding.md — nothing here automates
+    # that process; see KapsoService.request_assisted_onboarding.
+    assisted_onboarding_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)

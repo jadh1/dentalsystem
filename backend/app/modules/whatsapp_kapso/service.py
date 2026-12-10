@@ -1316,11 +1316,40 @@ class KapsoService:
         row.phone_number_id = None
         row.business_account_id = None
         row.display_phone_number = None
+        row.verified_business_name = None
         row.is_active = False
         row.is_verified = False
         row.connection_status = "disconnected"
         await db.commit()
         return row
+
+    @staticmethod
+    async def request_assisted_onboarding(db: AsyncSession, clinic_id: UUID) -> datetime:
+        """Record that a clinic asked, from the doctor-facing UI, to move
+        an existing WhatsApp API-provider number onto Dentisflow.
+
+        Deliberately does nothing beyond durably recording the request
+        and the moment it was made: per ``docs/checklists/whatsapp-
+        existing-number-assisted-onboarding.md``, this is a disconnect-
+        and-reconnect process requiring explicit written authorization
+        from the product owner and informed clinic consent before any
+        human, let alone this codebase, touches a real number. There is
+        no automation to trigger here, and none should be added without
+        a separate, explicit decision.
+        """
+        row = await KapsoService.get_settings(db, clinic_id)
+        if row is None:
+            row = WhatsappKapsoSettings(clinic_id=clinic_id)
+            db.add(row)
+        requested_at = datetime.now(UTC)
+        row.assisted_onboarding_requested_at = requested_at
+        await db.commit()
+        logger.info(
+            "whatsapp_kapso: clinic %s requested assisted onboarding for an existing "
+            "number — needs manual operator follow-up, nothing automated here",
+            clinic_id,
+        )
+        return requested_at
 
     @staticmethod
     async def reconcile_pending_onboarding(db: AsyncSession, limit: int = 50) -> int:
@@ -1514,7 +1543,16 @@ class KapsoService:
                 {
                     "phone_number_id": phone_number_id,
                     "business_account_id": number.get("business_account_id"),
-                    "display_phone_number": number.get("name"),
+                    # Phase 7 fix: ``name`` is this number's own internal
+                    # *label* per Kapso's documented schema, not the phone
+                    # number — ``display_phone_number`` is the correct
+                    # field (confirmed 2026-12-10). The prior code read
+                    # ``name`` here, which would have stored a label
+                    # string (or nothing) as the clinic's displayed number
+                    # for any clinic recovered through this dropped-
+                    # webhook path specifically.
+                    "display_phone_number": number.get("display_phone_number"),
+                    "verified_name": number.get("verified_name") or number.get("display_name"),
                 },
             )
         except ValueError:
@@ -1708,6 +1746,34 @@ class KapsoService:
         await handler(db, row, payload)
 
     @staticmethod
+    async def _best_effort_verified_name(
+        customer_id: str | None, phone_number_id: str
+    ) -> str | None:
+        """Phase 7: fetch Meta's ``verified_name`` for a just-connected
+        number so the doctor-facing UI can show a real business name
+        instead of a raw identifier. Never raises — a Kapso hiccup here
+        must not block onboarding completion, which already happened by
+        the time this runs; the UI simply shows no business name yet,
+        same as any clinic connected before this field existed."""
+        if not customer_id:
+            return None
+        try:
+            numbers = await client.list_phone_numbers(
+                settings.KAPSO_API_KEY, customer_id=customer_id
+            )
+        except Exception as exc:  # noqa: BLE001 — best-effort, never blocks onboarding
+            logger.warning(
+                "whatsapp_kapso: could not fetch verified_name for phone_number_id %s: %s",
+                phone_number_id,
+                exc,
+            )
+            return None
+        for entry in numbers:
+            if (entry.get("id") or entry.get("phone_number_id")) == phone_number_id:
+                return entry.get("verified_name") or entry.get("display_name")
+        return None
+
+    @staticmethod
     async def _on_phone_number_created(
         db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
     ) -> None:
@@ -1744,6 +1810,18 @@ class KapsoService:
         row.phone_number_id = phone_number_id
         row.business_account_id = payload.get("business_account_id")
         row.display_phone_number = payload.get("display_phone_number")
+        # Phase 7: the platform webhook payload itself never carries a
+        # business name (confirmed against Kapso's docs, 2026-12-10) —
+        # best-effort fetch it from the phone-number listing instead.
+        # Never blocks completion: a transient Kapso error here just
+        # means the doctor-facing UI shows no business name yet, not
+        # that onboarding failed.
+        if "verified_name" in payload:
+            row.verified_business_name = payload.get("verified_name")
+        else:
+            row.verified_business_name = await KapsoService._best_effort_verified_name(
+                row.kapso_customer_id, phone_number_id
+            )
 
         await client.create_number_webhook(
             settings.KAPSO_API_KEY,

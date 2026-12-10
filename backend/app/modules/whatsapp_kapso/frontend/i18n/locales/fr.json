@@ -1,79 +1,70 @@
 {
   "whatsapp_kapso": {
     "settings": {
-      "title": "WhatsApp (Kapso)",
-      "description": "Connectez le numéro WhatsApp de la clinique via Kapso pour envoyer et recevoir des messages."
-    },
-    "connection": "Connexion",
-    "verified": "Vérifié",
-    "notVerified": "Non vérifié",
-    "apiKey": "Clé API Kapso",
-    "phoneNumberId": "Phone number ID",
-    "businessAccountId": "Business account ID",
-    "businessAccountHelp": "Nécessaire pour synchroniser les modèles approuvés.",
-    "displayPhone": "Numéro visible",
-    "webhookSecret": "Secret du webhook",
-    "secretStored": "Enregistré. Laissez vide pour le conserver.",
-    "webhook": "Webhook",
-    "webhookHelp": "Collez cette URL dans les paramètres webhook de Kapso pour recevoir les statuts et les réponses.",
-    "copy": "Copier",
-    "copied": "URL copiée",
-    "templates": "Modèles",
-    "sync": "Synchroniser",
-    "noTemplates": "Aucun modèle approuvé. Synchronisez pour les récupérer depuis Kapso.",
-    "notificationType": "Type de notification",
-    "template": "Modèle",
-    "map": "Associer",
-    "mapped": "Modèle associé",
-    "mapError": "Impossible d'associer le modèle",
-    "test": "Envoi test",
-    "sendTest": "Envoyer un test",
-    "testOk": "Message test envoyé",
-    "testFail": "Échec de l'envoi du test",
-    "saved": "Paramètres enregistrés",
-    "saveError": "Impossible d'enregistrer",
-    "synced": "{n} modèles synchronisés",
-    "syncError": "Impossible de synchroniser",
-    "types": {
-      "appointment_confirmation": "Confirmation de rendez-vous",
-      "appointment_reminder": "Rappel de rendez-vous",
-      "appointment_cancelled": "Annulation de rendez-vous",
-      "appointment_reschedule": "Report de rendez-vous",
-      "budget_sent": "Devis envoyé",
-      "budget_accepted": "Devis accepté",
-      "budget_reminder": "Rappel de devis",
-      "invoice_sent": "Facture envoyée",
-      "recall_reminder": "Rappel de suivi",
-      "welcome": "Bienvenue",
-      "prescription_issued": "Ordonnance délivrée",
-      "payment_recorded": "Paiement enregistré",
-      "credit_note_issued": "Avoir émis",
-      "treatment_completed": "Traitement terminé"
+      "title": "WhatsApp",
+      "description": "Envoyez des rappels de rendez-vous, des confirmations et plus encore via WhatsApp."
     },
     "onboarding": {
       "label": "Envoi WhatsApp",
-      "description": "WhatsApp est le canal préféré de la clinique mais Kapso n'est pas encore connecté. Connectez-le pour que les messages automatiques puissent partir."
+      "description": "WhatsApp est le canal préféré de la clinique mais il n'est pas encore connecté. Connectez-le pour que les messages automatiques puissent partir."
     },
-    "central": {
-      "title": "Connecter WhatsApp Business",
-      "status": {
-        "unconfigured": "Non connecté",
-        "pending": "Connexion en cours…",
-        "connected": "Connecté",
-        "error": "Erreur",
-        "disconnected": "Déconnecté"
-      },
-      "selfManagedActive": "Cette clinique utilise son propre compte Kapso (voir Connexion ci-dessous).",
-      "unavailable": "La connexion centralisée WhatsApp n'est pas disponible sur ce déploiement.",
-      "description": "Connectez votre numéro WhatsApp via le compte Dentisflow — aucun compte Kapso, clé API ni configuration de webhook requis.",
-      "connect": "Connecter WhatsApp Business",
-      "reconnect": "Reconnecter",
-      "disconnect": "Déconnecter",
-      "disconnected": "WhatsApp déconnecté",
-      "disconnectError": "Impossible de déconnecter",
-      "connectError": "Impossible de démarrer la connexion",
-      "pendingHelp": "Terminez la configuration dans la fenêtre ouverte. Cette page se met à jour automatiquement une fois terminé.",
-      "useOwnAccount": "Utiliser mon propre compte Kapso"
+    "status": {
+      "not_connected": "Non connecté",
+      "awaiting_authorization": "Connexion en cours…",
+      "action_required": "Action requise",
+      "processing_issue": "Finalisation de la connexion…",
+      "connected_preparing": "Connecté — préparation en cours",
+      "operational": "Connecté",
+      "limited": "Connecté",
+      "temporarily_unavailable": "Temporairement indisponible",
+      "disconnected": "Déconnecté"
+    },
+    "statusHelp": {
+      "not_connected": "Connectez le numéro WhatsApp de la clinique pour commencer à envoyer des messages aux patients.",
+      "awaiting_authorization": "Terminez l'autorisation dans la fenêtre qui s'est ouverte. Cette page se met à jour automatiquement une fois terminé.",
+      "action_required": "La fenêtre de connexion a expiré avant d'être terminée. Recommencez quand vous êtes prêt.",
+      "processing_issue": "Cela prend un peu plus de temps que d'habitude. Notre équipe a été informée — aucune action de votre part n'est nécessaire.",
+      "connected_preparing": "WhatsApp est connecté. Nous finalisons la configuration — cela prend généralement quelques minutes.",
+      "operational": "WhatsApp est connecté et prêt à envoyer et recevoir des messages.",
+      "limited": "Certains messages peuvent être retardés pendant que nous finalisons la configuration. Aucune action de votre part n'est nécessaire.",
+      "temporarily_unavailable": "Nous résolvons un problème temporaire sur cette connexion. Aucune action de votre part n'est nécessaire.",
+      "disconnected": "WhatsApp a été déconnecté. Reconnectez-vous quand vous êtes prêt."
+    },
+    "phoneLabel": "Numéro WhatsApp",
+    "businessLabel": "Nom de l'entreprise",
+    "connect": "Connecter WhatsApp",
+    "reconnect": "Reconnecter",
+    "disconnect": "Déconnecter",
+    "disconnectConfirmTitle": "Déconnecter WhatsApp ?",
+    "disconnectConfirmBody": "Votre clinique n'enverra et ne recevra plus de messages WhatsApp jusqu'à la reconnexion.",
+    "disconnected": "WhatsApp déconnecté",
+    "disconnectError": "Impossible de déconnecter",
+    "connectError": "Impossible de démarrer la connexion",
+    "continueInWindow": "Continuez dans la fenêtre qui vient de s'ouvrir.",
+    "chooseWay": {
+      "title": "Comment souhaitez-vous vous connecter ?",
+      "coexistenceTitle": "Conserver mon numéro WhatsApp actuel",
+      "coexistenceDescription": "Votre numéro continue de fonctionner dans l'application WhatsApp Business, tandis que Dentisflow envoie et reçoit également via ce numéro.",
+      "dedicatedTitle": "Utiliser un nouveau numéro",
+      "dedicatedDescription": "Connectez un numéro qui n'est pas déjà actif sur WhatsApp, dédié aux messages automatiques.",
+      "continue": "Continuer"
+    },
+    "existingProvider": {
+      "title": "Déjà sur WhatsApp via un autre prestataire ?",
+      "description": "Déplacer un numéro existant implique de le déconnecter ailleurs, puis de le reconnecter ici — ce n'est ni instantané ni automatique. Nous enregistrerons votre demande pour que notre équipe puisse l'examiner.",
+      "request": "Demander une assistance",
+      "requested": "Demande enregistrée."
+    },
+    "notifications": {
+      "title": "Préférences de notification",
+      "description": "Choisissez quels messages aux patients utilisent WhatsApp.",
+      "manage": "Gérer les préférences de notification"
+    },
+    "quota": {
+      "title": "Quota de messages",
+      "unavailable": "Les informations de quota ne sont pas encore disponibles.",
+      "remaining": "{remaining} messages restants sur {allowance} pour cette période",
+      "resets": "Renouvellement le {date}"
     }
   }
 }

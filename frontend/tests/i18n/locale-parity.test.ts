@@ -458,31 +458,61 @@ const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
   // full locale-parity suite passes as part of the 2026-12-08 patient-import
   // i18n registration task — not otherwise in scope for that task.
   schedules: new Set(['schedules.availability.confirmOutsideTitle']),
+  // 2026-12-10: Phase 7 ("fully managed WhatsApp" mandate) replaced the
+  // entire doctor-facing settings page — the old technical keys this Set
+  // previously allowlisted (central.*, the manual template-mapping UI,
+  // raw credential fields) are gone from every locale, not just
+  // partially translated, so they're removed below rather than kept.
+  // The new doctor-facing vocabulary ships en/fr/ar only, same
+  // mechanism as every other entry in this map — translator review
+  // pending for the rest, which fall back to English in the meantime.
   whatsapp_kapso: new Set([
-    'whatsapp_kapso.types.prescription_issued',
-    'whatsapp_kapso.types.payment_recorded',
-    'whatsapp_kapso.types.credit_note_issued',
-    'whatsapp_kapso.types.treatment_completed',
-    // 2026-12-07: central-credential architecture "Connect WhatsApp
-    // Business" onboarding card — shipped en/ar/fr only, same mechanism
-    // as the four keys above; translator review pending for the rest.
-    'whatsapp_kapso.central.title',
-    'whatsapp_kapso.central.status.unconfigured',
-    'whatsapp_kapso.central.status.pending',
-    'whatsapp_kapso.central.status.connected',
-    'whatsapp_kapso.central.status.error',
-    'whatsapp_kapso.central.status.disconnected',
-    'whatsapp_kapso.central.selfManagedActive',
-    'whatsapp_kapso.central.unavailable',
-    'whatsapp_kapso.central.description',
-    'whatsapp_kapso.central.connect',
-    'whatsapp_kapso.central.reconnect',
-    'whatsapp_kapso.central.disconnect',
-    'whatsapp_kapso.central.disconnected',
-    'whatsapp_kapso.central.disconnectError',
-    'whatsapp_kapso.central.connectError',
-    'whatsapp_kapso.central.pendingHelp',
-    'whatsapp_kapso.central.useOwnAccount'
+    'whatsapp_kapso.status.not_connected',
+    'whatsapp_kapso.status.awaiting_authorization',
+    'whatsapp_kapso.status.action_required',
+    'whatsapp_kapso.status.processing_issue',
+    'whatsapp_kapso.status.connected_preparing',
+    'whatsapp_kapso.status.operational',
+    'whatsapp_kapso.status.limited',
+    'whatsapp_kapso.status.temporarily_unavailable',
+    'whatsapp_kapso.status.disconnected',
+    'whatsapp_kapso.statusHelp.not_connected',
+    'whatsapp_kapso.statusHelp.awaiting_authorization',
+    'whatsapp_kapso.statusHelp.action_required',
+    'whatsapp_kapso.statusHelp.processing_issue',
+    'whatsapp_kapso.statusHelp.connected_preparing',
+    'whatsapp_kapso.statusHelp.operational',
+    'whatsapp_kapso.statusHelp.limited',
+    'whatsapp_kapso.statusHelp.temporarily_unavailable',
+    'whatsapp_kapso.statusHelp.disconnected',
+    'whatsapp_kapso.phoneLabel',
+    'whatsapp_kapso.businessLabel',
+    'whatsapp_kapso.connect',
+    'whatsapp_kapso.reconnect',
+    'whatsapp_kapso.disconnect',
+    'whatsapp_kapso.disconnectConfirmTitle',
+    'whatsapp_kapso.disconnectConfirmBody',
+    'whatsapp_kapso.disconnected',
+    'whatsapp_kapso.disconnectError',
+    'whatsapp_kapso.connectError',
+    'whatsapp_kapso.continueInWindow',
+    'whatsapp_kapso.chooseWay.title',
+    'whatsapp_kapso.chooseWay.coexistenceTitle',
+    'whatsapp_kapso.chooseWay.coexistenceDescription',
+    'whatsapp_kapso.chooseWay.dedicatedTitle',
+    'whatsapp_kapso.chooseWay.dedicatedDescription',
+    'whatsapp_kapso.chooseWay.continue',
+    'whatsapp_kapso.existingProvider.title',
+    'whatsapp_kapso.existingProvider.description',
+    'whatsapp_kapso.existingProvider.request',
+    'whatsapp_kapso.existingProvider.requested',
+    'whatsapp_kapso.notifications.title',
+    'whatsapp_kapso.notifications.description',
+    'whatsapp_kapso.notifications.manage',
+    'whatsapp_kapso.quota.title',
+    'whatsapp_kapso.quota.unavailable',
+    'whatsapp_kapso.quota.remaining',
+    'whatsapp_kapso.quota.resets'
   ]),
   telephony: new Set([
     'telephony.calls.agentExtension',

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 7** — doctor-facing connection
+  experience. New clinic-safe `GET /whatsapp_kapso/connection` contract (never a raw
+  provider identifier/credential) backed by `readiness.derive_doctor_facing_status`, a
+  pure function mapping existing Phase 2/3/6 evidence to a 9-value status enum that never
+  tells a clinic to fix an internal/provider problem (payment, templates, transport,
+  dead letters, account restriction all map to `limited`/`temporarily_unavailable`).
+  Completely rewritten `KapsoSettingsPage.vue` — no raw inputs, a guided connect flow
+  (coexistence vs. dedicated), a disconnect confirmation modal, and links to the existing
+  notification-settings page instead of duplicating it. New "request assisted setup" flow
+  (`POST /assisted-onboarding-request`) durably records a request for an operator to
+  action per the existing assisted-onboarding checklist — nothing automated. New
+  `verified_business_name` capture (confirmed available in Kapso's phone-number-listing
+  schema) plus a fix for a real, independently-discovered bug in the dropped-webhook
+  recovery path (it read the wrong field — `name`, a label — into `display_phone_number`).
+  19 new backend tests, 5 new frontend tests. See module `CLAUDE.md` for the full write-up.
+
 - feat: **WhatsApp "fully managed" mandate, Phase 6** — monitoring. Closes the
   dead-lettered-event visibility gap flagged (not built) during Phases 1/2: new
   `KapsoService.count_dead_lettered_events` (tenant-scoped counts of

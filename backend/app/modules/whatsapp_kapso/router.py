@@ -23,10 +23,13 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
-from .readiness import DimensionStatus, get_readiness
+from .readiness import DimensionStatus, ReadinessState, derive_doctor_facing_status, get_readiness
 from .schemas import (
+    KapsoAssistedOnboardingResponse,
+    KapsoConnectionResponse,
     KapsoOnboardRequest,
     KapsoOnboardResponse,
+    KapsoQuotaResponse,
     KapsoReadinessDimension,
     KapsoReadinessResponse,
     KapsoSettingsResponse,
@@ -92,8 +95,8 @@ def _enforce_webhook_rate_limit(item, key: str) -> None:
 
 def _settings_response(settings) -> KapsoSettingsResponse:
     return KapsoSettingsResponse(
-        phone_number_id=settings.phone_number_id if settings else None,
-        business_account_id=settings.business_account_id if settings else None,
+        has_phone_number=bool(settings and settings.phone_number_id),
+        has_business_account=bool(settings and settings.business_account_id),
         display_phone_number=settings.display_phone_number if settings else None,
         has_api_key=bool(settings and settings.api_key_encrypted),
         has_webhook_secret=bool(settings and settings.webhook_secret_encrypted),
@@ -170,6 +173,73 @@ async def readiness(
     )
 
 
+def _quota_response(dim: DimensionStatus) -> KapsoQuotaResponse:
+    return KapsoQuotaResponse(
+        available=dim.state not in (ReadinessState.NOT_APPLICABLE, ReadinessState.UNKNOWN),
+    )
+
+
+async def _connection_response(db: AsyncSession, ctx: ClinicContext) -> KapsoConnectionResponse:
+    settings_row = await KapsoService.get_settings(db, ctx.clinic_id)
+    result = await get_readiness(db, ctx.clinic_id, ctx.organization_id)
+    doctor_status = derive_doctor_facing_status(result, settings_row)
+    can_reconnect = bool(
+        app_settings.KAPSO_API_KEY
+        and (settings_row is None or settings_row.credential_mode != "self_managed")
+        and (settings_row is None or settings_row.connection_status != "connected")
+    )
+    can_disconnect = bool(
+        settings_row is not None
+        and settings_row.credential_mode == "centrally_managed"
+        and settings_row.connection_status != "disconnected"
+    )
+    return KapsoConnectionResponse(
+        status=doctor_status.value,
+        business_name=settings_row.verified_business_name if settings_row else None,
+        display_phone_number=settings_row.display_phone_number if settings_row else None,
+        connection_type=settings_row.connection_type if settings_row else None,
+        can_reconnect=can_reconnect,
+        can_disconnect=can_disconnect,
+        central_onboarding_available=bool(app_settings.KAPSO_API_KEY),
+        quota=_quota_response(result.organization_quota),
+    )
+
+
+@router.get("/connection", response_model=ApiResponse[KapsoConnectionResponse])
+async def connection(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoConnectionResponse]:
+    """Phase 7 ("fully managed WhatsApp" mandate): the doctor-facing,
+    clinic-safe connection summary — the only endpoint the simplified
+    settings UI calls to render its status. Derived entirely from the
+    same authoritative ``readiness.get_readiness`` Phase 2 already
+    computes (never a second, competing judgment). Deliberately excludes
+    every raw provider identifier, credential, and technical diagnostic
+    that ``/settings`` and ``/readiness`` still carry for admin/
+    diagnostic use — see the module CLAUDE.md's Phase 7 section.
+    """
+    return ApiResponse(data=await _connection_response(db, ctx))
+
+
+@router.post(
+    "/assisted-onboarding-request",
+    response_model=ApiResponse[KapsoAssistedOnboardingResponse],
+)
+async def assisted_onboarding_request(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoAssistedOnboardingResponse]:
+    """Records that this clinic wants to move an existing WhatsApp
+    API-provider number onto Dentisflow. Nothing here is automated — see
+    ``docs/checklists/whatsapp-existing-number-assisted-onboarding.md``
+    and ``KapsoService.request_assisted_onboarding``."""
+    requested_at = await KapsoService.request_assisted_onboarding(db, ctx.clinic_id)
+    return ApiResponse(data=KapsoAssistedOnboardingResponse(requested_at=requested_at))
+
+
 @router.post("/onboard", response_model=ApiResponse[KapsoOnboardResponse])
 async def onboard(
     data: KapsoOnboardRequest,
@@ -204,20 +274,22 @@ async def onboard(
     )
 
 
-@router.post("/onboard/disconnect", response_model=ApiResponse[KapsoSettingsResponse])
+@router.post("/onboard/disconnect", response_model=ApiResponse[KapsoConnectionResponse])
 async def disconnect_central(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-) -> ApiResponse[KapsoSettingsResponse]:
+) -> ApiResponse[KapsoConnectionResponse]:
     """Disconnect a centrally-managed clinic's number. Local-only — does
     not touch the customer/number on Kapso's own platform. Re-onboarding
-    later reuses the same Kapso customer (never recreated)."""
+    later reuses the same Kapso customer (never recreated). Returns the
+    same clinic-safe connection summary ``/connection`` does (Phase 7) —
+    never the raw-identifier-carrying ``KapsoSettingsResponse``."""
     try:
-        settings = await KapsoService.disconnect_centrally_managed(db, ctx.clinic_id)
+        await KapsoService.disconnect_centrally_managed(db, ctx.clinic_id)
     except KapsoNotConfiguredError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
-    return ApiResponse(data=_settings_response(settings))
+    return ApiResponse(data=await _connection_response(db, ctx))
 
 
 @router.post("/templates/sync", response_model=ApiResponse[list[KapsoTemplateResponse]])

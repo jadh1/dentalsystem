@@ -725,6 +725,26 @@ async def test_readiness_response_does_not_leak_kapso_customer_id(
     resp = await client.get("/api/v1/whatsapp_kapso/readiness", headers=auth_headers)
     assert resp.status_code == 200
     assert row.kapso_customer_id not in resp.text
+    # Phase 7 final-acceptance audit (2026-12-10): a real, independently-
+    # discovered leak — _connection_status fell back to the raw Meta
+    # phone_number_id in its human-facing `detail` text whenever
+    # display_phone_number wasn't set (exactly this fixture's shape).
+    # Fixed at the source; this assertion is the regression guard.
+    assert "PNID-CUS" not in resp.text
+
+
+@pytest.mark.asyncio
+async def test_readiness_self_managed_detail_never_leaks_raw_phone_number_id(
+    client, auth_headers, test_clinic, db_session
+):
+    """Same leak, the self-managed branch of _connection_status."""
+    row = _self_managed_row(test_clinic.id, phone_number_id="PNID-SELF-LEAK")
+    db_session.add(row)
+    await db_session.commit()
+
+    resp = await client.get("/api/v1/whatsapp_kapso/readiness", headers=auth_headers)
+    assert resp.status_code == 200
+    assert "PNID-SELF-LEAK" not in resp.text
 
 
 @pytest.mark.asyncio

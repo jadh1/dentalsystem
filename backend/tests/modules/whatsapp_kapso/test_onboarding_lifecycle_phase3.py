@@ -247,7 +247,9 @@ async def test_reconcile_recovers_completed_setup_missing_its_webhook(
             {
                 "id": "PNID-RECOVERED",
                 "business_account_id": "BAID-RECOVERED",
-                "name": "+1 555 0199",
+                "name": "Front desk line",
+                "display_phone_number": "+1 555 0199",
+                "verified_name": "Acme Dental",
             }
         ]
 
@@ -260,6 +262,13 @@ async def test_reconcile_recovers_completed_setup_missing_its_webhook(
     assert row.connection_status == "connected"
     assert row.phone_number_id == "PNID-RECOVERED"
     assert row.business_account_id == "BAID-RECOVERED"
+    # Phase 7 fix: must read the dedicated ``display_phone_number`` field,
+    # never ``name`` (that's this number's own internal label on Kapso's
+    # side, confirmed via Kapso's documented schema — asserting a
+    # deliberately different value above would catch a regression back
+    # to the old, wrong field).
+    assert row.display_phone_number == "+1 555 0199"
+    assert row.verified_business_name == "Acme Dental"
     assert row.setup_link_id is None
     assert row.setup_link_expires_at is None
     assert webhook_calls["count"] == 1

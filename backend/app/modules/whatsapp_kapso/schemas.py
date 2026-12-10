@@ -19,8 +19,17 @@ class KapsoSettingsUpdate(BaseModel):
 
 
 class KapsoSettingsResponse(BaseModel):
-    phone_number_id: str | None
-    business_account_id: str | None
+    # Phase 7 final-acceptance audit (2026-12-10): phone_number_id and
+    # business_account_id are Meta/Kapso's own internal technical
+    # identifiers — meaningless to a human and not needed by anything
+    # that still calls this endpoint (confirmed: zero frontend
+    # consumers remain after Phase 7's rewrite). Reduced to booleans,
+    # the same "has a value, never the value itself" convention
+    # has_api_key/has_webhook_secret already use — data minimization,
+    # not a new permission/role. display_phone_number stays: it is the
+    # number itself, not a provider-internal identifier.
+    has_phone_number: bool
+    has_business_account: bool
     display_phone_number: str | None
     has_api_key: bool
     has_webhook_secret: bool
@@ -42,6 +51,46 @@ class KapsoSettingsResponse(BaseModel):
     central_onboarding_available: bool = Field(
         description="Whether this deployment has KAPSO_API_KEY configured at all."
     )
+
+
+class KapsoQuotaResponse(BaseModel):
+    """Phase 7: the organization-level WhatsApp quota contract, exposed
+    clinic-safe. ``available`` is only ever true once the dedicated
+    whatsapp-platform-admin worktree registers a real
+    ``OrganizationQuotaEligibilityProvider`` (see ``readiness.py``) — the
+    numeric fields stay ``None`` until that provider actually supplies
+    them. Never fabricated, never defaulted to implying unlimited usage.
+    """
+
+    available: bool
+    allowance: int | None = None
+    used: int | None = None
+    remaining: int | None = None
+    reset_at: datetime | None = None
+
+
+class KapsoConnectionResponse(BaseModel):
+    """Phase 7 ("fully managed WhatsApp" mandate): the doctor-facing,
+    clinic-safe connection summary. Deliberately excludes every raw
+    provider identifier, credential, and technical diagnostic that
+    :class:`KapsoReadinessResponse`/:class:`KapsoSettingsResponse` carry
+    for admin/diagnostic use — ``status`` is the one vocabulary a simple
+    UI needs, derived (never duplicated) from ``readiness.get_readiness``
+    via ``readiness.derive_doctor_facing_status``.
+    """
+
+    status: str
+    business_name: str | None = None
+    display_phone_number: str | None = None
+    connection_type: str | None = None
+    can_reconnect: bool
+    can_disconnect: bool
+    central_onboarding_available: bool
+    quota: KapsoQuotaResponse
+
+
+class KapsoAssistedOnboardingResponse(BaseModel):
+    requested_at: datetime
 
 
 class KapsoOnboardRequest(BaseModel):

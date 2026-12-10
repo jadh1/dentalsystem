@@ -863,6 +863,121 @@ existing columns.
 confirmation that a real dead-lettered row renders correctly on a live dashboard — NOT
 ATTEMPTED (no live Kapso webhook traffic was generated this session).
 
+## Doctor-facing connection experience (Phase 7 — "fully managed WhatsApp" mandate, 2026-12-10)
+
+### Audit first
+
+Read every existing piece this phase had to build on top of rather than duplicate: the old
+`KapsoSettingsPage.vue` (raw API key/webhook secret/phone-number-ID fields, a manual
+notification-type → template-name mapper, a raw test-send form — exactly what this phase
+removes); `readiness.get_readiness` (Phase 2, reused as the *only* source of truth, never
+re-derived); the onboarding/setup-link lifecycle (Phase 3); the template registry (Phase 4,
+confirmed: template selection/language/provisioning stay fully automatic, no UI needed);
+activation (Phase 5); dead-letter visibility (Phase 6, `event_processing_health`); and — the
+key discovery that reshaped section F's scope — the notifications module's own
+`/settings/communications/notifications` page already owns per-type channel/auto-send
+preferences and already links *to* this page when WhatsApp isn't connected
+(`notifications.channels.whatsappConnect`). This page links back rather than duplicating that
+table.
+
+### What was built
+
+- **A new clinic-safe contract.** `GET /whatsapp_kapso/connection` returns exactly
+  `status` (a 9-value `DoctorFacingStatus` enum), `business_name`, `display_phone_number`,
+  `connection_type`, `can_reconnect`/`can_disconnect`, `central_onboarding_available`, and a
+  `quota` object — never a raw `phone_number_id`/`business_account_id`/credential.
+  `readiness.derive_doctor_facing_status(readiness, settings)` is a pure function mapping the
+  existing `WhatsappReadiness` + `WhatsappKapsoSettings` down to that enum — it reuses Phase
+  2/3/6 evidence, never recomputes it. `POST /onboard/disconnect` now returns this same
+  contract instead of the raw-identifier-carrying `KapsoSettingsResponse` it used to.
+- **The status vocabulary is deliberately asymmetric about blame.** Every internal/provider
+  problem this derivation can see — payment eligibility, no approved template yet, transport
+  failures, a dead-lettered platform event, an account-level Kapso/Meta restriction — maps to
+  `limited` or `temporarily_unavailable`, never to an instruction aimed at the clinic.
+  `action_required` is reserved for the one case that genuinely needs the clinic to act: a
+  hosted authorization session that expired before they finished it. Verified by a dedicated
+  test parametrized over every internal blocker (`test_connected_with_an_internal_blocker_is_
+  limited_never_action_required`).
+- **A completely rewritten `KapsoSettingsPage.vue`.** No raw inputs at all — a status card,
+  a "Connect WhatsApp" flow that asks once (coexistence vs. a new dedicated number, the two
+  Kapso's setup-link API actually supports), a disconnect confirmation (`UModal`, never a
+  native `confirm()`), a notification-preferences card linking to the existing settings page,
+  and a message-allowance card that reads `quota.available` honestly (`unavailable` text, not
+  a fabricated number, until the quota worktree registers a real provider).
+- **"Request assisted setup."** `POST /assisted-onboarding-request` +
+  `KapsoService.request_assisted_onboarding` durably record (new
+  `assisted_onboarding_requested_at` column) that a clinic wants to move an existing
+  WhatsApp API-provider number — nothing is automated; per `docs/checklists/whatsapp-
+  existing-number-assisted-onboarding.md`, that remains a human, explicitly-authorized
+  process.
+- **`verified_business_name`.** Confirmed via Kapso's own documented phone-number-listing
+  schema (2026-12-10 investigation) that a real `verified_name` field exists — captured
+  best-effort (never blocks onboarding on failure) in `_on_phone_number_created` and the
+  dropped-webhook reconciliation path, so the doctor-facing card can show a real business
+  name instead of inventing one.
+- **A real, independently-discovered bug fixed as a byproduct.** The dropped-webhook recovery
+  path (`_reconcile_completed_without_webhook`) read `number.get("name")` into
+  `display_phone_number` — per Kapso's documented schema, `name` is the number's own internal
+  *label*, not the phone number; `display_phone_number` is the correct field. Any clinic
+  recovered through that specific path would have had the wrong (or empty) displayed number.
+  Fixed, with a regression test asserting a deliberately different `name` vs.
+  `display_phone_number` value in the fixture.
+
+### Deliberately not built — worktree boundaries honored
+
+No platform-admin role, permission, or dashboard. The old `/settings`/`/readiness` raw
+endpoints are untouched (still admin/diagnostic-reachable exactly as before) — Phase 7 adds a
+*new*, narrower contract alongside them rather than restricting the old ones, since actually
+restricting them to a "platform administrator" tier requires the real RBAC the dedicated
+whatsapp-platform-admin worktree owns. The self-managed (bring-your-own-Kapso-account)
+credential form is removed from this clinic-facing page — its raw fields are exactly what
+section H requires hidden — but the backend capability, model columns, and `PUT /settings`
+endpoint are untouched; no self-managed clinic's stored connection is affected, only the UI
+path to edit it, which has no replacement surface in this phase (flagged as an explicit gap
+below, not silently dropped). The organization-quota numeric fields
+(`allowance`/`used`/`remaining`/`reset_at`) stay `None` — no fabrication — until
+`organization_quota_provider_registry` has a real registered provider (Phase 8).
+
+### Verification
+
+Backend: 19 new tests (`test_phase7_doctor_facing.py`) — the full `DoctorFacingStatus`
+decision table (including the two tests enforcing section J's never-blame-the-clinic rule),
+`/connection`'s raw-identifier leak check (asserts the secret-marker strings never appear in
+the response text), `/onboard/disconnect`'s new contract, and the assisted-onboarding
+request's tenant isolation. Full backend regression (`whatsapp_kapso` + `notifications` +
+`test_integration_health.py` + both scheduled-jobs suites + alembic model parity): 372
+passed, 0 failed.
+
+Frontend: new `useKapsoConnection.ts` composable (clinic-safe contract only — the old
+`useKapso.ts` is untouched for whatever, if anything, still needs it) with 5 new tests
+(`useKapsoConnection.test.ts`) including an explicit assertion that the fetched connection
+object never carries `phone_number_id`/`business_account_id`/`api_key`. Full frontend
+regression (lint, typecheck, `vitest run`, production `nuxt build`): lint and typecheck
+clean; `vitest run` 624 passed, 2 failed — both pre-existing and unrelated to this phase
+(`clinicalNotes.title`/`schedules.overrides.title`/`orthodontics.title` i18n keys; a
+billing/budget native-date-input guard) — confirmed by name against files this phase never
+touched. Production build completed with zero errors/warnings. Fixed, as a direct
+consequence of the rewrite, two static-allowlist regressions this phase's removal of the old
+raw-input UI correctly triggered: `uinput-width-convention.test.ts` and
+`dropdown-width-convention.test.ts` had 8 stale entries for form fields that no longer exist;
+`locale-parity.test.ts`'s module-partial-keys allowlist and the 9 non-EN/FR/AR module locale
+files (`es`/`pt`/`ta`/`te`/`hi`/`de`/`pl`/`it`/`hu`) still carried the old technical key tree
+after it was removed from `en.json`/`fr.json`/`ar.json`, which the locale-parity orphan check
+correctly flagged — removed from all of them rather than re-added to `en.json`. One
+unrelated stray `whatsapp_kapso` key fragment in the *host* app's `pt-BR.json` overlay (3
+leftover keys) was also cleaned up for the same reason.
+
+**Not attempted**: a live, rendered screenshot of the actual interface — this sandbox has no
+headless browser available (the same, already-documented constraint as this repo's own
+Playwright E2E specs). Verified instead via the full automated chain above plus direct
+reading of the final template/i18n output.
+
+**Phase 7 status**: Implementation — COMPLETE, UNCOMMITTED (awaiting explicit authorization
+to commit, per standing instruction). Automated verification — PASSED. Live-browser visual
+verification — NOT ATTEMPTED (no headless browser in this environment). Live Meta/Kapso
+onboarding through the new UI — NOT ATTEMPTED (no live send/submission without separate
+authorization).
+
 ## Related ADRs
 
 - `docs/adr/0016-channel-adapter-architecture.md`

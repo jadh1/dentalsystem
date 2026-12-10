@@ -271,9 +271,14 @@ def _connection_status(settings: WhatsappKapsoSettings | None) -> DimensionStatu
         # fixed upsert_settings, a test fixture, an admin script — always
         # sets consistently, so it's the robust signal, not a proxy for one.
         if settings.phone_number_id:
+            # Phase 7 fix: never fall back to the raw Meta phone_number_id
+            # in human-facing text — the same exposure principle already
+            # documented and honored by _ownership_status below (never
+            # embeds the raw kapso_customer_id either). A row genuinely
+            # missing display_phone_number says so generically instead.
             return DimensionStatus(
                 ReadinessState.CONFIGURED,
-                f"Number {settings.display_phone_number or settings.phone_number_id} is "
+                f"Number {settings.display_phone_number or '(display number not set)'} is "
                 "connected (self-managed).",
                 evidence_at=settings.updated_at,
             )
@@ -284,7 +289,7 @@ def _connection_status(settings: WhatsappKapsoSettings | None) -> DimensionStatu
     if settings.connection_status == "connected" and settings.phone_number_id:
         return DimensionStatus(
             ReadinessState.CONFIGURED,
-            f"Number {settings.display_phone_number or settings.phone_number_id} is "
+            f"Number {settings.display_phone_number or '(display number not set)'} is "
             "registered as connected.",
             evidence_at=settings.updated_at,
         )
@@ -686,6 +691,97 @@ def _rollup(
         "Operational: real outbound delivery is confirmed by this backend's own recorded "
         "evidence, with no known blocking condition.",
     )
+
+
+class DoctorFacingStatus(StrEnum):
+    """ "Fully managed WhatsApp" mandate, Phase 7. A deliberately small,
+    doctor-safe vocabulary derived from :class:`WhatsappReadiness` and
+    :class:`WhatsappKapsoSettings` — never a second, independently
+    computed notion of connection health. Every internal/provider-side
+    problem this derivation can see (payment, templates, provider
+    transport, dead-lettered events, account restrictions) maps to
+    ``LIMITED`` or ``TEMPORARILY_UNAVAILABLE``, never to an instruction
+    aimed at the clinic — see router.py's own docstring on why a doctor
+    is never told to add a payment card, fix a webhook, buy credits, or
+    repair a template mapping. ``ACTION_REQUIRED`` is reserved for the
+    one case that genuinely needs the clinic to act: a hosted
+    authorization session that expired before they finished it.
+    """
+
+    NOT_CONNECTED = "not_connected"
+    AWAITING_AUTHORIZATION = "awaiting_authorization"
+    ACTION_REQUIRED = "action_required"
+    PROCESSING_ISSUE = "processing_issue"
+    CONNECTED_PREPARING = "connected_preparing"
+    OPERATIONAL = "operational"
+    LIMITED = "limited"
+    TEMPORARILY_UNAVAILABLE = "temporarily_unavailable"
+    DISCONNECTED = "disconnected"
+
+
+def derive_doctor_facing_status(
+    readiness: WhatsappReadiness, settings: WhatsappKapsoSettings | None
+) -> DoctorFacingStatus:
+    if settings is None or settings.credential_mode == "unconfigured":
+        return DoctorFacingStatus.NOT_CONNECTED
+
+    if settings.credential_mode == "self_managed":
+        # Self-managed is the legacy, clinic-owns-its-own-Kapso-account
+        # path — it has no onboarding lifecycle of its own to reflect
+        # (no setup link, no platform webhook), so it only ever reports
+        # the two states a number can meaningfully be in once configured.
+        if not settings.phone_number_id:
+            return DoctorFacingStatus.NOT_CONNECTED
+        return (
+            DoctorFacingStatus.OPERATIONAL if readiness.operational else DoctorFacingStatus.LIMITED
+        )
+
+    status = settings.connection_status
+    if status == "pending":
+        if readiness.event_processing_health.state == ReadinessState.BLOCKED:
+            # A platform event (e.g. the completion webhook itself)
+            # permanently failed processing on our side — this is never
+            # the clinic's fault and never something they can fix.
+            return DoctorFacingStatus.PROCESSING_ISSUE
+        if settings.setup_link_expires_at is not None and settings.setup_link_expires_at < (
+            datetime.now(UTC)
+        ):
+            return DoctorFacingStatus.ACTION_REQUIRED
+        return DoctorFacingStatus.AWAITING_AUTHORIZATION
+
+    if status == "connected":
+        if readiness.operational:
+            return DoctorFacingStatus.OPERATIONAL
+        if (
+            readiness.provider_availability.state == ReadinessState.DEGRADED
+            or readiness.event_processing_health.state == ReadinessState.BLOCKED
+            or readiness.webhook_registration.state == ReadinessState.DEGRADED
+        ):
+            # Phase 7 final-acceptance audit (2026-12-10): an unconfirmed
+            # webhook registration is an internal/provider-side problem
+            # (section J forbids ever telling a doctor to "configure a
+            # webhook") — without this branch it fell through to the
+            # catch-all CONNECTED_PREPARING below, which misleadingly
+            # reads as "just needs a few more minutes" for a condition
+            # that may never resolve on its own.
+            return DoctorFacingStatus.TEMPORARILY_UNAVAILABLE
+        if (
+            readiness.templates.state == ReadinessState.BLOCKED
+            or readiness.payment_eligibility.state == ReadinessState.BLOCKED
+        ):
+            return DoctorFacingStatus.LIMITED
+        return DoctorFacingStatus.CONNECTED_PREPARING
+
+    if status == "error":
+        # An account-level Kapso/Meta restriction — internal/provider
+        # side by construction; never framed as something the clinic
+        # must act on.
+        return DoctorFacingStatus.TEMPORARILY_UNAVAILABLE
+
+    if status == "disconnected":
+        return DoctorFacingStatus.DISCONNECTED
+
+    return DoctorFacingStatus.NOT_CONNECTED
 
 
 async def get_readiness(

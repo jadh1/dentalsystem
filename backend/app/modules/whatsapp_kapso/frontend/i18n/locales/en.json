@@ -1,79 +1,70 @@
 {
   "whatsapp_kapso": {
     "settings": {
-      "title": "WhatsApp (Kapso)",
-      "description": "Connect the clinic's WhatsApp number via Kapso to send and receive messages."
-    },
-    "connection": "Connection",
-    "verified": "Verified",
-    "notVerified": "Not verified",
-    "apiKey": "Kapso API key",
-    "phoneNumberId": "Phone number ID",
-    "businessAccountId": "Business account ID",
-    "businessAccountHelp": "Needed to sync approved templates.",
-    "displayPhone": "Display number",
-    "webhookSecret": "Webhook secret",
-    "secretStored": "Stored. Leave empty to keep it unchanged.",
-    "webhook": "Webhook",
-    "webhookHelp": "Paste this URL into Kapso's webhook settings to receive statuses and replies.",
-    "copy": "Copy",
-    "copied": "URL copied",
-    "templates": "Templates",
-    "sync": "Sync",
-    "noTemplates": "No approved templates. Sync to fetch them from Kapso.",
-    "notificationType": "Notification type",
-    "template": "Template",
-    "map": "Map",
-    "mapped": "Template mapped",
-    "mapError": "Could not map the template",
-    "test": "Test send",
-    "sendTest": "Send test",
-    "testOk": "Test message sent",
-    "testFail": "Failed to send the test",
-    "saved": "Settings saved",
-    "saveError": "Could not save",
-    "synced": "Synced {n} templates",
-    "syncError": "Could not sync",
-    "types": {
-      "appointment_confirmation": "Appointment confirmation",
-      "appointment_reminder": "Appointment reminder",
-      "appointment_cancelled": "Appointment cancellation",
-      "appointment_reschedule": "Appointment rescheduled",
-      "budget_sent": "Quote sent",
-      "budget_accepted": "Quote accepted",
-      "budget_reminder": "Quote reminder",
-      "invoice_sent": "Invoice sent",
-      "recall_reminder": "Recall reminder",
-      "welcome": "Welcome",
-      "prescription_issued": "Prescription issued",
-      "payment_recorded": "Payment recorded",
-      "credit_note_issued": "Credit note issued",
-      "treatment_completed": "Treatment completed"
+      "title": "WhatsApp",
+      "description": "Send appointment reminders, confirmations and more over WhatsApp."
     },
     "onboarding": {
       "label": "WhatsApp sending",
-      "description": "WhatsApp is the clinic's preferred channel but Kapso is not connected yet. Connect it so automatic messages can go out."
+      "description": "WhatsApp is the clinic's preferred channel but it isn't connected yet. Connect it so automatic messages can go out."
     },
-    "central": {
-      "title": "Connect WhatsApp Business",
-      "status": {
-        "unconfigured": "Not connected",
-        "pending": "Connecting…",
-        "connected": "Connected",
-        "error": "Error",
-        "disconnected": "Disconnected"
-      },
-      "selfManagedActive": "This clinic uses its own Kapso account (see Connection below).",
-      "unavailable": "Centralized WhatsApp onboarding is not available on this deployment.",
-      "description": "Connect your WhatsApp number through Dentisflow's own account — no Kapso account, API key, or webhook setup required.",
-      "connect": "Connect WhatsApp Business",
-      "reconnect": "Reconnect",
-      "disconnect": "Disconnect",
-      "disconnected": "WhatsApp disconnected",
-      "disconnectError": "Could not disconnect",
-      "connectError": "Could not start the connection",
-      "pendingHelp": "Finish the setup in the window that opened. This page updates automatically once it's done.",
-      "useOwnAccount": "Use my own Kapso account instead"
+    "status": {
+      "not_connected": "Not connected",
+      "awaiting_authorization": "Connecting…",
+      "action_required": "Action needed",
+      "processing_issue": "Finishing connection…",
+      "connected_preparing": "Connected — getting ready",
+      "operational": "Connected",
+      "limited": "Connected",
+      "temporarily_unavailable": "Temporarily unavailable",
+      "disconnected": "Disconnected"
+    },
+    "statusHelp": {
+      "not_connected": "Connect your clinic's WhatsApp number to start sending messages to patients.",
+      "awaiting_authorization": "Finish the authorization in the window that opened. This page updates automatically once it's done.",
+      "action_required": "The connection window expired before it finished. Start again when you're ready.",
+      "processing_issue": "This is taking a little longer than usual. Our team has been notified — no action needed from you.",
+      "connected_preparing": "WhatsApp is connected. We're finishing setup — this usually takes a few minutes.",
+      "operational": "WhatsApp is connected and ready to send and receive messages.",
+      "limited": "Some messages may be delayed while we finish setting things up. No action needed from you.",
+      "temporarily_unavailable": "We're resolving a temporary issue with this connection. No action needed from you.",
+      "disconnected": "WhatsApp was disconnected. Reconnect when you're ready."
+    },
+    "phoneLabel": "WhatsApp number",
+    "businessLabel": "Business name",
+    "connect": "Connect WhatsApp",
+    "reconnect": "Reconnect",
+    "disconnect": "Disconnect",
+    "disconnectConfirmTitle": "Disconnect WhatsApp?",
+    "disconnectConfirmBody": "Your clinic will stop sending and receiving WhatsApp messages until you reconnect.",
+    "disconnected": "WhatsApp disconnected",
+    "disconnectError": "Could not disconnect",
+    "connectError": "Could not start the connection",
+    "continueInWindow": "Continue in the window that just opened.",
+    "chooseWay": {
+      "title": "How would you like to connect?",
+      "coexistenceTitle": "Keep my existing WhatsApp number",
+      "coexistenceDescription": "Your number keeps working in the WhatsApp Business App while Dentisflow also sends and receives through it.",
+      "dedicatedTitle": "Use a new number",
+      "dedicatedDescription": "Connect a number that isn't already active in WhatsApp, dedicated to automatic messages.",
+      "continue": "Continue"
+    },
+    "existingProvider": {
+      "title": "Already on WhatsApp through another provider?",
+      "description": "Moving an existing number means disconnecting it elsewhere first, then reconnecting it here — it isn't instant or automatic. We'll record your request so our team can review it.",
+      "request": "Request assisted setup",
+      "requested": "Request recorded."
+    },
+    "notifications": {
+      "title": "Notification preferences",
+      "description": "Choose which patient messages use WhatsApp.",
+      "manage": "Manage notification preferences"
+    },
+    "quota": {
+      "title": "Message allowance",
+      "unavailable": "Allowance information isn't available yet.",
+      "remaining": "{remaining} of {allowance} messages remaining this period",
+      "resets": "Resets {date}"
     }
   }
 }

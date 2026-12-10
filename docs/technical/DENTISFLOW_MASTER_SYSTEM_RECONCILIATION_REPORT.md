@@ -5223,3 +5223,123 @@ webhook traffic was generated this session).
 
 **Documents updated this pass**: this ledger (`Q.73`); module `CLAUDE.md` (new "Monitoring"
 section) + `CHANGELOG.md`.
+
+## Q.74 — Frontend dependency migration attempt: real, incomplete, safely stashed
+
+Another session's uncommitted working tree carried a careful, well-commented attempt at
+exactly the two deferred Stage A items CLAUDE.md's dependency-management section already
+flagged needing their own dedicated session: `nuxt` 4.4.2→4.7.1, `@nuxtjs/i18n` 9→10,
+`vitest` 3→4, `@nuxt/test-utils` 3→4. Investigated directly rather than blindly committed, per
+explicit instruction:
+
+- `npm install`/`npm ci` against the bumped `package.json` reproducibly crashed with npm's own
+  arborist bug (`Cannot read properties of null (reading 'edgesOut')`) — confirmed independent
+  of cache state (fresh container each time) and independent of `package-lock.json` content.
+- `--legacy-peer-deps` got past that crash, but the resulting lockfile failed strict `npm ci`
+  (`Invalid: lock file's unhead@2.1.19 does not satisfy unhead@3.5.5`, plus several missing
+  entries) — not safely reproducible.
+- Root cause isolated: `package.json`'s existing scoped override (`{"@nuxt/ui": {"@unhead/vue":
+  "^2.1.19"}}`, added for the OLD `@nuxt/ui@^4.5.1`/old `nuxt`) is still correct for
+  `@nuxt/ui@4.6.0` in isolation (confirmed via `npm view`: it still wants `@unhead/vue@^2.1.12`)
+  — the conflict is `nuxt@4.7.1`/the i18n v10 bump needing `unhead@3.5.5` elsewhere in the same
+  tree, which `--legacy-peer-deps`'s simpler resolution algorithm can't reconcile into a
+  deterministic lock.
+- The accompanying test-file edits (6 files: mock-hoisting changes, `mountSuspended` now
+  running real app plugins, `vi.stubGlobal`→`mockNuxtImport('$fetch', ...)`) are correct,
+  careful, and consistent with this codebase's own documentation conventions — strong evidence
+  the original attempt got far enough to actually observe real vitest-4 behavior before
+  something (most likely a container recreation reverting `node_modules` while the
+  bind-mounted source survived — the same failure class already documented in CLAUDE.md's
+  "one incidental side effect" paragraph) reset the installed tree without reverting the edits.
+
+**Disposition**: `git stash` (not committed, not discarded, not applied) — recoverable, kept
+out of the way. Does not block Phase 7. Recorded as its own tracked follow-up task: resolve
+the `unhead` v2/v3 conflict (likely requires either a version combination where both `@nuxt/ui`
+and `nuxt`'s own transitive need are satisfiable simultaneously, or an explicit, documented
+exception) before this migration can be safely completed and committed.
+
+**Also found and fixed while investigating**: `frontend/modules.json` was repeatedly found
+modified (225-line diff, always a pure subset) immediately after any `vue-tsc`/`eslint .
+module_layers`/`nuxt build` invocation — confirmed as the documented `npm run typecheck:layers`
+auto-restore mechanism (CLAUDE.md, #264) not completing cleanly in this environment. Restored
+to the committed state each time it recurred; not a real change, never committed.
+
+A small, genuinely independent fix was found and committed separately while reviewing this
+tree: `i18n.config.ts`'s per-locale `datetimeFormats` table was missing a `'hi'` (Hindi) entry
+even though `nuxt.config.ts` already fully registers Hindi as a locale and the demo-seed
+script already documents `--lang hi` — completing existing support, not new scope. A
+documentation-only rewrite of `FUTURE_SAAS_OWNER_DASHBOARD.md` (explicitly self-restricted,
+"DEFERRED — NOT AUTHORIZED FOR IMPLEMENTATION") from the same uncommitted tree was also
+reviewed in full and committed on its own.
+
+**Documents updated this pass**: this ledger (`Q.74`).
+
+## Q.75 — Phase 7: doctor-facing connection experience
+
+### Audit first
+
+Read the old `KapsoSettingsPage.vue` (raw API key/webhook secret/phone-number-ID fields, a
+manual template-name mapper, a raw test-send form), `readiness.get_readiness` (Phase 2, reused
+as the only source of truth), the onboarding/setup-link lifecycle (Phase 3), the template
+registry (Phase 4 — confirmed template selection stays fully automatic, no UI needed),
+activation (Phase 5), dead-letter visibility (Phase 6), and — the key discovery — the
+notifications module's own `/settings/communications/notifications` page, which already owns
+per-type channel/auto-send preferences and already links to the WhatsApp settings page when
+disconnected. This page links back rather than duplicating that table.
+
+### What was built
+
+A new clinic-safe `GET /whatsapp_kapso/connection` contract (`status`, `business_name`,
+`display_phone_number`, `connection_type`, `can_reconnect`/`can_disconnect`,
+`central_onboarding_available`, `quota`) backed by `readiness.derive_doctor_facing_status` — a
+pure function mapping existing Phase 2/3/6 evidence to a 9-value status enum, never a second
+judgment. The vocabulary is deliberately asymmetric about blame: every internal/provider
+problem (payment, templates, transport, dead letters, account restriction) maps to
+`limited`/`temporarily_unavailable`, never an instruction aimed at the clinic —
+`action_required` is reserved for the one case that genuinely needs the clinic to act, an
+expired hosted-authorization session. A completely rewritten `KapsoSettingsPage.vue` with no
+raw inputs at all. A new "request assisted setup" flow that durably records a request for an
+operator to action per the existing assisted-onboarding checklist, automating nothing. New
+`verified_business_name` capture, confirmed available in Kapso's own documented phone-number
+schema.
+
+**Real, independently-discovered bug fixed**: the dropped-webhook recovery path read
+`number.get("name")` (the number's internal label, per Kapso's schema) into
+`display_phone_number` instead of `number.get("display_phone_number")` — any clinic recovered
+through that specific path would have gotten the wrong or empty displayed number. Fixed with a
+regression test using deliberately different label/number values in the fixture.
+
+### Deliberately not built — worktree boundaries honored
+
+No platform-admin role/permission/dashboard. `/settings`/`/readiness` stay untouched for
+admin/diagnostic use — restricting them to a real "platform administrator" tier is
+whatsapp-platform-admin's territory (Phase 8). The self-managed credential form is removed
+from the clinic-facing page (its raw fields are exactly what this phase removes) but the
+backend capability and `PUT /settings` endpoint are untouched — no stored connection is
+affected, only the UI path to edit it, flagged as an explicit gap rather than silently
+dropped. Quota numeric fields stay `None` until a real provider is registered.
+
+### Verification
+
+Backend: 19 new tests, full regression (`whatsapp_kapso` + `notifications` +
+`test_integration_health.py` + both scheduled-jobs suites + alembic parity) — 372 passed, 0
+failed. Frontend: 5 new composable tests (including an explicit raw-identifier-leak
+assertion); full regression — lint clean, typecheck clean, `vitest run` 624 passed/2 failed
+(both pre-existing and unrelated, confirmed by name against untouched files), production
+`nuxt build` completed with zero errors. Fixed, as a direct consequence of the UI rewrite, two
+static-allowlist test regressions (`uinput-width-convention.test.ts`,
+`dropdown-width-convention.test.ts` — 8 stale entries for form fields that no longer exist)
+and a locale-parity regression (the 9 non-EN/FR/AR module locale files plus one stray host
+`pt-BR.json` fragment still carried the old technical key tree after it was removed from
+en/fr/ar — removed from all of them rather than re-added to `en.json`).
+
+**Not attempted**: a live, rendered screenshot — no headless browser available in this
+environment (the same constraint already documented for this repo's own Playwright E2E
+specs). Verified instead via the full automated chain above.
+
+**Phase 7 status**: Implementation — COMPLETE, UNCOMMITTED (awaiting explicit authorization to
+commit). Automated verification — PASSED. Live-browser visual verification and live Meta/Kapso
+onboarding through the new UI — NOT ATTEMPTED.
+
+**Documents updated this pass**: this ledger (`Q.75`); module `CLAUDE.md` (new "Doctor-facing
+connection experience" section) + `CHANGELOG.md`.
