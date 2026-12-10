@@ -20,6 +20,7 @@ from app.core.email.providers.base import (
     EmailStatus,
 )
 from app.core.email.providers.console import ConsoleProvider
+from app.core.email.providers.resend import ResendProvider
 from app.core.email.providers.smtp import SMTPProvider
 
 logger = logging.getLogger(__name__)
@@ -121,8 +122,8 @@ class EmailService:
             self._provider = SMTPProvider(
                 host=settings.EMAIL_SMTP_HOST,
                 port=settings.EMAIL_SMTP_PORT,
-                username=settings.EMAIL_SMTP_USER or None,
-                password=settings.EMAIL_SMTP_PASSWORD or None,
+                username=settings.EMAIL_SMTP_USER.get_secret_value() or None,
+                password=settings.EMAIL_SMTP_PASSWORD.get_secret_value() or None,
                 use_tls=settings.EMAIL_SMTP_TLS,
                 default_from_email=settings.EMAIL_FROM_ADDRESS,
                 default_from_name=settings.EMAIL_FROM_NAME,
@@ -130,6 +131,17 @@ class EmailService:
             logger.info(
                 f"Email service using SMTP provider: {settings.EMAIL_SMTP_HOST}:{settings.EMAIL_SMTP_PORT}"
             )
+        elif settings.EMAIL_PROVIDER == "resend":
+            self._provider = ResendProvider(
+                sending_api_key=settings.RESEND_API_KEY.get_secret_value(),
+                webhook_secret=settings.RESEND_WEBHOOK_SECRET.get_secret_value(),
+                sending_domain=settings.RESEND_SENDING_DOMAIN,
+                default_from_email=settings.EMAIL_FROM_ADDRESS,
+                default_from_name=settings.EMAIL_FROM_NAME,
+                test_recipient_allowlist=settings.RESEND_TEST_RECIPIENT_ALLOWLIST,
+                environment=settings.ENVIRONMENT,
+            )
+            logger.info("Email service using Resend provider")
         else:
             # Fallback to console if unknown provider
             self._provider = ConsoleProvider()
@@ -415,7 +427,11 @@ class EmailService:
             "clinic_phone",
             "clinic_address",
         )
-        if db is not None and clinic_id is not None and any(k not in context for k in _branding_keys):
+        if (
+            db is not None
+            and clinic_id is not None
+            and any(k not in context for k in _branding_keys)
+        ):
             from sqlalchemy import select as _select
 
             from app.core.auth.models import Clinic as _Clinic

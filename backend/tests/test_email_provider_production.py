@@ -246,6 +246,87 @@ def test_smtp_provider_in_production_boots_clean(monkeypatch):
     assert settings.EMAIL_PROVIDER == "smtp"
 
 
+def test_unrecognized_email_provider_refuses_to_boot_in_production() -> None:
+    """A value outside {console, smtp, resend} must be a boot failure in
+    production, not the silent console fallback EmailService._initialize
+    uses outside production (#614's original gap, closed by SUB-A task 1)."""
+    with pytest.raises(ValueError, match="EMAIL_PROVIDER"):
+        _make_settings(ENVIRONMENT="production", EMAIL_PROVIDER="carrier-pigeon")
+
+
+def test_console_provider_in_production_does_not_refuse_to_boot() -> None:
+    """Bare console IS a recognized value (it's in the allowed set) —
+    this is NOT a boot failure. That was tried and reverted (see git
+    history on #614: "refuse production boot on console/unknown
+    provider" followed by "loud-no-delivery instead of boot refusal");
+    the current, documented maintainer decision is production boots,
+    loud. Only a genuinely unrecognized value is new ground for a
+    refusal — see test_unrecognized_email_provider_refuses_to_boot_in_production.
+    """
+    settings = _make_settings(ENVIRONMENT="production", EMAIL_PROVIDER="console")
+    assert settings.EMAIL_PROVIDER == "console"
+
+
+def test_resend_provider_missing_api_key_in_production_refuses_to_boot() -> None:
+    with pytest.raises(ValueError, match="RESEND_API_KEY"):
+        _make_settings(ENVIRONMENT="production", EMAIL_PROVIDER="resend")
+
+
+def test_placeholder_resend_api_key_refuses_to_boot_in_production() -> None:
+    """A deployment that copy-pasted .env.example/.env.prod.example
+    without editing RESEND_API_KEY must fail loudly, not boot with a
+    non-functional key that merely looks present."""
+    with pytest.raises(ValueError, match="placeholder"):
+        _make_settings(
+            ENVIRONMENT="production",
+            EMAIL_PROVIDER="resend",
+            RESEND_API_KEY="your_resend_api_key_here",
+        )
+
+
+def test_resend_provider_with_a_real_key_boots_clean_in_production(monkeypatch) -> None:
+    import warnings
+
+    monkeypatch.setattr("app.config.warn_unknown_env_keys", lambda *a, **k: None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        settings = _make_settings(
+            ENVIRONMENT="production",
+            EMAIL_PROVIDER="resend",
+            RESEND_API_KEY="re_a_real_looking_key",
+        )
+    assert settings.EMAIL_PROVIDER == "resend"
+
+
+def test_env_example_documents_resend_settings() -> None:
+    """An operator cannot set what the example never mentions."""
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parents[2] / ".env.example"
+    body = example.read_text(encoding="utf-8")
+    for key in (
+        "RESEND_API_KEY",
+        "RESEND_DOMAINS_API_KEY",
+        "RESEND_WEBHOOK_SECRET",
+        "RESEND_SENDING_DOMAIN",
+        "RESEND_TEST_RECIPIENT_ALLOWLIST",
+    ):
+        assert key in body, key
+
+
+@pytest.mark.parametrize("compose", ["docker-compose.prod.yml", "docker-compose.coolify.yml"])
+def test_production_compose_forwards_every_resend_setting(compose: str) -> None:
+    """Same CI gap as test_production_compose_forwards_every_email_setting,
+    for the new RESEND_* settings this task introduces."""
+    from app.config import Settings
+    from tests._compose import forwarded_keys
+
+    declared = {n for n in Settings.model_fields if n.startswith("RESEND_")}
+    forwarded = forwarded_keys(compose)
+    missing = sorted(declared - forwarded)
+    assert not missing, f"{compose} does not forward: {missing}"
+
+
 def test_console_provider_outside_production_boots_silently(monkeypatch):
     """Console is the documented dev default — no warning noise on every boot.
 

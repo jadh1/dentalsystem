@@ -89,6 +89,11 @@ class EmailResult:
         error_message: Error description (if failed).
         provider: Name of the provider that handled the email.
         sent_at: Timestamp when the email was sent.
+        provider_metadata: Provider-specific diagnostic data (e.g. HTTP
+            status code, rate-limit/retry-after headers) that a caller may
+            use to decide whether a failed send is worth retrying. Never
+            populated with request/response bodies or credentials — only
+            small, non-PII scalars (status codes, retry hints).
     """
 
     status: EmailStatus
@@ -96,6 +101,7 @@ class EmailResult:
     message_id: str | None = None
     error_message: str | None = None
     sent_at: datetime | None = None
+    provider_metadata: dict | None = None
 
     @property
     def is_success(self) -> bool:

@@ -54,6 +54,17 @@ services:
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
       # EMAIL_FROM_NAME is derived from DENTISFLOW_PRODUCT_NAME, not
       # forwarded as its own setting.
+      # Resend native HTTP provider (EMAIL_PROVIDER=resend). See the
+      # credential-scoping comment on these fields in app/config.py.
+      # RESEND_TEST_RECIPIENT_ALLOWLIST defaults to the JSON literal
+      # "[]", not an empty string — pydantic-settings parses list-typed
+      # settings from env vars as JSON, and an empty string fails that
+      # parse.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_DOMAINS_API_KEY: ${RESEND_DOMAINS_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      RESEND_SENDING_DOMAIN: ${RESEND_SENDING_DOMAIN:-}
+      RESEND_TEST_RECIPIENT_ALLOWLIST: ${RESEND_TEST_RECIPIENT_ALLOWLIST:-[]}
       DENTISFLOW_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
       ENVIRONMENT: production
       # Self-hosted Ollama endpoint (#332). No bundled Ollama service: run

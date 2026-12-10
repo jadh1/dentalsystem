@@ -149,6 +149,17 @@ services:
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # Resend native HTTP provider (EMAIL_PROVIDER=resend). See the
+      # credential-scoping comment on these fields in app/config.py.
+      # RESEND_TEST_RECIPIENT_ALLOWLIST defaults to the JSON literal
+      # "[]", not an empty string — pydantic-settings parses list-typed
+      # settings from env vars as JSON, and an empty string fails that
+      # parse (an unset .env key is fine; an explicitly empty one is not).
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_DOMAINS_API_KEY: ${RESEND_DOMAINS_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      RESEND_SENDING_DOMAIN: ${RESEND_SENDING_DOMAIN:-}
+      RESEND_TEST_RECIPIENT_ALLOWLIST: ${RESEND_TEST_RECIPIENT_ALLOWLIST:-[]}
       # SUB-D: the Mailpit integration tests run inside this container
       # (docker-compose exec backend pytest), so the compose network's
       # own hostname is the correct default — not "localhost", which is

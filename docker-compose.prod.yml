@@ -64,6 +64,19 @@ services:
       # forwarded as its own setting. config.py's production validator
       # refuses to boot if EMAIL_FROM_ADDRESS is left at this placeholder
       # — set a real address in your .env before going live.
+      # Resend native HTTP provider (EMAIL_PROVIDER=resend). See the
+      # credential-scoping comment on these fields in app/config.py.
+      # config.py's production validator refuses to boot if
+      # RESEND_API_KEY is left empty or at its .env.prod.example
+      # placeholder while EMAIL_PROVIDER=resend. RESEND_TEST_RECIPIENT_
+      # ALLOWLIST defaults to the JSON literal "[]", not an empty string
+      # — pydantic-settings parses list-typed settings from env vars as
+      # JSON, and an empty string fails that parse.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_DOMAINS_API_KEY: ${RESEND_DOMAINS_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      RESEND_SENDING_DOMAIN: ${RESEND_SENDING_DOMAIN:-}
+      RESEND_TEST_RECIPIENT_ALLOWLIST: ${RESEND_TEST_RECIPIENT_ALLOWLIST:-[]}
       DENTISFLOW_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
       # Required in production since #538 (config.py refuses to boot
       # without them): generate each with `openssl rand -hex 32`.

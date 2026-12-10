@@ -97,6 +97,16 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "httpx>=0.26.0",
     "ruff>=0.1.0",
+    # Mocks httpx calls for ResendProvider tests (tests/test_resend_provider.py)
+    # without hitting the network. Must live here, in
+    # [project.optional-dependencies] — not in a [dependency-groups]
+    # table (what `uv add --dev` writes to by default): CI
+    # (.github/workflows/ci.yml) installs with `pip install -e ".[dev]"`,
+    # which reads this table only. Plain pip has no concept of PEP 735
+    # dependency groups, so an entry there would install locally via
+    # `uv sync`/`uv run` but never reach CI, silently skipping every
+    # respx-based test there.
+    "respx>=0.23.1",
 ]
 
 [project.entry-points."dentisflow.modules"]
