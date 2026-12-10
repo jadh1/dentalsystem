@@ -47,8 +47,15 @@ class ResendDomainsClient:
         }
 
     async def _request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            response = await client.request(method, url, headers=self._headers(), **kwargs)
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                response = await client.request(method, url, headers=self._headers(), **kwargs)
+        except httpx.HTTPError as exc:
+            # A transport-level failure (timeout, connection error) —
+            # wrapped so every caller can catch one exception type for
+            # "this call didn't succeed," never a raw httpx exception
+            # leaking past this client's own boundary.
+            raise ResendDomainsError(f"Resend Domains API request failed: {exc}") from exc
         if response.status_code in (401, 403):
             raise ResendDomainsAuthError(
                 f"Resend Domains API authentication failed (status {response.status_code})"

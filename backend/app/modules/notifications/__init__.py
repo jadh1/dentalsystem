@@ -172,6 +172,7 @@ class NotificationsModule(BaseModule):
             process_appointment_reminders,
             purge_expired_webhook_events_tick,
             reconcile_pending_webhook_events_tick,
+            reconcile_stuck_domain_operations_tick,
             recover_stuck_sending,
         )
 
@@ -210,6 +211,13 @@ class NotificationsModule(BaseModule):
                 trigger="cron",
                 trigger_args={"hour": 3, "minute": 0},
                 name="Purge expired email webhook events (SUB-A task 9, daily 03:00)",
+            ),
+            ScheduledJob(
+                id="notifications_reconcile_stuck_domain_operations",
+                func=reconcile_stuck_domain_operations_tick,
+                trigger="interval",
+                trigger_args={"minutes": 30},
+                name="Reconcile stuck domain create/delete operations (SUB-K task 3, every 30 minutes)",
             ),
         ]
 
