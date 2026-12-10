@@ -694,3 +694,32 @@ class OrganizationEmailQuota(Base, TimestampMixin):
     max_domains: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
     period_start: Mapped[date] = mapped_column(Date)
     emails_sent_this_period: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class OrganizationEmailQuotaReservation(Base):
+    """One row per outbox message that has consumed an organization's
+    email quota (SUB-J task 6) — the idempotency correction.
+
+    The primary key is the outbox message's own id (``communication_
+    messages.id``), not a surrogate — a second reservation attempt for
+    the same message (an outbox retry after a transient send failure)
+    is a plain ``IntegrityError`` on insert, caught by
+    ``OrganizationEmailQuotaGuard.check_and_reserve`` and treated as
+    "already reserved, proceed without incrementing again." This is
+    what makes the guard safe to call on every retry of the same
+    logical send, not just the first attempt.
+
+    No ``TimestampMixin`` — a reservation is never updated after
+    creation, only ever inserted once; ``created_at`` alone is enough.
+    """
+
+    __tablename__ = "organization_email_quota_reservations"
+
+    communication_message_id: Mapped[UUID] = mapped_column(
+        ForeignKey("communication_messages.id"), primary_key=True
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    period_start: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )

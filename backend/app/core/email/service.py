@@ -549,6 +549,45 @@ class EmailService:
                     if not message.reply_to and org_reply_to:
                         message.reply_to = org_reply_to
 
+            # SUB-J task 6: reserve against the organization's monthly
+            # email quota — just before provider.send(), regardless of
+            # which tier (clinic's own SMTP, the org's own SMTP, or the
+            # global default) ends up actually delivering it: the quota
+            # is a governance concept about this organization's total
+            # email volume, not about which specific provider handled
+            # one send. Only checkable when a stable message identity
+            # exists to reserve against — ``idempotency_key`` already
+            # carries the outbox row's own id (SUB-A task 7), reused
+            # here rather than threading a second, redundant id through
+            # this call. A call with no idempotency_key (e.g. a manual
+            # connection-test send) has no message to key an idempotent
+            # reservation on, so it is not quota-checked — the real
+            # notification volume always flows through the outbox and
+            # always carries one.
+            organization_id = await self._clinic_organization_id(db, clinic_id)
+            if organization_id is not None and idempotency_key:
+                try:
+                    reservation_id = UUID(idempotency_key)
+                except (ValueError, AttributeError, TypeError):
+                    reservation_id = None
+                if reservation_id is not None:
+                    from app.modules.notifications.org_email_quota import (
+                        OrganizationEmailQuotaGuard,
+                    )
+
+                    allowed = await OrganizationEmailQuotaGuard.check_and_reserve(
+                        db, organization_id, reservation_id
+                    )
+                    if not allowed:
+                        return EmailResult(
+                            status=EmailStatus.SKIPPED,
+                            provider="org_quota_exceeded",
+                            error_message=(
+                                f"organization {organization_id} has reached its email "
+                                "quota for this period"
+                            ),
+                        )
+
         # Apply default from address if not set
         if not message.from_email:
             message.from_email = settings.EMAIL_FROM_ADDRESS
