@@ -247,6 +247,15 @@ class EmailLogResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class EmailUsageResponse(BaseModel):
+    """SUB-A task 8: local email usage, distinguished from
+    provider-reported quota. See ``EmailUsageSummary``'s own docstring
+    (usage.py) for why ``provider_reported`` is explicitly best-effort."""
+
+    local_counts: dict[str, int]
+    provider_reported: dict | None = None
+
+
 # ============================================================================
 # Conversation Schemas
 # ============================================================================

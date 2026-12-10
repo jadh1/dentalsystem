@@ -26,6 +26,7 @@ from .schemas import (
     EmailTemplateCreate,
     EmailTemplateResponse,
     EmailTemplateUpdate,
+    EmailUsageResponse,
     ManualSendRequest,
     ManualSendResponse,
     NotificationPreferenceResponse,
@@ -385,6 +386,31 @@ async def list_email_logs(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.get("/email-usage", response_model=ApiResponse[EmailUsageResponse])
+async def get_email_usage(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days: int = Query(default=30, ge=1, le=365),
+) -> ApiResponse[EmailUsageResponse]:
+    """Local email usage for the clinic over the last ``days`` days
+    (default 30), distinguished from provider-reported quota (SUB-A task
+    8) — see ``EmailUsageSummary``'s own docstring for why
+    ``provider_reported`` is explicitly best-effort/process-local.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from .usage import get_local_email_usage
+
+    since = datetime.now(UTC) - timedelta(days=days)
+    summary = await get_local_email_usage(db, ctx.clinic_id, since)
+    return ApiResponse(
+        data=EmailUsageResponse(
+            local_counts=summary.local_counts, provider_reported=summary.provider_reported
+        )
     )
 
 
