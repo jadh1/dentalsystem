@@ -543,3 +543,78 @@ class PushSubscribeToken(Base, TimestampMixin):
         Index("ix_push_subscribe_tokens_patient_id", "patient_id"),
         Index("uq_push_subscribe_tokens_token", "token", unique=True),
     )
+
+
+class EmailWebhookEvent(Base):
+    """Durable, idempotent log of every Resend (or future provider)
+    webhook event received (SUB-A task 2).
+
+    Unique on ``(provider, event_id)`` — not ``event_id`` alone, since a
+    future second provider's event IDs are not guaranteed globally
+    unique. A row is inserted exactly once per real event (the webhook
+    route catches the unique-constraint violation on a replay and treats
+    it as an idempotent no-op); ``applied``/``pending_reason``/
+    ``applied_at`` separately track whether that event was *successfully
+    applied* to a ``CommunicationMessage`` — the durability correction:
+    an event can be durably recorded (this row exists) before it is
+    resolvable (the referenced message's ``provider_message_id`` hasn't
+    been persisted yet, the early-arrival race). Task 5's reconciliation
+    sweep retries rows where ``applied`` is still ``False``.
+
+    No ``TimestampMixin`` — ``received_at`` is the one timestamp this
+    table needs (set at insert, never updated); ``applied_at`` is a
+    second, independent timestamp for a different fact, so adding
+    ``updated_at``/``created_at`` on top would be redundant.
+    """
+
+    __tablename__ = "email_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "event_id", name="uq_email_webhook_events_provider_event_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    provider: Mapped[str] = mapped_column(String(50))
+    event_id: Mapped[str] = mapped_column(String(255))
+    event_type: Mapped[str] = mapped_column(String(100))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    applied: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    pending_reason: Mapped[str | None] = mapped_column(String(100), default=None)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    raw_payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class EmailSuppression(Base):
+    """Provider-scoped email suppression list (SUB-A task 2).
+
+    Unique on ``(provider, email_address)`` — deliberately *not* scoped
+    by ``clinic_id``: a suppression is a fact about the recipient address
+    and the provider's willingness to deliver to it, not about which
+    clinic happened to trigger the bounce. ``clinic_id`` is kept only as
+    an informational "first observed via this clinic" pointer, nullable
+    for a platform-wide/no-clinic-context observation. ``email_address``
+    is always stored normalized (lower-cased, see
+    ``webhook_support.normalize_email_address``) — every write and every
+    lookup must go through that one function so the normalization rule
+    never drifts between callers.
+
+    No ``TimestampMixin`` — this table has no mutable "last updated"
+    concept (a suppression is upserted by reason, not edited field by
+    field); ``created_at`` alone is enough.
+    """
+
+    __tablename__ = "email_suppressions"
+    __table_args__ = (
+        UniqueConstraint("provider", "email_address", name="uq_email_suppressions_provider_email"),
+        Index("ix_email_suppressions_email_address", "email_address"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID | None] = mapped_column(ForeignKey("clinics.id"), default=None)
+    provider: Mapped[str] = mapped_column(String(50))
+    email_address: Mapped[str] = mapped_column(String(255))
+    reason: Mapped[str] = mapped_column(String(20))  # "bounce" | "complaint" | "manual"
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
