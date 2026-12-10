@@ -17,11 +17,12 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.events import EventType, event_bus
 from app.core.schemas import ApiResponse
 from app.database import get_db
 
@@ -33,6 +34,7 @@ from .dependencies import (
 )
 from .models import OrganizationMembership, Role, User
 from .rbac import invalidate_rbac_cache
+from .schemas import _validate_iana_timezone
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
@@ -60,6 +62,36 @@ class OrganizationMemberCreate(BaseModel):
 
 class OrganizationMemberUpdate(BaseModel):
     role: OrgRoleName
+
+
+DateFormat = Literal["DD/MM/YYYY", "MM/DD/YYYY", "YYYY-MM-DD"]
+TimeFormat = Literal["12h", "24h"]
+
+
+class OrganizationRegionalSettingsResponse(BaseModel):
+    organization_id: UUID
+    timezone: str
+    date_format: DateFormat
+    time_format: TimeFormat
+
+
+class OrganizationRegionalSettingsUpdate(BaseModel):
+    """All-optional + ``exclude_unset`` (same convention as
+    ``ClinicUpdate``) — a client PATCHes only the field it changed."""
+
+    timezone: str | None = None
+    date_format: DateFormat | None = None
+    time_format: TimeFormat | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        # No empty-string clear here, unlike Clinic.timezone's override —
+        # Organization.timezone is mandatory (every organization must
+        # have one), never optional.
+        if value == "":
+            raise ValueError("Organization timezone cannot be cleared, only changed")
+        return _validate_iana_timezone(value)
 
 
 async def _org_role_id(db: AsyncSession, role_name: OrgRoleName) -> UUID:
@@ -154,6 +186,78 @@ async def list_my_organizations(
             )
         )
     return ApiResponse(data=result)
+
+
+@router.get(
+    "/regional-settings", response_model=ApiResponse[OrganizationRegionalSettingsResponse]
+)
+async def get_organization_regional_settings(
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("admin.organizations.read"))],
+) -> ApiResponse[OrganizationRegionalSettingsResponse]:
+    """The authoritative timezone/date-format/time-format source (date/time
+    architecture program, Option 1) — ``ctx.organization`` is already
+    loaded by ``get_organization_context``, no extra query needed."""
+    org = ctx.organization
+    return ApiResponse(
+        data=OrganizationRegionalSettingsResponse(
+            organization_id=org.id,
+            timezone=org.timezone,
+            date_format=org.date_format,
+            time_format=org.time_format,
+        )
+    )
+
+
+@router.put(
+    "/regional-settings", response_model=ApiResponse[OrganizationRegionalSettingsResponse]
+)
+async def update_organization_regional_settings(
+    data: OrganizationRegionalSettingsUpdate,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("admin.organizations.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationRegionalSettingsResponse]:
+    """Update the organization's authoritative regional configuration.
+
+    Every clinic that has no explicit ``timezone`` override inherits
+    this immediately for any *future* wall-clock resolution — existing
+    stored instants (appointments, invoices, ...) never move, since
+    storage has always been UTC and this only changes which IANA zone a
+    *subsequent* read resolves through. See
+    ``docs/technical/date-time-architecture.md`` for the full timezone-
+    change-behavior verification this relies on.
+    """
+    org = ctx.organization
+    changes: dict[str, dict[str, str]] = {}
+    for field, new_value in data.model_dump(exclude_unset=True).items():
+        if new_value is None:
+            continue
+        old_value = getattr(org, field)
+        if new_value != old_value:
+            changes[field] = {"from": old_value, "to": new_value}
+            setattr(org, field, new_value)
+
+    if changes:
+        await event_bus.publish(
+            EventType.ORGANIZATION_SETTINGS_UPDATED,
+            {
+                "organization_id": str(ctx.organization_id),
+                "changes": changes,
+                "changed_by": str(ctx.user_id),
+            },
+            db=db,
+        )
+    await db.commit()
+    await db.refresh(org)
+    return ApiResponse(
+        data=OrganizationRegionalSettingsResponse(
+            organization_id=org.id,
+            timezone=org.timezone,
+            date_format=org.date_format,
+            time_format=org.time_format,
+        )
+    )
 
 
 @router.get("/members", response_model=ApiResponse[list[OrganizationMemberResponse]])

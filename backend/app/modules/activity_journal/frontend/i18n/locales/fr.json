@@ -49,7 +49,8 @@
       "prescription_cancelled": "Prescription annulée",
       "staff_attendance_clocked": "Pointage du personnel enregistré",
       "treasury_transferred": "Transfert de trésorerie",
-      "treasury_corrected": "Correction de trésorerie"
+      "treasury_corrected": "Correction de trésorerie",
+      "organization_settings_updated": "Paramètres de l'organisation mis à jour"
     }
   }
 }

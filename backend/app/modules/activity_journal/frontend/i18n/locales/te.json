@@ -47,7 +47,8 @@
       "prescription_cancelled": "ప్రిస్క్రిప్షన్ రద్దు చేయబడింది",
       "staff_attendance_clocked": "సిబ్బంది హాజరు నమోదు చేయబడింది",
       "treasury_transferred": "ట్రెజరీ బదిలీ",
-      "treasury_corrected": "ట్రెజరీ సవరణ"
+      "treasury_corrected": "ట్రెజరీ సవరణ",
+      "organization_settings_updated": "సంస్థ సెట్టింగ్‌లు నవీకరించబడ్డాయి"
     }
   }
 }

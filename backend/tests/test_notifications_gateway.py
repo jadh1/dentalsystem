@@ -1337,3 +1337,103 @@ async def test_clinic_scoped_send_templated_correctly_skips_when_disabled(db_ses
         clinic_id=test_clinic.id,
     )
     assert result.status == EmailStatus.SKIPPED
+
+
+@pytest.mark.asyncio
+async def test_delivery_status_delivered_does_not_regress_from_read(db_session, test_patient):
+    """Pre-existing guard, re-asserted directly: a late/duplicate
+    'delivered' webhook arriving after 'read' was already applied must
+    never move the message backward."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="whatsapp",
+        to_address=test_patient.phone,
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="read",
+        provider="whatsapp_kapso",
+        provider_message_id="wamid.read.1",
+        read_at=datetime.now(UTC),
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.read.1", "delivered"
+    )
+    assert updated.status == "read"
+
+
+@pytest.mark.asyncio
+async def test_delivery_status_stale_failed_does_not_regress_from_delivered(
+    db_session, test_patient
+):
+    """Real defect found during the Phase 2 WhatsApp readiness audit: a
+    stale/delayed/out-of-order 'failed' webhook arriving after this
+    message already reached 'delivered' silently regressed its status
+    backward — with no protection at all, unlike the 'delivered' branch's
+    own existing guard against regressing from 'read'. Fixed by extending
+    the same non-regression principle to 'failed'."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="whatsapp",
+        to_address=test_patient.phone,
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="delivered",
+        provider="whatsapp_kapso",
+        provider_message_id="wamid.delivered.1",
+        delivered_at=datetime.now(UTC),
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.delivered.1", "failed"
+    )
+    assert updated.status == "delivered"
+
+
+@pytest.mark.asyncio
+async def test_delivery_status_stale_failed_does_not_regress_from_read(db_session, test_patient):
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="whatsapp",
+        to_address=test_patient.phone,
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="read",
+        provider="whatsapp_kapso",
+        provider_message_id="wamid.read.2",
+        read_at=datetime.now(UTC),
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.read.2", "failed"
+    )
+    assert updated.status == "read"
+
+
+@pytest.mark.asyncio
+async def test_delivery_status_failed_still_applies_from_sent(db_session, test_patient):
+    """The fix must not block the normal, common case: a genuinely failed
+    delivery for a message that was only ever 'sent' still transitions."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="whatsapp",
+        to_address=test_patient.phone,
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="whatsapp_kapso",
+        provider_message_id="wamid.sent.1",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.sent.1", "failed"
+    )
+    assert updated.status == "failed"

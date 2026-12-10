@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth.models import Clinic
+from app.core.utils.dates import effective_clinic_timezone
 
 from ..models import ClinicOverride, ClinicWeeklySchedule, ScheduleShift
 
@@ -18,34 +18,19 @@ from ..models import ClinicOverride, ClinicWeeklySchedule, ScheduleShift
 class ClinicHoursService:
     """CRUD for a clinic's weekly schedule + date-range overrides."""
 
-    DEFAULT_TIMEZONE = "Europe/Madrid"
-
     @staticmethod
     async def get_clinic_timezone(db: AsyncSession, clinic_id: UUID) -> str:
-        """Return the clinic's configured timezone.
+        """Return the clinic's effective (org-inherited-or-overridden)
+        timezone.
 
-        Reads the first-class ``clinics.timezone`` column — the single
-        source of truth shared by every time-aware module. Guarded
-        against invalid values (database hand-edits) by falling back to
-        the default and logging a warning instead of 500-ing the whole
-        availability endpoint.
+        2026-12-08: redirected to the shared resolver in
+        ``core.utils.dates`` — was its own direct ``clinics.timezone``
+        read with a locally-chosen fallback (``Europe/Madrid``), which
+        no longer tells the whole story once that column became an
+        optional override, and conflicted with other modules' own
+        fallback choices (the exact duplication this program retires).
         """
-        import logging
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-        result = await db.execute(select(Clinic.timezone).where(Clinic.id == clinic_id))
-        tz = result.scalar_one_or_none() or ClinicHoursService.DEFAULT_TIMEZONE
-        try:
-            ZoneInfo(tz)
-        except ZoneInfoNotFoundError:
-            logging.getLogger(__name__).warning(
-                "Invalid timezone %r on clinic %s; falling back to %s",
-                tz,
-                clinic_id,
-                ClinicHoursService.DEFAULT_TIMEZONE,
-            )
-            return ClinicHoursService.DEFAULT_TIMEZONE
-        return str(tz)
+        return await effective_clinic_timezone(db, clinic_id)
 
     @staticmethod
     async def get_or_create_weekly(db: AsyncSession, clinic_id: UUID) -> ClinicWeeklySchedule:

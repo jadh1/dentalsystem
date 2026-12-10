@@ -454,6 +454,16 @@ class CommunicationMessage(Base, TimestampMixin):
             "channel",
             "created_at",
         ),
+        # whatsapp_kapso's readiness.py: most-recent-N rows for one
+        # clinic+channel+direction, ordered by created_at — without this,
+        # only clinic_id narrows the scan (notif_0014).
+        Index(
+            "idx_communication_messages_channel_direction",
+            "clinic_id",
+            "channel",
+            "direction",
+            "created_at",
+        ),
         # Idempotency: at most one row per (clinic, dedup_key) when set.
         Index(
             "uq_communication_messages_dedup",

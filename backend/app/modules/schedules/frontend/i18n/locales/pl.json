@@ -46,6 +46,7 @@
       "end": "Koniec"
     },
     "overrides": {
+      "title": "Wyjątek godzin pracy",
       "startDate": "Data początkowa",
       "endDate": "Data końcowa",
       "kind": "Typ",

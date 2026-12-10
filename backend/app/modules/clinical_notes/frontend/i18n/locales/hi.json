@@ -1,5 +1,6 @@
 {
   "clinicalNotes": {
+    "title": "क्लिनिकल नोट्स",
     "types": {
       "administrative": "प्रशासनिक",
       "diagnosis": "निदान",

@@ -2,19 +2,20 @@
 
 import asyncio
 import hashlib
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from html import escape
 from io import BytesIO
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo
 
 from babel.numbers import format_decimal as _babel_format_decimal
 
 from app.config import settings
+from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
+from app.core.utils.dates import clinic_zone, effective_timezone
 
 if TYPE_CHECKING:
     from app.core.auth.models import Clinic
@@ -87,6 +88,7 @@ class InvoicePDFService:
         Returns:
             PDF content as bytes
         """
+        _assert_real_clinic_or_none(clinic)
         # Generate HTML content. ``total_paid`` / ``balance_due`` are
         # computed by callers (billing service) since they are no longer
         # stored on Invoice.
@@ -178,10 +180,7 @@ class InvoicePDFService:
         # Footer timestamp: real generation time in the clinic's timezone —
         # date.today() rendered a date through %H:%M, so it always read
         # "00:00" (#204).
-        try:
-            clinic_tz = ZoneInfo(clinic.timezone or "UTC")
-        except (KeyError, ValueError):
-            clinic_tz = UTC
+        clinic_tz = clinic_zone(effective_timezone(clinic))
         generated_at = datetime.now(clinic_tz).strftime("%d/%m/%Y %H:%M")
 
         # Status badge

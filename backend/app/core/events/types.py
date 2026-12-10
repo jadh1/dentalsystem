@@ -19,6 +19,12 @@ class EventType:
     # own DB session (this is the one event published *after* the
     # publisher commits, so there is nothing uncommitted to miss).
     CLINIC_CREATED = "clinic.created"
+    # Organization-level regional configuration changed (date/time
+    # architecture program, 2026-12-08) — timezone, date_format, or
+    # time_format. Published transactionally (db=db) by
+    # PUT /organizations/regional-settings. Payload: (organization_id,
+    # changes [dict of field: {from, to}], changed_by).
+    ORGANIZATION_SETTINGS_UPDATED = "organization.settings_updated"
 
     # Patient events
     PATIENT_CREATED = "patient.created"

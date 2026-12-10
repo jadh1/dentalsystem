@@ -77,11 +77,6 @@
       "saveError": "Não foi possível salvar as definições"
     }
   },
-  "whatsapp_kapso": {
-    "secretStored": "Salvo. Deixe vazio para o manter inalterado.",
-    "saved": "Definições salvas",
-    "saveError": "Não foi possível salvar"
-  },
   "whatsapp_webhook": {
     "saved": "Definições salvas",
     "saveError": "Não foi possível salvar as definições"

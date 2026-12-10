@@ -11,10 +11,8 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import text
-
+from app.core.utils.dates import clinic_zone_for
 from app.database import async_session_maker
 
 from .service import NudgeService
@@ -23,12 +21,17 @@ logger = logging.getLogger(__name__)
 
 
 async def _end_of_local_day(db, clinic_id: UUID, now_utc: datetime) -> datetime:
-    """The next local midnight for the clinic, as a UTC instant (same-day TTL)."""
-    name = await db.scalar(text("SELECT timezone FROM clinics WHERE id = :id"), {"id": clinic_id})
-    try:
-        tz = ZoneInfo(name) if name else ZoneInfo("UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        tz = ZoneInfo("UTC")
+    """The next local midnight for the clinic, as a UTC instant (same-day TTL).
+
+    2026-12-08: redirected to the shared resolver — was its own raw-SQL
+    ``clinics.timezone`` read with a local ``"UTC"`` fallback, which no
+    longer tells the whole story once that column became an optional
+    override of ``Organization.timezone`` (the exact duplication this
+    program retires; caught by independent review, not by the AST-based
+    ``test_timezone_resolver_convention.py`` structural guard — a raw SQL
+    string naming the column is invisible to that test).
+    """
+    tz = await clinic_zone_for(db, clinic_id)
     local = now_utc.astimezone(tz)
     next_midnight = datetime.combine(local.date() + timedelta(days=1), time.min, tzinfo=tz)
     return next_midnight.astimezone(UTC)

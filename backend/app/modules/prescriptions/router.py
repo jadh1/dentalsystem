@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse
+from app.core.utils.dates import effective_timezone
 from app.database import get_db
 
 from .pdf import build_pdf_data, render_html, render_pdf_bytes
@@ -217,7 +218,7 @@ async def download_prescription_pdf(
         {
             "name": ctx.clinic.name,
             "address": ctx.clinic.address if isinstance(ctx.clinic.address, dict) else {},
-            "timezone": ctx.clinic.timezone,
+            "timezone": effective_timezone(ctx.clinic),
             "logo": ctx.clinic.logo,
         },
         hook_data=hook_data,

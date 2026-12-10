@@ -87,8 +87,8 @@ describe('every subscribed event type', () => {
   // test_event_registry_parity.py, which this frontend suite cannot
   // reach into Python to check) — this test only guards the English
   // label side of that contract.
-  it('has exactly 31 entries', () => {
-    expect(JOURNAL_EVENT_TYPES.length).toBe(31)
+  it('has exactly 32 entries', () => {
+    expect(JOURNAL_EVENT_TYPES.length).toBe(32)
   })
 
   it('every code resolves via a real translation, not the humanized fallback (table + dropdown rendering)', () => {

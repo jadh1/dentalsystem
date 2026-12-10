@@ -1,5 +1,6 @@
 {
   "clinicalNotes": {
+    "title": "Klinikai jegyzetek",
     "types": {
       "administrative": "Adminisztratív",
       "diagnosis": "Diagnózis",

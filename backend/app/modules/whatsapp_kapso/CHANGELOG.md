@@ -2,6 +2,212 @@
 
 ## Unreleased
 
+- feat: **WhatsApp "fully managed" mandate, Phase 7** — doctor-facing connection
+  experience. New clinic-safe `GET /whatsapp_kapso/connection` contract (never a raw
+  provider identifier/credential) backed by `readiness.derive_doctor_facing_status`, a
+  pure function mapping existing Phase 2/3/6 evidence to a 9-value status enum that never
+  tells a clinic to fix an internal/provider problem (payment, templates, transport,
+  dead letters, account restriction all map to `limited`/`temporarily_unavailable`).
+  Completely rewritten `KapsoSettingsPage.vue` — no raw inputs, a guided connect flow
+  (coexistence vs. dedicated), a disconnect confirmation modal, and links to the existing
+  notification-settings page instead of duplicating it. New "request assisted setup" flow
+  (`POST /assisted-onboarding-request`) durably records a request for an operator to
+  action per the existing assisted-onboarding checklist — nothing automated. New
+  `verified_business_name` capture (confirmed available in Kapso's phone-number-listing
+  schema) plus a fix for a real, independently-discovered bug in the dropped-webhook
+  recovery path (it read the wrong field — `name`, a label — into `display_phone_number`).
+  19 new backend tests, 5 new frontend tests. See module `CLAUDE.md` for the full write-up.
+
+- feat: **WhatsApp "fully managed" mandate, Phase 6** — monitoring. Closes the
+  dead-lettered-event visibility gap flagged (not built) during Phases 1/2: new
+  `KapsoService.count_dead_lettered_events` (tenant-scoped counts of
+  `WhatsappKapsoInboundEvent`/`WhatsappKapsoPlatformEvent` rows that exhausted
+  `max_attempts`), a new non-gating `event_processing_health` readiness dimension, and a
+  merge into `integration_health`'s existing free-form `counts` dict (an otherwise-`ok`
+  clinic with a dead-lettered event now reports `degraded`). Detection/visibility only —
+  no new retry logic (the existing pollers/Phase 3 reconciliation already own recovery)
+  and no alerting/escalation (platform RBAC territory, not touched). 10 new tests
+  (`test_monitoring_phase6.py`). See module `CLAUDE.md` for the full write-up.
+
+- feat: **WhatsApp "fully managed" mandate, Phase 5** — approval-driven activation +
+  scheduled approval reconciliation. New `KapsoService
+  .sync_and_activate_registry_templates` (scheduled every 30min): re-syncs every clinic
+  with at least one registry-managed template from Meta, then mirrors each one's current
+  status into `NotificationTemplate` via the existing `map_template` write path — the
+  exact, pre-existing field (`provider_template_status == "approved"`) that
+  `notifications/gateway.py`'s own channel-resolution check already gates WhatsApp
+  sending on. Works in both directions automatically: newly-approved activates, a later
+  revocation deactivates, with zero new gateway code.
+
+  **Real pre-existing bug found and fixed**: `map_template` compared
+  `WhatsappKapsoTemplate.language` (always a Meta code like `en_US`) directly against its
+  own `locale` parameter (always our internal 2-letter code, confirmed against the
+  frontend and against `gateway.py`'s own lookup). French/Arabic/Spanish happen to be
+  string-identical in both systems, masking this entirely — only English differs, so
+  every English template mapping silently wrote `status='pending'` regardless of its
+  real approval status. `POST /templates/map` had zero tests before this. Fixed by
+  translating through Phase 4's own `LOCALE_TO_META_LANGUAGE` table, with a fallback to
+  the locale unchanged for anything outside the three Meta languages confirmed this
+  engagement — no risk to an already-coincidentally-correct manual mapping.
+
+  10 new tests (`test_template_activation.py`), including 3 dedicated to the
+  `map_template` fix (English, Spanish regression guard, and the real HTTP endpoint).
+
+- feat: **WhatsApp "fully managed" mandate, Phase 4** — authoritative multilingual
+  template provisioning. New `template_registry.py`: one versioned
+  `NotificationTemplateSpec` per applicable notification type (all 14
+  `PATIENT_NOTIFICATION_TYPES`; the 5 staff-only types correctly excluded), each in
+  English/French/Arabic, classified `UTILITY` per Meta's category guidance. Confirmed
+  directly against Kapso's own API reference before writing any code: template creation
+  endpoint shape, the three Meta category values, and the exact language codes
+  (`en_US`/`fr`/`ar`). New `KapsoService.provision_templates_for_clinic`: discovers-or-
+  creates each (type, locale) pair against one clinic's own WABA — adopts an existing
+  exact content/category match without resubmitting, flags a same-name-different-content
+  conflict without ever overwriting it, resumable after a partial/interrupted run, and
+  duplicate-submission-safe under real concurrency (two genuine concurrent sessions
+  tested, not simulated). Extends the existing `WhatsappKapsoTemplate` cache (not a new
+  table) with `provider_template_id`/`rejection_reason`/`registry_notification_type`/
+  `registry_version` (`wak_0007`) — integrates with Phase 2's readiness mechanism by
+  construction, since both read/write the same table. `qa_appointment_test` (the one real
+  live-approved production template) is preserved untouched, proven by a dedicated test.
+  New `KapsoAdapter._template_context`: filters a template send's context down to exactly
+  the registry's declared parameters before building the Kapso payload — both a PII-
+  minimization requirement (never send a medication name for `prescription_issued`, never
+  send a list-shaped field Meta's NAMED format can't represent anyway) and a real
+  correctness fix found while building this (every context key was previously forwarded
+  as a named parameter regardless of what the approved template actually declared, risking
+  Meta's own parameter-validation rejecting a send with an undeclared extra). Automatic
+  provisioning after onboarding is real and wired (`auto_provision_newly_connected`, a
+  15-minute sweep, same shape as `reconcile_pending_onboarding`) but gated by
+  `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` (`config.py`, default `False`) — explicitly
+  "do not submit live templates yet." Automatic approval-driven activation and scheduled
+  approval reconciliation are deliberately left for Phase 5, not duplicated here. 25 new
+  tests (`test_template_provisioning.py`).
+
+- feat: **WhatsApp "fully managed" mandate, Phase 3** — onboarding lifecycle. Audited
+  Kapso's actual multi-tenant setup-link API against current documentation: it supports
+  exactly two connection types (`dedicated`, `coexistence`) — no "migration" type exists.
+  `onboard_clinic`/`POST /onboard` now accepts a validated `connection_type` (defaults to
+  `dedicated`, unchanged behavior for existing callers), enabling the real,
+  previously-unexposed `coexistence` path for clinics with an existing WhatsApp Business
+  App number. New setup-link expiry tracking (`setup_link_id`/`setup_link_expires_at`,
+  `wak_0006`) feeds a new scheduled reconciliation job
+  (`reconcile_pending_onboarding`, every 15min) that catches a session whose link
+  expired/failed without ever reporting back via webhook — Kapso's own documented
+  reconciliation pattern. Confirmed a true WABA-preserving migration from another BSP is
+  explicitly single-tenant/provider-initiated per Kapso's own docs and incompatible with
+  this multi-tenant architecture — not implemented, documented instead (module `CLAUDE.md`).
+  Also confirmed, straight from Kapso's own docs, that setup-link completion never confirms
+  billing attachment — independently validating Phase 2's `funding_configuration: unknown`
+  design decision. Fixed a latent bug found while building this:
+  `connection_status` was only ever set to `'pending'` on a customer's *first* onboarding
+  attempt, so a retry after an earlier link expired never left its stale terminal state.
+  17 new tests (`test_onboarding_lifecycle_phase3.py`). Live second-customer onboarding is
+  reported as blocked by Kapso Free-plan capacity (one production number, already
+  occupied) — not attempted, not worked around.
+
+  **Final-acceptance pass, same day**: the dropped-webhook recovery previously deferred as
+  unsafe is now implemented. Investigated Kapso's `GET /whatsapp/phone_numbers` API
+  reference directly: its `id`/`phone_number_id` fields are explicitly documented as "Meta
+  phone number ID" — the real identifier webhooks/messaging use — confirmed distinct from
+  `internal_id`/a setup link's `provisioned_phone_number.id`, which are never treated as
+  interchangeable with it. New `client.list_phone_numbers(api_key, customer_id=...)`
+  (server-side `customer_id` filter — Kapso's own ownership check) feeds
+  `_reconcile_completed_without_webhook`, which recovers through
+  `_on_phone_number_created` itself (the same authoritative path a real webhook drives,
+  collision guard included), re-locked and rechecked immediately before applying so a real
+  webhook winning the race is detected and skipped. A customer with more than one reported
+  number (anomalous under this architecture) is logged, never auto-resolved. Added the
+  mandatory assisted-onboarding checklist for an existing number
+  (`docs/checklists/whatsapp-existing-number-assisted-onboarding.md`) and a dedicated
+  regression test locking in that every setup link unconditionally requests
+  `meta_billing_mode="partner_managed"`, regardless of `connection_type`, with no
+  customer-managed fallback path anywhere in the code. 8 more tests (22 total in
+  `test_onboarding_lifecycle_phase3.py`): recovered-success, number-not-yet-visible,
+  duplicated-tick idempotency, the real out-of-order race, multiple-numbers anomaly,
+  cross-tenant collision, and the two centralized-funding regression cases.
+
+- feat: **WhatsApp "fully managed" mandate, Phase 2** — authoritative connection-readiness
+  mechanism (`readiness.py`, `GET /readiness`). Eleven evidence-backed dimensions
+  (`connection`, `ownership`, `webhook_registration`, `outbound_evidence`,
+  `inbound_evidence`, `payment_eligibility`, `templates`, `provider_availability`,
+  `funding_configuration`, `display_name`, `organization_quota`) plus an `operational`
+  rollup — never inferred from a connected number, a registered webhook, a positive
+  balance, or an HTTP 200 alone. `integration_health.py`'s `whatsapp_integration_health`
+  now delegates to this mechanism instead of its own, separately-computed judgment (was:
+  `is_active`/`is_verified`/raw failure counts — could disagree with this endpoint for the
+  same clinic; now there is exactly one place this decision is made). Incorporates the
+  2026-12-09 live-provider evidence directly: direct Meta payment-method lookup is never
+  used as a signal (confirmed unreliable live); Meta error code `131042` is the one
+  confirmed funding/eligibility signal, applied with most-recent-evidence-wins so a later
+  success supersedes it, mirroring the live rejected→succeeded sequence exactly.
+  `funding_configuration`/`display_name` stay `unknown` by construction — no invented
+  Kapso API calls. New pluggable `organization_quota_provider_registry` (mirrors
+  `notifications.channels.registry.ChannelRegistry`'s shape) is the clean integration
+  contract for `whatsapp-platform-admin`'s own quota work — defaults to `not_applicable`,
+  no quota logic lives in this module. See the module `CLAUDE.md`'s "Connection readiness"
+  section for the full design.
+
+  **Real gap found and fixed as a direct consequence of building this**:
+  `KapsoService.upsert_settings` never set `connection_status`, despite
+  `WhatsappKapsoSettings`'s own docstring documenting that a self-managed clinic "goes
+  straight from unconfigured to connected" on a valid `PUT /settings` — every self-managed
+  row sat at `'unconfigured'` forever. Fixed at the source; `wak_0005` backfills
+  pre-existing rows. 20 new tests (`tests/modules/whatsapp_kapso/test_readiness.py`)
+  covering every invariant above plus the backfill fix; full module suite (139 tests) +
+  `test_integration_health.py` + both structural guards pass with zero regressions.
+
+  **Phase 2 final-acceptance audit, same day**: four further genuine defects found and
+  fixed — status-aware evidence ordering (`_ts`, so a message's stale `sent_at` can never
+  outrank its real, later failure time); a real pre-existing non-regression bug in
+  `NotificationGateway.record_delivery_status` itself (its `failed` branch could silently
+  regress an already-`delivered`/`read` message — fixed in `notifications`, see that
+  module's own CHANGELOG); per-dimension evidence-freshness windows
+  (`EVIDENCE_FRESHNESS_DAYS`) replacing one shared 7-day constant; and redaction of raw
+  provider error text / the raw Kapso customer id from `/readiness`'s own response. New
+  composite index `notif_0014` keeps the mechanism's queries index-backed. 11 more tests
+  added (31 total in `test_readiness.py`) + 4 in `test_notifications_gateway.py`. Full
+  details in the module `CLAUDE.md`'s "Phase 2 final-acceptance audit" section.
+
+- fix: **WhatsApp "fully managed" mandate, Phase 1** — `KAPSO_API_KEY`/
+  `KAPSO_WEBHOOK_SECRET`/`KAPSO_WEBHOOK_BASE_URL` were completely absent
+  from both `docker-compose.prod.yml` and `docker-compose.coolify.yml`'s
+  backend `environment:` blocks, so central onboarding's automatic
+  webhook registration (`_on_phone_number_created`) was structurally
+  unreachable in production regardless of what an operator set in
+  `.env`/Coolify. Now forwarded in both (optional `${VAR:-}` form — a
+  missing key only disables central onboarding, self-managed clinics are
+  unaffected), documented in `.env.example`/`.env.prod.example`, and
+  guarded by `tests/test_whatsapp_kapso_compose_wiring.py` (same shape as
+  `test_copilot_compose_wiring.py`). Added a single-point
+  `KAPSO_WEBHOOK_BASE_URL` validator in `app/config.py` (must be empty or
+  a real `https://` URL, trailing slash stripped) so every call site that
+  builds a webhook URL from it can trust the value without its own
+  re-validation (`tests/test_kapso_webhook_base_url_config.py`). Also
+  added the `logger.info` call `stage_platform_event`'s duplicate-delivery
+  branch was missing — its own docstring already claimed duplicates are
+  "logged precisely," but nothing was actually logged there.
+
+  Conflict check against `whatsapp-platform-admin`'s design doc
+  (`docs/superpowers/specs/2026-12-08-platform-admin-whatsapp-quota-design.md`,
+  read-only): their planned §8.2 fix (per-clinic random message-webhook
+  secrets, replacing the shared `KAPSO_WEBHOOK_SECRET` for that one call)
+  explicitly keeps `KAPSO_WEBHOOK_SECRET` as the correct central value for
+  `/platform-webhook` signature verification either way. This change only
+  gets that (and `KAPSO_API_KEY`/`KAPSO_WEBHOOK_BASE_URL`) to actually
+  reach the container — a prerequisite underneath their fix, not a
+  competing implementation of it. Per-clinic webhook secret isolation
+  itself is untouched here, still exclusively theirs to build.
+
+  **Phase 1 status**: Implementation — COMPLETE. Automated verification —
+  PASSED (114 whatsapp_kapso + structural-guard tests, 48 config/compose
+  tests, lint/format clean). Production infrastructure verification —
+  PENDING (no Caddy/production stack running in this environment; real
+  public-internet webhook delivery to a deployed instance has not been
+  observed). Full phase closure — PENDING LIVE VERIFICATION. A successful
+  Meta/Kapso-side message send (the 2026-12-09 live evidence) does NOT by
+  itself prove this backend's webhook endpoint correctly receives or
+  processes anything — that is a distinct, still-unverified claim.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `KapsoSettingsPage.vue`'s notification-type/template-mapping/test-template `USelect`s (inside a 3-col grid) were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.

@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -39,6 +40,20 @@ _PER_CLINIC_BATCH = 5
 def _parse_ts(value) -> datetime | None:
     try:
         return datetime.fromtimestamp(int(value), tz=UTC)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    """Kapso's platform API (setup links) returns ISO-8601 timestamps —
+    a different wire shape than the webhook payloads' Unix timestamps
+    ``_parse_ts`` above handles. ``None`` for anything unparseable rather
+    than raising: a setup link's expiry tracking is a reconciliation
+    convenience, not load-bearing for onboarding to succeed."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
 
@@ -126,6 +141,17 @@ class KapsoService:
         # Credential change resets verification.
         if data.get("api_key") or data.get("phone_number_id"):
             settings.is_verified = False
+        # The model's own docstring documents this: "a self-managed clinic
+        # goes straight from unconfigured to connected once PUT /settings
+        # is called with valid values" — but this method never actually
+        # did it, so every self-managed row's connection_status sat at its
+        # 'unconfigured' default forever, even while actively sending.
+        # Only touched for self_managed rows: a centrally-managed row's
+        # connection_status is exclusively driven by the platform webhook
+        # (_on_phone_number_created et al.) and must never be overwritten
+        # here, including mid-onboarding before credentials are even set.
+        if settings.credential_mode == "self_managed":
+            settings.connection_status = "connected" if settings.phone_number_id else "unconfigured"
         await db.commit()
         await db.refresh(settings)
         return settings
@@ -191,13 +217,41 @@ class KapsoService:
         template_name: str,
     ) -> None:
         """Bind a notification type to a synced template, writing the mapping
-        into notifications via its public seam (the gateway resolves it)."""
+        into notifications via its public seam (the gateway resolves it).
+
+        ``locale`` here is ALWAYS our internal 2-letter code (what the
+        gateway's own channel-resolution actually looks `NotificationTemplate`
+        up by — ``prefs.preferred_locale``/``resolve_clinic_communication_
+        locale``, confirmed directly in gateway.py) — not necessarily the
+        same string Meta's own API uses for ``WhatsappKapsoTemplate
+        .language`` (confirmed English specifically differs: "en" vs
+        "en_US"; French/Arabic/Spanish happen to coincide, which is
+        exactly why this went unnoticed and untested until Phase 5's
+        activation work exercised English directly).
+
+        Real pre-existing defect fixed here, found as a direct byproduct
+        of building Phase 5: this lookup used to compare
+        ``WhatsappKapsoTemplate.language == locale`` with the two values
+        drawn from different code systems — for English specifically it
+        could never match, so mapping an English template always wrote
+        ``status='pending'`` into ``NotificationTemplate`` regardless of
+        the template's real, possibly-approved status, silently keeping
+        WhatsApp unavailable for English notifications no matter what.
+        Translated via the same ``LOCALE_TO_META_LANGUAGE`` table Phase 4
+        already defined — falling back to the locale unchanged for
+        anything outside the three Meta languages this investigation
+        confirmed, so an already-coincidentally-working locale (Spanish,
+        or any other an admin manually mapped) is never affected.
+        """
+        from . import template_registry
+
+        meta_language = template_registry.LOCALE_TO_META_LANGUAGE.get(locale, locale)
         tmpl = (
             await db.execute(
                 select(WhatsappKapsoTemplate).where(
                     WhatsappKapsoTemplate.clinic_id == clinic_id,
                     WhatsappKapsoTemplate.name == template_name,
-                    WhatsappKapsoTemplate.language == locale,
+                    WhatsappKapsoTemplate.language == meta_language,
                 )
             )
         ).scalar_one_or_none()
@@ -211,6 +265,429 @@ class KapsoService:
             provider_template_status=status,
             channel="whatsapp",
         )
+
+    # ------------------------------------------------------------------ #
+    # Template provisioning (Phase 4 — "fully managed WhatsApp" mandate).
+    # Turns template_registry.TEMPLATE_REGISTRY into real submissions
+    # against one clinic's own WABA, discovering and reusing an already-
+    # matching approved/pending template before ever creating a new one.
+    # Deliberately does NOT activate anything (map a notification type to
+    # a template for live sending) — that is explicitly Phase 5's
+    # "automatic approval-driven activation" responsibility; this only
+    # tracks provisioning state in the existing WhatsappKapsoTemplate
+    # cache, the same table sync_templates/readiness.py already read.
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    def _body_matches(raw_components: list[dict] | None, expected_body: str) -> bool:
+        """Normalized comparison (collapsed whitespace) — Meta/Kapso may
+        reformat incidental whitespace without changing meaning, and this
+        must not misreport a genuine content match as a conflict."""
+        if not raw_components:
+            return False
+        body_component = next(
+            (c for c in raw_components if c.get("type", "").upper() == "BODY"), None
+        )
+        if body_component is None:
+            return False
+        actual = " ".join((body_component.get("text") or "").split())
+        expected = " ".join(expected_body.split())
+        return actual == expected
+
+    @staticmethod
+    async def _upsert_template_cache(
+        db: AsyncSession,
+        clinic_id: UUID,
+        *,
+        name: str,
+        language: str,
+        status: str,
+        category: str | None,
+        provider_template_id: str | None,
+        rejection_reason: str | None,
+        registry_notification_type: str | None,
+        registry_version: int | None,
+    ) -> WhatsappKapsoTemplate:
+        row = (
+            await db.execute(
+                select(WhatsappKapsoTemplate).where(
+                    WhatsappKapsoTemplate.clinic_id == clinic_id,
+                    WhatsappKapsoTemplate.name == name,
+                    WhatsappKapsoTemplate.language == language,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = WhatsappKapsoTemplate(clinic_id=clinic_id, name=name, language=language)
+            db.add(row)
+        row.status = status
+        row.category = category
+        row.synced_at = datetime.now(UTC)
+        row.provider_template_id = provider_template_id
+        row.rejection_reason = rejection_reason
+        row.registry_notification_type = registry_notification_type
+        row.registry_version = registry_version
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Concurrent provisioning run (another request/tick) created
+            # the exact same (clinic_id, name, language) row first — this
+            # is the "prevent duplicate submissions under concurrency"
+            # guarantee's backstop, same idiom as
+            # NotificationGateway.record_inbound_reply's dedup_key race.
+            await db.rollback()
+            existing = (
+                await db.execute(
+                    select(WhatsappKapsoTemplate).where(
+                        WhatsappKapsoTemplate.clinic_id == clinic_id,
+                        WhatsappKapsoTemplate.name == name,
+                        WhatsappKapsoTemplate.language == language,
+                    )
+                )
+            ).scalar_one()
+            return existing
+        return row
+
+    @staticmethod
+    async def _provision_one(
+        db: AsyncSession,
+        clinic_id: UUID,
+        business_account_id: str,
+        api_key: str,
+        spec,
+        locale: str,
+    ) -> tuple[str, WhatsappKapsoTemplate | None]:
+        """Returns ``(outcome, row)``. ``outcome`` is one of: ``'adopted'``
+        (an already-matching template exists, reused — nothing submitted),
+        ``'created'`` (a genuinely new submission), ``'conflict'`` (a
+        template with this name+language exists but its content doesn't
+        match the registry — never overwritten, never duplicated),
+        ``'failed'`` (the create call itself failed)."""
+        from . import template_registry
+
+        meta_language = template_registry.LOCALE_TO_META_LANGUAGE[locale]
+        body = spec.bodies[locale]
+
+        # Fast path: our own cache already has this exact registry
+        # version provisioned - nothing to do, no API call at all.
+        cached = (
+            await db.execute(
+                select(WhatsappKapsoTemplate).where(
+                    WhatsappKapsoTemplate.clinic_id == clinic_id,
+                    WhatsappKapsoTemplate.name == spec.notification_type,
+                    WhatsappKapsoTemplate.language == meta_language,
+                )
+            )
+        ).scalar_one_or_none()
+        if (
+            cached is not None
+            and cached.registry_notification_type == spec.notification_type
+            and cached.registry_version == spec.version
+        ):
+            return "adopted", cached
+
+        # Ask Meta (via Kapso) directly for the authoritative current
+        # state - catches a template created by another session/process
+        # this cache doesn't know about yet, and is what actually
+        # verifies content/category/parameter-format match, not just
+        # name+language.
+        raw_templates = await client.list_templates(api_key, business_account_id)
+        raw_match = next(
+            (
+                t
+                for t in raw_templates
+                if t.get("name") == spec.notification_type and t.get("language") == meta_language
+            ),
+            None,
+        )
+
+        if raw_match is not None:
+            content_matches = raw_match.get(
+                "category"
+            ) == spec.category and KapsoService._body_matches(raw_match.get("components"), body)
+            if content_matches:
+                row = await KapsoService._upsert_template_cache(
+                    db,
+                    clinic_id,
+                    name=spec.notification_type,
+                    language=meta_language,
+                    status=(raw_match.get("status") or "").lower(),
+                    category=raw_match.get("category"),
+                    provider_template_id=raw_match.get("id"),
+                    rejection_reason=raw_match.get("rejected_reason"),
+                    registry_notification_type=spec.notification_type,
+                    registry_version=spec.version,
+                )
+                return "adopted", row
+            # Same (name, language) but different content/category — a
+            # real conflict (e.g. an operator's own hand-edited template
+            # occupying this slot). Never overwritten, never duplicated;
+            # recorded as organic (registry fields left None) so it's
+            # never mistaken for a registry-managed row, and logged for
+            # operator visibility.
+            logger.error(
+                "whatsapp_kapso template provisioning: clinic %s already has a "
+                "'%s'/%s template that does not match the registry definition "
+                "(category=%s) - not touching it",
+                clinic_id,
+                spec.notification_type,
+                meta_language,
+                raw_match.get("category"),
+            )
+            return "conflict", None
+
+        # Genuinely new - create it.
+        try:
+            created = await client.create_message_template(
+                api_key,
+                business_account_id,
+                name=spec.notification_type,
+                language=meta_language,
+                category=spec.category,
+                body_text=body,
+                parameter_names=list(spec.parameters),
+                examples=spec.examples(locale),
+            )
+        except client.KapsoError as exc:
+            logger.error(
+                "whatsapp_kapso template provisioning failed for clinic %s (%s/%s): %s",
+                clinic_id,
+                spec.notification_type,
+                meta_language,
+                exc,
+            )
+            return "failed", None
+
+        row = await KapsoService._upsert_template_cache(
+            db,
+            clinic_id,
+            name=spec.notification_type,
+            language=meta_language,
+            status=(created.get("status") or "pending").lower(),
+            category=spec.category,
+            provider_template_id=created.get("id"),
+            rejection_reason=None,
+            registry_notification_type=spec.notification_type,
+            registry_version=spec.version,
+        )
+        return "created", row
+
+    @staticmethod
+    async def provision_templates_for_clinic(
+        db: AsyncSession, clinic_id: UUID
+    ) -> dict[str, str]:
+        """Provision every applicable registry template, every supported
+        language, for one clinic's own WABA. Returns ``{"notification_
+        type:locale": outcome}`` (see ``_provision_one``'s docstring for
+        the outcome vocabulary) — resumable by construction: each
+        (type, locale) pair is independently discovered-or-created, so a
+        prior partial run (crash, timeout) is picked up exactly where it
+        left off on the next call, never re-submitting what already
+        succeeded.
+        """
+        from . import template_registry
+
+        settings_row = await KapsoService.get_settings(db, clinic_id)
+        if settings_row is None or not settings_row.business_account_id:
+            raise KapsoNotConfiguredError(
+                "cannot provision templates: no business_account_id configured for this clinic"
+            )
+        api_key, _ = KapsoService.resolve_credentials(settings_row)
+
+        results: dict[str, str] = {}
+        for spec in template_registry.TEMPLATE_REGISTRY:
+            for locale in template_registry.SUPPORTED_LOCALES:
+                outcome, _ = await KapsoService._provision_one(
+                    db, clinic_id, settings_row.business_account_id, api_key, spec, locale
+                )
+                results[f"{spec.notification_type}:{locale}"] = outcome
+        await db.commit()
+        return results
+
+    # ------------------------------------------------------------------ #
+    # Approval-driven activation + scheduled approval reconciliation
+    # (Phase 5 — "fully managed WhatsApp" mandate). The ONLY real gate
+    # that decides whether a WhatsApp send is actually attempted for a
+    # notification type is ``NotificationTemplate.provider_template_
+    # status == 'approved'`` (notifications/gateway.py's own channel-
+    # resolution check) — this reuses that exact existing gate rather
+    # than inventing a second "is this active" concept. "Activation" is
+    # therefore just: keep that field mirrored to Meta's real, current
+    # status for every registry-managed template, automatically, on a
+    # schedule — through map_template, the same write path POST
+    # /templates/map already uses, so there is no second mapping
+    # mechanism either.
+    # ------------------------------------------------------------------ #
+
+    @staticmethod
+    async def sync_and_activate_registry_templates(db: AsyncSession, limit: int = 20) -> int:
+        """For every clinic with at least one registry-managed template:
+        re-sync from Meta (``sync_templates`` — unchanged, reused as-is),
+        then mirror each registry-managed row's current status into
+        ``NotificationTemplate`` via ``map_template``. Works in both
+        directions by construction, with no extra branching needed: a
+        template that just became ``approved`` makes WhatsApp viable for
+        that notification type + locale on the very next send attempt
+        (the gateway re-reads the row fresh every time — no caching to
+        invalidate); a previously-approved template Meta later revokes
+        (status reverts to ``pending``/``rejected``) stops WhatsApp being
+        offered the same way, automatically, without new gateway code.
+
+        Returns the number of clinics processed (not the number of
+        templates activated — a clinic with zero status changes this
+        tick still counts, since it was still correctly reconciled).
+        """
+        from . import template_registry
+
+        clinic_ids = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoTemplate.clinic_id)
+                    .where(WhatsappKapsoTemplate.registry_notification_type.is_not(None))
+                    .distinct()
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not clinic_ids:
+            return 0
+
+        processed = 0
+        for clinic_id in clinic_ids:
+            try:
+                await KapsoService.sync_templates(db, clinic_id)
+            except (KapsoNotConfiguredError, ValueError, client.KapsoError) as exc:
+                logger.error(
+                    "whatsapp_kapso approval-reconciliation: sync failed for clinic %s: %s",
+                    clinic_id,
+                    exc,
+                )
+                continue
+
+            # Read every needed scalar up front, into plain Python values —
+            # map_template -> upsert_provider_template commits internally
+            # per call, which expires every ORM instance still held in
+            # this session (SQLAlchemy's default expire_on_commit), not
+            # just the one being written. Re-touching an expired
+            # attribute on a LATER loop iteration's row would trigger a
+            # lazy reload mid-async-session — the exact MissingGreenlet
+            # footgun this module has hit before (see
+            # _dispatch_platform_event's own docstring).
+            registry_rows = (
+                await db.execute(
+                    select(
+                        WhatsappKapsoTemplate.registry_notification_type,
+                        WhatsappKapsoTemplate.language,
+                        WhatsappKapsoTemplate.name,
+                    ).where(
+                        WhatsappKapsoTemplate.clinic_id == clinic_id,
+                        WhatsappKapsoTemplate.registry_notification_type.is_not(None),
+                    )
+                )
+            ).all()
+            for notification_type, meta_language, name in registry_rows:
+                locale = template_registry.META_LANGUAGE_TO_LOCALE.get(meta_language)
+                if locale is None:
+                    continue  # a language outside this phase's 3 — nothing to activate
+                await KapsoService.map_template(
+                    db,
+                    clinic_id,
+                    notification_type=notification_type,
+                    locale=locale,
+                    template_name=name,
+                )
+            processed += 1
+        return processed
+
+    @staticmethod
+    async def auto_provision_newly_connected(db: AsyncSession, limit: int = 20) -> int:
+        """"Design provisioning to run automatically following successful
+        customer onboarding" — a scheduled sweep, not a hook wired
+        directly into ``_on_phone_number_created``: that function always
+        runs inside a caller-owned nested transaction (a staged-event
+        ``SAVEPOINT``), and ``provision_templates_for_clinic`` commits on
+        its own, which would improperly end that outer transaction scope
+        early. A sweep sidesteps this cleanly and is itself the standard,
+        already-used shape in this module for "react to a state
+        transition eventually, safely" (mirrors
+        ``reconcile_pending_onboarding``).
+
+        Gated by ``settings.WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES``
+        (default ``False``) — returns 0 immediately otherwise. **This
+        flag staying off is this phase's "do not submit live templates
+        yet."** The mechanism below is fully real and tested; nothing
+        about this function pretends otherwise.
+
+        Eligibility: ``connection_status == 'connected'`` (a phone number
+        actually exists to own a WABA's templates) with a
+        ``business_account_id`` on file, not yet attempted
+        (``templates_auto_provisioned_at IS NULL``) — attempted exactly
+        once per clinic, regardless of each individual template's
+        outcome, so a persistently-failing clinic doesn't retry every
+        tick forever (its status stays visible via the readiness
+        mechanism's own ``templates`` dimension).
+        """
+        if not settings.WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES:
+            return 0
+        candidate_ids = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoSettings.id)
+                    .where(
+                        WhatsappKapsoSettings.connection_status == "connected",
+                        WhatsappKapsoSettings.business_account_id.is_not(None),
+                        WhatsappKapsoSettings.templates_auto_provisioned_at.is_(None),
+                    )
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not candidate_ids:
+            return 0
+
+        processed = 0
+        for settings_id in candidate_ids:
+            row = (
+                await db.execute(
+                    select(WhatsappKapsoSettings)
+                    .where(WhatsappKapsoSettings.id == settings_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
+            if (
+                row is None
+                or row.templates_auto_provisioned_at is not None
+                or row.connection_status != "connected"
+            ):
+                continue  # resolved/disconnected concurrently
+            clinic_id = row.clinic_id
+            try:
+                await KapsoService.provision_templates_for_clinic(db, clinic_id)
+            except Exception as exc:  # noqa: BLE001 — isolate one clinic's failure
+                logger.error(
+                    "whatsapp_kapso auto-provisioning failed for clinic %s: %s",
+                    clinic_id,
+                    exc,
+                    exc_info=True,
+                )
+            # Plain UPDATE by primary key, not the ORM instance above —
+            # provision_templates_for_clinic's own commit just expired
+            # it, and re-touching an expired attribute mid-async-session
+            # is the exact MissingGreenlet footgun this module has hit
+            # before (see _dispatch_platform_event's own docstring).
+            await db.execute(
+                update(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == settings_id)
+                .values(templates_auto_provisioned_at=datetime.now(UTC))
+            )
+            await db.commit()
+            processed += 1
+        return processed
 
     @staticmethod
     async def test_connection(
@@ -694,6 +1171,18 @@ class KapsoService:
         unique in practice; this is defense in depth, not load-bearing)."""
         return f"{settings.ENVIRONMENT}:{clinic_id}"
 
+    #: The only two connection types Kapso's multi-tenant setup-link API
+    #: actually supports (confirmed against Kapso's own docs, 2026-12-09 —
+    #: docs.kapso.ai/api/platform/v1/setup-links/create-setup-link). There
+    #: is deliberately no third "migration" value: Kapso's documented
+    #: WABA-preserving migration process (docs.kapso.ai/docs/migrate/
+    #: from-another-provider) is explicitly single-tenant, provider-
+    #: initiated embedded signup — a different mechanism this centrally-
+    #: managed, multi-tenant architecture does not use and cannot invoke.
+    #: See the module CLAUDE.md's "Phase 3" section for what this means
+    #: for a clinic with an existing WhatsApp Business Platform number.
+    VALID_CONNECTION_TYPES: ClassVar[tuple[str, ...]] = ("dedicated", "coexistence")
+
     @staticmethod
     async def onboard_clinic(
         db: AsyncSession,
@@ -701,9 +1190,18 @@ class KapsoService:
         *,
         success_redirect_url: str | None = None,
         failure_redirect_url: str | None = None,
+        connection_type: str = "dedicated",
     ) -> tuple[WhatsappKapsoSettings, str]:
         """Idempotent: ensure a central Kapso customer exists for this
         clinic, then issue a fresh hosted setup link. Returns (settings, url).
+
+        ``connection_type``: ``"dedicated"`` (API-only — a brand-new
+        number, or an existing number the clinic has already released
+        from any other provider/WhatsApp Business App registration) or
+        ``"coexistence"`` (an existing WhatsApp Business App number stays
+        usable in the app while Kapso also delivers/receives via the
+        API). Validated here, not left to Meta's hosted flow to silently
+        ignore a typo.
 
         Concurrency: the row is locked ``FOR UPDATE`` for the duration of
         customer creation, so two concurrent onboarding requests for the
@@ -719,6 +1217,11 @@ class KapsoService:
         create succeeded but before our own commit landed, and makes a
         repeated onboarding request naturally idempotent too.
         """
+        if connection_type not in KapsoService.VALID_CONNECTION_TYPES:
+            raise ValueError(
+                f"connection_type must be one of {KapsoService.VALID_CONNECTION_TYPES}, "
+                f"got {connection_type!r}"
+            )
         if not settings.KAPSO_API_KEY:
             raise KapsoNotConfiguredError(
                 "central onboarding is not available on this deployment "
@@ -730,6 +1233,7 @@ class KapsoService:
                 select(WhatsappKapsoSettings)
                 .where(WhatsappKapsoSettings.clinic_id == clinic_id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if row is None:
@@ -767,7 +1271,6 @@ class KapsoService:
                 customer_id = created["id"]
 
             row.kapso_customer_id = customer_id
-            row.connection_status = "pending"
             # Durable checkpoint BEFORE the next external call: if
             # create_setup_link fails below, the customer id is never lost
             # or recreated on a retry of this whole method.
@@ -780,8 +1283,17 @@ class KapsoService:
             success_redirect_url=success_redirect_url,
             failure_redirect_url=failure_redirect_url,
             meta_billing_mode="partner_managed",
-            allowed_connection_types=["dedicated"],
+            allowed_connection_types=[connection_type],
         )
+        # Set unconditionally on every successful link issuance — not just
+        # the first time a customer is created — so a retry after an
+        # earlier link went 'expired' correctly flips the clinic back to
+        # 'pending' instead of leaving it stuck on the stale terminal state.
+        row.connection_type = connection_type
+        row.connection_status = "pending"
+        row.setup_link_id = link["id"]
+        row.setup_link_expires_at = _parse_iso(link.get("expires_at"))
+        await db.commit()
         return row, link["url"]
 
     @staticmethod
@@ -804,11 +1316,258 @@ class KapsoService:
         row.phone_number_id = None
         row.business_account_id = None
         row.display_phone_number = None
+        row.verified_business_name = None
         row.is_active = False
         row.is_verified = False
         row.connection_status = "disconnected"
         await db.commit()
         return row
+
+    @staticmethod
+    async def request_assisted_onboarding(db: AsyncSession, clinic_id: UUID) -> datetime:
+        """Record that a clinic asked, from the doctor-facing UI, to move
+        an existing WhatsApp API-provider number onto Dentisflow.
+
+        Deliberately does nothing beyond durably recording the request
+        and the moment it was made: per ``docs/checklists/whatsapp-
+        existing-number-assisted-onboarding.md``, this is a disconnect-
+        and-reconnect process requiring explicit written authorization
+        from the product owner and informed clinic consent before any
+        human, let alone this codebase, touches a real number. There is
+        no automation to trigger here, and none should be added without
+        a separate, explicit decision.
+        """
+        row = await KapsoService.get_settings(db, clinic_id)
+        if row is None:
+            row = WhatsappKapsoSettings(clinic_id=clinic_id)
+            db.add(row)
+        requested_at = datetime.now(UTC)
+        row.assisted_onboarding_requested_at = requested_at
+        await db.commit()
+        logger.info(
+            "whatsapp_kapso: clinic %s requested assisted onboarding for an existing "
+            "number — needs manual operator follow-up, nothing automated here",
+            clinic_id,
+        )
+        return requested_at
+
+    @staticmethod
+    async def reconcile_pending_onboarding(db: AsyncSession, limit: int = 50) -> int:
+        """Catch an onboarding session that never reported back via
+        webhook — Kapso's own documented reconciliation pattern: "read
+        the link when you need to reconcile state or debug a setup that
+        never reported back" (docs.kapso.ai/docs/platform/setup-links/
+        detect-connection). Only polls rows genuinely due: ``pending``
+        with a tracked ``setup_link_id`` whose ``setup_link_expires_at``
+        has actually passed — never every pending row on every tick.
+
+        Two outcomes:
+
+        1. Kapso reports the link's own ``status`` as ``expired``/
+           ``revoked``, or ``whatsapp_setup_status`` as ``failed`` — the
+           clinic's ``connection_status`` moves to ``'expired'`` so a
+           stale "waiting for the clinic" state doesn't sit forever. The
+           clinic can simply re-onboard afterward (the same Kapso
+           customer is reused, never recreated).
+        2. Kapso reports ``whatsapp_setup_status == 'completed'`` but the
+           ``phone_number.created`` webhook never arrived (dropped,
+           delayed, or lost) — recovered via ``GET .../whatsapp/
+           phone_numbers?customer_id=...`` (confirmed via Kapso's own API
+           reference, 2026-12-09: each entry's ``id``/``phone_number_id``
+           fields are explicitly documented as the real Meta phone-number
+           id — the SAME identifier webhook payloads and
+           ``/{phone_number_id}/messages`` use — a deliberately different,
+           separately-named field from ``internal_id``/a setup link's
+           ``provisioned_phone_number.id``, which this module never
+           treats as interchangeable with it). The ``customer_id`` query
+           filter is itself the ownership/tenant-binding check: Kapso
+           sets it server-side at provisioning time. Recovery reuses
+           ``_on_phone_number_created`` directly — the exact same
+           authoritative code path a real webhook drives, including its
+           own cross-organization collision guard — so there is no
+           second, competing completion mechanism. The row is re-fetched
+           ``FOR UPDATE`` immediately before applying it and rechecked
+           for ``phone_number_id is None``/``connection_status ==
+           'pending'``, so a real webhook winning the race (between this
+           tick's initial scan and the lock) is detected and skipped,
+           never double-applied. Each row's recovery runs in its own
+           ``SAVEPOINT`` (mirrors ``process_staged_platform_events``) so
+           one row's failure can never roll back another's.
+        """
+        if not settings.KAPSO_API_KEY:
+            return 0
+        now = datetime.now(UTC)
+        candidate_ids = (
+            (
+                await db.execute(
+                    select(WhatsappKapsoSettings.id)
+                    .where(
+                        WhatsappKapsoSettings.connection_status == "pending",
+                        WhatsappKapsoSettings.setup_link_id.is_not(None),
+                        WhatsappKapsoSettings.setup_link_expires_at.is_not(None),
+                        WhatsappKapsoSettings.setup_link_expires_at <= now,
+                    )
+                    .limit(limit)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not candidate_ids:
+            return 0
+
+        reconciled = 0
+        for settings_id in candidate_ids:
+            row = (
+                await db.execute(
+                    select(WhatsappKapsoSettings).where(WhatsappKapsoSettings.id == settings_id)
+                )
+            ).scalar_one_or_none()
+            if row is None or row.connection_status != "pending" or row.setup_link_id is None:
+                continue  # resolved by something else since the scan above
+
+            try:
+                links = await client.list_setup_links(settings.KAPSO_API_KEY, row.kapso_customer_id)
+            except client.KapsoError as exc:
+                logger.warning(
+                    "whatsapp_kapso onboarding reconciliation: failed to list setup "
+                    "links for clinic %s: %s",
+                    row.clinic_id,
+                    exc,
+                )
+                continue
+            link = next((item for item in links if item.get("id") == row.setup_link_id), None)
+            if link is None:
+                continue
+
+            try:
+                async with db.begin_nested():
+                    if link.get("status") in ("expired", "revoked") or (
+                        link.get("whatsapp_setup_status") == "failed"
+                    ):
+                        applied = await KapsoService._reconcile_expire(db, settings_id)
+                    elif link.get("whatsapp_setup_status") == "completed":
+                        applied = await KapsoService._reconcile_completed_without_webhook(
+                            db, settings_id
+                        )
+                    else:
+                        applied = False
+            except Exception as exc:  # noqa: BLE001 — isolate one poisoned row
+                logger.error(
+                    "whatsapp_kapso onboarding reconciliation failed for clinic %s: %s",
+                    row.clinic_id,
+                    exc,
+                    exc_info=True,
+                )
+                continue
+            if applied:
+                reconciled += 1
+        await db.commit()
+        return reconciled
+
+    @staticmethod
+    async def _reconcile_expire(db: AsyncSession, settings_id: UUID) -> bool:
+        row = (
+            await db.execute(
+                select(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == settings_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None or row.connection_status != "pending":
+            return False  # resolved concurrently (e.g. a webhook won the race)
+        row.connection_status = "expired"
+        row.setup_link_id = None
+        row.setup_link_expires_at = None
+        return True
+
+    @staticmethod
+    async def _reconcile_completed_without_webhook(db: AsyncSession, settings_id: UUID) -> bool:
+        """Dropped-webhook recovery — see ``reconcile_pending_onboarding``'s
+        own docstring for the full identifier-safety reasoning. Re-locks
+        and rechecks immediately before applying, so a real webhook that
+        wins the race against this tick is detected and skipped."""
+        row = (
+            await db.execute(
+                select(WhatsappKapsoSettings)
+                .where(WhatsappKapsoSettings.id == settings_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if row is None or row.connection_status != "pending" or row.phone_number_id is not None:
+            return False  # resolved concurrently
+
+        numbers = await client.list_phone_numbers(
+            settings.KAPSO_API_KEY, customer_id=row.kapso_customer_id
+        )
+        if not numbers:
+            # Kapso's own "completed" flag can momentarily lead its own
+            # phone-number-listing consistency — not an error, just not
+            # ready yet. Leave pending; the next tick (15 min) tries again.
+            logger.debug(
+                "whatsapp_kapso: clinic %s's setup link is 'completed' but no phone "
+                "number is visible yet for customer %s - will retry next tick",
+                row.clinic_id,
+                row.kapso_customer_id,
+            )
+            return False
+        if len(numbers) > 1:
+            # Genuinely anomalous under this architecture's one-number-
+            # per-customer assumption — investigate, never guess which one.
+            logger.error(
+                "whatsapp_kapso: clinic %s's Kapso customer %s has %d phone numbers - "
+                "expected exactly one. Not auto-resolving; investigate directly.",
+                row.clinic_id,
+                row.kapso_customer_id,
+                len(numbers),
+            )
+            return False
+
+        number = numbers[0]
+        phone_number_id = number.get("id") or number.get("phone_number_id")
+        if not phone_number_id:
+            logger.error(
+                "whatsapp_kapso: clinic %s's recovered phone-number record from Kapso "
+                "has no id/phone_number_id field - cannot recover safely: %r",
+                row.clinic_id,
+                number,
+            )
+            return False
+
+        try:
+            await KapsoService._on_phone_number_created(
+                db,
+                row,
+                {
+                    "phone_number_id": phone_number_id,
+                    "business_account_id": number.get("business_account_id"),
+                    # Phase 7 fix: ``name`` is this number's own internal
+                    # *label* per Kapso's documented schema, not the phone
+                    # number — ``display_phone_number`` is the correct
+                    # field (confirmed 2026-12-10). The prior code read
+                    # ``name`` here, which would have stored a label
+                    # string (or nothing) as the clinic's displayed number
+                    # for any clinic recovered through this dropped-
+                    # webhook path specifically.
+                    "display_phone_number": number.get("display_phone_number"),
+                    "verified_name": number.get("verified_name") or number.get("display_name"),
+                },
+            )
+        except ValueError:
+            # The cross-organization collision guard tripped — a genuine
+            # data problem, not something this reconciliation pass should
+            # paper over. Let the exception surface to the caller's own
+            # per-row isolation/logging.
+            raise
+        logger.info(
+            "whatsapp_kapso onboarding reconciliation: recovered a dropped "
+            "phone_number.created webhook for clinic %s (phone_number_id=%s)",
+            row.clinic_id,
+            phone_number_id,
+        )
+        return True
 
     # ------------------------------------------------------------------ #
     # Central platform webhook: project-level lifecycle events (number
@@ -865,7 +1624,12 @@ class KapsoService:
             )
         ).scalar_one_or_none()
         if existing:
-            return None  # duplicate delivery — already staged, nothing new to do
+            logger.info(
+                "platform webhook event %s (%s) already staged, skipping duplicate delivery",
+                event_id,
+                event_type,
+            )
+            return None
 
         event = WhatsappKapsoPlatformEvent(
             kapso_event_id=event_id,
@@ -982,6 +1746,34 @@ class KapsoService:
         await handler(db, row, payload)
 
     @staticmethod
+    async def _best_effort_verified_name(
+        customer_id: str | None, phone_number_id: str
+    ) -> str | None:
+        """Phase 7: fetch Meta's ``verified_name`` for a just-connected
+        number so the doctor-facing UI can show a real business name
+        instead of a raw identifier. Never raises — a Kapso hiccup here
+        must not block onboarding completion, which already happened by
+        the time this runs; the UI simply shows no business name yet,
+        same as any clinic connected before this field existed."""
+        if not customer_id:
+            return None
+        try:
+            numbers = await client.list_phone_numbers(
+                settings.KAPSO_API_KEY, customer_id=customer_id
+            )
+        except Exception as exc:  # noqa: BLE001 — best-effort, never blocks onboarding
+            logger.warning(
+                "whatsapp_kapso: could not fetch verified_name for phone_number_id %s: %s",
+                phone_number_id,
+                exc,
+            )
+            return None
+        for entry in numbers:
+            if (entry.get("id") or entry.get("phone_number_id")) == phone_number_id:
+                return entry.get("verified_name") or entry.get("display_name")
+        return None
+
+    @staticmethod
     async def _on_phone_number_created(
         db: AsyncSession, row: WhatsappKapsoSettings, payload: dict
     ) -> None:
@@ -1018,6 +1810,18 @@ class KapsoService:
         row.phone_number_id = phone_number_id
         row.business_account_id = payload.get("business_account_id")
         row.display_phone_number = payload.get("display_phone_number")
+        # Phase 7: the platform webhook payload itself never carries a
+        # business name (confirmed against Kapso's docs, 2026-12-10) —
+        # best-effort fetch it from the phone-number listing instead.
+        # Never blocks completion: a transient Kapso error here just
+        # means the doctor-facing UI shows no business name yet, not
+        # that onboarding failed.
+        if "verified_name" in payload:
+            row.verified_business_name = payload.get("verified_name")
+        else:
+            row.verified_business_name = await KapsoService._best_effort_verified_name(
+                row.kapso_customer_id, phone_number_id
+            )
 
         await client.create_number_webhook(
             settings.KAPSO_API_KEY,
@@ -1033,6 +1837,12 @@ class KapsoService:
             ],
         )
         row.connection_status = "connected"
+        # The setup link that got this clinic here has served its purpose —
+        # clearing it keeps the reconciliation job's query (connection_status
+        # == 'pending') from ever needing to consider a connected row, and
+        # avoids a dangling reference to a now-'used' link.
+        row.setup_link_id = None
+        row.setup_link_expires_at = None
 
     @staticmethod
     async def _on_phone_number_disconnected(
@@ -1068,6 +1878,46 @@ class KapsoService:
         if row.phone_number_id:
             row.connection_status = "connected"
             row.is_active = True
+
+    @staticmethod
+    async def count_dead_lettered_events(db: AsyncSession, clinic_id: UUID) -> dict[str, int]:
+        """Counts of this clinic's permanently-failed staged webhook rows.
+
+        "Phase 6 — monitoring" gap flagged (not built) during Phases 1/2:
+        a row that exhausts ``max_attempts`` in ``process_staged_platform_events``/
+        the inbound-event poller is correctly never retried again, but
+        until now nothing surfaced that fact anywhere — a clinic's
+        ``phone_number.created`` webhook could dead-letter permanently and
+        the clinic would sit silently stuck at ``connection_status=
+        'pending'`` with no visible signal for up to 30 days (until
+        :meth:`reconcile_pending_onboarding`'s setup-link-expiry sweep
+        happens to notice). This is read-only visibility — detection, not
+        auto-recovery or alerting/escalation (the latter needs platform
+        RBAC to know who to notify, which is the dedicated
+        whatsapp-platform-admin worktree's exclusive territory).
+        """
+        dead_inbound = await db.scalar(
+            select(func.count())
+            .select_from(WhatsappKapsoInboundEvent)
+            .where(
+                WhatsappKapsoInboundEvent.clinic_id == clinic_id,
+                WhatsappKapsoInboundEvent.status == "failed",
+                WhatsappKapsoInboundEvent.attempts >= WhatsappKapsoInboundEvent.max_attempts,
+            )
+        )
+        dead_platform = await db.scalar(
+            select(func.count())
+            .select_from(WhatsappKapsoPlatformEvent)
+            .where(
+                WhatsappKapsoPlatformEvent.clinic_id == clinic_id,
+                WhatsappKapsoPlatformEvent.status == "failed",
+                WhatsappKapsoPlatformEvent.attempts >= WhatsappKapsoPlatformEvent.max_attempts,
+            )
+        )
+        return {
+            "dead_lettered_inbound_events": dead_inbound or 0,
+            "dead_lettered_platform_events": dead_platform or 0,
+        }
 
 
 _PLATFORM_EVENT_HANDLERS = {

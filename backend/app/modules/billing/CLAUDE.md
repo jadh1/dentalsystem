@@ -80,7 +80,9 @@ that event was never published.
   credit notes already do. Never `+=`/`-=` it by hand (issue #175).
 - **"Today" is the clinic's, never the server's.** The server runs on
   UTC; an invoice's default `issue_date` and the year in its number come
-  from `clinic_today(ctx.clinic.timezone)` (`app/core/utils/dates.py`),
+  from `clinic_today(effective_timezone(ctx.clinic))`
+  (`app/core/utils/dates.py` — the organization-inherited-or-overridden
+  resolver, not the raw `Clinic.timezone` column, since 2026-12-08),
   passed into `issue_invoice(today=…)` and on to `generate_number`. Keep
   the two on the same value — the number embeds the year.
 - **The sequential is unique per (series, fiscal year), not per

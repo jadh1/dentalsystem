@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix(date/time architecture program): `issue_invoice`'s `today` was
+  still reading `ctx.clinic.timezone` directly — a leftover bypass of
+  the organization-inheritance resolver found by the new
+  `test_timezone_resolver_convention.py` structural guard. A clinic
+  with no explicit timezone override (inheriting its organization's)
+  would compute today's date against `None`/a stale value instead of
+  the real effective timezone. Now calls
+  `clinic_today(effective_timezone(ctx.clinic))`.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - feat: render `clinic.logo` in the invoice PDF header (Phase 7

@@ -155,6 +155,9 @@ def test_as_utc_and_safe_zone():
     assert as_utc(datetime(2026, 8, 7, 11, 0), tz) == datetime(2026, 8, 7, 16, 0, tzinfo=UTC)
     aware = datetime(2026, 8, 7, 11, 0, tzinfo=UTC)
     assert as_utc(aware, tz) == aware
-    # Invalid ids fall back instead of raising.
-    assert safe_zone("Not/AZone").key == "Europe/Madrid"
-    assert safe_zone(None).key == "Europe/Madrid"
+    # Invalid ids fall back instead of raising. 2026-12-08: the ultimate
+    # fallback is UTC everywhere now (date/time architecture program) —
+    # the "Europe/Madrid" fallback this module used to carry was one of
+    # several conflicting defaults the program explicitly retired.
+    assert safe_zone("Not/AZone").key == "UTC"
+    assert safe_zone(None).key == "UTC"

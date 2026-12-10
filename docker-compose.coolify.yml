@@ -61,6 +61,19 @@ services:
       # reachable from the container). Leave empty for the provider's
       # built-in default.
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      # WhatsApp (Kapso) central-credential integration. All three are
+      # optional (self-managed clinics supply their own key/secret via
+      # Settings), but central onboarding's automatic webhook registration
+      # is silently unreachable if these are set in Coolify but never
+      # forwarded here — the same enumerate-the-environment constraint as
+      # the AI keys above. KAPSO_WEBHOOK_BASE_URL is this backend's own
+      # externally-reachable address, deliberately independent from
+      # BACKEND_FQDN/FRONTEND_URL (see core/config.py's own comment) —
+      # normally the same host as BACKEND_FQDN in this topology, e.g.
+      # "https://${BACKEND_FQDN}".
+      KAPSO_API_KEY: ${KAPSO_API_KEY:-}
+      KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
+      KAPSO_WEBHOOK_BASE_URL: ${KAPSO_WEBHOOK_BASE_URL:-}
       ALLOWED_ORIGINS: ${FRONTEND_URL}
       # App and API live on different hosts here, so the session cookies
       # (ADR 0023) must be set on the shared parent domain, e.g.

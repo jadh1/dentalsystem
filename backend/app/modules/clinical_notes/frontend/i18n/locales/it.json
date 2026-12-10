@@ -1,5 +1,6 @@
 {
   "clinicalNotes": {
+    "title": "Note cliniche",
     "types": {
       "administrative": "Amministrativa",
       "diagnosis": "Diagnosi",

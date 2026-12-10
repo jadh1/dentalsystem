@@ -272,24 +272,29 @@ class BudgetWorkflowService:
         # WeasyPrint failures (e.g. missing system fonts in dev) must
         # not block the acceptance — log and continue.
         try:
+            # 2026-12-09: a real Clinic ORM instance (organization
+            # eager-loaded), not a raw query row — same fix and same
+            # reason as public_router.py's signed-PDF download. The
+            # `# type: ignore[arg-type]` this replaced was the type
+            # checker correctly flagging the mismatch; it was silenced
+            # rather than fixed, which is exactly how this surfaced as a
+            # swallowed exception here (best-effort try/except) instead
+            # of a loud failure.
+            from sqlalchemy.orm import selectinload
+
+            from app.core.auth.models import Clinic
+
             from .pdf import BudgetPDFService
 
-            clinic_row = await db.execute(
-                text(
-                    "SELECT id, name, address, phone, email, settings, "
-                    "tax_id, legal_name FROM clinics WHERE id = :id"
-                ),
-                {"id": budget.clinic_id},
+            clinic = await db.get(
+                Clinic, budget.clinic_id, options=[selectinload(Clinic.organization)]
             )
-            clinic = clinic_row.first()
             if clinic is not None:
                 clinic_settings = (
                     clinic.settings if isinstance(clinic.settings, dict) else {}
                 ) or {}
                 locale = str(clinic_settings.get("communication_language") or "es")
                 # Re-fetch budget with items eagerly loaded for the PDF.
-                from sqlalchemy.orm import selectinload
-
                 from .models import Budget as _Budget
 
                 hydrated = (
@@ -302,7 +307,7 @@ class BudgetWorkflowService:
                 if hydrated is not None:
                     pdf_bytes = await BudgetPDFService.generate_pdf(
                         hydrated,
-                        clinic,  # type: ignore[arg-type]
+                        clinic,
                         is_preview=False,
                         locale=locale,
                         signature=signature,

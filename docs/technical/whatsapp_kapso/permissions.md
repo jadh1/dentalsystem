@@ -9,7 +9,7 @@ Namespaced by the registry from the module's `get_permissions()`.
 
 | Permission | Gates | Endpoints |
 |------------|-------|-----------|
-| `whatsapp_kapso.settings.read` | View connection status | `GET /api/v1/whatsapp_kapso/settings` |
+| `whatsapp_kapso.settings.read` | View connection status | `GET /api/v1/whatsapp_kapso/settings`, `GET /api/v1/whatsapp_kapso/readiness` |
 | `whatsapp_kapso.settings.write` | Manage credentials, sync + map templates, test send | `PUT /settings`, `POST /templates/sync`, `POST /templates/map`, `POST /test` |
 
 Default role mapping: **admin only** (`role_permissions = {"admin": ["*"]}`).

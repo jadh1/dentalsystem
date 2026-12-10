@@ -416,12 +416,20 @@ async def test_clinic(
     user_id = response.json()["data"]["user"]["id"]
 
     # Create clinic
+    # 2026-12-08: timezone set explicitly — Clinic.timezone lost its
+    # "Europe/Madrid" column default (it's now an optional override of
+    # Organization.timezone; this fixture builds no Organization at all,
+    # same as before). Every test relying on this fixture's clinic
+    # resolving to Madrid wall-clock semantics did so implicitly via that
+    # old default — preserved explicitly here instead, rather than
+    # silently falling back to UTC.
     clinic = Clinic(
         id=uuid4(),
         name="Test Clinic",
         tax_id="B12345678",
         address={"street": "Test St", "city": "Madrid"},
         settings={"slot_duration_min": 15},
+        timezone="Europe/Madrid",
     )
     db_session.add(clinic)
     await db_session.flush()

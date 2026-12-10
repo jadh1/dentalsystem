@@ -83,9 +83,12 @@ class WhatsappKapsoModule(BaseModule):
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
         from .tasks import (
+            auto_provision_whatsapp_kapso_templates,
             process_staged_whatsapp_events,
             process_staged_whatsapp_platform_events,
             purge_whatsapp_kapso_inbound_events,
+            reconcile_whatsapp_kapso_onboarding,
+            sync_and_activate_whatsapp_kapso_templates,
         )
 
         return [
@@ -109,6 +112,27 @@ class WhatsappKapsoModule(BaseModule):
                 trigger="cron",
                 trigger_args={"hour": 3, "minute": 0},
                 name="Redact raw payloads on old, processed whatsapp_kapso inbound events (daily 03:00)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_reconcile_onboarding",
+                func=reconcile_whatsapp_kapso_onboarding,
+                trigger="interval",
+                trigger_args={"minutes": 15},
+                name="Reconcile onboarding sessions whose setup link expired/failed without a webhook (every 15min)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_auto_provision_templates",
+                func=auto_provision_whatsapp_kapso_templates,
+                trigger="interval",
+                trigger_args={"minutes": 15},
+                name="Auto-provision registry templates for newly-connected clinics (every 15min; no-op unless WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES=true)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_sync_and_activate_templates",
+                func=sync_and_activate_whatsapp_kapso_templates,
+                trigger="interval",
+                trigger_args={"minutes": 30},
+                name="Re-sync registry-managed templates from Meta and mirror approval status into NotificationTemplate (every 30min)",
             ),
         ]
 

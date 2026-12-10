@@ -1444,16 +1444,23 @@ async def update_clinic_metadata(
         if len(country) == 2 and country.isalpha():
             clinic.settings = {**(clinic.settings or {}), "country": country}
     if data.timezone is not None:
-        clinic.timezone = data.timezone
+        # Empty string clears the override, reverting this clinic to
+        # inheriting Organization.timezone (2026-12-08) — same
+        # clear-the-field convention as legal_name/brand_color/logo above.
+        clinic.timezone = data.timezone or None
     if data.currency is not None:
         clinic.currency = data.currency
 
     await db.commit()
-    # Re-query with cabinets eagerly loaded so ClinicMetadataResponse
-    # serialization doesn't trigger an async lazy load. The response
-    # always returns the full metadata shape including cabinets.
+    # Re-query with cabinets + organization eagerly loaded so
+    # ClinicMetadataResponse serialization doesn't trigger an async lazy
+    # load (organization: needed to resolve the effective timezone when
+    # this clinic has no override of its own). The response always
+    # returns the full metadata shape including cabinets.
     result = await db.execute(
-        select(Clinic).where(Clinic.id == clinic.id).options(selectinload(Clinic.cabinets))
+        select(Clinic)
+        .where(Clinic.id == clinic.id)
+        .options(selectinload(Clinic.cabinets), selectinload(Clinic.organization))
     )
     clinic = result.scalar_one()
 

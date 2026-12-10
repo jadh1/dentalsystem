@@ -48,7 +48,15 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/whatsapp_kapso/service.py",
         "resolve_by_phone_number_id",
     ): "routing lookup before HMAC verification (same pattern as razorpay's clinic_id path segment) — signature gates trust, not this lookup",
+    (
+        "modules/whatsapp_kapso/service.py",
+        "stage_platform_event",
+    ): "platform event keyed by Kapso's own event id; WhatsappKapsoPlatformEvent.clinic_id is nullable by design (resolved to a clinic only during later processing, per the model's own docstring) — same shape as the public_token/bearer-token precedents above",
     # -- internal helper operating on an already clinic-authorized id/object passed by its only caller(s) --
+    (
+        "modules/whatsapp_kapso/service.py",
+        "_reconcile_expire",
+    ): "operates on a WhatsappKapsoSettings.id already resolved by reconcile_pending_onboarding's own server-side scan — a global background sweep, not an attacker-controlled or cross-tenant input; sibling _reconcile_completed_without_webhook does the identical lock-and-recheck but already mentions clinic_id in its own logging",
     (
         "modules/agenda/service.py",
         "has_history",

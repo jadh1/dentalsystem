@@ -1,79 +1,70 @@
 {
   "whatsapp_kapso": {
     "settings": {
-      "title": "WhatsApp (Kapso)",
-      "description": "اربط رقم واتساب الخاص بالعيادة عبر Kapso لإرسال الرسائل واستقبالها."
-    },
-    "connection": "الاتصال",
-    "verified": "مُتحقق منه",
-    "notVerified": "غير مُتحقق منه",
-    "apiKey": "مفتاح Kapso API",
-    "phoneNumberId": "معرف رقم الهاتف",
-    "businessAccountId": "معرف الحساب التجاري",
-    "businessAccountHelp": "مطلوب لمزامنة القوالب المعتمدة.",
-    "displayPhone": "الرقم المعروض",
-    "webhookSecret": "سر الويب هوك",
-    "secretStored": "مخزَّن. اتركه فارغًا للإبقاء عليه دون تغيير.",
-    "webhook": "الويب هوك",
-    "webhookHelp": "الصق هذا الرابط في إعدادات الويب هوك لدى Kapso لاستقبال الحالات والردود.",
-    "copy": "نسخ",
-    "copied": "نُسخ الرابط",
-    "templates": "القوالب",
-    "sync": "مزامنة",
-    "noTemplates": "لا توجد قوالب معتمدة. أجرِ المزامنة لجلبها من Kapso.",
-    "notificationType": "نوع الإشعار",
-    "template": "القالب",
-    "map": "ربط",
-    "mapped": "رُبط القالب",
-    "mapError": "تعذّر ربط القالب",
-    "test": "إرسال تجريبي",
-    "sendTest": "إرسال تجريبي",
-    "testOk": "أُرسلت رسالة الاختبار",
-    "testFail": "فشل إرسال الاختبار",
-    "saved": "حُفظت الإعدادات",
-    "saveError": "تعذّر الحفظ",
-    "synced": "تمت مزامنة {n} قالبًا",
-    "syncError": "تعذّرت المزامنة",
-    "types": {
-      "appointment_confirmation": "تأكيد الموعد",
-      "appointment_reminder": "تذكير بالموعد",
-      "appointment_cancelled": "إلغاء الموعد",
-      "appointment_reschedule": "إعادة جدولة الموعد",
-      "budget_sent": "أُرسل عرض السعر",
-      "budget_accepted": "قُبل عرض السعر",
-      "budget_reminder": "تذكير عرض السعر",
-      "invoice_sent": "أُرسلت الفاتورة",
-      "recall_reminder": "تذكير الاستدعاء",
-      "welcome": "ترحيب",
-      "prescription_issued": "إصدار الوصفة الطبية",
-      "payment_recorded": "تسجيل الدفعة",
-      "credit_note_issued": "إصدار إشعار دائن",
-      "treatment_completed": "إنجاز العلاج"
+      "title": "واتساب",
+      "description": "أرسل تذكيرات المواعيد والتأكيدات وغيرها عبر واتساب."
     },
     "onboarding": {
       "label": "إرسال واتساب",
-      "description": "واتساب هو القناة المفضّلة لدى العيادة لكن Kapso غير متصل بعد. اربطه كي تتمكن الرسائل التلقائية من الخروج."
+      "description": "واتساب هو القناة المفضّلة لدى العيادة لكنه غير متصل بعد. اربطه كي تتمكن الرسائل التلقائية من الخروج."
     },
-    "central": {
-      "title": "ربط واتساب بيزنس",
-      "status": {
-        "unconfigured": "غير متصل",
-        "pending": "جارٍ الاتصال…",
-        "connected": "متصل",
-        "error": "خطأ",
-        "disconnected": "منقطع الاتصال"
-      },
-      "selfManagedActive": "تستخدم هذه العيادة حساب Kapso الخاص بها (انظر الاتصال أدناه).",
-      "unavailable": "الإعداد المركزي لواتساب غير متاح على هذا التثبيت.",
-      "description": "اربط رقم واتساب الخاص بك عبر حساب Dentisflow نفسه — دون الحاجة إلى حساب Kapso أو مفتاح API أو إعداد ويب هوك.",
-      "connect": "ربط واتساب بيزنس",
-      "reconnect": "إعادة الاتصال",
-      "disconnect": "قطع الاتصال",
-      "disconnected": "تم قطع اتصال واتساب",
-      "disconnectError": "تعذّر قطع الاتصال",
-      "connectError": "تعذّر بدء الاتصال",
-      "pendingHelp": "أكمل الإعداد في النافذة التي فُتحت. سيتم تحديث هذه الصفحة تلقائيًا بمجرد الانتهاء.",
-      "useOwnAccount": "استخدام حساب Kapso الخاص بي بدلاً من ذلك"
+    "status": {
+      "not_connected": "غير متصل",
+      "awaiting_authorization": "جارٍ الاتصال…",
+      "action_required": "يتطلب إجراءً",
+      "processing_issue": "جارٍ إنهاء الاتصال…",
+      "connected_preparing": "متصل — قيد التجهيز",
+      "operational": "متصل",
+      "limited": "متصل",
+      "temporarily_unavailable": "غير متاح مؤقتًا",
+      "disconnected": "منقطع الاتصال"
+    },
+    "statusHelp": {
+      "not_connected": "اربط رقم واتساب الخاص بالعيادة لبدء إرسال الرسائل إلى المرضى.",
+      "awaiting_authorization": "أكمل التفويض في النافذة التي فُتحت. تتحدث هذه الصفحة تلقائيًا بمجرد الانتهاء.",
+      "action_required": "انتهت صلاحية نافذة الاتصال قبل اكتمالها. أعد المحاولة عندما تكون جاهزًا.",
+      "processing_issue": "يستغرق هذا وقتًا أطول قليلًا من المعتاد. تم إشعار فريقنا — لا حاجة لأي إجراء من جانبك.",
+      "connected_preparing": "واتساب متصل الآن. نعمل على إنهاء الإعداد — يستغرق هذا عادةً بضع دقائق.",
+      "operational": "واتساب متصل وجاهز لإرسال الرسائل واستقبالها.",
+      "limited": "قد تتأخر بعض الرسائل بينما نُنهي الإعداد. لا حاجة لأي إجراء من جانبك.",
+      "temporarily_unavailable": "نعمل على حل مشكلة مؤقتة في هذا الاتصال. لا حاجة لأي إجراء من جانبك.",
+      "disconnected": "تم قطع اتصال واتساب. أعد الاتصال عندما تكون جاهزًا."
+    },
+    "phoneLabel": "رقم واتساب",
+    "businessLabel": "اسم النشاط التجاري",
+    "connect": "ربط واتساب",
+    "reconnect": "إعادة الاتصال",
+    "disconnect": "قطع الاتصال",
+    "disconnectConfirmTitle": "قطع اتصال واتساب؟",
+    "disconnectConfirmBody": "ستتوقف عيادتك عن إرسال واستقبال رسائل واتساب حتى إعادة الاتصال.",
+    "disconnected": "تم قطع اتصال واتساب",
+    "disconnectError": "تعذّر قطع الاتصال",
+    "connectError": "تعذّر بدء الاتصال",
+    "continueInWindow": "أكمل العملية في النافذة التي فُتحت للتو.",
+    "chooseWay": {
+      "title": "كيف تودّ الاتصال؟",
+      "coexistenceTitle": "الاحتفاظ برقم واتساب الحالي",
+      "coexistenceDescription": "يبقى رقمك يعمل في تطبيق واتساب بيزنس بينما يرسل Dentisflow ويستقبل عبره أيضًا.",
+      "dedicatedTitle": "استخدام رقم جديد",
+      "dedicatedDescription": "اربط رقمًا غير مُستخدم حاليًا على واتساب، مخصّصًا للرسائل التلقائية.",
+      "continue": "متابعة"
+    },
+    "existingProvider": {
+      "title": "متصل بواتساب عبر مزوّد آخر؟",
+      "description": "نقل رقم حالي يعني قطع اتصاله في الجهة الأخرى أولًا، ثم إعادة ربطه هنا — وهذا ليس فوريًا ولا تلقائيًا. سنسجّل طلبك ليراجعه فريقنا.",
+      "request": "طلب مساعدة في الإعداد",
+      "requested": "تم تسجيل الطلب."
+    },
+    "notifications": {
+      "title": "تفضيلات الإشعارات",
+      "description": "اختر الرسائل الموجّهة للمرضى التي تُرسَل عبر واتساب.",
+      "manage": "إدارة تفضيلات الإشعارات"
+    },
+    "quota": {
+      "title": "رصيد الرسائل",
+      "unavailable": "معلومات الرصيد غير متاحة بعد.",
+      "remaining": "تبقّى {remaining} من {allowance} رسالة لهذه الفترة",
+      "resets": "يتجدد في {date}"
     }
   }
 }

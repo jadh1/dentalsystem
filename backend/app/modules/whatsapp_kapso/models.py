@@ -80,6 +80,47 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
     connection_status: Mapped[str] = mapped_column(
         String(20), default="unconfigured", server_default="unconfigured"
     )
+    # Phase 3 (onboarding lifecycle): which of Kapso's two documented setup-
+    # link connection types ('dedicated' | 'coexistence') the clinic's most
+    # recent onboarding attempt requested. Display/audit only — Meta's own
+    # hosted signup flow is what actually enforces it; this never gates any
+    # behavior here. Null for rows onboarded before this column existed.
+    connection_type: Mapped[str | None] = mapped_column(String(20), default=None)
+    # The specific Kapso setup_link this clinic's PENDING onboarding is
+    # waiting on, so the reconciliation job (tasks.py) can poll Kapso's own
+    # GET .../setup_links for one that never reported back via webhook —
+    # exactly the pattern Kapso's own docs recommend ("read the link when
+    # you need to reconcile state or debug a setup that never reported
+    # back"). Cleared once onboarding completes, errors, or is superseded
+    # by a fresh setup link.
+    setup_link_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    setup_link_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    # Phase 4: set once KapsoService.auto_provision_newly_connected has
+    # processed this clinic (regardless of each individual template's
+    # outcome) — the automatic-provisioning sweep's own "already handled
+    # this clinic" marker, so a connected clinic is only ever
+    # auto-triggered once. Null means never attempted.
+    templates_auto_provisioned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    # Phase 7 (doctor-facing UI): Meta's own ``verified_name`` for this
+    # number, captured from Kapso's phone-number listing — confirmed
+    # present in that response schema (2026-12-10), distinct from
+    # ``display_phone_number`` (the number itself). Null until the next
+    # successful capture point runs (onboarding completion or
+    # reconciliation) for a given row — never fabricated, never backfilled
+    # by guesswork.
+    verified_business_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    # Phase 7: set when a clinic asks, from the doctor-facing UI, to move
+    # an existing WhatsApp API-provider number onto Dentisflow. Durable
+    # record for an operator to action per docs/checklists/whatsapp-
+    # existing-number-assisted-onboarding.md — nothing here automates
+    # that process; see KapsoService.request_assisted_onboarding.
+    assisted_onboarding_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -121,7 +162,17 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
 
 
 class WhatsappKapsoTemplate(Base, TimestampMixin):
-    """Cache of the clinic's Meta templates synced from Kapso (for the picker)."""
+    """Cache of the clinic's Meta templates synced from Kapso (for the picker).
+
+    Phase 4 ("fully managed WhatsApp" mandate) extends this same cache —
+    deliberately not a second table — with provisioning-tracking columns
+    for templates ``KapsoService.provision_templates_for_clinic`` submits
+    from ``template_registry.TEMPLATE_REGISTRY``. A row with
+    ``registry_notification_type IS NULL`` is organic (synced from Meta
+    but not something this registry manages — e.g. an operator's own
+    hand-created template, or ``qa_appointment_test``) and is never
+    touched by provisioning.
+    """
 
     __tablename__ = "whatsapp_kapso_templates"
 
@@ -133,6 +184,24 @@ class WhatsappKapsoTemplate(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20))  # approved | pending | rejected
     category: Mapped[str | None] = mapped_column(String(50), default=None)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Meta's own template id (e.g. "992498590232013") — tracked so a
+    # specific submission can be looked up/audited directly, independent
+    # of the (clinic_id, name, language) triple this table already keys on.
+    provider_template_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    # Meta's own rejection reason text, when status == 'rejected'. Checked
+    # directly against both Kapso's documented endpoints that could carry
+    # it (list templates, get template by id) — neither exposes a
+    # rejected_reason/quality_score field as of this investigation
+    # (2026-12-09), so this column is currently always None in practice.
+    # Kept (not removed) because Meta's own Graph API does document this
+    # concept elsewhere (rejected_reason enum values like ABUSIVE_CONTENT,
+    # INVALID_FORMAT, ...) — if Kapso's proxy ever surfaces it, there is
+    # already a column to receive it without a new migration.
+    rejection_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    # Set only for a row this registry actually submitted/adopted — NULL
+    # for an organic template (synced from Meta but not registry-managed).
+    registry_notification_type: Mapped[str | None] = mapped_column(String(100), default=None)
+    registry_version: Mapped[int | None] = mapped_column(Integer, default=None)
 
     clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
 

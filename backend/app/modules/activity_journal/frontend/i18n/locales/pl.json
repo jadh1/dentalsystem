@@ -47,7 +47,8 @@
       "prescription_cancelled": "Anulowano receptę",
       "staff_attendance_clocked": "Zarejestrowano obecność pracownika",
       "treasury_transferred": "Przelew środków",
-      "treasury_corrected": "Korekta środków"
+      "treasury_corrected": "Korekta środków",
+      "organization_settings_updated": "Zaktualizowano ustawienia organizacji"
     }
   }
 }

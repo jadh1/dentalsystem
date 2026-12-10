@@ -47,7 +47,8 @@
       "prescription_cancelled": "Recept visszavonva",
       "staff_attendance_clocked": "Dolgozói jelenlét rögzítve",
       "treasury_transferred": "Pénzmozgás átvezetés",
-      "treasury_corrected": "Pénzmozgás korrekció"
+      "treasury_corrected": "Pénzmozgás korrekció",
+      "organization_settings_updated": "Szervezeti beállítások frissítve"
     }
   }
 }

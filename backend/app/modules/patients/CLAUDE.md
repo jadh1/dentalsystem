@@ -11,8 +11,9 @@ Routes mounted at `/api/v1/patients/`.
 - `GET    /patients`        — list (paginated); `patients.read`
 - `GET    /patients/{id}`   — detail; `patients.read`
 - `POST   /patients`        — create; `patients.write`
-- `POST   /patients/import.csv` — CSV import (dry-run default, `dry_run=false`
-  commits; validation reuses `PatientCreate`); `patients.write`
+- `POST   /patients/import.csv` — CSV or Excel (`.xlsx`) import, dispatched by
+  filename extension (dry-run default, `dry_run=false` commits; validation
+  reuses `PatientCreate`); `patients.write`
 - `POST   /patients/{id}/restore` — restore a soft-archived patient (no-op
   when active); `patients.write`
 - `PUT    /patients/{id}`   — update; `patients.write`

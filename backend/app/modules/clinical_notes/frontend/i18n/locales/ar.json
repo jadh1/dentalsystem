@@ -1,5 +1,6 @@
 {
   "clinicalNotes": {
+    "title": "الملاحظات السريرية",
     "types": {
       "administrative": "إدارية",
       "diagnosis": "تشخيص",

@@ -8,12 +8,13 @@ from decimal import Decimal
 from html import escape
 from io import BytesIO
 from typing import TYPE_CHECKING
-from zoneinfo import ZoneInfo
 
 from app.config import settings
+from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
 from app.core.utils.currency import format_currency as _fmt_currency
+from app.core.utils.dates import clinic_zone, effective_timezone
 
 if TYPE_CHECKING:
     from app.core.auth.models import Clinic
@@ -317,6 +318,7 @@ class PurchaseOrderPDFService:
 
     @staticmethod
     async def generate_pdf(response: dict, clinic: Clinic, locale: str = "es") -> bytes:
+        _assert_real_clinic_or_none(clinic)
         html = PurchaseOrderPDFService._generate_html(response, clinic, locale)
         return await asyncio.to_thread(PurchaseOrderPDFService._html_to_pdf, html)
 
@@ -328,10 +330,7 @@ class PurchaseOrderPDFService:
         status_label = labels["status_label"].get(response["status"], response["status"])
         # The footer is a printed "generated at": the clinic's zone, not
         # the server's (#204).
-        try:
-            clinic_tz = ZoneInfo(clinic.timezone or "UTC") if clinic else UTC
-        except (KeyError, ValueError):
-            clinic_tz = UTC
+        clinic_tz = clinic_zone(effective_timezone(clinic)) if clinic else UTC
         currency = clinic.currency if clinic else "EUR"
         # One map for every PDF (#441): a German order printed 1,234.56
         # while its invoice printed 1.234,56 (#485).

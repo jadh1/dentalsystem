@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat(date/time architecture program): subscribe to
+  `organization.settings_updated` so organization-level regional/timezone
+  config changes are audited. This is the module's first org-scoped
+  event — `clinic_id` is now nullable and a new nullable
+  `organization_id` column was added (migration `ajr_0002`), with a
+  `ck_activity_journal_scope` CHECK enforcing exactly one of the two is
+  set per row. Frontend `JOURNAL_EVENT_TYPES` + all 12 locale files
+  updated to match (`test_event_registry_parity.py` guards this).
+
 - fix(#723): the paginated list query now ends its `order_by` on the primary key. Rows that tied on the sort column (same date, name or timestamp) were cut from different orderings on each page, so some appeared twice and others on no page.
 
 - feat(i18n): Hindi (`hi`) locale for the module's frontend layer.

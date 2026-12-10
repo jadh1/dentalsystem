@@ -1,44 +1,64 @@
 <script setup lang="ts">
-import { useKapso } from '../composables/useKapso'
+/**
+ * Doctor-facing WhatsApp connection experience (Phase 7, "fully managed
+ * WhatsApp" mandate). Calls only the clinic-safe `/connection` contract
+ * (plus `/onboard`, `/onboard/disconnect`, `/assisted-onboarding-request`,
+ * none of which return a raw provider identifier or credential) — never
+ * `/settings` or `/readiness`, which stay reserved for admin/diagnostic
+ * use. Template selection, language handling, provisioning, approval,
+ * sync and activation are fully automatic (Phases 4/5) and have no UI
+ * here by design; notification-type preferences are owned by
+ * notifications' own settings page (linked, not duplicated).
+ */
+import { useKapsoConnection } from '../composables/useKapsoConnection'
 import { errorDetail } from '~~/app/utils/error'
 
-const { t } = useI18n()
+const { t, d } = useI18n()
 const toast = useToast()
 const {
-  settings, templates, loading, saving, syncing, onboarding,
-  fetchSettings, saveSettings, syncTemplates, mapTemplate, testConnection,
-  onboard, disconnectCentral
-} = useKapso()
+  connection, loading, connecting, disconnecting, requestingAssisted,
+  fetchConnection, connect, disconnect, requestAssistedOnboarding, shouldPoll
+} = useKapsoConnection()
 
-// Central-credential architecture (2026-12-07): a clinic connects its own
-// number through Dentisflow's own Kapso account — no Kapso account, API
-// key, or webhook configuration required. The pre-existing self-managed
-// form below stays fully intact for clinics that bring their own Kapso
-// account; the two modes are mutually exclusive (enforced server-side),
-// so the self-managed form only shows when centrally-managed isn't active.
-const showSelfManagedForm = ref(false)
-const isCentrallyManaged = computed(() => settings.value?.credential_mode === 'centrally_managed')
-const isSelfManaged = computed(() => settings.value?.credential_mode === 'self_managed')
+const showConnectModal = ref(false)
+const showDisconnectConfirm = ref(false)
+const assistedRequested = ref(false)
 
-const connectionStatusColor = computed(() => {
-  switch (settings.value?.connection_status) {
-    case 'connected': return 'success'
-    case 'pending': return 'warning'
-    case 'error': return 'error'
-    case 'disconnected': return 'neutral'
+const isConnectedShell = computed(() => [
+  'connected_preparing', 'operational', 'limited', 'temporarily_unavailable'
+].includes(connection.value?.status ?? ''))
+
+const statusColor = computed(() => {
+  switch (connection.value?.status) {
+    case 'operational': return 'success'
+    case 'limited':
+    case 'temporarily_unavailable':
+    case 'action_required': return 'warning'
     default: return 'neutral'
   }
 })
 
+const quotaRemainingText = computed(() => {
+  const q = connection.value?.quota
+  if (!q?.available || q.remaining == null || q.allowance == null) return null
+  return t('whatsapp_kapso.quota.remaining', { remaining: q.remaining, allowance: q.allowance })
+})
+
+const quotaResetText = computed(() => {
+  const resetAt = connection.value?.quota.reset_at
+  if (!resetAt) return null
+  return t('whatsapp_kapso.quota.resets', { date: d(new Date(resetAt), 'short') })
+})
+
 let pollTimer: ReturnType<typeof setInterval> | undefined
-function startPollingWhilePending() {
+function startPolling() {
   stopPolling()
   pollTimer = setInterval(async () => {
-    if (settings.value?.connection_status !== 'pending') {
+    if (!shouldPoll(connection.value?.status)) {
       stopPolling()
       return
     }
-    await fetchSettings()
+    await fetchConnection()
   }, 5000)
 }
 function stopPolling() {
@@ -47,425 +67,302 @@ function stopPolling() {
 }
 onUnmounted(stopPolling)
 
-async function onConnect() {
-  try {
-    const res = await onboard()
-    window.open(res.setup_url, '_blank', 'noopener')
-    await fetchSettings()
-    if (settings.value?.connection_status === 'pending') startPollingWhilePending()
-  } catch (e) {
-    toast.add({ title: t('whatsapp_kapso.central.connectError'), description: errorDetail(e), color: 'error' })
-  }
-}
-
-async function onDisconnectCentral() {
-  try {
-    await disconnectCentral()
-    stopPolling()
-    toast.add({ title: t('whatsapp_kapso.central.disconnected'), color: 'success' })
-  } catch (e) {
-    toast.add({ title: t('whatsapp_kapso.central.disconnectError'), description: errorDetail(e), color: 'error' })
-  }
-}
-
-// Notification types that can be mapped to an approved WhatsApp template.
-const NOTIFICATION_TYPES = [
-  'appointment_confirmation',
-  'appointment_reminder',
-  'appointment_cancelled',
-  'appointment_reschedule',
-  'budget_sent',
-  'budget_accepted',
-  'budget_reminder',
-  'invoice_sent',
-  'recall_reminder',
-  'welcome',
-  'prescription_issued',
-  'payment_recorded',
-  'credit_note_issued',
-  'treatment_completed'
-]
-
-const notificationTypeItems = computed(() =>
-  NOTIFICATION_TYPES.map(key => ({
-    value: key,
-    label: t(`whatsapp_kapso.types.${key}`)
-  }))
-)
-
-const form = reactive({
-  api_key: '',
-  phone_number_id: '',
-  business_account_id: '',
-  webhook_secret: '',
-  display_phone_number: ''
-})
-
-const test = reactive({ to_number: '', template_name: '', language: 'es' })
-const mapping = reactive({ notification_type: 'appointment_reminder', template_name: '', locale: 'es' })
-
-const webhookUrl = computed(() => `${window.location.origin}/api/v1/whatsapp_kapso/webhook`)
-const approvedTemplates = computed(() => templates.value.filter(tpl => tpl.status === 'approved'))
-
 onMounted(async () => {
-  await fetchSettings()
-  if (settings.value) {
-    form.phone_number_id = settings.value.phone_number_id ?? ''
-    form.business_account_id = settings.value.business_account_id ?? ''
-    form.display_phone_number = settings.value.display_phone_number ?? ''
-    if (settings.value.connection_status === 'pending') startPollingWhilePending()
-  }
+  await fetchConnection()
+  if (shouldPoll(connection.value?.status)) startPolling()
 })
 
-async function onSave() {
-  // Only send write-only secrets when the user typed them.
-  const payload: Record<string, unknown> = {
-    phone_number_id: form.phone_number_id,
-    business_account_id: form.business_account_id || null,
-    display_phone_number: form.display_phone_number || null
-  }
-  if (form.api_key) payload.api_key = form.api_key
-  if (form.webhook_secret) payload.webhook_secret = form.webhook_secret
+async function onChoose(connectionType: 'dedicated' | 'coexistence') {
+  showConnectModal.value = false
   try {
-    await saveSettings(payload)
-    form.api_key = ''
-    form.webhook_secret = ''
-    toast.add({ title: t('whatsapp_kapso.saved'), color: 'success' })
+    const setupUrl = await connect(connectionType)
+    window.open(setupUrl, '_blank', 'noopener')
+    await fetchConnection()
+    if (shouldPoll(connection.value?.status)) startPolling()
   } catch (e) {
-    toast.add({ title: t('whatsapp_kapso.saveError'), description: errorDetail(e), color: 'error' })
+    toast.add({ title: t('whatsapp_kapso.connectError'), description: errorDetail(e), color: 'error' })
   }
 }
 
-async function onSync() {
+async function onDisconnect() {
+  showDisconnectConfirm.value = false
   try {
-    const list = await syncTemplates()
-    toast.add({ title: t('whatsapp_kapso.synced', { n: list.length }), color: 'success' })
+    await disconnect()
+    stopPolling()
+    toast.add({ title: t('whatsapp_kapso.disconnected'), color: 'success' })
   } catch (e) {
-    toast.add({ title: t('whatsapp_kapso.syncError'), description: errorDetail(e), color: 'error' })
+    toast.add({ title: t('whatsapp_kapso.disconnectError'), description: errorDetail(e), color: 'error' })
   }
 }
 
-async function onMap() {
-  if (!mapping.template_name) return
+async function onRequestAssisted() {
   try {
-    await mapTemplate(mapping.notification_type, mapping.locale, mapping.template_name)
-    toast.add({ title: t('whatsapp_kapso.mapped'), color: 'success' })
+    await requestAssistedOnboarding()
+    assistedRequested.value = true
   } catch (e) {
-    toast.add({ title: t('whatsapp_kapso.mapError'), description: errorDetail(e), color: 'error' })
+    toast.add({ title: t('whatsapp_kapso.connectError'), description: errorDetail(e), color: 'error' })
   }
-}
-
-async function onTest() {
-  if (!test.to_number || !test.template_name) return
-  try {
-    const res = await testConnection(test.to_number, test.template_name, test.language)
-    if (res.success) toast.add({ title: t('whatsapp_kapso.testOk'), color: 'success' })
-    else toast.add({ title: t('whatsapp_kapso.testFail'), description: res.error ?? '', color: 'error' })
-  } catch (e) {
-    toast.add({ title: t('whatsapp_kapso.testFail'), description: errorDetail(e), color: 'error' })
-  }
-}
-
-function copyWebhook() {
-  navigator.clipboard?.writeText(webhookUrl.value)
-  toast.add({ title: t('whatsapp_kapso.copied'), color: 'success' })
 }
 </script>
 
 <template>
   <div class="space-y-6 max-w-2xl">
     <div>
-      <h2 class="text-lg font-semibold">
+      <h2 class="text-lg font-semibold text-default">
         {{ t('whatsapp_kapso.settings.title') }}
       </h2>
-      <p class="text-sm text-gray-500">
+      <p class="text-sm text-muted">
         {{ t('whatsapp_kapso.settings.description') }}
       </p>
     </div>
 
     <USkeleton
-      v-if="loading"
+      v-if="loading && !connection"
       class="h-40 w-full"
     />
 
-    <template v-else>
-      <!-- Central-credential onboarding: "Connect WhatsApp Business" -->
-      <UCard>
-        <template #header>
-          <div class="flex items-center justify-between">
-            <span class="font-medium">{{ t('whatsapp_kapso.central.title') }}</span>
-            <UBadge
-              v-if="isCentrallyManaged"
-              :color="connectionStatusColor"
-              variant="subtle"
-            >
-              {{ t(`whatsapp_kapso.central.status.${settings?.connection_status}`) }}
-            </UBadge>
-          </div>
-        </template>
-
-        <div
-          v-if="isSelfManaged"
-          class="text-sm text-gray-500"
-        >
-          {{ t('whatsapp_kapso.central.selfManagedActive') }}
-        </div>
-
-        <div
-          v-else-if="!settings?.central_onboarding_available"
-          class="text-sm text-gray-500"
-        >
-          {{ t('whatsapp_kapso.central.unavailable') }}
-        </div>
-
-        <div
-          v-else-if="!isCentrallyManaged"
-          class="space-y-3"
-        >
-          <p class="text-sm text-gray-500">
-            {{ t('whatsapp_kapso.central.description') }}
+    <template v-else-if="connection">
+      <!-- Not connected / disconnected -->
+      <UCard v-if="connection.status === 'not_connected' || connection.status === 'disconnected'">
+        <div class="space-y-4">
+          <p class="text-sm text-muted">
+            {{ t(`whatsapp_kapso.statusHelp.${connection.status}`) }}
           </p>
           <UButton
             icon="i-lucide-message-circle"
-            :loading="onboarding"
-            @click="onConnect"
+            :loading="connecting"
+            :disabled="!connection.central_onboarding_available"
+            @click="showConnectModal = true"
           >
-            {{ t('whatsapp_kapso.central.connect') }}
+            {{ connection.status === 'disconnected' ? t('whatsapp_kapso.reconnect') : t('whatsapp_kapso.connect') }}
           </UButton>
-        </div>
 
-        <div
-          v-else
-          class="space-y-3"
-        >
-          <p
-            v-if="settings?.connection_status === 'pending'"
-            class="text-sm text-gray-500"
-          >
-            {{ t('whatsapp_kapso.central.pendingHelp') }}
-          </p>
-          <template v-else-if="settings?.connection_status === 'connected'">
-            <p class="text-sm">
-              <span class="text-gray-500">{{ t('whatsapp_kapso.displayPhone') }}:</span>
-              {{ settings?.display_phone_number }}
+          <div class="pt-2 border-t border-default">
+            <p class="text-sm font-medium text-default">
+              {{ t('whatsapp_kapso.existingProvider.title') }}
             </p>
-          </template>
-          <div class="flex gap-2">
-            <UButton
-              v-if="settings?.connection_status !== 'connected'"
-              icon="i-lucide-refresh-cw"
-              variant="outline"
-              :loading="onboarding"
-              @click="onConnect"
+            <p class="text-caption text-subtle mt-1">
+              {{ t('whatsapp_kapso.existingProvider.description') }}
+            </p>
+            <p
+              v-if="assistedRequested"
+              class="text-caption text-success mt-2"
             >
-              {{ t('whatsapp_kapso.central.reconnect') }}
-            </UButton>
+              {{ t('whatsapp_kapso.existingProvider.requested') }}
+            </p>
             <UButton
-              icon="i-lucide-unplug"
+              v-else
+              variant="outline"
+              color="neutral"
+              size="sm"
+              class="mt-2"
+              :loading="requestingAssisted"
+              @click="onRequestAssisted"
+            >
+              {{ t('whatsapp_kapso.existingProvider.request') }}
+            </UButton>
+          </div>
+        </div>
+      </UCard>
+
+      <!-- Authorization pending / recoverable processing issue / expired -->
+      <UCard v-else-if="!isConnectedShell">
+        <div class="flex items-start gap-3">
+          <UIcon
+            v-if="connection.status === 'awaiting_authorization' || connection.status === 'processing_issue'"
+            name="i-lucide-loader-circle"
+            class="w-5 h-5 text-primary-accent animate-spin mt-0.5 flex-shrink-0"
+          />
+          <UIcon
+            v-else
+            name="i-lucide-triangle-alert"
+            class="w-5 h-5 text-warning-accent mt-0.5 flex-shrink-0"
+          />
+          <div class="space-y-3 flex-1">
+            <div>
+              <p class="font-medium text-default">
+                {{ t(`whatsapp_kapso.status.${connection.status}`) }}
+              </p>
+              <p class="text-sm text-muted">
+                {{ t(`whatsapp_kapso.statusHelp.${connection.status}`) }}
+              </p>
+            </div>
+            <UButton
+              v-if="connection.status === 'action_required'"
+              icon="i-lucide-refresh-cw"
+              :loading="connecting"
+              @click="showConnectModal = true"
+            >
+              {{ t('whatsapp_kapso.reconnect') }}
+            </UButton>
+          </div>
+        </div>
+      </UCard>
+
+      <!-- Connected (preparing / operational / limited / temporarily unavailable) -->
+      <template v-else>
+        <UCard>
+          <template #header>
+            <div class="flex items-center justify-between">
+              <span class="font-medium text-default">{{ t('whatsapp_kapso.settings.title') }}</span>
+              <UBadge
+                :color="statusColor"
+                variant="subtle"
+              >
+                {{ t(`whatsapp_kapso.status.${connection.status}`) }}
+              </UBadge>
+            </div>
+          </template>
+
+          <div class="space-y-4">
+            <p class="text-sm text-muted">
+              {{ t(`whatsapp_kapso.statusHelp.${connection.status}`) }}
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div v-if="connection.business_name">
+                <span class="text-muted">{{ t('whatsapp_kapso.businessLabel') }}:</span>
+                <span class="ms-2 text-default">{{ connection.business_name }}</span>
+              </div>
+              <div v-if="connection.display_phone_number">
+                <span class="text-muted">{{ t('whatsapp_kapso.phoneLabel') }}:</span>
+                <span class="ms-2 text-default">{{ connection.display_phone_number }}</span>
+              </div>
+            </div>
+
+            <UButton
+              v-if="connection.can_disconnect"
               variant="outline"
               color="error"
-              :loading="saving"
-              @click="onDisconnectCentral"
-            >
-              {{ t('whatsapp_kapso.central.disconnect') }}
-            </UButton>
-          </div>
-        </div>
-      </UCard>
-
-      <!-- Self-managed connection (own Kapso account) -->
-      <UCard v-if="!isCentrallyManaged">
-        <template #header>
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="font-medium">{{ t('whatsapp_kapso.connection') }}</span>
-              <UButton
-                v-if="!isSelfManaged"
-                variant="link"
-                size="xs"
-                @click="showSelfManagedForm = !showSelfManagedForm"
-              >
-                {{ t('whatsapp_kapso.central.useOwnAccount') }}
-              </UButton>
-            </div>
-            <UBadge
-              v-if="settings?.is_verified"
-              color="success"
-              variant="subtle"
-            >
-              {{ t('whatsapp_kapso.verified') }}
-            </UBadge>
-            <UBadge
-              v-else
-              color="neutral"
-              variant="subtle"
-            >
-              {{ t('whatsapp_kapso.notVerified') }}
-            </UBadge>
-          </div>
-        </template>
-
-        <div
-          v-if="isSelfManaged || showSelfManagedForm"
-          class="space-y-3"
-        >
-          <UFormField
-            :label="t('whatsapp_kapso.apiKey')"
-            :help="settings?.has_api_key ? t('whatsapp_kapso.secretStored') : ''"
-          >
-            <UInput
-              v-model="form.api_key"
-              class="w-full"
-              type="password"
-              :placeholder="settings?.has_api_key ? '••••••••' : ''"
-              autocomplete="off"
-            />
-          </UFormField>
-          <UFormField :label="t('whatsapp_kapso.phoneNumberId')">
-            <UInput
-              v-model="form.phone_number_id"
-              class="w-full"
-            />
-          </UFormField>
-          <UFormField
-            :label="t('whatsapp_kapso.businessAccountId')"
-            :help="t('whatsapp_kapso.businessAccountHelp')"
-          >
-            <UInput
-              v-model="form.business_account_id"
-              class="w-full"
-            />
-          </UFormField>
-          <UFormField :label="t('whatsapp_kapso.displayPhone')">
-            <PhoneInput v-model="form.display_phone_number" />
-          </UFormField>
-          <UFormField
-            :label="t('whatsapp_kapso.webhookSecret')"
-            :help="settings?.has_webhook_secret ? t('whatsapp_kapso.secretStored') : ''"
-          >
-            <UInput
-              v-model="form.webhook_secret"
-              class="w-full"
-              type="password"
-              :placeholder="settings?.has_webhook_secret ? '••••••••' : ''"
-              autocomplete="off"
-            />
-          </UFormField>
-          <UButton
-            :loading="saving"
-            icon="i-lucide-save"
-            @click="onSave"
-          >
-            {{ t('common.save') }}
-          </UButton>
-        </div>
-      </UCard>
-
-      <!-- Webhook URL (self-managed only — a centrally-managed clinic's
-           number-scoped webhook is registered automatically) -->
-      <UCard v-if="!isCentrallyManaged">
-        <template #header>
-          <span class="font-medium">{{ t('whatsapp_kapso.webhook') }}</span>
-        </template>
-        <p class="text-sm text-gray-500 mb-2">
-          {{ t('whatsapp_kapso.webhookHelp') }}
-        </p>
-        <div class="flex gap-2 items-center">
-          <UInput
-            :model-value="webhookUrl"
-            readonly
-            class="flex-1"
-          />
-          <UButton
-            icon="i-lucide-copy"
-            variant="outline"
-            @click="copyWebhook"
-          >
-            {{ t('whatsapp_kapso.copy') }}
-          </UButton>
-        </div>
-      </UCard>
-
-      <!-- Templates -->
-      <UCard>
-        <template #header>
-          <div class="flex items-center justify-between">
-            <span class="font-medium">{{ t('whatsapp_kapso.templates') }}</span>
-            <UButton
-              :loading="syncing"
-              icon="i-lucide-refresh-cw"
               size="sm"
-              variant="outline"
-              @click="onSync"
+              icon="i-lucide-unplug"
+              :loading="disconnecting"
+              @click="showDisconnectConfirm = true"
             >
-              {{ t('whatsapp_kapso.sync') }}
+              {{ t('whatsapp_kapso.disconnect') }}
             </UButton>
           </div>
-        </template>
+        </UCard>
 
-        <p
-          v-if="!approvedTemplates.length"
-          class="text-sm text-gray-500"
-        >
-          {{ t('whatsapp_kapso.noTemplates') }}
-        </p>
-
-        <div
-          v-else
-          class="space-y-3"
-        >
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <USelect
-              v-model="mapping.notification_type"
-              :items="notificationTypeItems"
-              value-key="value"
-              label-key="label"
-              :placeholder="t('whatsapp_kapso.notificationType')"
-              class="w-full"
-            />
-            <USelect
-              v-model="mapping.template_name"
-              :items="approvedTemplates.map(tpl => ({ label: `${tpl.name} (${tpl.language})`, value: tpl.name }))"
-              :placeholder="t('whatsapp_kapso.template')"
-              class="w-full"
-            />
+        <!-- Notification preferences — links to the existing, authoritative
+             clinic settings page rather than duplicating it here. -->
+        <UCard>
+          <template #header>
+            <span class="font-medium text-default">{{ t('whatsapp_kapso.notifications.title') }}</span>
+          </template>
+          <div class="flex items-center justify-between gap-4">
+            <p class="text-sm text-muted">
+              {{ t('whatsapp_kapso.notifications.description') }}
+            </p>
             <UButton
-              icon="i-lucide-link"
-              :disabled="!mapping.template_name"
-              @click="onMap"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-bell"
+              to="/settings/communications/notifications"
             >
-              {{ t('whatsapp_kapso.map') }}
+              {{ t('whatsapp_kapso.notifications.manage') }}
             </UButton>
           </div>
-        </div>
-      </UCard>
+        </UCard>
 
-      <!-- Test -->
-      <UCard>
-        <template #header>
-          <span class="font-medium">{{ t('whatsapp_kapso.test') }}</span>
-        </template>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <UInput
-            v-model="test.to_number"
-            class="w-full"
-            placeholder="+34600112233"
-          />
-          <USelect
-            v-model="test.template_name"
-            :items="approvedTemplates.map(tpl => ({ label: tpl.name, value: tpl.name }))"
-            :placeholder="t('whatsapp_kapso.template')"
-            class="w-full"
-          />
-          <UButton
-            icon="i-lucide-send"
-            :disabled="!test.to_number || !test.template_name"
-            @click="onTest"
+        <!-- Message allowance — the dedicated worktree's organization
+             quota contract; never fabricated when unavailable. -->
+        <UCard>
+          <template #header>
+            <span class="font-medium text-default">{{ t('whatsapp_kapso.quota.title') }}</span>
+          </template>
+          <p
+            v-if="!connection.quota.available"
+            class="text-sm text-muted"
           >
-            {{ t('whatsapp_kapso.sendTest') }}
-          </UButton>
-        </div>
-      </UCard>
+            {{ t('whatsapp_kapso.quota.unavailable') }}
+          </p>
+          <div
+            v-else
+            class="text-sm text-default space-y-1"
+          >
+            <p v-if="quotaRemainingText">
+              {{ quotaRemainingText }}
+            </p>
+            <p
+              v-if="quotaResetText"
+              class="text-caption text-subtle"
+            >
+              {{ quotaResetText }}
+            </p>
+          </div>
+        </UCard>
+      </template>
     </template>
+
+    <!-- Connect: choose coexistence vs. a new dedicated number -->
+    <UModal v-model:open="showConnectModal">
+      <template #content>
+        <UCard>
+          <template #header>
+            <h3 class="font-semibold text-default">
+              {{ t('whatsapp_kapso.chooseWay.title') }}
+            </h3>
+          </template>
+          <div class="space-y-3">
+            <button
+              type="button"
+              class="w-full text-start p-4 rounded-lg border border-default hover:border-primary-accent transition-colors"
+              @click="onChoose('coexistence')"
+            >
+              <p class="font-medium text-default">
+                {{ t('whatsapp_kapso.chooseWay.coexistenceTitle') }}
+              </p>
+              <p class="text-caption text-subtle mt-1">
+                {{ t('whatsapp_kapso.chooseWay.coexistenceDescription') }}
+              </p>
+            </button>
+            <button
+              type="button"
+              class="w-full text-start p-4 rounded-lg border border-default hover:border-primary-accent transition-colors"
+              @click="onChoose('dedicated')"
+            >
+              <p class="font-medium text-default">
+                {{ t('whatsapp_kapso.chooseWay.dedicatedTitle') }}
+              </p>
+              <p class="text-caption text-subtle mt-1">
+                {{ t('whatsapp_kapso.chooseWay.dedicatedDescription') }}
+              </p>
+            </button>
+          </div>
+        </UCard>
+      </template>
+    </UModal>
+
+    <!-- Disconnect confirmation — never a native confirm() dialog -->
+    <UModal v-model:open="showDisconnectConfirm">
+      <template #content>
+        <UCard>
+          <template #header>
+            <h3 class="font-semibold text-default">
+              {{ t('whatsapp_kapso.disconnectConfirmTitle') }}
+            </h3>
+          </template>
+          <p class="text-sm text-muted mb-4">
+            {{ t('whatsapp_kapso.disconnectConfirmBody') }}
+          </p>
+          <div class="flex justify-end gap-2">
+            <UButton
+              variant="ghost"
+              @click="showDisconnectConfirm = false"
+            >
+              {{ t('common.cancel') }}
+            </UButton>
+            <UButton
+              color="error"
+              :loading="disconnecting"
+              @click="onDisconnect"
+            >
+              {{ t('whatsapp_kapso.disconnect') }}
+            </UButton>
+          </div>
+        </UCard>
+      </template>
+    </UModal>
   </div>
 </template>

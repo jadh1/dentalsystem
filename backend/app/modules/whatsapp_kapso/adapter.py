@@ -20,12 +20,37 @@ from app.modules.notifications.channels import (
     SendStatus,
 )
 
-from . import client
+from . import client, template_registry
 from .models import WhatsappKapsoSettings
 from .service import KapsoNotConfiguredError, KapsoService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
+
+
+def _template_context(msg: OutboundMessage) -> dict:
+    """PII minimization + a real correctness fix (Phase 4 — "fully
+    managed WhatsApp" mandate): ``build_named_components`` turns EVERY
+    key in whatever dict it's given into a named WhatsApp parameter, with
+    no awareness of what the approved template on the other end actually
+    declares. Before this, a template-kind send forwarded every context
+    key a handler happened to build — for several notification types
+    that is strictly more than the registry's own templates reference
+    (free-text staff notes, full clinic address, etc.), which both over-
+    exposes patient-adjacent data and risks Meta's own NAMED-parameter
+    validation rejecting a send that supplies a parameter with no
+    matching placeholder in the template.
+
+    Only filters when the registry has an entry for this exact
+    ``template_key`` — an admin-mapped custom template outside the
+    registry (today's only mode before this phase) keeps today's
+    unfiltered behavior unchanged, never silently broken by a registry
+    that was never told about it.
+    """
+    declared = template_registry.parameters_for(msg.template_key)
+    if declared is None:
+        return msg.context
+    return {key: value for key, value in msg.context.items() if key in declared}
 
 
 async def _active_settings(db: AsyncSession, clinic_id: UUID) -> WhatsappKapsoSettings | None:
@@ -78,7 +103,7 @@ class KapsoAdapter:
                 to=msg.to_address,
                 name=msg.provider_template_name or msg.template_key,
                 language=msg.locale,
-                components=client.build_named_components(msg.context),
+                components=client.build_named_components(_template_context(msg)),
             )
 
         try:

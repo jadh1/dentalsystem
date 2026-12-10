@@ -763,7 +763,15 @@ class NotificationGateway:
             msg.status = "read"
             msg.read_at = now
             msg.delivered_at = msg.delivered_at or now
-        elif status == "failed":
+        elif status == "failed" and msg.status not in ("delivered", "read"):
+            # A stale/delayed/out-of-order "failed" webhook arriving after
+            # this message already reached a later, positive state must
+            # never regress it — same non-regression principle as the
+            # "delivered" branch above (which already refuses to undo
+            # "read"), just not previously extended to "failed". Without
+            # this, a provider's retried or reordered delivery of an
+            # earlier failure webhook could silently flip an already-read
+            # message's status backward.
             msg.status = "failed"
         if commit:
             await db.commit()

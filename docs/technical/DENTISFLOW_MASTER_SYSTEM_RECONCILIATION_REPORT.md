@@ -3817,7 +3817,1533 @@ authorized to make that claim, and only after Task 15 actually lands.
 **Documents updated this pass**: this ledger (`Q.58`); `patients/CLAUDE.md`,
 `migration_import/CLAUDE.md`, `notifications/CLAUDE.md`, `integrations/CLAUDE.md`.
 
-## Q.59 — Platform administration RBAC foundation + organization-level WhatsApp quota: explicitly authorized, design approved, 2026-12-08
+## Q.59 — Full Outstanding Work reconciliation: branding/white-label moved to Stage E, two
+disconnected-functionality items re-investigated with real git history, date/time architecture
+re-verified against the live schema, dependency status reconciled — 2026-12-08
+
+**Read-only investigation and documentation reconciliation only.** No application code, dependency
+manifest, migration, or deployment configuration was touched in this pass. Nothing was committed.
+Two sequential, single-at-a-time sub-agent investigations fed this entry — their full findings are
+preserved in the Outstanding Work artifact's rewritten items and summarized below; this entry does
+not re-derive them from scratch.
+
+**1. Branding/white-labeling reclassified, per explicit product decision.** Everything related to
+white-labeling, branding customization, and commercial expansion is deferred to the final stage;
+essential clinic identification/legal/operational settings stay in core scope. Two items moved from
+Stage C ("mandatory core functionality") to Stage E: **Professional branding controls** (color-swatch
+→ curated palette) and **Brand-color propagation + preview** (`brand_color` to PDFs/login/header) —
+both were being tracked as if mandatory-but-unauthorized core work; they are commercial
+customization, not core-system repair. Same requirement IDs (`Brand`) preserved, nothing renamed or
+lost. **Confirmed explicitly in-scope, not moved**: the Stage A "Brand-color field grid alignment"
+item (`ClinicInfoPage.vue`'s 2-col grid) — this is layout consistency, not a white-label expansion,
+and stays a Stage A repair. **Confirmed explicitly in-scope, not moved**: Clinic Information
+restructuring, Billing & Tax settings, Regional configuration + org-inheritance, and Google Maps
+location links — all essential operational/legal functionality, not branding. Stage C: 18 → 16
+items. Stage E: 6 → 8 items.
+
+**2. Calendar Cal.1-6 — distinction reconfirmed, nothing re-scoped.** Per explicit instruction: these
+six items (country-holiday retrieval/caching, calendar-native reminders, proactive reconnection
+alerts) remain correctly classified as deferred feature expansion, sequenced after core repair — but
+the existing Google/Microsoft dual-provider calendar sync engine itself (simultaneous connections,
+appointment sync, rescheduling, cancellation, reassignment, OAuth refresh/retry, duplicate
+prevention, patient-data privacy) is **not** part of that deferred list and stays in the current
+repair-and-verification scope (Stage D's live-provider verification). The Outstanding Work artifact's
+existing family-sub note already stated this correctly (confirmed, not newly discovered) — reworded
+this pass to make the distinction unmissable per explicit instruction, IDs/status otherwise
+unchanged.
+
+**3. `TreatmentMultiSelector.vue` — investigated via full git archaeology, not auto-removed.**
+Previously tracked as "fully built, fully wired, zero consumers anywhere — remove." Real investigation
+(this repo's visible history is squashed into one `8d492b00 Initial commit`, so a `git log --all
+-S"MultiSelector"` pickaxe search across the whole repo, not just the file, recovered the actual
+usage history) found a **mixed** picture, not simple dead code:
+- Its *original* purpose (bulk catalog-pick on the appointment form, introduced `dc836abc`) is
+  genuinely obsolete — replaced with full functional parity by `PlannedTreatmentSelector.vue` as part
+  of a deliberate, documented architecture shift (treatment-plan module becoming the appointment hub).
+- The *same day* it was first replaced there, `c35848b8` gave it a **second** purpose: bulk-adding
+  several unrelated catalog treatments to a treatment plan in one sitting, with a running total, via
+  a dedicated modal on `treatment-plans/[id].vue`. That modal — and the capability — was deleted a few
+  hours later, same day, by `c3922f36` ("Improve clinical tab UX and unify treatment plan views"),
+  with **no replacement** and no ADR/doc recording the removal as intentional.
+- Today's actual add-treatment path (`PlanDetailView.vue` → odontogram `TreatmentBar.vue`) is strictly
+  one-item-at-a-time (`selectedCatalogItemId: string | null`, not an array) — there is no bulk/batch
+  add flow anywhere in the current UI, and no bulk backend endpoint
+  (`treatment_plan/router.py` only has single-item `POST /treatment-plans/{plan_id}/items`).
+- Confirmed zero other references repo-wide (component tag usage included — Nuxt auto-registers
+  `~/components`, so a missed-import case was specifically ruled out, not assumed away).
+
+**Verdict: not simple dead code — an accidentally-dropped capability (bulk catalog-add to a treatment
+plan) bundled with a genuinely-superseded one (the appointment-form use case).** Not authorized to
+delete or restore. Product decision needed: is today's one-at-a-time odontogram flow an accepted
+replacement for bulk-adding global (non-tooth) treatments, or should that capability return (this file
+is a ready-made starting point if so, same prop/emit shape the old modal used).
+
+**4. `rolesWrite` — investigated, confirmed genuinely inert, one real side-effect found.** Defined
+alongside `rolesRead` before this repo's visible history begins; never wired to anything client-side
+in any recoverable history — unlike `TreatmentMultiSelector`, this is not a regression, since it never
+had a consumer to lose. Backend independently enforces `admin.roles.write` on every mutation route
+(`router_roles.py:323,373,435,470`), confirmed by file/line. **One real, previously-undocumented,
+minor UX rough edge found while investigating**: `RolesPage.vue` has zero permission-conditioned
+`v-if` anywhere in 428 lines — a staff member who can view but not write roles sees fully clickable
+create/edit/delete-role buttons that the backend will 403 if clicked. Two independent, non-exclusive
+options: remove the dead constant, and/or finally wire it into `RolesPage.vue` to hide those controls
+for view-only users (never implemented, not something that regressed).
+
+**5. Date/time architecture — re-verified against the live schema/code, not from the 2026-12-07
+memory of it.** Confirmed directly: `Organization` has zero config fields beyond `name` (deliberate
+current scope — the same finding this ledger already recorded at line ~2567, independently
+reconfirmed); `Clinic.timezone` (IANA string, `NOT NULL`) is the *only* timezone field anywhere in the
+system today, so "Organization-level authoritative, Clinic inherits" is new construction, not a
+repair of a broken inheritance mechanism — there is nothing yet to inherit from. Storage is confirmed
+`TIMESTAMPTZ`/DST-safe (`zoneinfo`/`Intl`, no manual offset math found) everywhere checked — **which
+instant/hour is shown is never wrong**, reconfirming the 2026-12-07 claim independently rather than
+trusting it. What's newly surfaced this pass, with exact citations in the Outstanding Work artifact:
+- **~95 ad hoc `toLocaleDateString`/`toLocaleString`/`toLocaleTimeString` call sites today, up from
+  the previously-recorded 67** (codebase growth since the 2026-12-07 baseline, not a measurement
+  error) — all following UI language, none reading a clinic-level display preference, because none
+  exists to read. One page (`verifactu/producer.vue`) hardcodes `'es-ES'` regardless of anything else
+  — a third, worse pattern than "follows UI language."
+- **Five independent backend re-implementations** of "safe-resolve `Clinic.timezone`"
+  (`core/utils/dates.py`, `agenda/tz.py`, `payment_gateways/service.py`, `copilot/tasks.py`,
+  `staff_attendance/service.py`), split across two different fallback defaults (UTC vs.
+  `Europe/Madrid`) — confirmed used inconsistently even inside the `notifications` module itself
+  (`tasks.py` imports the Madrid-fallback helper, `gateway.py` imports the UTC-fallback one). Latent,
+  not observed misbehaving (the column is `NOT NULL` in practice), but exactly the kind of duplicated,
+  competing mechanism the standing policy says not to leave in place.
+- Four PDF generators (`billing`, `budget`, `documents`, `purchase_orders`) each hand-roll the
+  identical 3-line zone-resolution pattern instead of calling the one shared helper that already
+  exists.
+- `AppointmentMobileTimeline.vue`/`AppointmentMobileDaySummary.vue`'s `hour12: false` reconfirmed as
+  the *only* two occurrences repo-wide (no undiscovered third site) — both files untouched since the
+  repo's initial commit, so the original *why* is not recoverable from history.
+- A real, if minor and editable (not a silent override), browser-timezone influence: `setup.vue`'s
+  new-clinic wizard pre-fills its timezone field from the browser's guessed zone/country ahead of a
+  UTC fallback.
+
+**Three inheritance options presented, none chosen** (per explicit instruction not to assume
+clinic-level overrides are required, and to present the existing architecture + options first): (1)
+`Organization.timezone` as real, required, authoritative storage, with `Clinic.timezone` either
+removed (a real migration — 29+ backend read sites) or kept as an optional per-location override
+falling back to it; (2) keep `Clinic.timezone` as the only stored value, with "Organization Settings"
+a UI-only concept that bulk-writes it across every clinic in the org; (3) hybrid —
+`Organization.timezone` consumed only once, at clinic-creation time, to pre-fill the new
+`Clinic.timezone` (mirroring how `country_presets.py` already pre-fills Asia/Beirut for Lebanon
+today), with no runtime inheritance resolution needed afterward. The product's stated default
+(Asia/Beirut) is already satisfied today via that Lebanon signup preset, independent of which option
+is eventually chosen. Proposed display default (12-hour, e.g. "1:30 PM") still needs the
+Organization-authority decision settled first, since the eventual display-format composable's
+config source depends on it.
+
+**6. Dependency status reconciled against the actual repository, not the stale 78/69 baseline.**
+Backend: 9 of 11 originally-identified vulnerable packages remediated (Family 1 + Family 2, both
+re-verified 2026-12-08 — installed container versions match `uv.lock` exactly, zero drift); remaining
+2 (`ecdsa`, `python-jose`) confirmed unreachable, exception cards still pending your sign-off.
+`openpyxl` (Task 15 of the patient-import plan, §Q.58) added cleanly — zero known vulnerabilities.
+Frontend: the Q.57-committed state (59/69 resolved, `nuxt` pinned back to `4.4.2` as a documented,
+approval-pending trade-off) is unchanged and correct. **New, time-sensitive finding**: a separate,
+uncommitted session is right now re-attempting exactly the forward upgrade Q.57 deferred (`nuxt`→
+4.7.1, `vitest`→^4.1.0, `@nuxtjs/i18n`→^10.8.0, `@nuxt/ui`→4.6.0) — verified directly against the
+container that this attempt is **partially applied and internally inconsistent**: `node_modules` has
+`@nuxt/ui` already upgraded to 4.6.0, but `nuxt`/`vitest`/`@nuxtjs/i18n` are still the old installed
+versions, not yet matching the new `package.json` declaration. Not safe to build, typecheck, or run
+the frontend suite against this tree until that session finishes and either commits or reverts. This
+pass did not interfere with it, touch `package.json`/`package-lock.json`, or start a competing
+upgrade attempt.
+
+**Classification applied** (per explicit instruction, every item re-checked, not only the five
+examples above): existing defects/architectural weaknesses → Stage A (width/layout, date/time,
+dependency remediation, storage/backup, accessibility, structural guards); disconnected/potentially-
+obsolete functionality requiring investigation → `TreatmentMultiSelector.vue`/`rolesWrite` (this
+entry); new functional enhancement, not yet authorized → Stage C (AI governance, Clinic Information
+essentials, Calendar Cal.1-6); security/production-hardening → Stage B; existing functionality
+awaiting verification / external configuration blocker → Stage D (live-provider verification,
+real-device/screen-reader pass, immutable-commit regression, license sign-off, key rotation); future
+white-labeling/commercial expansion → Stage E (now including the 2 moved branding items). No item
+was found to warrant "rejected with documented justification" this pass beyond the pre-existing
+"Confirmed not justified" (async-search consolidation) and "awaiting authorization" framings already
+on record.
+
+**Not implementing anything from this pass.** Every finding above is investigation and
+reconciliation only, per explicit instruction — proceeding to implementation requires separate,
+explicit authorization, item by item.
+
+**Documents updated this pass**: this ledger (`Q.59`); the Outstanding Work artifact (branding moved
+to Stage E, date/time family rewritten, `TreatmentMultiSelector.vue`/`rolesWrite` items rewritten,
+dependency item split and updated, masthead/policy banner refreshed). Changes are on disk,
+**intentionally left uncommitted** per explicit instruction — nothing in this pass has been
+committed or pushed.
+
+## Q.60 — Product decisions applied to the Q.59 reconciliation; stale/contradictory doc claims
+corrected; next implementation task specified — 2026-12-08, still no code changes
+
+**Still documentation-only.** No application code, dependency manifest, migration, or deployment
+config touched. Nothing committed. This entry records decisions the product owner made in response
+to Q.59's investigation, applies them to the Outstanding Work artifact, and specifies the single next
+implementation task — authorization to actually build it is separate and not granted by this entry.
+
+**Decisions made:**
+1. **Dependency stability**: do not interfere with the other terminal's in-flight Nuxt/Vitest/i18n/
+   Nuxt UI upgrade; do not start a competing remediation attempt. Once it finishes, establish the
+   stable checkpoint fresh (new vulnerability scan + installed-version/lockfile verification +
+   complete regression evidence), not by re-asserting Q.59's numbers. `ecdsa`/`python-jose` exception
+   sign-off now requires a documented compensating control and a recurrence-prevention test in
+   addition to the reachability evidence Q.59 already established — neither exists yet, so these
+   remain unapproved.
+2. **Organization timezone: Option 1 selected.** Real, authoritative `Organization.timezone`;
+   default Asia/Beirut; `Clinic` inherits by default with an optional explicit override for
+   multi-timezone organizations, designed as true inheritance (no duplicated authoritative config).
+   Default display: 12-hour time, DD/MM/YYYY dates, configurable per organization. Existing
+   TIMESTAMPTZ storage, DST handling, and wall-clock conversion (`clinicNow`/`parseWallClock`)
+   preserved as-is. The ~95 frontend call sites, 5 duplicated backend helpers, 4 PDF
+   implementations, the `setup.vue` browser-timezone influence, and the 2 hardcoded-24h components
+   are to be treated as one coherent program — no isolated patches, no competing mechanisms.
+3. **`TreatmentMultiSelector.vue`: restore the capability, not the component as-is.** Integrate its
+   bulk-add-to-plan functionality into the current authoritative treatment-plan architecture
+   (`PlanDetailView.vue`), coexisting with the odontogram's one-at-a-time `TreatmentBar` flow rather
+   than replacing or duplicating it. Not a revert to the old modal/architecture.
+4. **`rolesWrite`/RBAC: scope widened.** The unauthorized-looking write controls on `RolesPage.vue`
+   are a genuine UX defect, not cosmetic-and-done. Investigate frontend/backend permission
+   consistency across every module and every mutation control, not just that one page. Backend
+   remains the authoritative security boundary throughout (this is a UX-correctness repair, not a
+   security fix); reuse the existing `usePermissions().can(PERMISSIONS.x.y)` mechanism everywhere —
+   no second gating pattern.
+5. **Deferred functionality, reconfirmed**: Calendar Cal.1-6, advanced branding/white-labeling, SaaS
+   owner dashboard, subscriptions, commercial expansion, and supervised-agent activation (B12) all
+   stay deferred. "Staff leave" scope is tracked separately as a future functional enhancement
+   requiring review — not placed in Stage C or E by guesswork. Existing calendar sync and WhatsApp
+   functionality (including the now-confirmed-complete Kapso central-credential architecture, §Q.52/
+   §Q.54) stay in current core-system repair-and-verification scope.
+
+**Documentation corrected in the Outstanding Work artifact, per explicit instruction:**
+- Stage A's stage-sub previously claimed "no external blocker, no pending decision" — false as of
+  Q.59's own findings; corrected to state decisions were pending and are now made.
+- Stage B's CI-blocking-policy item quoted the stale "78 backend CVEs, 69 frontend" figure — corrected
+  to point at Stage A's reconciled, current counts instead of repeating the stale number a second
+  time in the document.
+- The "Recommended first implementation task" callout was recommending the `UInput` width audit —
+  already resolved 2026-12-07. Replaced with the actual program sequencing and the real next task
+  (Organization-timezone backend foundation), full scope/dependencies/risks/acceptance criteria
+  included in the artifact.
+- The patient-import Excel item said "NOT yet closed" — stale as of this plan's own Task 15/16
+  completion (10/10 Task 16 tests passing, full suite 3246 passed). Corrected: all six §Q.56 findings
+  now implemented and verified, held uncommitted pending separate commit authorization (Task 17).
+- Kapso central-credential architecture (§Q.52 backend, §Q.54 frontend) was previously untracked in
+  the artifact entirely — added as complete, with its three genuine residual items (live E2E of the
+  centralized path, `KAPSO_WEBHOOK_BASE_URL` operator config, usage/quota tracking) explicitly
+  separated from the closed work.
+- Legacy "35/52 core roadmap items" / "15/20 UI/UX items" / "Phases closed 3,4 of 6" figures
+  explicitly labeled as unaudited this pass, not re-asserted as current.
+- Active-vs-deferred and rejected-vs-outstanding boundaries re-checked: no additional
+  "rejected with documented justification" items found beyond the pre-existing async-search-
+  consolidation entry; branding/white-label boundary already corrected in Q.59 holds.
+
+**The exact next implementation task** (full spec in the artifact's "Implementation plan" callout,
+not repeated verbatim here): **Organization-level timezone, backend foundation.** Add
+`Organization.timezone` (required, Asia/Beirut default); `Clinic.timezone` becomes an optional
+override falling back to it (kept, not removed — 29+ existing read sites are unaffected); consolidate
+the five duplicated backend helpers into one shared resolver; point the four PDF generators at it;
+migrate with a before/after effective-timezone-equality test proving no existing clinic's resolved
+timezone changes. Backend-only, independent of the in-flight frontend upgrade and the blocked
+dependency checkpoint. A new structural convention test (mirroring
+`test_tenant_scope_convention.py`) is the recurrence-prevention mechanism, enforcing that no second
+ad-hoc timezone-resolution helper gets introduced later.
+
+**Not started.** Per explicit instruction: no application-code changes until the dependency-
+remediation session finishes and this implementation plan has been reviewed and separately
+authorized. Sequential-agent discipline (one investigation at a time, never parallel) was followed
+throughout this pass and the prior one — no concurrent sub-agents were run.
+
+**Documents updated this pass**: this ledger (`Q.60`); the Outstanding Work artifact (decisions
+applied, stale claims corrected, implementation-plan callout added). Still uncommitted, per explicit
+instruction — no commits, pushes, merges, or interference with other active sessions.
+
+## Q.61 — Core System Implementation and Permanent Repair Mandate: organization-level date/time
+backend foundation, IMPLEMENTED and verified — 2026-12-08/09, still uncommitted
+
+**Real implementation, not documentation.** Executed under the explicit implementation-authorization
+mandate (binding "once-for-all" standard: eliminate root causes, repair the whole defect family, one
+authoritative mechanism per responsibility, preserve existing working behavior, structural
+recurrence prevention, no temporary patches). Preflight confirmed: worktree `patient-import-data-
+integrity`'s 20 commits already merged to `main` (§Q.58/59); the dedicated `whatsapp-platform-admin`
+worktree and the other terminal's frontend dependency-remediation work were left untouched throughout
+(verified via `git status`/`git worktree list` before and after). Nothing committed, pushed, merged,
+or deployed — per the mandate's explicit standing instruction, still awaiting separate authorization.
+
+**Root cause.** Before this program, `Clinic.timezone` was the sole, NOT-NULL authoritative timezone
+column (default `Europe/Madrid`), with no `Organization`-level setting at all. At least **9**
+independent call sites (not the originally-estimated 5) each reimplemented their own "read
+`Clinic.timezone` with some fallback" logic, with 3 different, mutually conflicting fallback values
+across them — exactly the "no single authoritative mechanism" defect class the mandate requires
+closing permanently, not patching locally.
+
+**What was built:**
+1. **Model** (`core/auth/models.py`): `Organization.timezone` (NOT NULL, default `Asia/Beirut`),
+   `.date_format` (default `DD/MM/YYYY`), `.time_format` (default `12h`) — real, authoritative,
+   Option 1 as decided in §Q.60. `Clinic.timezone` changed to nullable with no default (optional
+   override; NULL = inherit).
+2. **Migration** (`alembic/versions/0018_organization_timezone_authority.py`): backfills all four
+   organization shapes (zero clinics, one clinic, multiple agreeing clinics, multiple disagreeing
+   clinics) without ever silently changing any existing clinic's *effective* resolved timezone. A
+   real ordering bug (the backfill tried to null `clinics.timezone` before the column's NOT NULL
+   constraint was relaxed) was caught by this program's own new migration test — not by inspection —
+   and fixed. `tests/test_organization_timezone_migration.py` (`alembic_roundtrip`-marked, drives
+   real `alembic upgrade`/`downgrade`/`upgrade` via subprocess against live Postgres) proves
+   before/after effective-timezone equality across all four shapes: **1 passed**. Also applied to the
+   real dev database directly and confirmed existing demo/QA clinic data preserved correctly.
+3. **One authoritative resolver** (`core/utils/dates.py`): `effective_timezone(clinic)` (sync,
+   requires `clinic.organization` eager-loaded) and `effective_clinic_timezone(db, clinic_id)`
+   (async, queries fresh), plus `clinic_zone_for`/`clinic_today_for`/`clinic_day_bounds_for`/
+   `as_utc`. Every one of the 9 real duplicated call sites (`agenda/tz.py`, `payment_gateways/
+   service.py`, `copilot/tasks.py` and `copilot/events.py`, `staff_attendance/service.py`,
+   `treasury/service.py`, `leads/recall_routing.py`, `schedules/services/clinic_hours.py`, plus the
+   4 PDF generators' own `ZoneInfo(clinic.timezone or "UTC")` copies in `billing/pdf.py`, `budget/
+   pdf.py`, `documents/pdf.py`, `purchase_orders/pdf.py`) now calls into this one module; the 3
+   conflicting fallback values were unified onto `UTC`. Every router/task/service feeding a PDF
+   generator or the resolver now eager-loads `Clinic.organization` (`get_clinic_context` itself,
+   plus 7 individual `db.get(Clinic, ...)` call sites across billing/budget/documents/
+   purchase_orders/notifications).
+4. **Backend API contract** (`core/auth/router_organizations.py`): `GET`/`PUT /organizations/
+   regional-settings` — organization-level timezone/date_format/time_format, gated by
+   `require_org_permission("admin.organizations.{read,write}")` against `OrganizationContext` (never
+   clinic-level RBAC; independently verified, see below), with a validated IANA-timezone field
+   validator and an empty-string-rejected guard (organization timezone is mandatory, unlike a
+   clinic's optional override). Audit logging via a new `EventType.ORGANIZATION_SETTINGS_UPDATED`,
+   transactionally published (`db=db`) with a before/after diff payload.
+5. **`ClinicMetadataResponse`** (`core/auth/schemas.py`) gained `timezone_override`/
+   `timezone_inherited` fields via a `model_validator(mode="before")`, so the clinic-settings UI can
+   show and clear an override without a second endpoint.
+6. **Activity-journal extension** (genuinely new finding, not pre-planned): the journal was
+   clinic-only by construction (NOT-NULL `clinic_id`, clinic-scoped RBAC) — subscribing it to an
+   organization-level event with no clinic broke on the very first test run (`NoResultFound`/"payload
+   without valid clinic_id — skipped"). Fixed properly, not bypassed: `clinic_id` is now nullable, a
+   new nullable `organization_id` FK was added with a `ck_activity_journal_scope` CHECK enforcing
+   exactly one of the two per row (migration `ajr_0002_organization_scope.py`), the transactional
+   handler resolves either, and the frontend `JOURNAL_EVENT_TYPES` dropdown + all 11 locale files were
+   updated to match (`test_event_registry_parity.py`, the module's own pre-existing structural guard,
+   caught the omission and now passes).
+7. **Structural recurrence-prevention test** (`tests/test_timezone_resolver_convention.py`, mirroring
+   `test_tenant_scope_convention.py`): an AST-based scan failing CI if any future `.timezone`
+   attribute read on a Clinic/Organization-shaped object appears outside the resolver and outside an
+   explicit, individually-justified allowlist (11 entries, each with a one-line reason — e.g. the
+   resolver itself, the two sanctioned raw-column write/read paths, the two bulk-COALESCE background
+   jobs, calendar_sync's unrelated always-UTC-default label). A second raw-SQL-text scan was added
+   after independent review (below) found the AST check's blind spot.
+8. **Timezone-change behavior verification** (`tests/test_organization_timezone_change_behavior.py`,
+   6 tests): proves changing an organization's timezone never retroactively shifts an already-stored
+   absolute instant (appointments, staff-attendance punches, treasury ledger entries all re-read
+   unchanged after the change), while every live resolution point (recurring-schedule timezone
+   lookup, the budget/treatment-plan background-job bulk query, a brand-new wall-clock punch) picks up
+   the new value immediately — proving none of the 9 consolidated call sites cache a timezone across
+   a change.
+
+**Independent review finding, fixed before closure.** A fresh-context review agent (sequential, per
+the mandate — no parallel sub-agents run) found one real, concrete defect the implementation had
+missed: `copilot/events.py::_end_of_local_day` (the next-clinic-local-midnight TTL for
+`appointment.cancelled` nudges) still ran its own raw `text("SELECT timezone FROM clinics ...")` with
+a local `UTC` fallback — invisible to the AST-based convention test because it's a raw SQL string, not
+a Python attribute read. For any clinic now inheriting its organization's timezone (the common
+post-migration case), nudge expiry would have silently computed against UTC instead of the clinic's
+real effective timezone. Fixed to call `clinic_zone_for(db, clinic_id)`; the convention test was
+extended with a second, text-based scan for this exact shape and verified (by deliberately
+reintroducing the bug in a scratch copy) to actually fail on it, not just pass vacuously. The review
+also traced one other `AttributeError` risk (`budget/public_router.py`'s public signed-PDF download
+feeding a column-limited raw SQL `Row` into the PDF generator) and confirmed it is **pre-existing**,
+not introduced by this program — the old code had the identical unguarded access — so it is logged
+here as a newly-identified pre-existing defect for separate triage, not fixed under this program's
+scope.
+
+**Tests, exact counts.** New test files: `test_organization_timezone_migration.py` (1), `test_
+organization_regional_settings.py` (8), `test_organization_timezone_change_behavior.py` (6), `test_
+timezone_resolver_convention.py` (3) — 18 new tests, all passing. Full backend regression, run twice
+(before and after the independent-review fix): **3263 passed, 2 failed, 2 skipped, 63 deselected**
+both times — the 2 failures are the pre-existing `whatsapp_kapso` structural-convention failures
+(`test_row_lock_populate_existing.py`, `test_tenant_scope_convention.py`), confirmed via `git status`/
+`git log` to be untouched by this program and already present in a prior merged commit, not a
+regression introduced here. Zero new failures across both full runs.
+
+**Explicitly not done, by design (per the mandate's own sequencing):**
+- §5, the frontend half of this program (~95 call sites, the browser-timezone leak in `setup.vue`,
+  the 2 hardcoded-24h components) — deferred until the other terminal's Nuxt/Vitest dependency work
+  finishes and the frontend environment is verified stable, per the mandate's explicit instruction
+  not to run frontend verification against the currently-inconsistent environment.
+- Google/Microsoft calendar sync was verified structurally safe (stores/reads only `TIMESTAMPTZ`
+  instants, zero `ZoneInfo`/timezone call sites of its own) rather than given a dedicated behavior
+  test — confirmed by grep, documented in the change-behavior test file's own docstring.
+- `budget/public_router.py`'s pre-existing `AttributeError` risk (found incidentally above) — not
+  fixed, logged for separate triage; out of this program's declared scope.
+- Nothing committed, pushed, merged, or deployed.
+
+**Recommended next task**: per §Q.60/§6's already-approved sequencing, the next backend-eligible item
+is **patient-import closure** (commit the already-implemented, already-tested Tasks 13-16 work held
+uncommitted since §Q.58/59) — it has no dependency on the frontend environment and was already fully
+verified. The frontend half of the date/time program (§5) should follow once the other terminal's
+dependency remediation is confirmed stable. Both require separate explicit authorization before any
+commit, per standing instruction.
+
+**Documents updated this pass**: this ledger (`Q.61`); the Outstanding Work artifact (program marked
+backend-complete with exact evidence, the one pre-existing `budget/public_router.py` defect logged as
+a new item, next-task recommendation updated). Still uncommitted — no commits, pushes, merges, or
+interference with other active sessions.
+
+## Q.62 — Core System Implementation and Permanent Repair Mandate (continued): patient-import and
+date/time backend COMMITTED locally; budget public-PDF defect family IN PROGRESS, not complete —
+2026-12-09, accurate status snapshot per explicit request
+
+**Why this entry exists.** The product owner asked directly: what is FULLY done vs. partial, and is
+the documentation actually in sync with the real codebase state — not a summary from memory. This
+entry is that recheck, done by inspecting `git log`, running the actual test suite, and reading the
+current diffs, not by re-asserting Q.61's language unchanged.
+
+**Task 1 — patient-import plan Tasks 13-16: FULLY DONE, COMMITTED.** Commit `a61f5b22` (local `main`,
+not pushed). Preflight (`git status`/`git worktree list`/`git log`) confirmed the only uncommitted
+patient-import content left was Task 16's Excel-equivalent verification tests + a one-line
+`patients/CLAUDE.md` doc update — the Task 15 Excel *feature* itself was already committed earlier
+(`3d640e6e`). Staged exactly those 2 files (no blanket `git add`); confirmed
+`frontend/tests/patients/patientCsvImport.test.ts`'s unrelated modification belongs to the other
+terminal's vitest-upgrade work and was left untouched. 10/10 tests pass. This closes the patient-import
+plan's own Task 17.
+
+**Task 2 — organization-timezone backend foundation: FULLY DONE, COMMITTED.** Commit `f43f125d` (local
+`main`, not pushed). Every acceptance criterion was re-verified with **fresh, direct evidence** before
+committing, not assumed from Q.61's prior run:
+- Migration upgrade/downgrade/re-upgrade: re-ran `test_organization_timezone_migration.py` clean, **and**
+  separately queried the real dev database directly — 3 pre-existing organizations, each correctly
+  backfilled (2 single-clinic orgs had their clinic's own prior timezone promoted to the org level;
+  those clinics now correctly read `NULL`/inheriting).
+- Direct nullable-`Clinic.timezone`-consumer compatibility: grepped every Pydantic schema in the
+  codebase for a non-`Optional` `timezone: str` field: found two beyond `ClinicMetadataResponse`
+  (`schedules/schemas.py`'s `ClinicHoursResponse` and `AvailabilityResponse`) and traced both back to
+  `ClinicHoursService.get_clinic_timezone`/`AvailabilityService.resolve`, already resolver-backed —
+  confirmed safe, not assumed.
+- API authorization and tenant isolation: added a **new** direct cross-tenant test for
+  `/organizations/regional-settings` specifically (`test_regional_settings_tenant_isolation_across_organizations`)
+  rather than relying on `get_organization_context`'s isolation being "probably fine because it's reused
+  elsewhere" — a member of org A gets 200 for org A, 403 for org B on both GET and PUT, org B's row is
+  provably unaffected.
+19 tests (not 18 — the new cross-tenant test added one more) across 4 files; full backend regression
+run twice before committing: **3264 passed, 2 failed** (same pre-existing `whatsapp_kapso` failures,
+confirmed via `git log` to predate this work), **2 skipped**, zero new failures. The frontend half of
+this program remains explicitly NOT done, gated on the other terminal's dependency work.
+
+**Task 3 — budget public-signed-PDF data-contract defect family: IN PROGRESS, NOT COMPLETE.**
+
+Root cause, confirmed by tracing the real route-to-service contract: `BudgetPDFService.generate_pdf`
+(and the sibling `InvoicePDFService`/`DocumentPDFService`/`PurchaseOrderPDFService`) all require a real
+`Clinic` ORM instance with `.organization` eager-loaded, because `effective_timezone(clinic)` reads
+`clinic.timezone` then `clinic.organization`. Every authenticated PDF-download endpoint across all four
+modules already supplies that correctly (`db.get(Clinic, clinic_id, options=[selectinload(Clinic.organization)])`).
+Exactly two call sites in `budget` instead built a raw `text("SELECT ... FROM clinics WHERE id = :id")`
+`Row` — a duck-typed object that passes silently into `generate_pdf` and then fails the moment it
+reaches `.timezone`/`.organization`: `public_router.py::download_public_signed_budget_pdf` (the
+patient-facing public signed-PDF download — unhandled, a real 500 today) and
+`workflow.py::accept_budget`'s best-effort `document_hash` computation (swallowed by a broad
+`except Exception`, so it fails *silently* — `document_hash` is just never set). Grepped the other
+three PDF services' every caller (billing ×2, documents, purchase_orders) — confirmed none share this
+defect; it is isolated to these two `budget` call sites.
+
+**Fixed so far**: both call sites rewritten to fetch a real `Clinic` ORM instance
+(`db.get(Clinic, budget.clinic_id, options=[selectinload(Clinic.organization)])`), identical to every
+other PDF-download call site. Added one shared contract guard,
+`app.core.pdf_branding.assert_real_clinic_or_none`, mirroring the module's existing precedent
+(`logo_html`, the one other cross-PDF-service helper) rather than four separate copies — raises a clear
+`TypeError` immediately if a future caller in *any* of the four PDF services passes anything other than
+`None` or a real `Clinic` instance, instead of failing deep inside HTML rendering. Wired into all four
+services' public entry points (`BudgetPDFService.generate_pdf`, `InvoicePDFService.generate_pdf`,
+`DocumentPDFService.async_generate_pdf`, `PurchaseOrderPDFService.generate_pdf`).
+
+**Verified so far**: the existing regression suite most affected by these two files — 114 tests across
+`test_budget.py` (including `test_accept_budget`, which exercises the exact `workflow.py` code path
+touched), `test_budget_reminder_notifications.py`, `test_budget_number_lock.py`,
+`test_budget_scheduler_coordination.py`, `test_plan_budget_lifecycle.py`,
+`billing/test_invoice_from_budget.py`, `billing/test_backfill_on_account_budget_target.py`,
+`notifications/test_budget_treatments.py`, and `test_public_route_scoping.py` (the existing public-link
+suite, including its own accept/reject-via-public-link tests) — all 114 pass.
+
+**Explicitly NOT done yet — do not read the above as closure**:
+- No dedicated regression test for the actual defect exists yet. `grep` across the whole test suite
+  found **zero** prior coverage of the `/public/budgets/{token}/pdf/signed` endpoint at all — that gap
+  is exactly how this shipped undetected the first time, and the 114-test pass above only proves no
+  *regression*, not that the fix works end-to-end. Still required, per the mandate, before this task
+  can close: valid-download verified against real generated PDF bytes (not a mocked response),
+  invalid/expired/unauthorized-token rejection, cross-token access prevention, organization-inherited
+  timezone, an explicit clinic-level override, and a direct test of the new `TypeError` guard.
+- Not yet run: a full backend regression with these changes in.
+- Not yet committed.
+- `budget/public_router.py::get_public_budget_meta`'s own separate raw-SQL clinic lookup (lines ~196-208)
+  and `workflow.py::_resolve_clinic_settings`'s raw-SQL lookup were inspected and confirmed **not** part
+  of this defect family — neither feeds a PDF generator or calls `effective_timezone`, both stay as-is
+  (no unnecessary change).
+
+**Task 4 (WhatsApp `whatsapp_kapso` failure investigation) and Task 5 (sequential independent backend
+repairs — dependency security recurrence tests, row-claim-lock structural guard, outbox-bypass
+prevention, approval-queue activation convention, object-storage backup/restore): NOT STARTED.**
+
+**Documents updated this pass**: this ledger (`Q.62`); the Outstanding Work artifact (Stage A's
+date/time item corrected from "implemented, still uncommitted" to "implemented and committed locally,
+not pushed"; patient-import item corrected the same way; the budget public-PDF defect item corrected
+from "newly found, not yet fixed" to "fix in progress, not complete — see this entry for the exact
+remaining gap"). Local commits exist for Tasks 1-2 only; nothing pushed, merged, or deployed; Task 3 has
+no commit yet.
+
+## Q.63 — Task 3 test suite complete (10/10, regression guard independently verified); backend
+dependency-license audit (E8) run read-only; one stale Stage A claim corrected — 2026-12-09
+
+**Task 3 progress, still not committed.** Since Q.62: wrote the dedicated regression test file
+(`tests/test_budget_public_signed_pdf.py`, 10 tests, all passing) that Q.62 flagged as the real
+remaining gap — a valid download verified against actual generated PDF bytes (`%PDF-` magic header,
+not a mocked response) under both an organization-inherited and an explicit clinic-level timezone; 404
+for an unknown/not-yet-accepted token; 401 for a missing cookie and for a cookie forged from a
+different budget's token (the cross-link isolation property `budget/CLAUDE.md` already documents);
+`workflow.py`'s `document_hash` fix verified directly against a real `BudgetSignature` row; and the new
+`assert_real_clinic_or_none` guard verified to actually raise `TypeError` on both `budget`'s and
+`billing`'s PDF service, plus verified to still accept `None`. The guard's recurrence-prevention value
+was independently confirmed, not assumed: the original raw-SQL bug was deliberately reintroduced in a
+scratch copy of `public_router.py` and the test suite caught it immediately (and, separately, so did the
+guard itself, surfacing a clearer `TypeError` than the original unhandled `AttributeError` would have).
+**Still open**: a full backend regression run with every Task 3 change included was started and is the
+last gate before committing; not yet committed.
+
+**Dependency-license audit (E8), backend half — DONE, read-only.** Ran `pip-licenses` via an ephemeral
+`uvx` invocation against the real installed environment (`uvx pip-licenses --python /opt/venv/bin/python`)
+— confirmed this touches neither `pyproject.toml` nor `uv.lock`, a pure read-only scan. 7 packages carry
+a copyleft/weak-copyleft license: `certifi` (MPL-2.0, data-only root-cert bundle), `psycopg`/
+`psycopg-binary`/`psycopg-pool` (LGPL-3.0-only, ordinary dynamically-imported DB driver), `py-vapid`/
+`pywebpush` (MPL-2.0, ordinary library use), `pyphen` (triple-licensed GPLv2+/LGPLv2+/MPL-1.1, the
+MPL/LGPL election is available). Engineering's read: all 7 are the standard "use as a library, don't
+modify, don't statically link" case, not a license-compatibility problem for a commercial app under the
+normal interpretation — but per this item's own stated division of labor, the actual sign-off is a legal
+judgment call for the product owner, not an engineering self-approval. **Frontend half deliberately not
+run**: `license-checker` would run through `npx` against `frontend/node_modules`, and this program has
+stood off all frontend tooling throughout because another session's dependency-upgrade work is still
+mid-flight there — same standing caution as every other frontend-adjacent decision in this program, not
+a new one.
+
+**One stale Stage A claim corrected, per direct request to recheck it.** The "Brand-color field grid
+alignment" item (claiming `ClinicInfoPage.vue`'s brand-color row "isn't in the same 2-col grid as its
+siblings") was rechecked directly against the current code and found imprecise: the field is a native
+`<input type="color">` swatch paired with a short hex `UInput` (not text-only), sitting in a full-width
+row consistent with its actual siblings `legal_name` and `logo` — neither of which is in a 2-col grid
+either, so there is no real misalignment relative to them. Backend already validates the value as a real
+hex color (`field_validator`, max length 7, rejects anything non-hex with a 422) — no data-integrity gap
+either. Corrected in the artifact rather than carried forward silently. The one genuine, already-tracked
+gap in this area is Stage E's "brand-color propagation + preview" (the color reaches email HTML only,
+never the 5 PDF generators, login page, or any in-app preview) — that item is accurate and unchanged.
+
+**Documents updated this pass**: this ledger (`Q.63`); the Outstanding Work artifact (Task 3's test-suite
+completion reflected in both the Stage A item and the "exact next task" callout; the E8 audit item split
+into backend-done/frontend-deferred; the brand-color item corrected). Nothing committed, pushed, or
+merged. Task 3 still has no commit — the full regression run remains the last gate.
+
+## Q.64 — Scripted rollback (Stage B) implemented and locally verified while waiting on Task 3's
+regression; one real bug found and fixed in the release workflow's own generated instructions —
+2026-12-09
+
+**Why this is here, not under Task 3/4/5.** Per explicit instruction, time waiting on Task 3's full
+regression run was spent on independently-tracked, genuinely low-effort Stage B items — not on Task 4/5,
+which stay blocked behind Task 3 per the standing sequencing rule. This item (`"Scripted rollback"`,
+Stage B) was picked because, unlike image signing/SBOM (which need a real tag push through
+`release.yml` to get any verification at all — not authorized right now), its logic is fully testable
+locally without touching the registry, a real tag, or any authorization boundary.
+
+**Built**: `scripts/rollback-prod.sh` — given a target version, re-points
+`DENTISFLOW_BACKEND_IMAGE`/`DENTISFLOW_FRONTEND_IMAGE` in `.env` at that tag (deriving the registry/
+namespace from the operator's own already-configured value, never hardcoded), backs up `.env` first,
+rewrites only those two lines (every other line, including comments and customization, untouched), then
+`docker compose pull` + `up -d`. Mirrors this repo's own existing safety convention
+(`scripts/reset-db.sh`'s resolve-the-real-target-and-require-typed-confirmation pattern): prints the
+exact before/after image refs and requires the operator to re-type the target version to proceed, with a
+`ROLLBACK_CONFIRM=<version>` non-interactive escape hatch for runbook/alerting use.
+
+**Verified, fully and honestly tiered** (no step here is claimed at a higher tier than it actually
+reached): (1) **Local, fully verified**: the version-string parsing, the registry/namespace derivation
+from an existing image ref, and the `.env` line-rewrite (via `awk`, preserving every other line) were
+exercised directly against a scratch `.env` built from the real `.env.prod.example` fields and confirmed
+byte-correct. (2) **Local, fully verified with a stub**: the complete script was run end-to-end against
+a fake `docker` shim recording its arguments — confirmed the exact right `pull`/`up -d` invocations fire,
+confirmed the backup file is created before any mutation, and confirmed every error path (missing
+`.env`, missing `docker-compose.prod.yml`, wrong `ROLLBACK_CONFIRM`, no argument, a typed-wrong
+interactive abort) exits 1 with no `.env` mutation, while the happy path exits 0. (3) **Not reachable
+right now, stated plainly rather than skipped silently**: a real `docker compose pull` against a real
+GHCR tag — this needs actual published images and production-equivalent infrastructure neither available
+nor authorized here (same tier gap as live-provider verification elsewhere in this ledger).
+
+**One real, adjacent bug found and fixed while researching this**: `release.yml`'s auto-generated
+GitHub Release install instructions told operators to "set `DENTISFLOW_VERSION=$VERSION` to pin this
+release" — but no such variable exists anywhere in `docker-compose.prod.yml` or `.env.prod.example`.
+The actual pinning mechanism is `DENTISFLOW_BACKEND_IMAGE`/`DENTISFLOW_FRONTEND_IMAGE`, each a complete
+image reference including the tag (the compose file already fails `up` immediately if either is unset).
+Every past and future generated release's install notes were giving operators an instruction that does
+nothing. Fixed to generate the two real variable names with the correct tag, and added a "Rolling back"
+section pointing at the new script. Verified by extracting and running the exact `bash` logic from the
+`run:` block locally with representative values — confirmed the generated Markdown renders correctly —
+and separately confirmed the edited workflow YAML still parses (`yaml.safe_load`). **Not CI-verified**:
+same reachability gap as above, this only runs for real on an actual tag push.
+
+**New operator documentation**: `docs/workflows/rollback.md` (mirrors the existing
+`docs/workflows/backup-restore.md`'s tone/audience), explicitly scoping what the script does **not**
+cover (database migrations are not reversed by an image rollback; object storage is unaffected either
+way) so an operator doesn't over-trust it for a migration-shaped problem.
+
+**Documents updated this pass**: this ledger (`Q.64`); the Outstanding Work artifact (Stage B's
+"Scripted rollback" item marked done with this evidence). Nothing committed — grouped with the other
+small Stage B/D items done while waiting, to be committed together once Task 3 closes and its own commit
+discipline (file-by-file, no blanket `git add`) is applied to this batch too.
+
+## Q.65 — Task 4 CLOSED (first fully clean full-suite run in this program); comprehensive bidirectional
+reconciliation authorized and begun via sequential agents — first three agents' findings — 2026-12-09
+
+**Task 4 — WhatsApp `whatsapp_kapso` structural-test failures: CLOSED, committed `9ad326f6`.** Coordinated
+with the dedicated `whatsapp-platform-admin` worktree first (confirmed zero overlap — its scope is
+webhook-secret-per-clinic, platform RBAC, org quota; neither touches the two affected code paths). Root
+causes: (1) `test_row_lock_populate_existing.py` — a real bug: `onboard_clinic`'s `FOR UPDATE` lock on
+`WhatsappKapsoSettings` was missing `.execution_options(populate_existing=True)`, the exact defect class
+that test exists to catch (a cached identity-map row would silently defeat the lock's own documented
+purpose). Fixed to match the pattern already used in `billing/service.py` and 3 other modules. (2)
+`test_tenant_scope_convention.py` — a false positive: `stage_platform_event`'s query has no `clinic_id`
+filter because `WhatsappKapsoPlatformEvent.clinic_id` is deliberately nullable (a platform event arrives
+keyed by Kapso's own event id, before any clinic is known — resolved only during later processing, per
+the model's own docstring). Added the missing allowlist entry. **Full backend regression: 3276 passed, 2
+skipped, 0 failed — the first time in this entire program the full suite has returned zero failures.**
+
+**Comprehensive bidirectional reconciliation — now explicitly authorized and underway.** Per explicit
+mandate: verify every DONE classification isn't merely code-existing-but-disconnected/unverified, verify
+every PARTIAL/NOT-STARTED classification isn't actually already satisfied elsewhere (the row-lock guard
+being the mandate's own cited example of exactly this risk), using sequential fresh-context agents (never
+parallel), each grounding every claim in direct repository evidence rather than carrying forward prior
+summaries. Three agents complete so far; synthesized below. Full per-item evidence lives in each agent's
+own report (not reproduced verbatim here — this is the compressed reconciliation, citing the load-bearing
+evidence for each correction).
+
+**Agent 1 — Core architecture + structural guards.** Essentially all of Section A (multi-org/clinic/
+location/department architecture, memberships, tenant isolation, DB-backed RBAC via `RBAC_FROM_DB=True`,
+custom roles, permission enforcement density, RBAC DB/static parity test, module install/uninstall
+lifecycle, event-bus transactional publish (ADR 0019), communication outbox, scheduler row-claim locking,
+imaging atomicity, and a 3-item sample of historical Phase 3/4 closure claims) came back **COMPLETE AND
+VERIFIED** with concrete file/commit evidence. One real nuance, not previously distinguished: **the core
+event bus itself has no durable-redelivery outbox — durability is a per-module pattern** (`notifications`
+has its own `CommunicationMessage` outbox; `patient_timeline` has its own separate
+`PatientTimelineOutbox`). ADR 0019's transactional-publish mechanism is real and correctly described, but
+"event-bus durability" should not be read as "every event is durably redeliverable" — only modules that
+built their own outbox get that property. Reclassifying this nuance as PARTIALLY IMPLEMENTED (scope
+clarification), not a defect.
+
+Of the "3 missing structural guards" **§Q.45** (2026-12-07) originally listed for Stage A: **one already
+existed** — `test_row_lock_populate_existing.py` is a genuine, unconditional, codebase-wide AST scan, not
+absent as §Q.45 and the live artifact both still claimed until today. Its only real gap (the
+`whatsapp_kapso` row-lock above) is now fixed, so this guard is **CLOSED**, not open. The other two
+(communication-outbox bypass prevention, approval-queue activation convention) were independently
+re-confirmed genuinely absent — all 12 existing AST-based structural tests in `backend/tests/` were
+enumerated by name and none covers either. The `jwt.decode(algorithms=...)` structural guard (part of the
+`ecdsa`/`python-jose` exception's required recurrence-prevention test) is also confirmed genuinely absent.
+§Q.45's "3 missing guards" framing is hereby superseded: it is 2 missing, not 3.
+
+**Agent 2 — Clinical, operational, and financial modules (~40 items).** The single most significant
+finding of this reconciliation so far: **the live dev database has 24 modules installed and 36
+uninstalled** (`core_module.state`), confirmed by direct query. Every "uninstalled" module checked
+(`documents`, `imaging_ai`, `imaging_viewer`, `orthodontics`, `periodontogram`, `patient_relationships`,
+`patient_segments`, `telephony`, `staff_attendance`, `treasury`, `expenses`, `accounting_export`, `leads`,
+`medication_catalog`, and others) has real, committed backend models/routers and real frontend consumers
+— **this is the plugin architecture's intended opt-in-install design working as designed, not 36 broken
+features.** But it means every "module exists" claim in prior documentation should be read as
+"code-complete, install-state not asserted" rather than "live and working" unless cross-checked against
+`core_module`. Reclassifying every uninstalled-but-code-complete module's status to **IMPLEMENTED BUT
+DISCONNECTED** (precise meaning: not mounted in the current environment, not a code defect) rather than
+the flat "Done"/implicit-complete framing used previously. Separately found: `medical_reference`,
+`prescriptions`, `contacts`, `lab_orders`, `staff_tasks` are installed **despite** `auto_install: False` in
+their manifests — a manifest/live-state drift (likely manual installs or a seed script), not itself a
+defect, but it means `auto_install` is not a reliable proxy for "is this live" anywhere in future
+documentation — only `core_module.state` is authoritative. Every installed module checked (`patients`,
+`clinical_notes`, `odontogram`, `treatment_plan`, `catalog`, `lab_orders`, `agenda`, `schedules`,
+`recalls`, `staff_tasks`, `budget`, `billing`, `payments`, `reports`, clinic/org settings) came back
+**COMPLETE AND VERIFIED** with real model/router/frontend/test evidence, including confirming the
+budget↔treatment_plan↔billing financial chain is genuinely wired end-to-end (not three disconnected
+modules that happen to share a domain). `recall_reminders` has no API/UI by design (pure event-glue
+module) — confirmed **NOT A DEFECT**, not an oversight.
+
+**Agent 3 — Communications & integrations (email, WhatsApp, calendar, SMS, telephony).** One finding that
+corrects a claim repeated in this conversation's own prior status summaries: **there is no Resend
+integration anywhere in this codebase, and no live Resend send has ever been verified.**
+`backend/app/core/email/providers/` has only `smtp.py` and `console.py` — no `resend.py`. The only
+live/sandbox-verified email path is SMTP-via-Mailpit (`test_email_smtp_mailpit_integration.py`, a real
+Mailpit container). `.env.prod.example` itself states outright: "There is no native Resend... provider."
+A full, entirely unexecuted plan exists at `docs/superpowers/plans/2026-12-02-email-resend-provider.md`
+(every checkbox unchecked). **Correcting the record: "Production Resend integration: Implemented" and
+"Live email-provider verification: Done" (as repeated earlier in this conversation, sourced from an
+externally-pasted status document, not from this codebase) do not hold.** The real, verified state is:
+console + SMTP providers exist and are real; SMTP can point at Resend's own SMTP endpoint today with zero
+new code (documented in `.env.prod.example`) but nobody has done so or verified it; a dedicated Resend API
+provider was planned but never built. Everything else in this agent's scope held up: WhatsApp/Kapso's
+three credential modes, Meta template calls, webhook signature verification (enforced, not just present),
+both-directions messaging, and delivery-receipt idempotency are all real; Google+Microsoft calendar sync
+genuinely supports both providers simultaneously per professional, all 4 sync operations, reassignment,
+OAuth refresh (including each provider's own refresh-token quirk), retry+dedup, and — confirmed
+precisely — the current default event payload never includes any patient-identifying field (only the
+*configurability* to show more detail is unbuilt, not a current leak, a distinction worth preserving
+exactly). SMS has a real provider-abstraction layer but only the logging placeholder provider — no real
+carrier wired, no credentials configured anywhere. Telephony has zero outbound/adapter capability by
+explicit architectural design (vendor adapters are meant to live in their own future community modules).
+Both SMS and Telephony are themselves currently uninstalled in the live dev DB (consistent with Agent 2's
+finding). One small new gap: `KAPSO_WEBHOOK_BASE_URL` is wired into `docker-compose.yml`/`config.py` but
+missing from `.env.example`, so an operator reading only the example file would never discover it exists.
+
+**Still running, sequentially, never in parallel**: AI/Copilot, the remaining dependency-security items,
+and production infrastructure (Section G, I, J) — next. Frontend architecture/UI-UX (read-only source
+inspection only) and mandatory core settings/deferred-functionality reconciliation (Sections H, L, N) are
+queued after that. Final corrected totals and the full status matrix will be published once all agents
+report back — not partially, to avoid presenting an inconsistent intermediate count.
+
+**Agent 4 — AI/Copilot, remaining dependency security, production infrastructure.** AI/Copilot's real
+mechanics (OpenRouter client, provider-default wiring, platform/org-key dual path, token-level accounting,
+the concurrent-budget row lock) all **COMPLETE AND VERIFIED** with direct evidence, exactly matching prior
+claims. The explicitly-deferred financial-governance layer (org enable/disable, $10 allowance, dollar
+accounting, platform-wide cap, automatic usage monitoring) is confirmed genuinely **NOT STARTED** across
+the board — no silent partial-build was hiding anywhere. One precise nuance: automatic usage monitoring
+is PARTIALLY true — the morning digest *is* a real scheduled cron job; the OpenRouter usage-refresh
+endpoint specifically is not (UI-triggered only). Supervised-agent activation (B12) reconfirmed as a
+genuine, intentional deferral, not an abandoned half-build: the approval-queue backend+frontend are real,
+but zero concrete `BaseAgent` subclass exists anywhere, so nothing ever runs in `SUPERVISED` mode by
+construction, not by oversight.
+
+**A new, actionable finding, not previously tracked: `frontend/package.json` currently has an
+UNCOMMITTED edit that reverts the just-closed Nuxt/rolldown regression fix.** `git diff` on that file
+shows it un-pins `nuxt` back to `4.7.1` and removes the `@nuxt/devtools`/`@nuxt/devtools-kit` override
+pins — exactly the combination §Q.57 closed as a confirmed regression — while simultaneously bumping
+`@nuxtjs/i18n` to `^10.8.0` and `vitest`/`@nuxt/test-utils` to `^4.1.0`/`^4.4.0`, two major-version
+migrations CLAUDE.md explicitly scopes as separate, not-yet-started, dedicated items. `node_modules` and
+`package-lock.json` are untouched and still safely on the old, closed-regression-safe versions — so
+nothing is broken *yet* — but the working tree is self-inconsistent, and an `npm install` run against it
+right now would both reopen §Q.57's closed bug and attempt two unreviewed major migrations at once with
+no isolated verification. This is the other terminal's own in-progress work and is being left completely
+untouched per standing instruction; flagging it here as the exact kind of risk that instruction exists to
+prevent, for the product owner's visibility, not as something resolved or acted on.
+
+Dependency-security CI posture (`pip-audit`/`npm audit`, both `continue-on-error: true`) and the
+`jwt.decode(algorithms=...)` structural-test gap both reconfirmed exactly as previously documented, no
+drift. Production infrastructure: `/health`/`/health/ready` confirmed real and appropriately scoped;
+`/health/detailed`, `cosign` signing, and SBOM generation all confirmed genuinely absent (matching Stage
+B's existing tracking, no surprise). `python -m app.cli db backup` confirmed as real, working code (not
+just documentation) — `pg_dump` plus a storage tarball, with retention pruning. The S3/B2 object-storage
+backup gap is confirmed **self-documented in the running code itself** — `db.py` prints an explicit
+runtime warning that S3 media "is NOT in this backup" whenever `STORAGE_BACKEND=s3`, so this is not a
+silent gap, it already tells the operator at the moment of use. The one-replica launch decision is
+confirmed still the only configured topology (`docker-compose.prod.yml` has no scaling/`deploy:` block).
+
+**Still running, sequentially, never in parallel**: frontend architecture/UI-UX (Section H, read-only
+source inspection only — no npm install, no test execution, given the package.json inconsistency above).
+Mandatory core settings/deferred-functionality reconciliation (Sections L, N) queued after that. Final
+corrected totals and the full status matrix will be published once all agents report back.
+
+**Documents updated this pass**: this ledger (`Q.65`). The Outstanding Work artifact update for Task 4's
+closure and these findings follows immediately after this entry. No application code was touched during
+this reconciliation pass itself (Task 4's fix was already committed before this reconciliation began).
+
+## Q.66 — Comprehensive bidirectional reconciliation: all six sequential agents complete, full findings,
+corrected classifications and totals — 2026-12-09
+
+**Methodology.** Six fresh-context agents, dispatched strictly sequentially (one brief overlap between
+agents 5 and 6 occurred due to a dispatch error on this session's part — acknowledged to the product
+owner at the time, no evidence it affected either agent's findings since both were read-only and touched
+disjoint file sets). Each agent was briefed with zero prior-conclusion context and told to ground every
+claim in direct repository evidence — file paths, line numbers, commit hashes, live `core_module.state`
+queries — not in prior documentation. No application code was modified by any agent. Scope: Core
+architecture + structural guards (Agent 1); clinical/operational/financial modules, ~40 items (Agent 2);
+communications/integrations — email/WhatsApp/calendar/SMS/telephony (Agent 3); AI/Copilot, dependency
+security, production infrastructure (Agent 4); frontend architecture/UI-UX, static-source-only (Agent 5);
+mandatory core settings + deferred-functionality boundary check (Agent 6).
+
+### Requirements previously marked DONE, found to need correction
+
+1. **"Production Resend integration: Implemented" / "Live email-provider verification: Done"** — **FALSE
+   as stated.** No Resend provider exists anywhere in the codebase (`backend/app/core/email/providers/`
+   has only `smtp.py` and `console.py`). `.env.prod.example` states outright there is no native Resend
+   provider. The only live/sandbox-verified email path is SMTP-via-Mailpit. A full Resend implementation
+   plan exists, entirely unexecuted (`docs/superpowers/plans/2026-12-02-email-resend-provider.md`, every
+   checkbox unchecked). **Corrected status: Resend = NOT STARTED. Live email verification = SMTP/Mailpit
+   sandbox-verified only.** This claim was carried into this conversation from an externally-pasted status
+   document, not derived from this codebase — the error did not originate in this ledger, but is corrected
+   here since it was repeated in this conversation's own prior turn.
+2. **"Brand-color grid-alignment" (Stage A)** — already corrected in §Q.63: was not a real defect.
+3. **"No structural test enforces the row-claim-lock pattern" (§Q.45, and the live artifact until today)**
+   — **FALSE.** `test_row_lock_populate_existing.py` already existed, unconditional, codebase-wide. Its
+   one real gap (`whatsapp_kapso`) is now fixed (§Q.65/Task 4). §Q.45's "3 missing structural guards" is
+   corrected to 2 (outbox-bypass, approval-queue convention remain genuinely absent; `jwt.decode`
+   algorithm-restriction guard also confirmed absent, a related but separately-tracked gap).
+4. **"Organization has zero configurable fields" (Stage C's regional-configuration item, and multiple
+   earlier ledger passages)** — **FALSE as of 2026-12-09.** `Organization` now has 7 real columns: `id`,
+   `name`, `timezone`, `date_format`, `time_format`, `created_at`, `updated_at` — the 3 regional fields
+   committed this session (`f43f125d`). Still accurate, narrower: no billing/tax/branding block exists on
+   `Organization` — those remain on `Clinic`. Stage C's Clinic-Information item should read "partial
+   regional backend done; frontend consumption and the General/Billing split both still NOT STARTED," not
+   "zero fields."
+5. **"es-ES hardcode — one offender (`verifactu/producer.vue`)"** — **understated.** 7 literal occurrences
+   across 6 files found (`producer.vue` ×3, `PersonalInfoCard.vue`, `medicalSnapshot.ts`, `PatientTimeline.vue`,
+   `BudgetSignatureCard.vue`). 4 of the 6 pick between `'es-ES'`/`'en-US'` based on the current i18n locale
+   (less severe than a true hardcode, since it does vary with locale), but the literal string count claim
+   was wrong. Corrected count: 7, not 1.
+6. **RBAC permission-consistency defect scoped to `RolesPage.vue` alone** — **broader than documented.**
+   `backend/app/modules/recalls/frontend/components/RecallRow.vue` has zero `usePermissions`/`can`/
+   `PERMISSIONS` reference anywhere — its snooze/log-attempt/book-appointment/quick-no-answer mutation
+   buttons are entirely ungated, the same defect family as `RolesPage.vue`, previously undocumented. The
+   already-authorized "application-wide RBAC permission consistency" audit item correctly anticipated this
+   kind of finding — this is evidence feeding that audit, not a new separate item.
+7. **"Event-bus durability repairs" (closed, Phase 3)** — **needs a scope caveat, not a reversal.** ADR
+   0019's transactional-publish mechanism is real and correctly implemented. But there is no durable
+   outbox at the core `event_bus` level itself — durability is a per-module pattern (`notifications` has
+   its own `CommunicationMessage` outbox; `patient_timeline` has a separate, independent
+   `PatientTimelineOutbox`). A module that doesn't build its own outbox gets no durable-redelivery
+   guarantee from the bus alone. Reclassified: PARTIALLY IMPLEMENTED (by design/scope, not a regression).
+
+### Requirements previously marked NOT STARTED or MISSING, found already implemented
+
+1. **Row-claim-lock structural enforcement** — already existed (see above). The mandate's own cited
+   example of exactly this risk category, confirmed real.
+2. **Organization configurable fields** — already exist (see above), just narrower in scope than "every
+   regional/billing field" would imply.
+3. **Phone-input consistency** — already consistent. One shared `PhoneInput.vue` component, used in 14
+   files across host + module layers; zero ad hoc `type="tel"` inputs found anywhere else.
+4. **Responsive/mobile-viewport testing** — a real suite already exists
+   (`frontend/tests/e2e/responsive-rtl.spec.ts`, 134 lines: sidebar collapse behavior at two viewport
+   sizes, plus a separate RTL/Arabic-locale check) — not "untested" as an earlier hypothesis assumed.
+5. **Browser E2E breadth** — 22 distinct spec files exist in `frontend/tests/e2e/` (accessibility, RBAC,
+   custom-role management, CSP, session expiry, concurrent-authorization-change ×3, clinic-switching,
+   setup, two smoke tests, width conventions, invoice/invite/budget modals, periodontogram, payments
+   search, agenda quick-patient-create, settings-modules, responsive-rtl) — broader coverage than "minimal
+   E2E" framing suggested, though module-level `frontend/tests/e2e/` directories (0 found) and full
+   module-by-module E2E remain genuinely absent.
+
+### Partially implemented — exact remaining gaps
+
+| Requirement | What exists | What's missing |
+|---|---|---|
+| Event-bus durability | ADR 0019 transactional publish (real); 2 independent per-module outboxes (`notifications`, `patient_timeline`) | No generic, core-level durable outbox — a third module building its own event-driven side effect gets no redelivery guarantee unless it builds its own outbox too |
+| Automatic AI usage monitoring | Morning digest IS a real scheduled cron job | `POST /provider-usage/refresh` has no `ScheduledJob` entry anywhere — UI-triggered only |
+| AI dollar accounting | `cost_cents`/`period_cost_cents` columns exist on the schema | Explicitly never incremented in code (v1 design, documented in the function's own docstring) — no token→dollar pricing table exists at all |
+| `KAPSO_WEBHOOK_BASE_URL` | Wired into `docker-compose.yml` + `config.py`, functionally real | Missing from `.env.example` — an operator reading only the example file would never discover it exists |
+| Managed-vs-own-key mode (Copilot) | Functionally both paths work (`has_api_key` surfaced in UI) | No explicit, labeled "mode" field or toggle — the distinction is implicit, not a first-class UI concept |
+| Stage C Clinic Information | Backend regional fields committed | Frontend consumption, General/Billing section split, dedicated Tax section, Google Maps links — all four still NOT STARTED |
+
+### Newly discovered, evidence-backed defects (not previously tracked at all)
+
+1. **`frontend/package.json` has an UNCOMMITTED edit that reverts the just-closed Nuxt/rolldown regression
+   fix (§Q.57) while simultaneously attempting two unreviewed major migrations** (`@nuxtjs/i18n` v9→v10,
+   `vitest`/`@nuxt/test-utils` v3→v4) in one uninstalled, unverified step. `node_modules`/`package-lock.json`
+   are untouched and still safely on the old versions — nothing is broken yet, but an `npm install` against
+   this tree right now would both reopen a closed bug and attempt two unreviewed major bumps simultaneously.
+   This is the other terminal's own in-progress, uncommitted work; left completely untouched per standing
+   instruction. Flagged for the product owner's visibility, not acted on.
+2. **`RecallRow.vue`'s mutation controls have zero RBAC gating** (see above) — a second, previously
+   undocumented instance of the RolesPage.vue defect family.
+3. **Six modules are installed in the live dev DB despite `auto_install: False` in their own manifests**
+   (`medical_reference`, `prescriptions`, `contacts`, `lab_orders`, `staff_tasks`, plus `whatsapp_kapso`
+   noted separately) — a manifest/live-state drift (manual installs or a seed script, not a code defect),
+   but it means `auto_install` flags are not a reliable proxy for "is this live" in any future audit; only
+   `core_module.state` is authoritative.
+4. **36 of 60 total modules are uninstalled in the live dev database** — `documents`, `imaging_ai`,
+   `imaging_viewer`, `orthodontics`, `periodontogram`, `patient_relationships`, `patient_segments`,
+   `telephony`, `staff_attendance`, `treasury`, `expenses`, `accounting_export`, `leads`,
+   `medication_catalog`, `sms_gateway`, and others. **This is the plugin architecture's intended opt-in
+   design working as designed, not 36 broken features** — every one checked has real, committed
+   backend+frontend code and real tests. But it means "N modules exist" claims throughout prior
+   documentation should be read as "code-complete, install-state not asserted," not "live and working,"
+   unless cross-checked against `core_module`.
+5. **`TreatmentMultiSelector.vue` is not just unused in `PlanDetailView` — it has zero references anywhere
+   in the codebase**, not even a stray import. Sharpens (doesn't newly discover) the already-tracked
+   restoration item: this is pure orphaned code today, not partially wired.
+
+### Deferred/rejected functionality — boundary re-confirmed unchanged (not a correction, a check)
+
+Calendar Cal.1-6, brand-color propagation beyond email, custom domains/white-labeling/SaaS
+dashboard/subscriptions, B12 supervised-agent activation, staff-leave management, and the async-search
+consolidation rejection were all re-checked directly against current code and **all still hold exactly as
+previously scoped** — nothing was accidentally implemented, nothing was accidentally dropped from
+tracking. `ProfessionalOverride` (the per-staff counterpart to `ClinicOverride`) was found as additional,
+consistent evidence for the staff-leave deferral (same gap, individual-level).
+
+### Corrected totals
+
+Stage A: **11 open/pending, 9 resolved (20 total)** — already recomputed in §Q.63/this session; Task 4's
+closure and today's agents add no new Stage A item count changes (the `recalls/RecallRow.vue` finding
+feeds the *already-tracked* RBAC-audit item rather than creating a new one, per the mandate's own
+instruction not to double-count one requirement across sections). Stage B: **6 open/pending, 1 resolved
+(7 total)**, unchanged by this pass. Stage C: **16 total** (6 AI governance + 4 Clinic Information + 6
+deferred-calendar, unchanged structurally; Clinic Information's internal description corrected per above,
+same count). Stage D: **11 total**, unchanged. Stage E: **8 total**, unchanged. No item was double-counted
+across stages in this reconciliation — each correction above was mapped to exactly one existing tracked
+item or logged as exactly one new item, not both.
+
+### Could not verify / explicitly left as insufficient evidence
+
+- No test execution occurred anywhere in this reconciliation (backend or frontend) — every finding above
+  is static-source/git-history/live-`core_module`-query confirmed, not execution-confirmed. This matches
+  the mandate's own read-only constraint.
+- Live external verification (real Google/Microsoft OAuth consent completion, a real Meta WhatsApp send, a
+  real SMS carrier send) was not attempted — all remain at "configured, not live-verified" exactly as
+  already tracked in Stage D.
+- Full module-by-module *behavioral* depth (does every one of the ~40 modules' test suites exercise real
+  business logic, not just existence) was sampled, not exhaustively confirmed, per Agent 2's own explicit
+  statement — spot-checked modules were all genuine; the remainder is extrapolated from consistent repo
+  convention, not individually proven.
+
+**Documents updated this pass**: this ledger (`Q.66`); the Outstanding Work artifact (comprehensive update
+following immediately after this entry — Task 4 closure, module-inventory nuance, Resend correction, the
+package.json risk flag, RBAC finding broadened, Organization fields corrected, es-ES count corrected, all
+Stage A-E items cross-checked against today's evidence). Nothing committed as part of this reconciliation
+pass itself — it is documentation-only, per explicit mandate.
+
+## Q.67 — "Fully managed WhatsApp" mandate: Phase 1 (webhook infrastructure) committed, Phase 2
+(authoritative connection-readiness mechanism) implemented and verified, 2026-12-09
+
+Separate from Tasks 1-5 and the Q.66 reconciliation — a new 9-phase product mandate, explicitly
+sequential, one phase reported and authorized before the next begins.
+
+### Phase 1 — webhook infrastructure repair (committed `132a5963`)
+
+Root-cause defect: `KAPSO_API_KEY`/`KAPSO_WEBHOOK_SECRET`/`KAPSO_WEBHOOK_BASE_URL` were completely
+absent from both `docker-compose.prod.yml` and `docker-compose.coolify.yml`'s backend `environment:`
+blocks — central WhatsApp onboarding's automatic webhook registration was structurally unreachable in
+production no matter what an operator configured in `.env`/Coolify. Fixed: forwarded in both (optional
+`${VAR:-}` form), documented in both `.env*.example` files, a single-point `KAPSO_WEBHOOK_BASE_URL`
+validator added to `config.py` (empty or real `https://` only — deliberately does NOT pattern-match
+tunnel-provider hostnames, which would be brittle and prove nothing about durability anyway; see Q.67's
+Phase 2 entry below for where that question actually belongs), and the `stage_platform_event` duplicate-
+delivery branch's missing `logger.info` call added (its own docstring already claimed duplicates are
+"logged precisely"). Two new structural guards: `test_whatsapp_kapso_compose_wiring.py` (same shape as
+the pre-existing `test_copilot_compose_wiring.py`), `test_kapso_webhook_base_url_config.py`. Verified:
+114 whatsapp_kapso + structural-guard tests, 48 config/compose tests, lint/format clean. Conflict-checked
+(read-only) against the `whatsapp-platform-admin` worktree's own design doc before committing — their
+planned per-clinic webhook-secret fix keeps `KAPSO_WEBHOOK_SECRET` as the correct central secret for
+`/platform-webhook` either way; this change is a prerequisite underneath that work, not a competing one.
+
+**Status, precisely** (per explicit instruction not to overstate): Implementation — COMPLETE. Automated
+verification — PASSED. Production infrastructure verification — PENDING (no Caddy/production stack
+running in this dev-only environment; real public-internet webhook delivery to a deployed instance has
+not been observed). Full phase closure — PENDING LIVE VERIFICATION. The 2026-12-09 live Meta/Kapso send
+evidence (below) does NOT by itself prove this backend's webhook endpoint correctly receives or
+processes anything — that remains a distinct, open claim.
+
+### Phase 2 — authoritative connection-readiness mechanism
+
+New module `backend/app/modules/whatsapp_kapso/readiness.py` + `GET /readiness`. Composes eleven
+independently evidence-backed dimensions (`connection`, `ownership`, `webhook_registration`,
+`outbound_evidence`, `inbound_evidence`, `payment_eligibility`, `templates`, `provider_availability`,
+`funding_configuration`, `display_name`, `organization_quota`) into one `operational` rollup — never
+inferred from a connected number, a registered webhook, a positive Kapso balance, or an HTTP 200 from
+Kapso alone, per explicit instruction. `integration_health.py`'s existing `whatsapp_integration_health`
+now delegates to this mechanism instead of its own separately-computed judgment (`is_active`/
+`is_verified`/raw counts) — closing a real "duplicated readiness calculation" risk the mandate explicitly
+warned about, confirmed via the full pre-existing `test_integration_health.py` suite still passing
+unchanged against the new logic.
+
+**Why `outbound_evidence` reaching `verified` already proves backend webhook processing, without
+conflating it with Meta/Kapso-side success**: it requires a real `delivered`/`read` status on a
+`CommunicationMessage` row, settable only by `NotificationGateway.record_delivery_status`, callable only
+from a staged, signature-verified `/webhook` delivery this backend itself received. A provider-accepted
+send (`sent`, HTTP 200) reports the weaker `configured` state instead — acceptance is explicitly
+documented in-code as proving nothing about delivery or about this backend ever hearing back.
+
+**Funding/payment eligibility, incorporating the 2026-12-09 live evidence directly**: Kapso-managed
+funding was activated; a billable utility message was initially rejected with Meta error 131042; a
+subsequent send with the same approved template succeeded (sent, delivered, read) with no new payment
+card added; Meta's own direct payment-method lookup had separately reported no payment method despite
+the attached Kapso credit line. Conclusion encoded directly in the mechanism: direct Meta payment-method
+lookup is never used as a signal anywhere in this module (confirmed unreliable, not assumed). Error code
+`131042` is the one confirmed funding/eligibility signal, applied with a most-recent-evidence-wins rule —
+a `blocked` verdict is only ever the most recent signal, automatically superseded by a later successful
+delivery, exactly mirroring the live rejected→activated→succeeded sequence. `funding_configuration` and
+`display_name` stay `unknown` by construction (no invented Kapso API calls — none confirmed to exist for
+either) — never silently read as failure, per explicit instruction. Evidence freshness is tracked on
+every timestamped dimension (`stale` flag, 7-day window matching the existing B24 convention), so a
+months-old success can't indefinitely mask a newer problem — no scheduled check ever sends a new message
+to find out; it only re-reads already-recorded real traffic.
+
+**Organization-quota integration contract, not an implementation**: `organization_quota_provider_registry`
+(mirrors `notifications.channels.registry.ChannelRegistry`'s exact shape) is the clean seam the
+`whatsapp-platform-admin` worktree's own quota work plugs into — defaults to `not_applicable` until
+registered, verified by a test double proving a registered `blocked` provider actually gates the
+`operational` rollup. No quota logic, no webhook-secret isolation, and no platform RBAC exist anywhere in
+this module — worktree boundaries fully respected, confirmed by reading (not modifying) that worktree's
+own design doc before this work began.
+
+**One real, pre-existing gap found and fixed as a direct consequence of building this** (not a Phase 2
+goal in itself, but the kind of thing this mandate's "verify, don't assume" instruction exists to catch):
+`WhatsappKapsoSettings`'s own docstring documents a self-managed clinic going "straight from unconfigured
+to connected once PUT /settings is called with valid values" — `KapsoService.upsert_settings` never
+actually did this. Every self-managed row's `connection_status` sat at its `'unconfigured'` default
+forever, even while fully configured and sending (surfaced directly to the frontend admin UI via
+`KapsoSettingsResponse.connection_status`). Fixed at the source; migration `wak_0005` backfills rows
+written before the fix, applied and confirmed clean against the dev DB. `readiness.py`'s own connection/
+webhook dimensions additionally never key off `connection_status` for a self-managed row at all —
+`phone_number_id` presence is the one signal every write path sets consistently, so this is defense in
+depth on top of the source fix, not a workaround for it.
+
+**Verification**: 20 new tests (`tests/modules/whatsapp_kapso/test_readiness.py`) — every invariant above
+individually proven (connected-alone insufficient, sent-only is `configured` not `verified`, newer
+failure supersedes older success and vice versa for both outbound evidence and payment eligibility,
+funding/display-name always `unknown`, transport failures `degraded` not `blocked`, templates `blocked`
+only with zero approved, inbound absence never blocks, staleness flagged, quota registry default and
+override both proven). Full module regression: 139 passed (whatsapp_kapso + `test_integration_health.py`
++ both structural recurrence guards), 1 deselected, 0 failed. Lint/format clean on every touched/new
+file.
+
+**Not committed yet** (pending explicit authorization per standing instruction): Phase 2's files sit
+alongside Phase 1 in the working tree, not yet separated into their own commit.
+
+**Documents updated this pass**: this ledger (`Q.67`); module `CLAUDE.md` + `CHANGELOG.md` (both the
+Phase 1 and Phase 2 sections); `docs/technical/whatsapp_kapso/overview.md` + `permissions.md`.
+
+## Q.68 — Phase 2 final-acceptance audit: four genuine defects found and fixed, not a rubber stamp
+
+Directed review against 8 specific questions before authorizing Phase 2's commit. Four real,
+root-cause-fixed issues, not cosmetic:
+
+1. **Status-aware evidence ordering**: `readiness.py`'s `_ts()` originally fell back through
+   `read_at or delivered_at or sent_at or updated_at` regardless of the message's actual current
+   status. A message first `sent` and only later `failed` (an async webhook, which sets no
+   dedicated timestamp of its own — only `updated_at`) could be mis-ordered by its stale,
+   now-irrelevant `sent_at`, potentially making a genuinely newer failure look older than an
+   intervening success. Fixed: `_ts()` now keys off current `status`, picking the timestamp that
+   actually corresponds to that outcome (`sent_at` for `sent`, `delivered_at` for `delivered`,
+   `updated_at` for `failed`).
+2. **A real, independent defect found in `notifications/gateway.py`** (outside `whatsapp_kapso`
+   entirely, surfaced only because this audit specifically asked about delayed/out-of-order
+   webhook ordering): `NotificationGateway.record_delivery_status`'s `failed` branch had zero
+   protection against regressing an already-`delivered`/`read` message — the `delivered` branch
+   already refuses to undo `read`, but `failed` was never given the same guard. A stale/delayed/
+   out-of-order `failed` webhook could silently flip a message's status backward. Fixed at the
+   source; 4 new tests in `test_notifications_gateway.py` (this protects every channel through
+   this gateway, not just WhatsApp).
+3. **One shared 7-day freshness constant → a documented per-dimension table**
+   (`EVIDENCE_FRESHNESS_DAYS`): `outbound_evidence`/`payment_eligibility`/`provider_availability`
+   keep the tight 7-day window (these change within hours); `templates` gets 90 days (Meta
+   approval doesn't time-decay) and `inbound_evidence` gets 30 days (low patient-reply volume
+   isn't a health signal) — so the historically successful but slow-changing dimensions can't
+   quietly inherit a staleness label meant for the fast-changing ones, and vice versa.
+4. **Response-surface redaction**: `/readiness` was echoing raw Kapso/Meta `error_message` text
+   (potentially provider-echoed request content) and the raw `kapso_customer_id` in its own
+   response body, under `whatsapp_kapso.settings.read` — a permission that doesn't necessarily
+   imply `notifications.logs.read` (where the raw error text is already correctly gated) or
+   match `/settings`'s own deliberate choice to expose only a boolean (`has_kapso_customer`).
+   Both redacted; the raw error text is now `logger.debug`-logged server-side only.
+
+**Confirmed already correct by construction** (verified by new dedicated tests, no code change
+needed): the full truth table — every non-`configured`/`verified` `connection`/
+`webhook_registration` state (`unknown`, `blocked`, `not_applicable`, `degraded`) correctly keeps
+`operational` False; `funding_configuration` never cross-contaminates with `payment_eligibility`
+(a verified delivery only ever proves the latter); tenant isolation (one clinic's evidence never
+leaks into another's computation); and `GET /readiness`'s authorization (`whatsapp_kapso.settings
+.read` + `get_clinic_context`, same as `/settings`) and response contract.
+
+**Organization-quota "silent bypass" concern**: the unregistered-provider default
+(`not_applicable`) is correct and must stay — this module has no enforcement to offer, and
+claiming otherwise would be the invented capability the mandate explicitly forbids. What was
+missing was *observability*: `_UnavailableQuotaProvider.check()` now logs a one-time warning per
+process the first time it's invoked, so "no quota enforcement is wired into readiness" is a
+discoverable operational fact, never a silent default that could be mistaken for "verified clear."
+
+**Query-cost audit**: new composite index `idx_communication_messages_channel_direction`
+(migration `notif_0014`, `communication_messages(clinic_id, channel, direction, created_at)`) —
+previously only `clinic_id` narrowed `readiness.py`'s per-clinic queries, meaning a clinic with
+heavy non-WhatsApp traffic would scan past many non-matching rows before accumulating a `LIMIT`
+worth of matches. Added to both the migration and the SQLAlchemy model (`notifications/models.py`),
+parity-checked against `test_alembic_model_parity.py`.
+
+**Verification**: 11 new tests in `test_readiness.py` (31 total) + 4 in `test_notifications_
+gateway.py`, each tied to one of the 8 directed checks. Full regression: `whatsapp_kapso` +
+`test_integration_health.py` + `test_notifications_gateway.py` + `sms_gateway`/`notifications`
+module suites + `test_tenant_scope_convention.py` + `test_row_lock_populate_existing.py` +
+`test_alembic_model_parity.py`/`test_alembic_roundtrip.py`/`test_boot_upgrade_roundtrip.py` — 302
+passed, 5 deselected, 0 failed. Lint/format clean on every touched file. Migrations `wak_0005` and
+`notif_0014` both applied cleanly against the dev DB.
+
+**Phase 2 status, now final**: Implementation — COMPLETE. Automated verification — PASSED. Live
+application-level verification (real production topology, real Kapso traffic) — PENDING. External
+dependency verification (confirming Kapso's actual API surface for funding/display-name beyond
+what this investigation found doesn't exist) — PENDING.
+
+**Documents updated this pass**: this ledger (`Q.68`); module `CLAUDE.md` (new "Phase 2
+final-acceptance audit" subsection) + `CHANGELOG.md`; `notifications/CHANGELOG.md`.
+
+## Q.69 — Phase 3: customer onboarding and WhatsApp Business coexistence, audited and implemented
+
+### Documentation audit (done first, before any code — live WebSearch/WebFetch against docs.kapso.ai)
+
+- **Kapso's multi-tenant setup-link API (`POST/GET .../customers/{id}/setup_links`) supports exactly
+  two `allowed_connection_types`: `dedicated` and `coexistence`. There is no "migration" value.**
+  Confirmed via the official API reference (`docs.kapso.ai/api/platform/v1/setup-links/
+  create-setup-link`), not a third-party summary.
+- **A true WABA-preserving migration from another BSP exists in Kapso's docs
+  (`docs.kapso.ai/docs/migrate/from-another-provider`, plus provider-specific pages for 360dialog/
+  YCloud/Twilio) — but it is explicitly single-tenant, provider-initiated embedded signup, stated in
+  Kapso's own words as a *different* mechanism from `setup_links` ("setup_links are explicitly for
+  multi-tenant scenarios").** This architecture is multi-tenant (one central Kapso project, each
+  clinic a Kapso "customer" under it) — the WABA-preserving path is not reachable through it. Not
+  implemented; documented as a genuine, confirmed architectural boundary, not an oversight.
+  Honest fallback path for a clinic with an existing Business Platform number: disconnect from the
+  old provider externally (manual, needs the old provider's cooperation to revoke any WABA credit
+  line), then reconnect via the existing `dedicated` connection type as if new — a new WABA, lost
+  templates (re-approval needed, "usually within 24 hours" per Kapso), a downtime window. Reported
+  honestly as lossy, never presented as a seamless migration.
+- **Kapso's own docs independently confirm Phase 2's design decision was correct**: "a completed
+  setup link or `meta_billing_mode: 'partner_managed'` does not confirm that Kapso billing was
+  attached" (`docs.kapso.ai/docs/platform/setup-links/create-and-configure`) — this is the same
+  conclusion the 2026-12-09 live evidence forced in Phase 2 (`funding_configuration` stays `unknown`
+  by construction), now backed by the provider's own written documentation, not just one incident.
+- **Capacity**: Free plan = 1 production WhatsApp number, confirmed already occupied by the number
+  this investigation's live evidence verified working. Live second-customer onboarding is reported
+  as blocked by provider capacity — not attempted, no plan upgrade, no disconnection of the working
+  number to manufacture a test slot.
+
+### What was built
+
+- `connection_type` parameter on `onboard_clinic`/`POST /onboard` — validated against
+  `KapsoService.VALID_CONNECTION_TYPES = ("dedicated", "coexistence")`, 400/`ValueError` on anything
+  else (including the plausible-sounding but unsupported `"migration"`). Defaults to `"dedicated"` —
+  zero behavior change for any existing caller. This is the real, previously-unexposed capability
+  that enables "existing WhatsApp Business App numbers through coexistence."
+- Setup-link expiry tracking: new `connection_type`/`setup_link_id`/`setup_link_expires_at` columns
+  on `whatsapp_kapso_settings` (migration `wak_0006`, additive, applied cleanly against the dev DB).
+- New scheduled job, `reconcile_whatsapp_kapso_onboarding` (every 15 min) /
+  `KapsoService.reconcile_pending_onboarding` — Kapso's own documented reconciliation pattern ("read
+  the link when you need to reconcile state or debug a setup that never reported back"). Polls only
+  rows actually due (SQL-filtered on `setup_link_expires_at`), flips a clinic stuck on a dead
+  `expired`/`revoked`/`failed` link to the new `connection_status='expired'` so it never sits forever
+  — a fresh re-onboard reuses the same Kapso customer, never recreated.
+- **Deliberately scoped boundary, not a shortcut**: the other half of Kapso's own reconciliation
+  guidance (recovering a session that completed on Kapso's side but whose webhook never arrived)
+  was NOT implemented — it would require trusting that the setup-links listing endpoint's
+  `provisioned_phone_number.id` is the same identifier the webhook/messaging/routing path keys on
+  (`phone_number_id`), and this investigation could not confirm from documentation alone whether
+  those are the same identifier or two different ones (a Kapso-internal resource id vs. Meta's own).
+  Guessing wrong would corrupt webhook routing — exactly the kind of fake/invented integration
+  behavior the mandate forbids. Logs a loud, named warning for operator investigation instead.
+- Real latent bug found and fixed as a byproduct: `connection_status` was only ever set to
+  `'pending'` the *first* time a Kapso customer was created inside `onboard_clinic` — a retry after
+  an earlier link expired never got flipped back off a stale terminal state. Now set unconditionally
+  on every successful link issuance.
+- `_on_phone_number_created` now clears the tracked setup-link fields once a webhook actually
+  completes onboarding.
+- New `client.list_setup_links(api_key, customer_id)`.
+
+### Security re-verification (no new gaps; confirmed, not assumed)
+
+`_external_customer_id` remains the sole, server-derived source of the Kapso customer id —
+`connection_type` is validated against a closed allowlist, never treated as or capable of acting as
+an identifier. The cross-organization phone-number collision guard is untouched. The new
+reconciliation job is a background sweep (no frontend-facing trust boundary), resolving/updating
+each row independently by its own `clinic_id`/`kapso_customer_id`. Worktree boundaries fully
+respected — no per-clinic webhook-secret, platform RBAC, or quota logic touched.
+
+### Verification
+
+17 new tests (`test_onboarding_lifecycle_phase3.py`) covering: connection_type validation (invalid
+rejected, default, coexistence passed through to Kapso's own call), setup-link id/expiry capture,
+stale-state retry recovery, the full reconciliation matrix (expired, failed, still-pending-untouched,
+completed-without-webhook deliberately NOT auto-applied with the warning asserted, not-yet-due
+skipped without even calling Kapso, no rows, no API key, unknown link id, transport error isolated
+to one clinic), the webhook-side setup-link cleanup, and the HTTP contract (400 on invalid type, 200
+with the full response shape). Full regression: `whatsapp_kapso` (160 tests) +
+`test_integration_health.py` + both structural guards + `test_alembic_model_parity.py` +
+`test_scheduled_jobs_with_a_clinic.py` — 192 passed, 2 deselected, 0 failed. Lint/format clean.
+Migration `wak_0006` applied cleanly against the dev DB.
+
+**Phase 3 status**: Implementation — COMPLETE. Automated verification — PASSED. Live application-
+level verification (a real second customer onboarding end to end) — BLOCKED by provider capacity
+(Free plan, one number, already occupied), not attempted. Not committed yet — pending authorization,
+same pattern as Phases 1 and 2.
+
+**Documents updated this pass**: this ledger (`Q.69`); module `CLAUDE.md` (new "Onboarding
+lifecycle" section) + `CHANGELOG.md`; `docs/technical/whatsapp_kapso/overview.md`.
+
+## Q.70 — Phase 3 final acceptance: dropped-webhook recovery resolved, not left as a warning
+
+The one open item from Q.69 — "a warning alone is not a sufficient once-for-all solution" — required
+actually resolving the identifier question, not re-asserting the earlier caution.
+
+### Investigation
+
+Fetched Kapso's own API reference for `GET /whatsapp/phone_numbers` and `GET /whatsapp/phone_numbers/
+{phone_number_id}` directly (`docs.kapso.ai/api/platform/v1/phone-numbers/*`). Confirmed: each entry
+carries both `id` and `phone_number_id` fields, both explicitly documented as "Meta phone number ID"
+— the *same* identifier webhook payloads and `/{phone_number_id}/messages` use — genuinely distinct
+from `internal_id` (Kapso's own config UUID, the same shape as a setup link's own
+`provisioned_phone_number.id`, confirming those two are NOT interchangeable with the Meta id, exactly
+the risk flagged in Q.69). The endpoint also accepts a server-side `customer_id` filter, documented as
+"Customer ID associated with this phone number during provisioning" — Kapso's own authoritative
+ownership binding, not a client-supplied claim.
+
+### Implementation
+
+- New `client.list_phone_numbers(api_key, customer_id=...)`.
+- `KapsoService._reconcile_completed_without_webhook`: when a setup link reports
+  `whatsapp_setup_status == 'completed'` with no corresponding webhook ever processed, looks up the
+  customer's number via the above, then recovers through `_on_phone_number_created` itself — the
+  exact same authoritative completion path a real webhook drives, including its existing
+  cross-organization collision guard. Re-locks the settings row (`FOR UPDATE`) and rechecks
+  `connection_status == 'pending'` / `phone_number_id is None` immediately before applying, so a real
+  webhook that wins the race between the tick's scan and this check is detected and skipped — proven
+  by a dedicated test that applies a real webhook mid-reconciliation and confirms no double-apply, no
+  second webhook registration call. A customer reporting more than one number (anomalous under this
+  architecture's one-number-per-customer assumption) is logged for investigation, never guessed at.
+  Each row's recovery runs in its own `SAVEPOINT`, mirroring `process_staged_platform_events`'s own
+  per-row isolation.
+- Centralized funding verified explicitly, not just read from source: `meta_billing_mode=
+  "partner_managed"` is requested unconditionally on every setup link regardless of `connection_type`
+  — locked in by a new parametrized regression test (`dedicated` and `coexistence` both checked) —
+  and confirmed there is no code path anywhere that could fall back to Kapso's own
+  `customer_managed` default.
+- New mandatory checklist, `docs/checklists/whatsapp-existing-number-assisted-onboarding.md`: the
+  existing-number scenario is formally treated as assisted onboarding requiring explicit written
+  authorization, informed clinic consent, and a dated migration assessment before any attempt — never
+  described as automated migration, and nothing in the codebase automates the external-disconnection
+  step.
+
+### Verification
+
+8 new tests added (22 total in `test_onboarding_lifecycle_phase3.py`): recovered-success (full
+field/webhook assertions), number-reported-completed-but-not-yet-visible (leaves pending, no error),
+duplicated-tick idempotency (second run is a no-op), the real out-of-order race (a genuine webhook
+call wins, reconciliation detects and skips), the multiple-numbers anomaly (logged, not resolved), the
+cross-tenant collision (guard still trips, recovery refuses), and both centralized-funding cases. Full
+regression: `whatsapp_kapso` module suite + `test_integration_health.py` + both structural guards +
+`test_alembic_model_parity.py` + `test_scheduled_jobs_with_a_clinic.py` + `test_notifications_
+gateway.py` — all passing, 0 failed, lint/format clean on every touched file. The already-working
+production number was not touched by anything in this pass (no live Kapso calls made at all — every
+test mocks `client` entirely).
+
+**Phase 3 status, now final**: Implementation — COMPLETE, including dropped-webhook recovery.
+Automated verification — PASSED. Live application-level verification (a real onboarding session
+against production topology) — PENDING, same as every phase so far in this dev-only environment.
+Live second-customer onboarding — BLOCKED by Kapso Free-plan capacity, not attempted.
+
+**Documents updated this pass**: this ledger (`Q.70`); module `CLAUDE.md` (updated "Onboarding
+lifecycle" section + new "Phase 3 final-acceptance pass" subsection) + `CHANGELOG.md`; new
+`docs/checklists/whatsapp-existing-number-assisted-onboarding.md`.
+
+## Q.71 — Phase 4: authoritative multilingual WhatsApp template provisioning
+
+### Audit before any code
+
+Confirmed directly against Kapso's own API reference (`docs.kapso.ai/api/meta/whatsapp/templates/
+create-or-update-message-template`) and Meta's own template-categorization/supported-languages
+docs: the create endpoint's exact shape (`name`/`language`/`category`/`components`,
+`parameter_format: NAMED` with a required example per parameter, omitting `hsm_id` to always
+create rather than update); the three real Meta categories (`AUTHENTICATION`/`MARKETING`/
+`UTILITY`); the three confirmed language codes this phase needed (`en_US`/`fr`/`ar`). Separately
+confirmed by reading the actual codebase, not assumed: no existing table defines template CONTENT
+anywhere — `notifications.NotificationTemplate` only maps a notification type to a clinic-chosen
+Meta template name, and `whatsapp_kapso.WhatsappKapsoTemplate` is a read-only sync cache of
+whatever already exists on Meta. A genuinely new registry was the correct, non-duplicative call.
+A forked sub-investigation extracted the exact real `enqueue()` context-dict keys for all 14
+patient-facing notification types directly from `handlers.py`/`tasks.py`, confirming several
+(`budget_sent`, `invoice_sent`, `prescription_issued`) carry list-shaped fields
+(`treatments`/`items`/`medications`) that Meta's NAMED parameter format cannot represent as scalars
+regardless of PII policy.
+
+### What was built
+
+- `template_registry.py`: 14 `NotificationTemplateSpec` entries (every `PATIENT_NOTIFICATION_TYPES`
+  value; all 5 staff-only types correctly excluded — every staff send is email-only per
+  `notifications/CLAUDE.md`), each in English/French/Arabic, all classified `UTILITY` (each follows
+  up on an action already taken; the data model still expresses all three Meta categories, not just
+  the one used). PII minimization enforced structurally: no spec references a list-shaped context
+  key at all, and `prescription_issued` deliberately never names a medication (a specific drug name
+  in a fixed template can itself reveal a diagnosis).
+- `KapsoAdapter._template_context` (new, in `adapter.py`): filters a template send's real context
+  down to exactly a matched spec's declared parameters before building the Kapso payload. This is
+  also a genuine, independently-necessary correctness fix found while building this feature: before
+  it, `build_named_components` forwarded EVERY context key as a named WhatsApp parameter regardless
+  of what the approved template on Meta's side actually declared — both over-exposure and a real
+  risk of Meta's own parameter-validation rejecting the send. Falls through to today's unfiltered
+  behavior for any `template_key` the registry doesn't know about (an admin-mapped custom
+  template), so nothing already working is silently changed.
+- `KapsoService.provision_templates_for_clinic` / `_provision_one`: discover-or-create per
+  (notification_type, locale) pair against one clinic's own WABA. Three outcomes: `adopted` (an
+  existing template's category and normalized body text match exactly — reused, no resubmission),
+  `created` (genuinely new), `conflict` (same name+language, different content — e.g. an operator's
+  own hand-written template — left completely untouched, logged for investigation). Resumable:
+  each pair checks the existing cache (and, failing that, Meta directly) before ever creating
+  anything, so a prior partial/interrupted run picks up exactly where it stopped. Duplicate
+  submission under genuine concurrency is handled via the table's own unique constraint plus an
+  `IntegrityError`-catch-and-re-read (the same idiom `record_inbound_reply` already uses) — proven
+  with two real concurrent sessions via `asyncio.gather`, not a simulated single-session race.
+- `WhatsappKapsoTemplate` extended (not duplicated) with `provider_template_id`/`rejection_reason`/
+  `registry_notification_type`/`registry_version`; `WhatsappKapsoSettings` gains
+  `templates_auto_provisioned_at` (migration `wak_0007`, applied cleanly). A row with
+  `registry_notification_type IS NULL` is organic and never touched — proven directly against the
+  one real production template, `qa_appointment_test` (template_id `992498590232013`), which a
+  dedicated test confirms provisioning leaves completely untouched.
+- Phase 2 readiness integration is structural, not a new code path: provisioning writes into the
+  exact table `readiness.py`'s `_templates_status` already reads, proven by a test that provisions
+  one template and confirms `readiness.templates` reports `verified` with zero changes to
+  `readiness.py` itself.
+- `KapsoService.auto_provision_newly_connected`: a 15-minute scheduled sweep (mirrors
+  `reconcile_pending_onboarding`'s own shape — deliberately NOT a direct call inside
+  `_on_phone_number_created`, which always runs inside a caller-owned nested `SAVEPOINT` that
+  `provision_templates_for_clinic`'s own internal commit would improperly end early) for clinics
+  newly `connected` and never yet attempted. Gated by `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`
+  (`config.py`, default `False`) — **this flag staying off is this phase's "do not submit live
+  templates yet,"** not a missing feature; the mechanism itself is fully real and tested.
+- Explicitly NOT built, left as a clean contract for Phase 5: automatic approval-driven activation
+  and scheduled approval-status reconciliation. This phase only tracks state; mapping a notification
+  type to a template for live sending still goes through the existing, unchanged `POST /templates/map`.
+
+### Verification
+
+25 new tests (`test_template_provisioning.py`): registry self-validation (full coverage/exclusion
+of patient/staff types, category/locale/placeholder checks, no list-shaped parameter anywhere,
+the medication-name exclusion), adapter parameter filtering (both filtered and backward-compatible
+unfiltered cases), the Kapso client payload shape, every provisioning outcome (create-all,
+adopt-existing, conflict, `qa_appointment_test` preservation, resumability, genuine concurrency),
+the full `auto_provision_newly_connected` matrix, and the Phase 2 readiness-integration proof. Full
+regression: `whatsapp_kapso` + `notifications` module suites + `test_integration_health.py` + both
+structural guards + alembic model parity + scheduled jobs + `test_notifications_gateway.py` +
+env-key tests — 379 passed, 2 deselected, 0 failed. Lint/format clean. Migration `wak_0007` applied
+cleanly against the dev DB.
+
+**Phase 4 status**: Implementation — COMPLETE. Automated verification — PASSED. Live template
+submission — NOT ATTEMPTED (every test mocks the Kapso client entirely;
+`WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` defaults off), per explicit instruction. Not committed
+yet — pending authorization, same pattern as every phase so far.
+
+**Documents updated this pass**: this ledger (`Q.71`); module `CLAUDE.md` (new "Authoritative
+multilingual template provisioning" section) + `CHANGELOG.md`; `docs/technical/whatsapp_kapso/
+overview.md`.
+
+## Q.72 — Phase 5: approval-driven activation + scheduled approval reconciliation
+
+### The one real gate
+
+Confirmed by reading `notifications/gateway.py` directly: `NotificationTemplate
+.provider_template_status == "approved"` is the ONLY thing that decides whether a WhatsApp send
+is actually attempted for a notification type. No new activation concept was invented — Phase 5
+is entirely "keep this one existing field mirrored to Meta's real, current status, automatically."
+
+### What was built
+
+`KapsoService.sync_and_activate_registry_templates` — for every clinic with at least one
+registry-managed template, re-syncs via the existing, unchanged `sync_templates`, then mirrors
+each row's current status into `NotificationTemplate` via the existing, unchanged `map_template`
+(the exact write path `POST /templates/map` already uses). Scheduled every 30 minutes
+(`sync_and_activate_whatsapp_kapso_templates`), isolated per clinic — one clinic's transport
+failure never blocks another's reconciliation, proven with two genuinely separate clinics in one
+test. Works in both directions with zero new gateway code: newly-approved activates; a later
+revocation deactivates.
+
+### Real pre-existing bug found and fixed, independent of anything built this phase
+
+`map_template` compared `WhatsappKapsoTemplate.language` (always a Meta language code, e.g.
+`en_US`) directly against its own `locale` parameter — which the frontend (`KapsoSettingsPage
+.vue`, `mapping.locale` defaulting to `'es'`) and `gateway.py`'s own lookup (`prefs
+.preferred_locale`/`resolve_clinic_communication_locale`) both always use as our *internal*
+2-letter code. French (`fr`), Arabic (`ar`), and Spanish (`es`) happen to be string-identical in
+both code systems — only English (`en` vs `en_US`) actually differs, which is exactly why this
+went unnoticed: `POST /templates/map` had zero tests before this investigation. Every English
+template mapping silently wrote `status='pending'` into `NotificationTemplate` regardless of the
+template's real, possibly-approved status, keeping WhatsApp permanently unavailable for English
+notifications no matter what an admin did. Found as a direct byproduct of building this phase's
+own activation logic — it hit the identical comparison. Fixed by translating through Phase 4's
+own `LOCALE_TO_META_LANGUAGE` table, falling back to the locale unchanged for anything outside the
+three Meta languages this engagement confirmed — zero risk to an already-coincidentally-correct
+manual mapping for any other locale.
+
+### Deliberately not built
+
+No new template submission/creation logic — this phase only ever reads Meta's current state and
+mirrors it, reusing `sync_templates`/`map_template` exactly as they already exist.
+`rejection_reason` (added in Phase 4) stays unpopulated: checked directly against Kapso's own
+documented schema for both the list and get-by-id template endpoints — neither exposes a
+rejection-reason field as of this investigation. Not invented; the column stays for if/when Kapso
+ever surfaces it.
+
+### Verification
+
+10 new tests (`test_template_activation.py`): activate-on-approval (checked against the real
+gateway-facing field), the explicit revoke-deactivates direction, multiple templates per clinic,
+per-clinic failure isolation, a defensive unsupported-language skip, the locale/language inverse-
+mapping check, and three dedicated regression tests for the `map_template` fix (English, Spanish
+regression guard, and the real HTTP endpoint). Full regression: `whatsapp_kapso` + `notifications`
+module suites + `test_integration_health.py` + both structural guards + alembic model parity +
+scheduled jobs + `test_notifications_gateway.py` — 377 passed, 2 deselected, 0 failed. Lint/format
+clean. No schema migration needed.
+
+**Phase 5 status**: Implementation — COMPLETE. Automated verification — PASSED. Live
+reconciliation against a real Meta-approved template — NOT ATTEMPTED (every test mocks the Kapso
+client entirely).
+
+**Documents updated this pass**: this ledger (`Q.72`); module `CLAUDE.md` (new "Approval-driven
+activation" section) + `CHANGELOG.md`.
+
+## Q.73 — Phase 6: monitoring — dead-lettered-event visibility
+
+### The gap, flagged but not built during Phases 1/2
+
+`process_staged_platform_events` (and the matching inbound-event poller) correctly stop
+retrying a row once `attempts >= max_attempts` — permanent, by design. Until now nothing
+surfaced that fact anywhere: a clinic's `phone_number.created` webhook could dead-letter
+permanently and the clinic would sit silently stuck at `connection_status='pending'` with
+zero visible signal for up to 30 days, until `reconcile_pending_onboarding`'s setup-link-
+expiry sweep happened to notice via a completely different path. This phase closes that one
+visibility gap only — no new retry/recovery logic (the existing pollers and Phase 3's
+reconciliation already own recovery) and no alerting/escalation (platform RBAC territory,
+the dedicated `whatsapp-platform-admin` worktree's exclusive scope, not touched here).
+
+### What was built
+
+- `KapsoService.count_dead_lettered_events(db, clinic_id)` — tenant-scoped counts of
+  `WhatsappKapsoInboundEvent`/`WhatsappKapsoPlatformEvent` rows where
+  `status == 'failed' and attempts >= max_attempts`.
+- `readiness.py`'s twelfth dimension, `event_processing_health` — `VERIFIED` with nothing
+  dead-lettered, `BLOCKED` (exact counts in `detail`) otherwise. Deliberately excluded from
+  `_rollup`'s blockers: one dead-lettered inbound message among a healthy stream doesn't mean
+  the integration is down, and `connection`/`webhook_registration` already independently
+  reflect the case where a dead-lettered `phone_number.created` event actually matters
+  (a clinic that never got connected). Visibility, not a new operational gate.
+- `integration_health.py` merges the same counts into the existing, already free-form
+  `IntegrationHealthStatus.counts` dict — only when non-zero, preserving the pre-existing
+  `counts or None` collapse for the overwhelming majority of clinics with nothing
+  dead-lettered. An otherwise-`operational` clinic with a dead-lettered event now reports
+  `degraded` instead of silently `ok`.
+- `/whatsapp_kapso/readiness` response schema gained the matching field.
+
+### Verification
+
+10 new tests (`test_monitoring_phase6.py`): dead-letter counting correctly excludes still-
+retryable (`attempts < max_attempts`) and succeeded rows; tenant isolation; the new dimension
+never gates `operational` by itself (an otherwise-fully-healthy clinic with a dead-lettered
+event still reports `operational is True`); `integration_health`'s zero-count omission and
+non-zero degrade behavior; the `/readiness` endpoint exposes the field end-to-end. Full
+regression: `whatsapp_kapso` + `notifications` module suites + `test_integration_health.py` +
+both scheduled-jobs suites + alembic model parity — 353 passed, 2 deselected, 0 failed.
+Lint/format clean on every touched file. No schema migration needed — purely computed from
+existing columns.
+
+**Phase 6 status**: Implementation — COMPLETE. Automated verification — PASSED. Live
+confirmation on a real dashboard with a real dead-lettered row — NOT ATTEMPTED (no live Kapso
+webhook traffic was generated this session).
+
+**Documents updated this pass**: this ledger (`Q.73`); module `CLAUDE.md` (new "Monitoring"
+section) + `CHANGELOG.md`.
+
+## Q.74 — Frontend dependency migration attempt: real, incomplete, safely stashed
+
+Another session's uncommitted working tree carried a careful, well-commented attempt at
+exactly the two deferred Stage A items CLAUDE.md's dependency-management section already
+flagged needing their own dedicated session: `nuxt` 4.4.2→4.7.1, `@nuxtjs/i18n` 9→10,
+`vitest` 3→4, `@nuxt/test-utils` 3→4. Investigated directly rather than blindly committed, per
+explicit instruction:
+
+- `npm install`/`npm ci` against the bumped `package.json` reproducibly crashed with npm's own
+  arborist bug (`Cannot read properties of null (reading 'edgesOut')`) — confirmed independent
+  of cache state (fresh container each time) and independent of `package-lock.json` content.
+- `--legacy-peer-deps` got past that crash, but the resulting lockfile failed strict `npm ci`
+  (`Invalid: lock file's unhead@2.1.19 does not satisfy unhead@3.5.5`, plus several missing
+  entries) — not safely reproducible.
+- Root cause isolated: `package.json`'s existing scoped override (`{"@nuxt/ui": {"@unhead/vue":
+  "^2.1.19"}}`, added for the OLD `@nuxt/ui@^4.5.1`/old `nuxt`) is still correct for
+  `@nuxt/ui@4.6.0` in isolation (confirmed via `npm view`: it still wants `@unhead/vue@^2.1.12`)
+  — the conflict is `nuxt@4.7.1`/the i18n v10 bump needing `unhead@3.5.5` elsewhere in the same
+  tree, which `--legacy-peer-deps`'s simpler resolution algorithm can't reconcile into a
+  deterministic lock.
+- The accompanying test-file edits (6 files: mock-hoisting changes, `mountSuspended` now
+  running real app plugins, `vi.stubGlobal`→`mockNuxtImport('$fetch', ...)`) are correct,
+  careful, and consistent with this codebase's own documentation conventions — strong evidence
+  the original attempt got far enough to actually observe real vitest-4 behavior before
+  something (most likely a container recreation reverting `node_modules` while the
+  bind-mounted source survived — the same failure class already documented in CLAUDE.md's
+  "one incidental side effect" paragraph) reset the installed tree without reverting the edits.
+
+**Disposition**: `git stash` (not committed, not discarded, not applied) — recoverable, kept
+out of the way. Does not block Phase 7. Recorded as its own tracked follow-up task: resolve
+the `unhead` v2/v3 conflict (likely requires either a version combination where both `@nuxt/ui`
+and `nuxt`'s own transitive need are satisfiable simultaneously, or an explicit, documented
+exception) before this migration can be safely completed and committed.
+
+**Also found and fixed while investigating**: `frontend/modules.json` was repeatedly found
+modified (225-line diff, always a pure subset) immediately after any `vue-tsc`/`eslint .
+module_layers`/`nuxt build` invocation — confirmed as the documented `npm run typecheck:layers`
+auto-restore mechanism (CLAUDE.md, #264) not completing cleanly in this environment. Restored
+to the committed state each time it recurred; not a real change, never committed.
+
+A small, genuinely independent fix was found and committed separately while reviewing this
+tree: `i18n.config.ts`'s per-locale `datetimeFormats` table was missing a `'hi'` (Hindi) entry
+even though `nuxt.config.ts` already fully registers Hindi as a locale and the demo-seed
+script already documents `--lang hi` — completing existing support, not new scope. A
+documentation-only rewrite of `FUTURE_SAAS_OWNER_DASHBOARD.md` (explicitly self-restricted,
+"DEFERRED — NOT AUTHORIZED FOR IMPLEMENTATION") from the same uncommitted tree was also
+reviewed in full and committed on its own.
+
+**Documents updated this pass**: this ledger (`Q.74`).
+
+## Q.75 — Phase 7: doctor-facing connection experience
+
+### Audit first
+
+Read the old `KapsoSettingsPage.vue` (raw API key/webhook secret/phone-number-ID fields, a
+manual template-name mapper, a raw test-send form), `readiness.get_readiness` (Phase 2, reused
+as the only source of truth), the onboarding/setup-link lifecycle (Phase 3), the template
+registry (Phase 4 — confirmed template selection stays fully automatic, no UI needed),
+activation (Phase 5), dead-letter visibility (Phase 6), and — the key discovery — the
+notifications module's own `/settings/communications/notifications` page, which already owns
+per-type channel/auto-send preferences and already links to the WhatsApp settings page when
+disconnected. This page links back rather than duplicating that table.
+
+### What was built
+
+A new clinic-safe `GET /whatsapp_kapso/connection` contract (`status`, `business_name`,
+`display_phone_number`, `connection_type`, `can_reconnect`/`can_disconnect`,
+`central_onboarding_available`, `quota`) backed by `readiness.derive_doctor_facing_status` — a
+pure function mapping existing Phase 2/3/6 evidence to a 9-value status enum, never a second
+judgment. The vocabulary is deliberately asymmetric about blame: every internal/provider
+problem (payment, templates, transport, dead letters, account restriction) maps to
+`limited`/`temporarily_unavailable`, never an instruction aimed at the clinic —
+`action_required` is reserved for the one case that genuinely needs the clinic to act, an
+expired hosted-authorization session. A completely rewritten `KapsoSettingsPage.vue` with no
+raw inputs at all. A new "request assisted setup" flow that durably records a request for an
+operator to action per the existing assisted-onboarding checklist, automating nothing. New
+`verified_business_name` capture, confirmed available in Kapso's own documented phone-number
+schema.
+
+**Real, independently-discovered bug fixed**: the dropped-webhook recovery path read
+`number.get("name")` (the number's internal label, per Kapso's schema) into
+`display_phone_number` instead of `number.get("display_phone_number")` — any clinic recovered
+through that specific path would have gotten the wrong or empty displayed number. Fixed with a
+regression test using deliberately different label/number values in the fixture.
+
+### Deliberately not built — worktree boundaries honored
+
+No platform-admin role/permission/dashboard. `/settings`/`/readiness` stay untouched for
+admin/diagnostic use — restricting them to a real "platform administrator" tier is
+whatsapp-platform-admin's territory (Phase 8). The self-managed credential form is removed
+from the clinic-facing page (its raw fields are exactly what this phase removes) but the
+backend capability and `PUT /settings` endpoint are untouched — no stored connection is
+affected, only the UI path to edit it, flagged as an explicit gap rather than silently
+dropped. Quota numeric fields stay `None` until a real provider is registered.
+
+### Verification
+
+Backend: 19 new tests, full regression (`whatsapp_kapso` + `notifications` +
+`test_integration_health.py` + both scheduled-jobs suites + alembic parity) — 372 passed, 0
+failed. Frontend: 5 new composable tests (including an explicit raw-identifier-leak
+assertion); full regression — lint clean, typecheck clean, `vitest run` 624 passed/2 failed
+(both pre-existing and unrelated, confirmed by name against untouched files), production
+`nuxt build` completed with zero errors. Fixed, as a direct consequence of the UI rewrite, two
+static-allowlist test regressions (`uinput-width-convention.test.ts`,
+`dropdown-width-convention.test.ts` — 8 stale entries for form fields that no longer exist)
+and a locale-parity regression (the 9 non-EN/FR/AR module locale files plus one stray host
+`pt-BR.json` fragment still carried the old technical key tree after it was removed from
+en/fr/ar — removed from all of them rather than re-added to `en.json`).
+
+**Not attempted**: a live, rendered screenshot — no headless browser available in this
+environment (the same constraint already documented for this repo's own Playwright E2E
+specs). Verified instead via the full automated chain above.
+
+**Phase 7 status**: Implementation — COMPLETE, UNCOMMITTED (awaiting explicit authorization to
+commit). Automated verification — PASSED. Live-browser visual verification and live Meta/Kapso
+onboarding through the new UI — NOT ATTEMPTED.
+
+**Documents updated this pass**: this ledger (`Q.75`); module `CLAUDE.md` (new "Doctor-facing
+connection experience" section) + `CHANGELOG.md`.
+## Q.76 — Platform administration RBAC foundation + organization-level WhatsApp quota: explicitly authorized, design approved, 2026-12-08
 
 **Scope note**: documentation of an authorization decision and an approved design, not an
 implementation record — no code/schema/config/credential has been written or committed as of this
@@ -3878,5 +5404,5 @@ the latter is now superseded by `Q.52`'s already-shipped implementation, see the
 and one fail-closed behavior confirmed (organization-integrity violation handling). Ready for
 `superpowers:writing-plans`; no implementation has started.
 
-**Documents updated this pass**: this ledger (`Q.59`); root `CLAUDE.md` (one paragraph naming
+**Documents updated this pass**: this ledger (`Q.76`); root `CLAUDE.md` (one paragraph naming
 exactly what's authorized, distinguished from what remains deferred).

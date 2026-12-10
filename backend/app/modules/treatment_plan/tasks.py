@@ -16,9 +16,9 @@ import logging
 from datetime import date, timedelta
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, Organization
 from app.core.utils.dates import clinic_today
 from app.database import async_session_maker
 
@@ -104,7 +104,21 @@ async def auto_close_expired_plans() -> None:
         # plan was ever auto-closed. A column that does not exist is a test
         # failure through the mapper; in a text() string it is a 03:00 log
         # line nobody reads.
-        clinic_rows = (await db.execute(select(Clinic.id, Clinic.settings, Clinic.timezone))).all()
+        # 2026-12-08: effective (org-inherited-or-overridden) timezone,
+        # resolved in bulk — the same COALESCE logic
+        # effective_clinic_timezone() does per-clinic, done once here
+        # for every clinic instead of N indexed round trips.
+        clinic_rows = (
+            await db.execute(
+                select(
+                    Clinic.id,
+                    Clinic.settings,
+                    func.coalesce(Clinic.timezone, Organization.timezone, "UTC").label(
+                        "timezone"
+                    ),
+                ).outerjoin(Organization, Organization.id == Clinic.organization_id)
+            )
+        ).all()
 
     sem = asyncio.Semaphore(_CLINIC_CONCURRENCY)
     tasks = []

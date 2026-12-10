@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(date/time architecture program): `events.py::_end_of_local_day`
+  (the next-clinic-local-midnight TTL for `appointment.cancelled`
+  nudges) was still doing its own raw-SQL `SELECT timezone FROM
+  clinics ...` with a local `"UTC"` fallback — a leftover duplicate
+  this program's consolidation (Task 4) was supposed to retire, missed
+  because it's raw SQL rather than a `.timezone` attribute read (so
+  invisible to the AST-based `test_timezone_resolver_convention.py`).
+  Found by independent review. Any clinic now inheriting its
+  organization's timezone (`Clinic.timezone IS NULL`, the common case
+  post-migration) got nudge expiry computed in UTC instead of its real
+  effective timezone. Fixed to call `clinic_zone_for(db, clinic_id)`;
+  the convention test now also scans for this raw-SQL shape so it
+  can't recur silently again.
+
 - fix: Stage 1 of the AI/OpenRouter permanent repair
   (`AI_OPENROUTER_CONFIGURATION_AND_BUDGET_INVESTIGATION.md`) —
   `COPILOT_PROVIDER_DEFAULT` named `openai` while the only credential

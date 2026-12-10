@@ -19,8 +19,17 @@ class KapsoSettingsUpdate(BaseModel):
 
 
 class KapsoSettingsResponse(BaseModel):
-    phone_number_id: str | None
-    business_account_id: str | None
+    # Phase 7 final-acceptance audit (2026-12-10): phone_number_id and
+    # business_account_id are Meta/Kapso's own internal technical
+    # identifiers — meaningless to a human and not needed by anything
+    # that still calls this endpoint (confirmed: zero frontend
+    # consumers remain after Phase 7's rewrite). Reduced to booleans,
+    # the same "has a value, never the value itself" convention
+    # has_api_key/has_webhook_secret already use — data minimization,
+    # not a new permission/role. display_phone_number stays: it is the
+    # number itself, not a provider-internal identifier.
+    has_phone_number: bool
+    has_business_account: bool
     display_phone_number: str | None
     has_api_key: bool
     has_webhook_secret: bool
@@ -31,14 +40,57 @@ class KapsoSettingsResponse(BaseModel):
     # Central-credential architecture (2026-12-07): 'self_managed' |
     # 'centrally_managed' | 'unconfigured', derived, never a raw credential.
     credential_mode: str
-    # 'unconfigured' | 'pending' | 'connected' | 'error' | 'disconnected'.
+    # 'unconfigured' | 'pending' | 'connected' | 'error' | 'disconnected' | 'expired'.
     connection_status: str
+    # 'dedicated' | 'coexistence' | None (self-managed, or onboarded before
+    # this field existed).
+    connection_type: str | None = None
     # Not a secret (Kapso's own customer id, used only to show the admin
     # this clinic is centrally onboarded) — never the API key/webhook secret.
     has_kapso_customer: bool
     central_onboarding_available: bool = Field(
         description="Whether this deployment has KAPSO_API_KEY configured at all."
     )
+
+
+class KapsoQuotaResponse(BaseModel):
+    """Phase 7: the organization-level WhatsApp quota contract, exposed
+    clinic-safe. ``available`` is only ever true once the dedicated
+    whatsapp-platform-admin worktree registers a real
+    ``OrganizationQuotaEligibilityProvider`` (see ``readiness.py``) — the
+    numeric fields stay ``None`` until that provider actually supplies
+    them. Never fabricated, never defaulted to implying unlimited usage.
+    """
+
+    available: bool
+    allowance: int | None = None
+    used: int | None = None
+    remaining: int | None = None
+    reset_at: datetime | None = None
+
+
+class KapsoConnectionResponse(BaseModel):
+    """Phase 7 ("fully managed WhatsApp" mandate): the doctor-facing,
+    clinic-safe connection summary. Deliberately excludes every raw
+    provider identifier, credential, and technical diagnostic that
+    :class:`KapsoReadinessResponse`/:class:`KapsoSettingsResponse` carry
+    for admin/diagnostic use — ``status`` is the one vocabulary a simple
+    UI needs, derived (never duplicated) from ``readiness.get_readiness``
+    via ``readiness.derive_doctor_facing_status``.
+    """
+
+    status: str
+    business_name: str | None = None
+    display_phone_number: str | None = None
+    connection_type: str | None = None
+    can_reconnect: bool
+    can_disconnect: bool
+    central_onboarding_available: bool
+    quota: KapsoQuotaResponse
+
+
+class KapsoAssistedOnboardingResponse(BaseModel):
+    requested_at: datetime
 
 
 class KapsoOnboardRequest(BaseModel):
@@ -48,11 +100,20 @@ class KapsoOnboardRequest(BaseModel):
     # never this redirect, is what actually marks a clinic connected.
     success_redirect_url: str | None = Field(default=None, max_length=2000)
     failure_redirect_url: str | None = Field(default=None, max_length=2000)
+    # 'dedicated' (API-only — a new number, or an existing one already
+    # released from any other provider/WhatsApp Business App registration)
+    # or 'coexistence' (an existing WhatsApp Business App number stays
+    # usable in the app while Kapso also delivers/receives via the API).
+    # These are the only two values Kapso's multi-tenant setup-link API
+    # supports (confirmed 2026-12-09) — there is no third "migration" type;
+    # see KapsoService.VALID_CONNECTION_TYPES / the module CLAUDE.md.
+    connection_type: str = Field(default="dedicated", max_length=20)
 
 
 class KapsoOnboardResponse(BaseModel):
     setup_url: str = Field(description="Hosted Kapso setup link — open or redirect to this.")
     connection_status: str
+    connection_type: str
 
 
 class KapsoTemplateResponse(BaseModel):
@@ -75,3 +136,40 @@ class KapsoTestRequest(BaseModel):
     to_number: str = Field(..., max_length=32)
     template_name: str = Field(..., max_length=200)
     language: str = Field(default="es", max_length=10)
+
+
+class KapsoReadinessDimension(BaseModel):
+    """One evidence-backed dimension of :mod:`readiness`'s authoritative
+    assessment — never a bare boolean. See that module's own docstring
+    for exactly what each state means and what evidence backs it."""
+
+    state: str
+    detail: str
+    evidence_at: datetime | None = None
+    stale: bool = False
+
+
+class KapsoReadinessResponse(BaseModel):
+    """The full Phase 2 connection-readiness breakdown for this clinic.
+
+    ``operational`` is the single rollup field a simple UI can show as a
+    headline — but it is never computed from configuration alone (a
+    connected number, a registered webhook, or an HTTP 200 from Kapso),
+    only from real evidence this backend observed itself. Every other
+    field explains exactly which signal contributed what.
+    """
+
+    connection: KapsoReadinessDimension
+    ownership: KapsoReadinessDimension
+    webhook_registration: KapsoReadinessDimension
+    outbound_evidence: KapsoReadinessDimension
+    inbound_evidence: KapsoReadinessDimension
+    payment_eligibility: KapsoReadinessDimension
+    templates: KapsoReadinessDimension
+    provider_availability: KapsoReadinessDimension
+    funding_configuration: KapsoReadinessDimension
+    display_name: KapsoReadinessDimension
+    organization_quota: KapsoReadinessDimension
+    event_processing_health: KapsoReadinessDimension
+    operational: bool
+    operational_detail: str

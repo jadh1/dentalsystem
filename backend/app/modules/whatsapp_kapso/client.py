@@ -151,6 +151,51 @@ async def list_templates(api_key: str, business_account_id: str) -> list[dict]:
     return data.get("data", [])
 
 
+async def create_message_template(
+    api_key: str,
+    business_account_id: str,
+    *,
+    name: str,
+    language: str,
+    category: str,
+    body_text: str,
+    parameter_names: list[str],
+    examples: dict[str, str],
+) -> dict:
+    """POST a new UTILITY/MARKETING/AUTHENTICATION message template to
+    one WABA for Meta's review. Confirmed against Kapso's own API
+    reference (2026-12-09, ``api/meta/whatsapp/templates/
+    create-or-update-message-template``): ``name``/``language``/
+    ``category``/``components`` required; omitting ``hsm_id`` means
+    create (never update) — this function never passes one, so it can
+    never silently edit an existing template out from under it. NAMED
+    parameter format requires an ``example`` value per parameter.
+    """
+    data = await _post(
+        api_key,
+        f"{KAPSO_BASE}/{business_account_id}/message_templates",
+        {
+            "name": name,
+            "language": language,
+            "category": category,
+            "parameter_format": "NAMED",
+            "components": [
+                {
+                    "type": "BODY",
+                    "text": body_text,
+                    "example": {
+                        "body_text_named_params": [
+                            {"param_name": param, "example": examples[param]}
+                            for param in parameter_names
+                        ]
+                    },
+                }
+            ],
+        },
+    )
+    return data
+
+
 async def list_customers(api_key: str, *, external_customer_id: str) -> dict | None:
     """Find a platform customer by our own external_customer_id.
 
@@ -218,6 +263,39 @@ async def create_setup_link(
         {"setup_link": setup_link},
     )
     return data.get("data") or data
+
+
+async def list_phone_numbers(api_key: str, *, customer_id: str) -> list[dict]:
+    """GET the project's WhatsApp numbers, server-side filtered to one
+    Kapso customer. Confirmed via Kapso's own API reference (2026-12-09,
+    ``api/platform/v1/phone-numbers/list-phone-numbers``): each entry's
+    ``id``/``phone_number_id`` fields are both explicitly documented as
+    "Meta phone number ID" (the same identifier webhook payloads and the
+    ``/{phone_number_id}/messages`` endpoint use) — a DIFFERENT, separate
+    field from ``internal_id`` (Kapso's own config UUID, the same shape
+    as a setup link's ``provisioned_phone_number.id``, which this module
+    deliberately never treats as interchangeable with the Meta id). The
+    ``customer_id`` filter is itself authoritative — Kapso sets it at
+    provisioning time, never something this client supplies to mean
+    anything other than "give me this customer's own number(s)".
+    """
+    data = await _get(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/whatsapp/phone_numbers",
+        params={"customer_id": customer_id},
+    )
+    return data.get("data") or []
+
+
+async def list_setup_links(api_key: str, customer_id: str) -> list[dict]:
+    """GET a customer's setup links — the reconciliation primitive Kapso's
+    own docs recommend: "read the link when you need to reconcile state or
+    debug a setup that never reported back." Each entry carries ``status``
+    (active/used/expired/revoked), ``whatsapp_setup_status`` (pending/
+    processing/completed/failed), and ``expires_at``.
+    """
+    data = await _get(api_key, f"{KAPSO_PLATFORM_BASE}/customers/{customer_id}/setup_links")
+    return data.get("data") or []
 
 
 async def create_number_webhook(

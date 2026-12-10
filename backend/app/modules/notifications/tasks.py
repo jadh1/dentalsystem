@@ -10,6 +10,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import and_, select
+from sqlalchemy.orm import selectinload
 
 from app.config import settings as app_settings
 from app.database import async_session_maker
@@ -26,11 +27,12 @@ def _reminder_checkin_url(appointment, clinic) -> str | None:
     missing ALLOWED_ORIGINS degrades to a link-less reminder instead of
     failing the whole sweep.
     """
+    from app.core.utils.dates import as_utc, effective_timezone
     from app.modules.agenda.checkin import build_checkin_url, mint_checkin_token
-    from app.modules.agenda.tz import as_utc, safe_zone
+    from app.modules.agenda.tz import safe_zone
 
     try:
-        tz = safe_zone(getattr(clinic, "timezone", None))
+        tz = safe_zone(effective_timezone(clinic) if clinic else None)
         now_utc = datetime.now(UTC)
         start_utc = as_utc(appointment.start_time, tz)
         day_end_local = start_utc.astimezone(tz).replace(
@@ -151,7 +153,11 @@ async def process_appointment_reminders() -> None:
                 )
 
                 # Get clinic info once
-                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                result = await db.execute(
+                    select(Clinic)
+                    .options(selectinload(Clinic.organization))
+                    .where(Clinic.id == clinic_id)
+                )
                 clinic = result.scalar_one_or_none()
 
                 for appointment in appointments:
@@ -282,7 +288,9 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
                 return False
 
             # Get clinic
-            result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+            result = await db.execute(
+                select(Clinic).options(selectinload(Clinic.organization)).where(Clinic.id == clinic_id)
+            )
             clinic = result.scalar_one_or_none()
 
             # Get professional

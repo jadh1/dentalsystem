@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse, PaginatedApiResponse
-from app.core.utils.dates import clinic_today
+from app.core.utils.dates import clinic_today, effective_timezone
 from app.database import get_db
 
 from .schemas import (
@@ -772,7 +772,7 @@ async def generate_budget_from_plan(
         ctx.user_id,
         {
             "patient_id": plan.patient_id,
-            "valid_from": clinic_today(ctx.clinic.timezone),
+            "valid_from": clinic_today(effective_timezone(ctx.clinic)),
             "items": budget_items,
             "internal_notes": f"Generated from treatment plan {plan.plan_number}",
         },

@@ -66,6 +66,9 @@ _SUBSCRIBED = [
     # Treasury — transfers and corrections (publisher passes db=db).
     EventType.TREASURY_TRANSFERRED,
     EventType.TREASURY_CORRECTED,
+    # Organization regional settings (date/time architecture program,
+    # 2026-12-08; publisher passes db=db).
+    EventType.ORGANIZATION_SETTINGS_UPDATED,
 ]
 
 
