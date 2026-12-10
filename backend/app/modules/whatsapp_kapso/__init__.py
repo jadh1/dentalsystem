@@ -80,6 +80,15 @@ class WhatsappKapsoModule(BaseModule):
         # Idempotent in the registry. Not registered ⇒ the gateway falls
         # back to the next configured channel (email).
         channel_registry.register(KapsoAdapter())
+        # Platform administration foundation, Stage 4: closes the seam
+        # Phase 2's readiness.py left inert for the dedicated worktree.
+        # Not registered ⇒ organization_quota reports not_applicable
+        # everywhere (readiness.py's own loud warning), never a silent
+        # false pass.
+        from .readiness import organization_quota_provider_registry
+        from .service import RealOrganizationQuotaProvider
+
+        organization_quota_provider_registry.register(RealOrganizationQuotaProvider())
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
         from .tasks import (
@@ -138,6 +147,9 @@ class WhatsappKapsoModule(BaseModule):
 
     async def uninstall(self, ctx: ModuleContext) -> None:
         channel_registry.unregister("whatsapp_kapso")
+        from .readiness import organization_quota_provider_registry
+
+        organization_quota_provider_registry.reset_to_default()
 
     async def get_integration_health(
         self, db: AsyncSession, clinic_id: UUID

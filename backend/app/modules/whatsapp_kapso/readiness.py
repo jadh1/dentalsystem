@@ -175,7 +175,9 @@ class WhatsappReadiness:
 
 
 class OrganizationQuotaEligibilityProvider(Protocol):
-    async def check(self, db: AsyncSession, organization_id: UUID) -> DimensionStatus: ...
+    async def check(
+        self, db: AsyncSession, organization_id: UUID, credential_mode: str
+    ) -> DimensionStatus: ...
 
 
 class _UnavailableQuotaProvider:
@@ -191,7 +193,9 @@ class _UnavailableQuotaProvider:
 
     _warned = False
 
-    async def check(self, db: AsyncSession, organization_id: UUID) -> DimensionStatus:
+    async def check(
+        self, db: AsyncSession, organization_id: UUID, credential_mode: str
+    ) -> DimensionStatus:
         if not _UnavailableQuotaProvider._warned:
             logger.warning(
                 "whatsapp_kapso: no organization-quota provider is registered — "
@@ -803,8 +807,9 @@ async def get_readiness(
     event_processing_health = _event_processing_health_status(dead_letter_counts)
 
     if organization_id is not None:
+        credential_mode = settings.credential_mode if settings is not None else "unconfigured"
         organization_quota = await organization_quota_provider_registry.provider.check(
-            db, organization_id
+            db, organization_id, credential_mode
         )
     else:
         organization_quota = DimensionStatus(

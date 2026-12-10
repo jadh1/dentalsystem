@@ -33,7 +33,8 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
-from .readiness import DimensionStatus, ReadinessState, derive_doctor_facing_status, get_readiness
+from .models import WhatsappKapsoSettings
+from .readiness import DimensionStatus, derive_doctor_facing_status, get_readiness
 from .schemas import (
     ClinicWhatsappQuotaResponse,
     KapsoAssistedOnboardingResponse,
@@ -194,9 +195,37 @@ async def readiness(
     )
 
 
-def _quota_response(dim: DimensionStatus) -> KapsoQuotaResponse:
+async def _quota_response(
+    db: AsyncSession, organization_id: UUID | None, settings_row: WhatsappKapsoSettings | None
+) -> KapsoQuotaResponse:
+    """Platform administration foundation, Stage 4: real numbers, not
+    just the ``not_applicable``/``unavailable`` placeholder Phase 7
+    shipped. Only ever populated for a ``centrally_managed`` connection
+    — self-managed sending has no allowance concept at all (tracked,
+    never enforced, per design), so showing an "allowance" for one would
+    fabricate a cap that was never actually real. This is the one typed
+    numeric contract for quota data (``KapsoQuotaResponse``) — never
+    overloaded onto ``readiness.DimensionStatus``, which stays the
+    state/evidence vocabulary every other dimension already uses.
+    """
+    if (
+        organization_id is None
+        or settings_row is None
+        or settings_row.credential_mode != "centrally_managed"
+    ):
+        return KapsoQuotaResponse(available=False)
+
+    view = await OrganizationWhatsappQuotaAdmin.clinic_view(db, organization_id)
+    period_start = view["period_start"]
+    reset_month = period_start.month % 12 + 1
+    reset_year = period_start.year + (period_start.month // 12)
+    reset_at = datetime(reset_year, reset_month, 1, tzinfo=UTC)
     return KapsoQuotaResponse(
-        available=dim.state not in (ReadinessState.NOT_APPLICABLE, ReadinessState.UNKNOWN),
+        available=True,
+        allowance=view["allowance"],
+        used=view["used"],
+        remaining=view["remaining"],
+        reset_at=reset_at,
     )
 
 
@@ -222,7 +251,7 @@ async def _connection_response(db: AsyncSession, ctx: ClinicContext) -> KapsoCon
         can_reconnect=can_reconnect,
         can_disconnect=can_disconnect,
         central_onboarding_available=bool(app_settings.KAPSO_API_KEY),
-        quota=_quota_response(result.organization_quota),
+        quota=await _quota_response(db, ctx.organization_id, settings_row),
     )
 
 

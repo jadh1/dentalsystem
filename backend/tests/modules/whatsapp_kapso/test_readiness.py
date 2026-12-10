@@ -464,7 +464,7 @@ async def test_organization_quota_blocked_provider_gates_operational(db_session,
     rollup actually wires the contract in, not just exposes it."""
 
     class _BlockedProvider:
-        async def check(self, db, organization_id):
+        async def check(self, db, organization_id, credential_mode):
             return DimensionStatus(
                 ReadinessState.BLOCKED, "monthly allowance exhausted (test double)"
             )

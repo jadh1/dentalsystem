@@ -8,7 +8,7 @@ import json
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
@@ -30,6 +30,12 @@ from .models import (
     WhatsappKapsoTemplate,
     WhatsappOrganizationQuota,
 )
+
+if TYPE_CHECKING:
+    # Deferred at runtime (imported inside RealOrganizationQuotaProvider
+    # .check) to avoid a readiness<->service import cycle — readiness.py
+    # already imports KapsoService from this module.
+    from .readiness import DimensionStatus
 
 logger = logging.getLogger(__name__)
 
@@ -2348,6 +2354,82 @@ class OrganizationWhatsappQuotaAdmin:
         await db.commit()
         await db.refresh(row)
         return row
+
+
+class RealOrganizationQuotaProvider:
+    """The real ``OrganizationQuotaEligibilityProvider`` implementation
+    (platform administration foundation, Stage 4) — registered into
+    ``readiness.organization_quota_provider_registry`` from this
+    module's own ``on_activate()``, closing the seam Phase 2 left
+    inert. Deliberately read-only: no ``FOR UPDATE`` lock and no
+    lazy-create — a readiness/connection poll must never contend with,
+    or itself create rows ahead of, a real send's own row lock in
+    :class:`OrganizationWhatsappQuotaGuard`. Read fresh on every call,
+    no caching — the same "unconditionally DB-backed" posture
+    ``rbac.py`` already committed to, for the identical reason.
+
+    ``credential_mode`` (resolved by the caller from the clinic's own
+    ``WhatsappKapsoSettings.credential_mode``, since the registry's own
+    ``organization_id``-only interface has no clinic context) decides
+    applicability: a ``self_managed``/``unconfigured`` connection is
+    never gated by this allowance at all — reporting anything but
+    ``not_applicable`` for one would let a single organization-wide
+    ``BLOCKED`` state incorrectly stop a self-managed clinic's sends
+    too, since ``readiness._rollup`` treats ``organization_quota ==
+    BLOCKED`` as an unconditional blocker, by design, for whichever
+    clinic happens to be asking.
+    """
+
+    async def check(
+        self, db: AsyncSession, organization_id: UUID, credential_mode: str
+    ) -> DimensionStatus:
+        from .readiness import DimensionStatus, ReadinessState
+
+        if credential_mode != "centrally_managed":
+            return DimensionStatus(
+                ReadinessState.NOT_APPLICABLE,
+                f"Organization-level WhatsApp quota enforcement does not apply to a "
+                f"{credential_mode} connection — only centrally-managed sends are ever "
+                "counted against an organization's allowance.",
+            )
+
+        now = datetime.now(UTC)
+        row = await db.get(WhatsappOrganizationQuota, organization_id)
+        if row is None:
+            return DimensionStatus(
+                ReadinessState.VERIFIED,
+                "This organization has never sent a centrally-managed message yet — "
+                "the full platform-default allowance is available.",
+                evidence_at=now,
+            )
+
+        first_of_month = now.date().replace(day=1)
+        still_current_period = row.period_start == first_of_month
+        used = row.centrally_managed_messages_used if still_current_period else 0
+        if row.is_unlimited:
+            limit = None
+        else:
+            base = (
+                row.monthly_allowance_override
+                if row.monthly_allowance_override is not None
+                else await OrganizationWhatsappQuotaGuard._platform_default_allowance(db)
+            )
+            bonus = row.bonus_allowance_this_period if still_current_period else 0
+            limit = base + bonus
+
+        if limit is not None and used >= limit:
+            return DimensionStatus(
+                ReadinessState.BLOCKED,
+                f"Organization's centrally-managed WhatsApp allowance is exhausted "
+                f"({used}/{limit} this period).",
+                evidence_at=now,
+            )
+        return DimensionStatus(
+            ReadinessState.VERIFIED,
+            "Organization has remaining centrally-managed WhatsApp allowance "
+            f"({used}/{limit if limit is not None else 'unlimited'} used this period).",
+            evidence_at=now,
+        )
 
 
 _PLATFORM_EVENT_HANDLERS = {

@@ -193,22 +193,49 @@ def test_self_managed_with_number_follows_operational_rollup():
     )
 
 
-def test_quota_response_reflects_a_registered_provider_as_available():
-    """A registered organization-quota provider reporting VERIFIED/
-    CONFIGURED must flip ``available`` to True end-to-end through the
-    clinic-safe contract — proving this isn't hardcoded to always-False,
-    only honestly False until a real provider exists (Phase 8)."""
+@pytest.mark.asyncio
+async def test_quota_response_reflects_real_numbers_for_a_centrally_managed_clinic(
+    db_session, test_clinic
+):
+    """Platform administration foundation, Stage 4: the quota contract is
+    now backed by real numbers for a centrally-managed connection — no
+    longer hardcoded to always-False (the Phase 7 placeholder this test
+    originally proved), and never fabricated for a self-managed one,
+    which has no allowance concept at all."""
+    from app.core.auth.models import Organization
     from app.modules.whatsapp_kapso.router import _quota_response
 
-    available = _quota_response(DimensionStatus(ReadinessState.VERIFIED, "within allowance"))
+    org = Organization(id=uuid4(), name="Quota Response Test Org")
+    db_session.add(org)
+    await db_session.flush()
+    test_clinic.organization_id = org.id
+    await db_session.commit()
+
+    central_row = WhatsappKapsoSettings(
+        clinic_id=test_clinic.id,
+        kapso_customer_id="cus_quota_resp",
+        connection_status="connected",
+        phone_number_id="PNID-QUOTA",
+    )
+    available = await _quota_response(db_session, org.id, central_row)
     assert available.available is True
-    assert available.allowance is None  # DimensionStatus carries no numeric fields (yet)
+    assert available.allowance == 200  # the platform default, never sent against yet
+    assert available.used == 0
+    assert available.remaining == 200
+    assert available.reset_at is not None
 
-    unavailable = _quota_response(DimensionStatus(ReadinessState.NOT_APPLICABLE, ""))
+    self_managed_row = WhatsappKapsoSettings(
+        clinic_id=test_clinic.id,
+        api_key_encrypted=encrypt_password("k"),
+        webhook_secret_encrypted=encrypt_password("s"),
+        phone_number_id="PNID-SELF",
+    )
+    unavailable = await _quota_response(db_session, org.id, self_managed_row)
     assert unavailable.available is False
+    assert unavailable.allowance is None
 
-    unknown = _quota_response(DimensionStatus(ReadinessState.UNKNOWN, ""))
-    assert unknown.available is False
+    no_org = await _quota_response(db_session, None, central_row)
+    assert no_org.available is False
 
 
 @pytest.mark.asyncio
