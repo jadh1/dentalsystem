@@ -139,15 +139,18 @@ class NotificationsModule(BaseModule):
     def get_router(self) -> APIRouter:
         from fastapi import APIRouter
 
-        from .public_router import public_router
+        from .public_router import public_router, resend_webhook_router
 
         # Compose authenticated + public sub-routers under one mount.
         # Public endpoints sit under ``/public/push/...`` and carry no
         # clinic-context dependency — the token is the auth (budget
-        # public_router precedent).
+        # public_router precedent). ``resend_webhook_router`` is a
+        # sibling public router (SUB-A task 3) at a plain ``/public``
+        # prefix — signature-verified, not token-bound.
         combined = APIRouter()
         combined.include_router(router)
         combined.include_router(public_router)
+        combined.include_router(resend_webhook_router)
         return combined
 
     def get_tools(self) -> list:
