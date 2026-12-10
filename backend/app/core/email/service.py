@@ -318,6 +318,41 @@ class EmailService:
             # network. The outbox records this as a skip, not a failure.
             return self._disabled_result()
 
+        # SUB-A task 6: suppression enforcement at the one authoritative
+        # send chokepoint — not merely recorded by the webhook (Task 3).
+        # Checked before resolving any provider (clinic, org, or global):
+        # suppression is a fact about the recipient, not about which
+        # provider would have been used, so it must gate every path
+        # uniformly (Review Focus — a clinic with its own SMTP override
+        # gets the same skip as the global/Resend path). Only checkable
+        # when a db session is available — the identity/security email
+        # path (password reset, email verification) never threads one
+        # through, and a lookup that cannot run must never block a
+        # mandatory send.
+        if db is not None:
+            from sqlalchemy import select
+
+            from app.modules.notifications.models import EmailSuppression
+            from app.modules.notifications.webhook_support import normalize_email_address
+
+            normalized_recipient = normalize_email_address(message.to_email)
+            suppression = (
+                await db.execute(
+                    select(EmailSuppression).where(
+                        EmailSuppression.email_address == normalized_recipient
+                    )
+                )
+            ).scalar_one_or_none()
+            if suppression is not None:
+                # Never log the raw recipient address (CLAUDE.md: no raw
+                # patient email addresses in operational logs).
+                logger.info(f"Email send skipped: recipient is suppressed ({suppression.reason})")
+                return EmailResult(
+                    status=EmailStatus.SKIPPED,
+                    provider="suppressed",
+                    error_message=f"recipient is suppressed: {suppression.reason}",
+                )
+
         # Resolve provider via the one shared availability policy. Calls
         # with no db/clinic_id (e.g. password-reset — an identity/security
         # concern, never a per-clinic notification preference) are
