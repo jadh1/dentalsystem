@@ -2813,6 +2813,9 @@
         "fetch_failed": "خطأ في تحميل إعدادات SMTP",
         "save_failed": "خطأ في حفظ إعدادات SMTP",
         "test_failed": "خطأ في اختبار اتصال SMTP"
+      },
+      "overrideDisabled": {
+        "title": "قامت مؤسستك بتعطيل تكوين SMTP الخاص بهذه العيادة"
       }
     },
     "onboarding": {

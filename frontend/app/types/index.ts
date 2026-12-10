@@ -1293,6 +1293,8 @@ export interface SmtpSettings {
   is_active: boolean
   is_verified: boolean
   last_verified_at: string | null
+  override_disabled_by_organization: boolean
+  override_disabled_reason: string | null
 }
 
 export interface SmtpSettingsUpdate {

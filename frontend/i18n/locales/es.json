@@ -3177,6 +3177,9 @@
         "fetch_failed": "Error al cargar configuración SMTP",
         "save_failed": "Error al guardar configuración SMTP",
         "test_failed": "Error al probar conexión SMTP"
+      },
+      "overrideDisabled": {
+        "title": "Tu organización ha desactivado la configuración SMTP propia de esta clínica"
       }
     },
     "onboarding": {

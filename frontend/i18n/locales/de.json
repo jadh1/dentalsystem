@@ -2559,6 +2559,9 @@
         "fetch_failed": "Fehler beim Laden der SMTP-Einstellungen",
         "save_failed": "Fehler beim Speichern der SMTP-Einstellungen",
         "test_failed": "Fehler beim Testen der SMTP-Verbindung"
+      },
+      "overrideDisabled": {
+        "title": "Ihre Organisation hat die eigene SMTP-Konfiguration dieser Klinik deaktiviert"
       }
     },
     "onboarding": {

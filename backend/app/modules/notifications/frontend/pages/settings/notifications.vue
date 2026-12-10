@@ -682,6 +682,19 @@ if (!isAdmin.value) {
           v-else
           class="space-y-4"
         >
+          <!-- SUB-J task 8: organization has disabled this clinic's own
+               SMTP override — the form below still shows this clinic's
+               stored values, but they are no longer what actually sends
+               mail, so this must never be silent. -->
+          <UAlert
+            v-if="smtpSettings?.override_disabled_by_organization"
+            color="warning"
+            variant="subtle"
+            icon="i-lucide-alert-triangle"
+            :title="t('notifications.smtp.overrideDisabled.title')"
+            :description="smtpSettings.override_disabled_reason ?? undefined"
+          />
+
           <!-- Status indicator -->
           <div class="flex items-center gap-3">
             <div

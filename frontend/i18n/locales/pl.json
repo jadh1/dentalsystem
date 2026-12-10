@@ -2559,6 +2559,9 @@
         "fetch_failed": "Błąd podczas wczytywania ustawień SMTP",
         "save_failed": "Błąd podczas zapisywania ustawień SMTP",
         "test_failed": "Błąd podczas testowania połączenia SMTP"
+      },
+      "overrideDisabled": {
+        "title": "Twoja organizacja wyłączyła własną konfigurację SMTP tej kliniki"
       }
     },
     "onboarding": {

@@ -2559,6 +2559,9 @@
         "fetch_failed": "Hiba az SMTP-beállítások betöltésekor",
         "save_failed": "Hiba az SMTP-beállítások mentésekor",
         "test_failed": "Hiba az SMTP-kapcsolat tesztelésekor"
+      },
+      "overrideDisabled": {
+        "title": "Az Ön szervezete letiltotta a klinika saját SMTP-konfigurációját"
       }
     },
     "onboarding": {

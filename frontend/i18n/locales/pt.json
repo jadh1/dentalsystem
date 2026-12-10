@@ -2559,6 +2559,9 @@
         "fetch_failed": "Erro ao carregar as definições SMTP",
         "save_failed": "Erro ao guardar as definições SMTP",
         "test_failed": "Erro ao testar a ligação SMTP"
+      },
+      "overrideDisabled": {
+        "title": "A sua organização desativou a configuração SMTP própria desta clínica"
       }
     },
     "onboarding": {

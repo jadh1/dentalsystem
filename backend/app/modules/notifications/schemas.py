@@ -398,6 +398,12 @@ class SmtpSettingsResponse(BaseModel):
     is_active: bool
     is_verified: bool
     last_verified_at: datetime | None
+    # SUB-J task 8: populated even when this clinic's own row is
+    # otherwise valid — an organization's allow_clinic_smtp_override=False
+    # policy silently stops using these exact values, so a clinic admin
+    # must see why rather than a form that looks functional but isn't.
+    override_disabled_by_organization: bool = False
+    override_disabled_reason: str | None = None
 
     model_config = {"from_attributes": True}
 

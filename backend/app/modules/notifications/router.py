@@ -857,6 +857,24 @@ async def get_smtp_settings(
     """
     settings = await NotificationService.get_or_create_smtp_settings(db, ctx.clinic_id)
 
+    # SUB-J task 8: checked even when this clinic's own row is otherwise
+    # valid — an organization's allow_clinic_smtp_override=False policy
+    # silently stops using it, so the clinic admin must see why.
+    from app.core.email.service import email_service
+
+    override_disabled = False
+    override_reason = None
+    organization_id = await email_service._clinic_organization_id(db, ctx.clinic_id)
+    if organization_id is not None:
+        allowed = await email_service._clinic_smtp_override_allowed(db, organization_id)
+        if not allowed:
+            override_disabled = True
+            override_reason = (
+                "Tu organización ha desactivado el uso de la configuración SMTP propia de "
+                "esta clínica. Los correos se envían a través de la configuración de la "
+                "organización o del proveedor por defecto de la plataforma."
+            )
+
     return ApiResponse(
         data=SmtpSettingsResponse(
             provider=settings.provider,
@@ -871,6 +889,8 @@ async def get_smtp_settings(
             is_active=settings.is_active,
             is_verified=settings.is_verified,
             last_verified_at=settings.last_verified_at,
+            override_disabled_by_organization=override_disabled,
+            override_disabled_reason=override_reason,
         )
     )
 

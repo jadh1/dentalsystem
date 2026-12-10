@@ -2813,6 +2813,9 @@
         "fetch_failed": "Erreur lors du chargement des paramètres SMTP",
         "save_failed": "Erreur lors de l'enregistrement des paramètres SMTP",
         "test_failed": "Erreur lors du test de connexion SMTP"
+      },
+      "overrideDisabled": {
+        "title": "Votre organisation a désactivé la configuration SMTP propre à cette clinique"
       }
     },
     "onboarding": {

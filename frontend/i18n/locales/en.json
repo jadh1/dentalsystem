@@ -2830,6 +2830,9 @@
         "fetch_failed": "Error loading SMTP settings",
         "save_failed": "Error saving SMTP settings",
         "test_failed": "Error testing SMTP connection"
+      },
+      "overrideDisabled": {
+        "title": "Your organization has disabled this clinic's own SMTP configuration"
       }
     },
     "onboarding": {
