@@ -71,6 +71,30 @@ async def dispatch_outbox() -> None:
         logger.error("Outbox dispatch tick failed: %s", exc, exc_info=True)
 
 
+async def reconcile_pending_webhook_events_tick() -> None:
+    """Scheduled tick: retry EmailWebhookEvent rows left unapplied by the
+    early-arrival race (SUB-A task 5). See
+    ``webhook_reconciliation.reconcile_pending_webhook_events`` for why a
+    row that stays unresolved too long is flagged for manual review
+    rather than retried forever."""
+    from app.modules.notifications.webhook_reconciliation import (
+        reconcile_pending_webhook_events,
+    )
+
+    try:
+        async with async_session_maker() as db:
+            result = await reconcile_pending_webhook_events(db)
+            if result["applied"] or result["given_up"]:
+                logger.info(
+                    "Webhook reconciliation tick: applied=%d still_pending=%d given_up=%d",
+                    result["applied"],
+                    result["still_pending"],
+                    result["given_up"],
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Webhook reconciliation tick failed: %s", exc, exc_info=True)
+
+
 async def recover_stuck_sending() -> None:
     """Scheduled tick: reclaim rows stuck in 'sending' past the crash-
     recovery threshold (bug A2). See ``NotificationGateway

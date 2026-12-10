@@ -27,14 +27,13 @@ from app.core.email.webhook_verify import verify_resend_signature
 from app.core.schemas import ApiResponse
 from app.database import get_db
 
-from .gateway import NotificationGateway
-from .models import CommunicationMessage, EmailSuppression, EmailWebhookEvent
+from .models import EmailSuppression, EmailWebhookEvent
 from .schemas import (
     PushPatientRedeem,
     PushSubscribed,
     PushSubscribeTokenValidate,
 )
-from .webhook_support import normalize_email_address
+from .webhook_support import apply_delivery_status, normalize_email_address
 
 logger = logging.getLogger(__name__)
 
@@ -143,29 +142,6 @@ def register_domain_event_handler(handler: DomainEventHandler) -> None:
     """Called by SUB-K's own module setup to receive `domain.*` events."""
     global _domain_event_handler
     _domain_event_handler = handler
-
-
-async def _apply_delivery_status(
-    db: AsyncSession, provider_message_id: str | None, new_status: str
-) -> CommunicationMessage | None:
-    """Resolve the clinic_id for ``record_delivery_status`` by looking up
-    the message via ``provider_message_id`` first — the webhook payload
-    itself carries no clinic context, so clinic identity is never decoded
-    from it directly."""
-    if not provider_message_id:
-        return None
-    msg = (
-        await db.execute(
-            select(CommunicationMessage).where(
-                CommunicationMessage.provider_message_id == provider_message_id
-            )
-        )
-    ).scalar_one_or_none()
-    if msg is None:
-        return None
-    return await NotificationGateway.record_delivery_status(
-        db, msg.clinic_id, provider_message_id, new_status, commit=False
-    )
 
 
 async def _upsert_suppression(db: AsyncSession, email_address: str | None, reason: str) -> None:
@@ -285,13 +261,13 @@ async def resend_webhook(
             logger.info(f"resend webhook: no domain event handler registered for {event_type!r}")
         applied = True
     elif event_type in ("email.delivered", "email.opened"):
-        applied = (await _apply_delivery_status(db, email_id, "delivered")) is not None
+        applied = (await apply_delivery_status(db, email_id, "delivered")) is not None
     elif event_type == "email.bounced":
-        msg = await _apply_delivery_status(db, email_id, "bounced")
+        msg = await apply_delivery_status(db, email_id, "bounced")
         applied = msg is not None
         await _upsert_suppression(db, _recipient_from_payload(data), "bounce")
     elif event_type == "email.complained":
-        msg = await _apply_delivery_status(db, email_id, "complained")
+        msg = await apply_delivery_status(db, email_id, "complained")
         applied = msg is not None
         await _upsert_suppression(db, _recipient_from_payload(data), "complaint")
     elif event_type in ("email.suppressed", "suppression.added"):

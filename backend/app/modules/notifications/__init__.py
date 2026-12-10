@@ -162,6 +162,7 @@ class NotificationsModule(BaseModule):
         from .tasks import (
             dispatch_outbox,
             process_appointment_reminders,
+            reconcile_pending_webhook_events_tick,
             recover_stuck_sending,
         )
 
@@ -186,6 +187,13 @@ class NotificationsModule(BaseModule):
                 trigger="interval",
                 trigger_args={"minutes": 5},
                 name="Recover messages stuck in 'sending' (bug A2, every 5 minutes)",
+            ),
+            ScheduledJob(
+                id="notifications_reconcile_pending_webhook_events",
+                func=reconcile_pending_webhook_events_tick,
+                trigger="interval",
+                trigger_args={"minutes": 5},
+                name="Reconcile pending email webhook events (SUB-A task 5, every 5 minutes)",
             ),
         ]
 
