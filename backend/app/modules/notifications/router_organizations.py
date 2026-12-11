@@ -100,7 +100,7 @@ async def update_email_settings(
     update_data = data.model_dump(exclude_unset=True)
 
     if "from_email" in update_data and update_data["from_email"]:
-        if not is_allowed_sender_domain(update_data["from_email"]):
+        if not await is_allowed_sender_domain(db, ctx.organization_id, update_data["from_email"]):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(

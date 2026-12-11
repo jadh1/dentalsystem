@@ -6,6 +6,7 @@ selection.
 """
 
 import logging
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
@@ -29,25 +30,69 @@ logger = logging.getLogger(__name__)
 TEMPLATES_DIR = Path(__file__).parent.parent.parent.parent / "templates" / "email"
 
 
-def is_allowed_sender_domain(from_email: str) -> bool:
-    """SUB-J task 4: domain-gated organization sender identity.
+_MAX_DOMAIN_STALENESS = timedelta(hours=48)
 
-    SUB-K (domain verification) has not shipped yet, so there is no
-    ``OrganizationEmailDomain`` table to check a verified custom domain
-    against — the platform's own ``RESEND_SENDING_DOMAIN`` is therefore
-    the *only* domain an organization's custom ``from_email`` may use.
-    An org may still customize the local part and display name
-    (``billing@{platform-domain}``, from_name ``"Acme Dental"``), just
-    never the domain itself. A missing/empty ``RESEND_SENDING_DOMAIN``
-    (not yet configured) means nothing can ever pass this gate — never
-    silently allowed.
+
+async def is_allowed_sender_domain(
+    db: AsyncSession, organization_id: UUID, from_email: str
+) -> bool:
+    """SUB-J task 4 / SUB-K task 7: domain-gated, positively-authorized
+    organization sender identity.
+
+    Two ways a domain is allowed:
+
+    1. It equals the platform's own ``RESEND_SENDING_DOMAIN``. An org
+       may still customize the local part and display name
+       (``billing@{platform-domain}``, from_name ``"Acme Dental"``),
+       just never the domain itself. A missing/empty
+       ``RESEND_SENDING_DOMAIN`` means nothing can ever pass this way
+       — never silently allowed.
+    2. It matches one of the organization's own
+       ``OrganizationEmailDomain`` rows (SUB-K), **and** that row is
+       currently ``status == "verified"`` **and** was reconfirmed
+       within ``_MAX_DOMAIN_STALENESS`` (48h — longer than the
+       monitoring sweep's own 24h verified-recheck interval, so a
+       healthy system never trips this, but short enough that a
+       broken refresh job is caught rather than trusted indefinitely).
+       This is explicit positive authorization: the absence of fresh,
+       positive proof is itself sufficient reason to deny — a
+       ``verified`` status with no recent reconfirmation is treated
+       exactly the same as unverified.
     """
     from app.config import settings as app_settings
 
-    platform_domain = app_settings.RESEND_SENDING_DOMAIN.strip().lower()
-    if not platform_domain or "@" not in from_email:
+    if "@" not in from_email:
         return False
-    return from_email.rsplit("@", 1)[-1].strip().lower() == platform_domain
+    domain = from_email.rsplit("@", 1)[-1].strip().lower()
+
+    platform_domain = app_settings.RESEND_SENDING_DOMAIN.strip().lower()
+    if platform_domain and domain == platform_domain:
+        return True
+
+    from sqlalchemy import select
+
+    from app.modules.notifications.models import OrganizationEmailDomain
+
+    row = (
+        await db.execute(
+            select(OrganizationEmailDomain).where(
+                OrganizationEmailDomain.organization_id == organization_id,
+                OrganizationEmailDomain.hostname == domain,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None or row.status != "verified" or row.last_checked_at is None:
+        return False
+
+    staleness = datetime.now(UTC) - row.last_checked_at
+    if staleness > _MAX_DOMAIN_STALENESS:
+        logger.warning(
+            f"Organization {organization_id} domain {domain!r} is verified but stale "
+            f"(last checked {row.last_checked_at.isoformat()}); treating as unverified "
+            "for send-time purposes."
+        )
+        return False
+    return True
 
 
 class EmailAvailability(StrEnum):
@@ -395,7 +440,7 @@ class EmailService:
         if org_settings is None or org_settings.smtp_host or not org_settings.from_email:
             return None
 
-        if not is_allowed_sender_domain(org_settings.from_email):
+        if not await is_allowed_sender_domain(db, organization_id, org_settings.from_email):
             logger.warning(
                 f"Organization {organization_id} sender identity rejected: "
                 "from_email domain is not the platform's own sending domain "
