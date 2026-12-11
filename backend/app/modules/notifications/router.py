@@ -19,6 +19,7 @@ from app.core.auth.models import Organization
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
+from .domain_reconciliation import get_platform_max_total_domains, set_platform_max_total_domains
 from .gateway import NotificationGateway
 from .models import OrganizationEmailQuota
 from .schemas import (
@@ -36,6 +37,8 @@ from .schemas import (
     ManualSendResponse,
     NotificationPreferenceResponse,
     NotificationPreferenceUpdate,
+    PlatformDomainCapResponse,
+    PlatformDomainCapUpdate,
     PlatformEmailQuotaResponse,
     PlatformEmailQuotaUpdate,
     PushSubscribeTokenCreate,
@@ -147,6 +150,38 @@ def _first_of_this_month():
     from datetime import UTC, datetime
 
     return datetime.now(UTC).date().replace(day=1)
+
+
+@router.get(
+    "/platform/email-domain-cap",
+    response_model=ApiResponse[PlatformDomainCapResponse],
+)
+async def get_platform_domain_cap(
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.email_domain_cap.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformDomainCapResponse]:
+    """SUB-K task 6: the platform's own real Resend plan domain limit —
+    reuses ``PlatformSetting`` directly, read fresh on every check, no
+    new table."""
+    limit = await get_platform_max_total_domains(db)
+    return ApiResponse(data=PlatformDomainCapResponse(limit=limit))
+
+
+@router.put(
+    "/platform/email-domain-cap",
+    response_model=ApiResponse[PlatformDomainCapResponse],
+)
+async def set_platform_domain_cap(
+    data: PlatformDomainCapUpdate,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.email_domain_cap.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformDomainCapResponse]:
+    """Runtime-editable, no restart — Task 4's own entitlement check
+    reads this fresh on every domain-creation attempt."""
+    limit = await set_platform_max_total_domains(db, data.limit, actor_user_id=ctx.user_id)
+    return ApiResponse(data=PlatformDomainCapResponse(limit=limit))
 
 
 # ============================================================================

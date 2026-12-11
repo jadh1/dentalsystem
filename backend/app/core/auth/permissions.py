@@ -76,6 +76,8 @@ CORE_PERMISSIONS: Final[list[str]] = [
     # org-scoped/platform-scoped split as above.
     "org_email_domains.read",
     "org_email_domains.write",
+    "platform.email_domain_cap.read",
+    "platform.email_domain_cap.write",
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",
@@ -132,6 +134,8 @@ PLATFORM_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
         "platform.whatsapp_usage.read",
         "platform.email_quota.read",
         "platform.email_quota.write",
+        "platform.email_domain_cap.read",
+        "platform.email_domain_cap.write",
     ],
 }
 
