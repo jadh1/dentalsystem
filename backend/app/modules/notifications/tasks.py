@@ -109,6 +109,23 @@ async def purge_expired_webhook_events_tick() -> None:
         logger.error("Webhook retention tick failed: %s", exc, exc_info=True)
 
 
+async def refresh_domains_tick() -> None:
+    """Scheduled tick: two-pass domain status refresh (SUB-K task 5)."""
+    from app.modules.notifications.domain_refresh import refresh_domains
+
+    try:
+        async with async_session_maker() as db:
+            result = await refresh_domains(db)
+            if result["checked"]:
+                logger.info(
+                    "Domain refresh tick: checked=%d updated=%d",
+                    result["checked"],
+                    result["updated"],
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Domain refresh tick failed: %s", exc, exc_info=True)
+
+
 async def reconcile_stuck_domain_operations_tick() -> None:
     """Scheduled tick: retry/resolve OrganizationEmailDomain rows stuck
     mid-create or mid-delete (SUB-K task 3)."""

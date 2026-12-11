@@ -38,6 +38,8 @@ def test_modules_declare_their_jobs() -> None:
             # SUB-K task 3: retry/resolve OrganizationEmailDomain rows
             # stuck mid-create or mid-delete.
             "notifications_reconcile_stuck_domain_operations",
+            # SUB-K task 5: two-pass domain status refresh.
+            "notifications_refresh_domains",
         },
         BudgetModule: {"expire_budgets", "send_budget_reminders", "purge_budget_access_logs"},
         TreatmentPlanModule: {"auto_close_expired_plans"},

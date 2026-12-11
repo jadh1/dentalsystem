@@ -124,6 +124,15 @@ class NotificationsModule(BaseModule):
             return
         channel_registry.register(PushAdapter())
 
+        # SUB-K task 5: domain.* webhook events route through SUB-A's
+        # one shared webhook endpoint via its injectable handler —
+        # registered here, at module activation, same idempotent
+        # re-attach-per-boot shape as the channel adapters above.
+        from .domain_refresh import handle_domain_webhook_event
+        from .public_router import register_domain_event_handler
+
+        register_domain_event_handler(handle_domain_webhook_event)
+
     def get_models(self) -> list:
         return [
             NotificationTemplate,
@@ -174,6 +183,7 @@ class NotificationsModule(BaseModule):
             reconcile_pending_webhook_events_tick,
             reconcile_stuck_domain_operations_tick,
             recover_stuck_sending,
+            refresh_domains_tick,
         )
 
         return [
@@ -218,6 +228,13 @@ class NotificationsModule(BaseModule):
                 trigger="interval",
                 trigger_args={"minutes": 30},
                 name="Reconcile stuck domain create/delete operations (SUB-K task 3, every 30 minutes)",
+            ),
+            ScheduledJob(
+                id="notifications_refresh_domains",
+                func=refresh_domains_tick,
+                trigger="interval",
+                trigger_args={"minutes": 15},
+                name="Refresh domain verification status, two-pass (SUB-K task 5, every 15 minutes)",
             ),
         ]
 
