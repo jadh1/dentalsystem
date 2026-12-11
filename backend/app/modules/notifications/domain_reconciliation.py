@@ -23,13 +23,62 @@ logger = logging.getLogger(__name__)
 _DEFAULT_STUCK_AFTER_MINUTES = 30
 
 
-def _build_client() -> ResendDomainsClient:
+def build_resend_domains_client() -> ResendDomainsClient:
     from app.config import settings
 
     return ResendDomainsClient(
         domains_api_key=settings.RESEND_DOMAINS_API_KEY.get_secret_value() or None,
         sending_api_key=settings.RESEND_API_KEY.get_secret_value(),
     )
+
+
+# Platform-wide total-domain cap (SUB-K task 6's own concern, defined
+# here so Task 4's own entitlement check — which needs this value
+# before Task 6's admin-editable endpoint exists — and Task 6's
+# endpoint share exactly one definition of the key and its default,
+# never two). Reuses the existing PlatformSetting(key, value,
+# updated_by_user_id) table directly — no new table.
+PLATFORM_MAX_TOTAL_DOMAINS_KEY = "email.max_total_domains"
+# This plan's own proposed default, flagged for the coordinator rather
+# than silently invented (matches Resend's lowest paid-tier domain
+# limit as of this plan's own 2026-12-10 investigation) — not yet
+# independently re-confirmed against live Resend pricing docs in this
+# environment.
+DEFAULT_PLATFORM_MAX_TOTAL_DOMAINS = 100
+
+
+async def get_platform_max_total_domains(db: AsyncSession) -> int:
+    """Read fresh on every check — no caching, matching ``PlatformSetting``'s
+    own documented convention (a platform admin's edit via Task 6's
+    endpoint is live on the very next request)."""
+    from app.core.auth.models import PlatformSetting
+
+    setting = await db.get(PlatformSetting, PLATFORM_MAX_TOTAL_DOMAINS_KEY)
+    if setting is None:
+        return DEFAULT_PLATFORM_MAX_TOTAL_DOMAINS
+    try:
+        return int(setting.value["limit"])
+    except (KeyError, TypeError, ValueError):
+        return DEFAULT_PLATFORM_MAX_TOTAL_DOMAINS
+
+
+async def set_platform_max_total_domains(db: AsyncSession, limit: int, *, actor_user_id) -> int:
+    from app.core.auth.models import PlatformSetting
+
+    existing = await db.get(PlatformSetting, PLATFORM_MAX_TOTAL_DOMAINS_KEY)
+    if existing is None:
+        db.add(
+            PlatformSetting(
+                key=PLATFORM_MAX_TOTAL_DOMAINS_KEY,
+                value={"limit": limit},
+                updated_by_user_id=actor_user_id,
+            )
+        )
+    else:
+        existing.value = {"limit": limit}
+        existing.updated_by_user_id = actor_user_id
+    await db.commit()
+    return limit
 
 
 async def create_domain_with_recovery(
@@ -50,7 +99,7 @@ async def create_domain_with_recovery(
     db.add(row)
     await db.commit()
 
-    client = _build_client()
+    client = build_resend_domains_client()
     try:
         result = await client.create(hostname, region=region)
     except ResendDomainsError:
@@ -76,7 +125,7 @@ async def delete_domain_with_recovery(db: AsyncSession, row: OrganizationEmailDo
     row.status = "deleting"
     await db.commit()
 
-    client = _build_client()
+    client = build_resend_domains_client()
     try:
         if row.resend_domain_id:
             await client.delete(row.resend_domain_id)
@@ -130,7 +179,7 @@ async def reconcile_stuck_domain_operations(
     )
 
     if stuck_creating:
-        client = _build_client()
+        client = build_resend_domains_client()
         try:
             resend_domains = await client.list()
         except ResendDomainsError:
@@ -166,7 +215,7 @@ async def reconcile_stuck_domain_operations(
     )
 
     if stuck_deleting:
-        client = _build_client()
+        client = build_resend_domains_client()
         for row in stuck_deleting:
             try:
                 if row.resend_domain_id:

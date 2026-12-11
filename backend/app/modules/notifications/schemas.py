@@ -619,3 +619,33 @@ class PlatformEmailQuotaUpdate(BaseModel):
     bonus_allowance_this_period: int | None = Field(default=None, ge=0)
     custom_domains_enabled: bool | None = None
     max_domains: int | None = Field(default=None, ge=0)
+
+
+# ============================================================================
+# Organization Email Domain Schemas (SUB-K task 4)
+# ============================================================================
+
+
+class OrganizationEmailDomainCreate(BaseModel):
+    hostname: str = Field(max_length=255)
+    region: str = Field(default="us-east-1", max_length=50)
+
+
+class OrganizationEmailDomainResponse(BaseModel):
+    id: UUID
+    resend_domain_id: str | None
+    hostname: str
+    region: str
+    status: str
+    dns_records: dict
+    last_checked_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class PlatformDomainCapResponse(BaseModel):
+    limit: int
+
+
+class PlatformDomainCapUpdate(BaseModel):
+    limit: int = Field(ge=0)

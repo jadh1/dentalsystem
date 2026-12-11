@@ -72,6 +72,10 @@ CORE_PERMISSIONS: Final[list[str]] = [
     "org_email_settings.write",
     "platform.email_quota.read",
     "platform.email_quota.write",
+    # Resend domain verification lifecycle (SUB-K, 2026-12-11) — same
+    # org-scoped/platform-scoped split as above.
+    "org_email_domains.read",
+    "org_email_domains.write",
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",

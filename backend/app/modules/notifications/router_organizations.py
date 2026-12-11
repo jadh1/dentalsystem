@@ -17,8 +17,11 @@ silently dropped by the Update schema, never applied to any table).
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import (
@@ -31,8 +34,19 @@ from app.core.email.service import is_allowed_sender_domain
 from app.core.schemas import ApiResponse
 from app.database import get_db
 
-from .models import OrganizationEmailSettings
-from .schemas import OrganizationEmailSettingsResponse, OrganizationEmailSettingsUpdate
+from .domain_reconciliation import (
+    build_resend_domains_client,
+    create_domain_with_recovery,
+    delete_domain_with_recovery,
+    get_platform_max_total_domains,
+)
+from .models import OrganizationEmailDomain, OrganizationEmailQuota, OrganizationEmailSettings
+from .schemas import (
+    OrganizationEmailDomainCreate,
+    OrganizationEmailDomainResponse,
+    OrganizationEmailSettingsResponse,
+    OrganizationEmailSettingsUpdate,
+)
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
 
@@ -105,3 +119,166 @@ async def update_email_settings(
     await db.commit()
     await db.refresh(row)
     return ApiResponse(data=_to_response(row))
+
+
+# --------------------------------------------------------------------------- #
+# Domain management (SUB-K task 4). Every check here — entitlement, per-org
+# cap, platform-wide cap, tenant ownership — happens locally before any
+# Resend API call or is enforced by a plain organization_id filter, never
+# discovered as a Resend-side rejection or a cross-tenant leak.
+# --------------------------------------------------------------------------- #
+
+
+def _domain_to_response(row: OrganizationEmailDomain) -> OrganizationEmailDomainResponse:
+    return OrganizationEmailDomainResponse(
+        id=row.id,
+        resend_domain_id=row.resend_domain_id,
+        hostname=row.hostname,
+        region=row.region,
+        status=row.status,
+        dns_records=row.dns_records,
+        last_checked_at=row.last_checked_at,
+    )
+
+
+async def _get_owned_domain_or_404(
+    db: AsyncSession, organization_id: UUID, domain_id: UUID
+) -> OrganizationEmailDomain:
+    row = await db.get(OrganizationEmailDomain, domain_id)
+    if row is None or row.organization_id != organization_id:
+        # Never 403 — a mismatched lookup must look identical to a
+        # nonexistent one, disclosing nothing about whether the id
+        # belongs to someone else.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Domain not found")
+    return row
+
+
+@router.post(
+    "/email-domains",
+    response_model=ApiResponse[OrganizationEmailDomainResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_email_domain(
+    data: OrganizationEmailDomainCreate,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("org_email_domains.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationEmailDomainResponse]:
+    quota = await db.get(OrganizationEmailQuota, ctx.organization_id)
+    if quota is None or not quota.custom_domains_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your organization is not entitled to custom sending domains.",
+        )
+
+    own_count = await db.scalar(
+        select(func.count())
+        .select_from(OrganizationEmailDomain)
+        .where(OrganizationEmailDomain.organization_id == ctx.organization_id)
+    )
+    if own_count >= quota.max_domains:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your organization has reached its maximum number of domains.",
+        )
+
+    total_count = await db.scalar(select(func.count()).select_from(OrganizationEmailDomain))
+    max_total = await get_platform_max_total_domains(db)
+    if total_count >= max_total:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The platform has reached its total domain capacity.",
+        )
+
+    try:
+        row = await create_domain_with_recovery(
+            db, ctx.organization_id, data.hostname, region=data.region
+        )
+    except IntegrityError:
+        await db.rollback()
+        # Generic on purpose: never names the other organization, never
+        # distinguishes "taken by another org" from "taken by you
+        # already" — a caller's own domain list already tells them that.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="This domain is already registered."
+        )
+
+    return ApiResponse(data=_domain_to_response(row))
+
+
+@router.get("/email-domains", response_model=ApiResponse[list[OrganizationEmailDomainResponse]])
+async def list_email_domains(
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("org_email_domains.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[OrganizationEmailDomainResponse]]:
+    rows = (
+        (
+            await db.execute(
+                select(OrganizationEmailDomain).where(
+                    OrganizationEmailDomain.organization_id == ctx.organization_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return ApiResponse(data=[_domain_to_response(row) for row in rows])
+
+
+@router.get(
+    "/email-domains/{domain_id}", response_model=ApiResponse[OrganizationEmailDomainResponse]
+)
+async def get_email_domain(
+    domain_id: UUID,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("org_email_domains.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationEmailDomainResponse]:
+    row = await _get_owned_domain_or_404(db, ctx.organization_id, domain_id)
+    return ApiResponse(data=_domain_to_response(row))
+
+
+@router.post(
+    "/email-domains/{domain_id}/verify",
+    response_model=ApiResponse[OrganizationEmailDomainResponse],
+)
+async def verify_email_domain(
+    domain_id: UUID,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("org_email_domains.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationEmailDomainResponse]:
+    from datetime import UTC, datetime
+
+    row = await _get_owned_domain_or_404(db, ctx.organization_id, domain_id)
+    if row.resend_domain_id:
+        client = build_resend_domains_client()
+        result = await client.verify(row.resend_domain_id)
+        row.status = result.get("status", row.status)
+        row.last_checked_at = datetime.now(UTC)
+        await db.commit()
+        await db.refresh(row)
+    return ApiResponse(data=_domain_to_response(row))
+
+
+@router.delete("/email-domains/{domain_id}", response_model=ApiResponse[None])
+async def delete_email_domain(
+    domain_id: UUID,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("org_email_domains.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[None]:
+    row = await _get_owned_domain_or_404(db, ctx.organization_id, domain_id)
+
+    org_settings = await db.get(OrganizationEmailSettings, ctx.organization_id)
+    if org_settings is not None and org_settings.active_domain_id == domain_id:
+        # Cleared on the session now, with no separate commit — it rides
+        # along in delete_domain_with_recovery's own first commit
+        # (status="deleting"), so clearing the pointer and starting the
+        # deletion land in the same transaction, never one without the
+        # other.
+        org_settings.active_domain_id = None
+
+    await delete_domain_with_recovery(db, row)
+    return ApiResponse(data=None)
