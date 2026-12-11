@@ -188,6 +188,45 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "seeds/reconciles the organization-system roles themselves — "
         "org-scoped sibling of _ensure_system_roles, same reason"
     ),
+    # -- platform-scoped by design (platform administration foundation,
+    # 2026-12-10): a third, orthogonal role scope alongside clinic and
+    # organization. Role.clinic_id is always NULL on these rows
+    # (scope='platform') — there is exactly one platform, so there is no
+    # clinic_id to scope by; the isolation boundary is
+    # require_platform_permission/PlatformMembership instead --
+    ("cli/platform.py", "_cmd_grant_owner"): (
+        "break-glass CLI bootstrap — resolves the platform_owner role by "
+        "scope='platform', never clinic_id-scoped"
+    ),
+    ("core/auth/rbac.py", "_load_platform_role"): (
+        "platform-scoped sibling of _load_org_role — queries scope='platform' "
+        "rows, which are never clinic_id-scoped by construction"
+    ),
+    ("core/auth/router_platform.py", "_platform_role_id"): (
+        "resolves one of the two seeded platform-system roles by name; "
+        "scope='platform', no clinic_id on these rows"
+    ),
+    ("core/auth/seed_rbac.py", "_ensure_platform_system_roles"): (
+        "seeds/reconciles the platform-system roles themselves — "
+        "platform-scoped sibling of _ensure_org_system_roles, same reason"
+    ),
+    # -- global one-off maintenance job, by design --
+    ("cli/reencrypt_email_credentials.py", "reencrypt_all_credentials"): (
+        "one-off re-encryption pass run once across every clinic/org after "
+        "an encryption-key rotation — deliberately not scoped to one tenant"
+    ),
+    # -- EmailSuppression is platform-wide by design: a bounced/complained
+    # address must stay suppressed for every clinic, not just the one that
+    # triggered the Resend webhook (same spirit as a real mail provider's
+    # own global suppression list). Rows are created with clinic_id=None. --
+    ("modules/notifications/public_router.py", "_upsert_suppression"): (
+        "EmailSuppression is a platform-wide list by design (clinic_id=None) "
+        "— a suppressed address stays suppressed for every clinic"
+    ),
+    ("modules/notifications/public_router.py", "_remove_suppression"): (
+        "EmailSuppression is a platform-wide list by design (clinic_id=None) "
+        "— lookup/removal mirrors _upsert_suppression's own scope"
+    ),
 }
 
 

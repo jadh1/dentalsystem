@@ -93,6 +93,10 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
       ENVIRONMENT: production
       ALLOWED_ORIGINS: ${PUBLIC_URL:-http://localhost}
+      # Previously never forwarded, same gap as EMAIL_*/KAPSO_*/COPILOT_*
+      # before their own fixes: an operator's .env change had zero effect
+      # on the real enforced /login throttle no matter what they set.
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-5/minute}
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
       STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH:-/app/storage}
       # Media S3 backend. STORAGE_BACKEND defaults to local; set

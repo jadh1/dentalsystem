@@ -333,7 +333,7 @@ async def setup(
 
 
 @router.post("/login", response_model=TokenResponse)
-@limiter.limit("5/minute")
+@limiter.limit(lambda: settings.LOGIN_RATE_LIMIT)
 async def login(
     request: Request,
     response: Response,

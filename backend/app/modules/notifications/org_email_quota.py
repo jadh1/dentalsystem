@@ -9,11 +9,12 @@ retry of the same logical send must never double-count against the
 organization's allowance.
 """
 
-from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.utils.dates import usage_period_start_utc
 
 from .models import OrganizationEmailQuota, OrganizationEmailQuotaReservation
 
@@ -22,10 +23,6 @@ from .models import OrganizationEmailQuota, OrganizationEmailQuotaReservation
 # for one. A conservative, documented constant applies whenever an
 # organization's own monthly_allowance_override is unset.
 _DEFAULT_MONTHLY_ALLOWANCE = 1000
-
-
-def _first_of_month() -> date:
-    return datetime.now(UTC).date().replace(day=1)
 
 
 class OrganizationEmailQuotaGuard:
@@ -39,7 +36,7 @@ class OrganizationEmailQuotaGuard:
         row = await db.get(OrganizationEmailQuota, organization_id, with_for_update=True)
         if row is None:
             row = OrganizationEmailQuota(
-                organization_id=organization_id, period_start=_first_of_month()
+                organization_id=organization_id, period_start=usage_period_start_utc()
             )
             db.add(row)
             try:
@@ -58,7 +55,7 @@ class OrganizationEmailQuotaGuard:
     def _roll_period(row: OrganizationEmailQuota) -> OrganizationEmailQuota:
         """Reset the period's counters when the calendar month has
         changed — lazy-on-read, no cron dependency."""
-        first = _first_of_month()
+        first = usage_period_start_utc()
         if row.period_start != first:
             row.period_start = first
             row.emails_sent_this_period = 0

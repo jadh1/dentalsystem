@@ -17,6 +17,7 @@ from app.core.auth.dependencies import (
 )
 from app.core.auth.models import Organization
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.dates import usage_period_start_utc
 from app.database import get_db
 
 from .domain_reconciliation import get_platform_max_total_domains, set_platform_max_total_domains
@@ -80,7 +81,7 @@ async def get_platform_email_quota(
     if quota is None:
         quota = OrganizationEmailQuota(
             organization_id=organization_id,
-            period_start=_first_of_this_month(),
+            period_start=usage_period_start_utc(),
         )
         db.add(quota)
         await db.flush()
@@ -120,7 +121,7 @@ async def update_platform_email_quota(
     if quota is None:
         quota = OrganizationEmailQuota(
             organization_id=organization_id,
-            period_start=_first_of_this_month(),
+            period_start=usage_period_start_utc(),
         )
         db.add(quota)
         await db.flush()
@@ -144,12 +145,6 @@ async def update_platform_email_quota(
             emails_sent_this_period=quota.emails_sent_this_period,
         )
     )
-
-
-def _first_of_this_month():
-    from datetime import UTC, datetime
-
-    return datetime.now(UTC).date().replace(day=1)
 
 
 @router.get(

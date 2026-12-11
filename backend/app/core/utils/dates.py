@@ -149,3 +149,22 @@ async def clinic_today_for(db: AsyncSession, clinic_id: UUID) -> date:
 async def clinic_day_bounds_for(db: AsyncSession, clinic_id: UUID) -> tuple[datetime, datetime]:
     """``clinic_day_bounds`` for a clinic known only by id."""
     return clinic_day_bounds(await effective_clinic_timezone(db, clinic_id))
+
+
+def usage_period_start_utc() -> date:
+    """The UTC-anchored first-of-month for monthly usage/quota-allowance
+    accounting shared identically by every organization (WhatsApp
+    message quota, email send quota) — deliberately NOT a clinic-local
+    calendar day. Same "UTC by design" choice already established for
+    Copilot's own LLM usage period (``app/modules/copilot/service.py``):
+    an organization's allowance resets on the same instant regardless of
+    its own or its clinics' timezone, so no two organizations' reset
+    times drift apart based on configuration.
+
+    Centralizing the previously-duplicated inline expression here (was
+    ``datetime.now(UTC).date().replace(day=1)`` at each call site) is
+    what lets ``test_no_server_calendar_day.py`` continue to flag any
+    *other* raw UTC-day read as a real defect — this module is the one
+    file that guard already exempts.
+    """
+    return datetime.now(UTC).date().replace(day=1)

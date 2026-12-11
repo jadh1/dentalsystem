@@ -94,6 +94,10 @@ services:
       KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
       KAPSO_WEBHOOK_BASE_URL: ${KAPSO_WEBHOOK_BASE_URL:-}
       ALLOWED_ORIGINS: ${FRONTEND_URL}
+      # Previously never forwarded, same gap as EMAIL_*/KAPSO_*/COPILOT_*
+      # before their own fixes: an operator's .env change had zero effect
+      # on the real enforced /login throttle no matter what they set.
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-5/minute}
       # App and API live on different hosts here, so the session cookies
       # (ADR 0023) must be set on the shared parent domain, e.g.
       # ".your-domain.example" — host-only cookies of the API host would never

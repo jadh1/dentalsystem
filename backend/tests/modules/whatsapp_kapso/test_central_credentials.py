@@ -86,6 +86,28 @@ async def test_resolve_credentials_centrally_managed_missing_central_config_rais
         KapsoService.resolve_credentials(row)
 
 
+@pytest.mark.asyncio
+async def test_resolve_credentials_centrally_managed_resolves_api_key_with_no_webhook_secret_anywhere(
+    test_clinic, monkeypatch
+):
+    """A missing webhook secret must never block an api_key-only caller
+    (sending, template sync/provisioning, connection testing — 4 of this
+    function's 5 call sites discard the secret entirely). Only
+    ``verify_signature`` actually needs the secret, and it already treats
+    a falsy secret as "cannot verify" on its own (found via the
+    comprehensive system-wide audit, 2026-12-11: a centrally-managed
+    clinic with KAPSO_API_KEY configured but no webhook secret configured
+    anywhere — neither a per-clinic one nor the shared
+    KAPSO_WEBHOOK_SECRET — could not even send a message, though sending
+    has nothing to do with webhook-signature verification)."""
+    monkeypatch.setattr(settings, "KAPSO_API_KEY", "central-api-key")
+    monkeypatch.setattr(settings, "KAPSO_WEBHOOK_SECRET", "")
+    row = _centrally_managed_row(test_clinic.id)
+    api_key, webhook_secret = KapsoService.resolve_credentials(row)
+    assert api_key == "central-api-key"
+    assert not webhook_secret
+
+
 def test_credential_mode_derivation(test_clinic):
     assert _self_managed_row(test_clinic.id).credential_mode == "self_managed"
     assert _centrally_managed_row(test_clinic.id).credential_mode == "centrally_managed"
@@ -147,14 +169,10 @@ async def test_db_rejects_duplicate_kapso_customer_id_across_clinics(db_session,
     db_session.add(other_clinic)
     await db_session.flush()
 
-    db_session.add(
-        WhatsappKapsoSettings(clinic_id=test_clinic.id, kapso_customer_id="cus_shared")
-    )
+    db_session.add(WhatsappKapsoSettings(clinic_id=test_clinic.id, kapso_customer_id="cus_shared"))
     await db_session.commit()
 
-    db_session.add(
-        WhatsappKapsoSettings(clinic_id=other_clinic.id, kapso_customer_id="cus_shared")
-    )
+    db_session.add(WhatsappKapsoSettings(clinic_id=other_clinic.id, kapso_customer_id="cus_shared"))
     with pytest.raises(IntegrityError):
         await db_session.commit()
 
