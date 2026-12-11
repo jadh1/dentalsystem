@@ -273,3 +273,34 @@ async def test_deleting_active_domain_clears_organization_settings_pointer(
 
     settings_row = await db_session.get(OrganizationEmailSettings, org.id)
     assert settings_row.active_domain_id is None
+
+
+@pytest.mark.asyncio
+async def test_entitlement_endpoint_reports_entitled_org(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """SUB-K task 8: a narrow, read-only entitlement subset — never the
+    commercial allowance/usage fields — so the frontend can show a
+    clear message instead of a doomed POST attempt."""
+    org = await _entitled_org(db_session, max_domains=3)
+    admin = await _org_admin(db_session, org.id, "entitlement-read-admin@example.com")
+    await db_session.commit()
+
+    r = await client.get(f"{DOMAINS_URL}/entitlement", headers=_headers(admin))
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["custom_domains_enabled"] is True
+    assert r.json()["data"]["max_domains"] == 3
+    assert r.json()["data"]["current_domain_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_entitlement_endpoint_reports_not_entitled_org(
+    client: AsyncClient, db_session: AsyncSession
+):
+    org = await _org(db_session)
+    admin = await _org_admin(db_session, org.id, "entitlement-not-entitled-admin@example.com")
+    await db_session.commit()
+
+    r = await client.get(f"{DOMAINS_URL}/entitlement", headers=_headers(admin))
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["custom_domains_enabled"] is False

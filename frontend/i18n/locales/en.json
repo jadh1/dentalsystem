@@ -1612,6 +1612,39 @@
       "errors": {
         "fetchFailed": "Could not load integration health"
       }
+    },
+    "organizationDomains": {
+      "title": "Sending domains",
+      "description": "Register and verify your organization's own domain to send email as yourselves instead of the platform default.",
+      "addDomain": "Add domain",
+      "accessDenied": "You don't have organization-admin access here.",
+      "notEntitled": "Your organization doesn't have custom sending domains enabled. Contact your platform administrator.",
+      "noDomains": "No domains registered yet.",
+      "verifyNow": "Verify now",
+      "remove": "Remove",
+      "hostname": "Domain name",
+      "removeConfirmTitle": "Remove this domain?",
+      "removeConfirmBody": "Remove {hostname}? Any email identity using this domain will fall back to the platform default.",
+      "added": "Domain added",
+      "removed": "Domain removed",
+      "recordType": "Type",
+      "recordName": "Name",
+      "recordValue": "Value",
+      "errors": {
+        "fetchFailed": "Could not load domains",
+        "addFailed": "Could not add domain",
+        "verifyFailed": "Could not verify domain",
+        "removeFailed": "Could not remove domain"
+      },
+      "status": {
+        "not_started": "Not started",
+        "pending": "Pending verification",
+        "verified": "Verified",
+        "failed": "Failed",
+        "creating": "Creating...",
+        "deleting": "Removing...",
+        "stuck": "Needs reverification"
+      }
     }
   },
   "selector": {

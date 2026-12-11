@@ -42,6 +42,7 @@ from .domain_reconciliation import (
 )
 from .models import OrganizationEmailDomain, OrganizationEmailQuota, OrganizationEmailSettings
 from .schemas import (
+    OrganizationDomainEntitlementResponse,
     OrganizationEmailDomainCreate,
     OrganizationEmailDomainResponse,
     OrganizationEmailSettingsResponse,
@@ -204,6 +205,35 @@ async def create_email_domain(
         )
 
     return ApiResponse(data=_domain_to_response(row))
+
+
+@router.get(
+    "/email-domains/entitlement",
+    response_model=ApiResponse[OrganizationDomainEntitlementResponse],
+)
+async def get_email_domain_entitlement(
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("org_email_domains.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationDomainEntitlementResponse]:
+    """SUB-K task 8: a narrow, read-only entitlement subset of
+    ``OrganizationEmailQuota`` — never the commercial allowance/usage
+    fields, which stay platform-only even for reading. Registered
+    before ``/email-domains/{domain_id}`` so "entitlement" is never
+    swallowed by that route's own UUID path parameter."""
+    quota = await db.get(OrganizationEmailQuota, ctx.organization_id)
+    current_count = await db.scalar(
+        select(func.count())
+        .select_from(OrganizationEmailDomain)
+        .where(OrganizationEmailDomain.organization_id == ctx.organization_id)
+    )
+    return ApiResponse(
+        data=OrganizationDomainEntitlementResponse(
+            custom_domains_enabled=bool(quota and quota.custom_domains_enabled),
+            max_domains=quota.max_domains if quota else 0,
+            current_domain_count=current_count or 0,
+        )
+    )
 
 
 @router.get("/email-domains", response_model=ApiResponse[list[OrganizationEmailDomainResponse]])

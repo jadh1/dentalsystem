@@ -649,3 +649,15 @@ class PlatformDomainCapResponse(BaseModel):
 
 class PlatformDomainCapUpdate(BaseModel):
     limit: int = Field(ge=0)
+
+
+class OrganizationDomainEntitlementResponse(BaseModel):
+    """Read-only entitlement subset of ``OrganizationEmailQuota`` an
+    org admin may see (SUB-K task 8) — never the commercial/billing
+    fields (allowance, usage counters), which stay platform-only even
+    for reading. Needed so the frontend can show a clear entitlement
+    message instead of a doomed ``POST`` attempt."""
+
+    custom_domains_enabled: bool
+    max_domains: int
+    current_domain_count: int

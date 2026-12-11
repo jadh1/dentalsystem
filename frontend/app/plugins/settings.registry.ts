@@ -96,6 +96,21 @@ export default defineNuxtPlugin(() => {
     order: 40
   })
 
+  // SUB-K: Resend domain verification lifecycle — the frontend half of
+  // `/api/v1/notifications/organizations/email-domains`. Same
+  // self-gating shape as OrganizationMembersPage.vue above (no
+  // `permission:` gate here either, for the identical reason).
+  registerSettingsPage({
+    path: 'organization-domains',
+    category: 'people',
+    labelKey: 'settings.organizationDomains.title',
+    descriptionKey: 'settings.organizationDomains.description',
+    icon: 'i-lucide-globe',
+    component: () => import('~/components/settings/pages/OrganizationDomainsPage.vue'),
+    searchKeywords: ['domain', 'dominio', 'dns', 'sending domain', 'resend', 'email domain'],
+    order: 41
+  })
+
   // B12 — frontend for the existing core/agents approval queue
   // (agents.supervise). Grouped with copilot's own settings entry
   // (category 'integrations') since it's the human-review side of the
