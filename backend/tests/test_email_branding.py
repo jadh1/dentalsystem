@@ -69,7 +69,7 @@ async def test_send_templated_injects_clinic_logo_from_db(db_session, test_clini
     service = _service()
     captured = {}
 
-    async def _fake_send(message):
+    async def _fake_send(message, idempotency_key=None):
         captured["html"] = message.body_html
         from app.core.email.providers.base import EmailResult, EmailStatus
 
@@ -100,7 +100,7 @@ async def test_send_templated_derives_plain_text_when_no_txt_file_exists():
     service = _service()
     captured = {}
 
-    async def _fake_send(message):
+    async def _fake_send(message, idempotency_key=None):
         captured["text"] = message.body_text
         from app.core.email.providers.base import EmailResult, EmailStatus
 

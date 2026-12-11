@@ -52,6 +52,14 @@ services:
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # Versioned credential keyring (SUB-J task 3) — EMAIL_ENCRYPTION_
+      # KEYRING is dict-typed, same JSON-parsing rule as RESEND_TEST_
+      # RECIPIENT_ALLOWLIST below: an unset env var falls back to the
+      # field's own {} default, but a literally empty string fails to
+      # parse, so the forwarded default must itself be valid JSON ({}).
+      EMAIL_ENCRYPTION_KEYRING: ${EMAIL_ENCRYPTION_KEYRING:-{}}
+      EMAIL_ENCRYPTION_KEY_CURRENT_VERSION: ${EMAIL_ENCRYPTION_KEY_CURRENT_VERSION:-1}
+      EMAIL_ENCRYPTION_RETIRED_VERSIONS: ${EMAIL_ENCRYPTION_RETIRED_VERSIONS:-[]}
       # EMAIL_FROM_NAME is derived from DENTISFLOW_PRODUCT_NAME, not
       # forwarded as its own setting.
       # Resend native HTTP provider (EMAIL_PROVIDER=resend). See the
