@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.core.auth.models import Clinic
-from app.modules.patients.models import Patient, PatientSequence
+from app.modules.patients.models import PatientSequence
 from app.modules.patients.service import PatientService
 from tests.conftest import TEST_DATABASE_URL
 

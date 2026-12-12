@@ -238,9 +238,7 @@ class _FakeS3Client:
         from datetime import UTC, datetime
 
         yield {
-            "Contents": [
-                {"Key": key, "LastModified": datetime.now(UTC)} for key in self._objects
-            ]
+            "Contents": [{"Key": key, "LastModified": datetime.now(UTC)} for key in self._objects]
         }
 
     def get_object(self, Bucket, Key):  # noqa: N803 - mirrors boto3's own param casing
@@ -251,7 +249,9 @@ def _patch_boto3_session(monkeypatch, objects: dict[str, bytes]):
     import boto3
 
     client = _FakeS3Client(objects)
-    monkeypatch.setattr(boto3, "Session", lambda **_kw: type("S", (), {"client": lambda self, *a, **k: client})())
+    monkeypatch.setattr(
+        boto3, "Session", lambda **_kw: type("S", (), {"client": lambda self, *a, **k: client})()
+    )
 
 
 def test_cmd_backup_s3_mode_actually_backs_up_the_bucket(

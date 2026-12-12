@@ -51,9 +51,7 @@ async def _list_clinics_with_settings() -> list[tuple[UUID, dict, str]]:
                 select(
                     Clinic.id,
                     Clinic.settings,
-                    func.coalesce(Clinic.timezone, Organization.timezone, "UTC").label(
-                        "timezone"
-                    ),
+                    func.coalesce(Clinic.timezone, Organization.timezone, "UTC").label("timezone"),
                 ).outerjoin(Organization, Organization.id == Clinic.organization_id)
             )
         ).all()

@@ -59,9 +59,7 @@ _DEFAULT_TIME_FORMAT = "12h"
 
 def upgrade() -> None:
     op.add_column("organizations", sa.Column("timezone", sa.String(length=64), nullable=True))
-    op.add_column(
-        "organizations", sa.Column("date_format", sa.String(length=10), nullable=True)
-    )
+    op.add_column("organizations", sa.Column("date_format", sa.String(length=10), nullable=True))
     op.add_column("organizations", sa.Column("time_format", sa.String(length=3), nullable=True))
 
     # clinics.timezone must become nullable BEFORE the backfill below can
@@ -109,9 +107,7 @@ def upgrade() -> None:
     # values are untouched — they keep resolving to exactly what they
     # resolved to before, now as an explicit override instead of the only
     # value that ever existed.
-    op.execute(
-        f"UPDATE organizations SET timezone = '{_DEFAULT_TIMEZONE}' WHERE timezone IS NULL"
-    )
+    op.execute(f"UPDATE organizations SET timezone = '{_DEFAULT_TIMEZONE}' WHERE timezone IS NULL")
     op.execute(
         f"UPDATE organizations SET date_format = '{_DEFAULT_DATE_FORMAT}' WHERE date_format IS NULL"
     )

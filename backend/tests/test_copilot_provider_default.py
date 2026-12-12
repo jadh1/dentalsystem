@@ -19,7 +19,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.core.auth.models import Clinic, ClinicMembership
+from app.core.auth.models import Clinic
 from app.modules.copilot.service import CopilotSettingsService
 
 

@@ -366,7 +366,9 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
 
             # Get clinic
             result = await db.execute(
-                select(Clinic).options(selectinload(Clinic.organization)).where(Clinic.id == clinic_id)
+                select(Clinic)
+                .options(selectinload(Clinic.organization))
+                .where(Clinic.id == clinic_id)
             )
             clinic = result.scalar_one_or_none()
 

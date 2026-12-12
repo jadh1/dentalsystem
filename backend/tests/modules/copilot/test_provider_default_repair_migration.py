@@ -119,9 +119,13 @@ def test_upgrade_skips_entirely_when_deployment_has_its_own_working_openai_key(
 ) -> None:
     """An "openai" clinic on a deployment that actually configured
     OPENAI_API_KEY is working, not orphaned — the repair must not touch it."""
-    monkeypatch.setattr(migration.op, "get_bind", lambda: (_ for _ in ()).throw(
-        AssertionError("must not touch the DB when OPENAI_API_KEY is configured")
-    ))
+    monkeypatch.setattr(
+        migration.op,
+        "get_bind",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("must not touch the DB when OPENAI_API_KEY is configured")
+        ),
+    )
     from app.config import settings as app_settings
 
     monkeypatch.setattr(app_settings, "OPENAI_API_KEY", "sk-real-openai-key")

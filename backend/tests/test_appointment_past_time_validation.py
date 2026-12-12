@@ -94,9 +94,7 @@ async def test_migration_import_style_direct_service_call_is_unaffected(
 
     clinic_id = await _clinic(db_session, "America/Lima")
     cabinet = Cabinet(id=uuid4(), clinic_id=clinic_id, name="Room 1", color="#000000")
-    patient = Patient(
-        id=uuid4(), clinic_id=clinic_id, first_name="Historical", last_name="Patient"
-    )
+    patient = Patient(id=uuid4(), clinic_id=clinic_id, first_name="Historical", last_name="Patient")
     professional = User(
         id=uuid4(),
         email=f"dentist-{uuid4().hex[:8]}@test.clinic",

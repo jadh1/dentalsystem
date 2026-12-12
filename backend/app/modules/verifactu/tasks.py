@@ -205,5 +205,3 @@ async def _notify_rejected(payload: dict) -> None:
         # synchronously); now it is also what makes every enqueued alert
         # durable, so it must run even when `settings` is None.
         await db.commit()
-
-

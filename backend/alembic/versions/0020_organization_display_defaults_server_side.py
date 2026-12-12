@@ -38,9 +38,7 @@ _DEFAULT_TIME_FORMAT = "12h"
 
 
 def upgrade() -> None:
-    op.alter_column(
-        "organizations", "timezone", server_default=sa.text(f"'{_DEFAULT_TIMEZONE}'")
-    )
+    op.alter_column("organizations", "timezone", server_default=sa.text(f"'{_DEFAULT_TIMEZONE}'"))
     op.alter_column(
         "organizations", "date_format", server_default=sa.text(f"'{_DEFAULT_DATE_FORMAT}'")
     )

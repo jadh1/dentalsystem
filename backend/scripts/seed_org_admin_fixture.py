@@ -78,7 +78,9 @@ async def main() -> None:
             )
         )
         await db.commit()
-        print(f"created user {user.id} ({ORG_ADMIN_EMAIL}), organization {first_clinic.organization_id}")
+        print(
+            f"created user {user.id} ({ORG_ADMIN_EMAIL}), organization {first_clinic.organization_id}"
+        )
 
 
 if __name__ == "__main__":

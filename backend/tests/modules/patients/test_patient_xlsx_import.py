@@ -83,7 +83,9 @@ def test_xlsx_numeric_phone_cell_strips_trailing_zero_decimal_and_is_flagged_amb
 
 
 def test_xlsx_unnormalizable_numeric_phone_is_a_row_error_not_a_guess() -> None:
-    content = _build_test_xlsx(headers=["first_name", "last_name", "phone"], rows=[["Ana", "Garcia", 12]])
+    content = _build_test_xlsx(
+        headers=["first_name", "last_name", "phone"], rows=[["Ana", "Garcia", 12]]
+    )
     valid, errors, total, lines, detected, warnings = validate_patient_file(
         content, filename="patients.xlsx", clinic_country="LB"
     )
@@ -145,7 +147,9 @@ def test_xlsx_with_excessive_compression_ratio_is_rejected() -> None:
         validate_patient_file(bomb, filename="patients.xlsx", clinic_country="LB")
 
 
-def test_xlsx_with_excessive_total_uncompressed_size_across_many_small_entries_is_rejected() -> None:
+def test_xlsx_with_excessive_total_uncompressed_size_across_many_small_entries_is_rejected() -> (
+    None
+):
     each = 100 * 1024  # under both the per-entry cap and the ratio cap on its own
     count = 600  # 600 * 100 KiB ≈ 58.6 MiB, over the 50 MiB total cap
     assert each < MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES

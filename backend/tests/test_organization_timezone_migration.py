@@ -160,7 +160,9 @@ def _org_settings(org_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[str, str, s
             "WHERE id = ANY($1::uuid[])",
             org_ids,
         )
-        return {row["id"]: (row["timezone"], row["date_format"], row["time_format"]) for row in rows}
+        return {
+            row["id"]: (row["timezone"], row["date_format"], row["time_format"]) for row in rows
+        }
 
     return asyncio.run(_run(_do))
 
@@ -172,7 +174,13 @@ def test_organization_timezone_migration_preserves_effective_timezones_and_round
         _alembic("upgrade", _PRE)
 
         ids = _seed_pre_migration_data()
-        clinic_keys = ["clinic_one", "clinic_same_a", "clinic_same_b", "clinic_diff_a", "clinic_diff_b"]
+        clinic_keys = [
+            "clinic_one",
+            "clinic_same_a",
+            "clinic_same_b",
+            "clinic_diff_a",
+            "clinic_diff_b",
+        ]
         clinic_ids = [ids[k] for k in clinic_keys]
 
         # Effective timezone BEFORE the migration: at this schema version
@@ -193,7 +201,9 @@ def test_organization_timezone_migration_preserves_effective_timezones_and_round
                 f"clinic {cid} effective timezone changed: {before[cid]!r} -> {after[cid]!r}"
             )
 
-        org_cfg = _org_settings([ids["org_empty"], ids["org_one"], ids["org_same"], ids["org_diff"]])
+        org_cfg = _org_settings(
+            [ids["org_empty"], ids["org_one"], ids["org_same"], ids["org_diff"]]
+        )
         # Zero-clinic org: nothing to promote, gets the product default.
         assert org_cfg[ids["org_empty"]] == ("Asia/Beirut", "DD/MM/YYYY", "12h")
         # One-clinic org: that clinic's own value is promoted.

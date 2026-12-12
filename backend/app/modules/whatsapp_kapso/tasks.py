@@ -47,9 +47,7 @@ async def process_staged_whatsapp_platform_events() -> None:
         async with async_session_maker() as db:
             processed = await KapsoService.process_staged_platform_events(db)
             if processed:
-                logger.debug(
-                    "whatsapp_kapso platform-event tick processed %d event(s)", processed
-                )
+                logger.debug("whatsapp_kapso platform-event tick processed %d event(s)", processed)
     except Exception as exc:  # noqa: BLE001
         logger.error("whatsapp_kapso platform-event tick failed: %s", exc, exc_info=True)
 

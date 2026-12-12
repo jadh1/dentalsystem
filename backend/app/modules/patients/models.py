@@ -212,9 +212,7 @@ class PatientSequence(Base, TimestampMixin):
 
     __tablename__ = "patient_sequences"
 
-    clinic_id: Mapped[UUID] = mapped_column(
-        ForeignKey("clinics.id"), primary_key=True
-    )
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), primary_key=True)
     current_number: Mapped[int] = mapped_column(default=0)
 
 

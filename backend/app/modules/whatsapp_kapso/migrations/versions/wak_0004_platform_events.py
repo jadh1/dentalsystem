@@ -42,9 +42,7 @@ def upgrade() -> None:
         sa.Column("clinic_id", sa.UUID(), nullable=True),
         sa.Column("raw_body", sa.LargeBinary(), nullable=False),
         sa.Column("headers", postgresql.JSONB(), nullable=False),
-        sa.Column(
-            "status", sa.String(length=20), nullable=False, server_default="pending"
-        ),
+        sa.Column("status", sa.String(length=20), nullable=False, server_default="pending"),
         sa.Column("attempts", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="5"),
         sa.Column("error_message", sa.Text(), nullable=True),

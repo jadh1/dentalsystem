@@ -1,13 +1,12 @@
 """Tests for authentication endpoints."""
 
 from collections.abc import AsyncGenerator
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from uuid import uuid4
 
 from app.config import settings
 from app.core.auth.models import Clinic, ClinicMembership, Organization, User
@@ -203,13 +202,15 @@ async def test_me_resolves_display_preferences_from_organization(
     server-default fallback."""
     me = (await client.get("/api/v1/auth/me", headers=auth_headers)).json()["data"]
     org = Organization(
-        id=uuid4(), name="Resolved Org", timezone="Asia/Kolkata", date_format="MM/DD/YYYY", time_format="24h"
+        id=uuid4(),
+        name="Resolved Org",
+        timezone="Asia/Kolkata",
+        date_format="MM/DD/YYYY",
+        time_format="24h",
     )
     db_session.add(org)
     await db_session.flush()
-    clinic = Clinic(
-        id=uuid4(), name="Org Clinic", tax_id="B22222222", organization_id=org.id
-    )
+    clinic = Clinic(id=uuid4(), name="Org Clinic", tax_id="B22222222", organization_id=org.id)
     db_session.add(clinic)
     await db_session.flush()
     db_session.add(

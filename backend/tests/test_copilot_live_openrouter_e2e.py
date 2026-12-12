@@ -119,7 +119,5 @@ async def test_real_chat_turn_through_the_full_authenticated_stack(
     # Tenant isolation: a different clinic's admin must never see this
     # conversation, even knowing its id.
     other_headers = await _other_clinic_admin_headers(db_session)
-    other_resp = await client.get(
-        f"{SESSIONS}/{conversation_id}/messages", headers=other_headers
-    )
+    other_resp = await client.get(f"{SESSIONS}/{conversation_id}/messages", headers=other_headers)
     assert other_resp.status_code == 404

@@ -201,7 +201,9 @@ async def test_me_reports_verification_status(
 
 
 @pytest.mark.asyncio
-async def test_setup_creates_unverified_admin(client: AsyncClient, db_session: AsyncSession) -> None:
+async def test_setup_creates_unverified_admin(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
     r = await client.post(
         SETUP_URL,
         json={

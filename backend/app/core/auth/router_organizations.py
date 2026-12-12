@@ -188,9 +188,7 @@ async def list_my_organizations(
     return ApiResponse(data=result)
 
 
-@router.get(
-    "/regional-settings", response_model=ApiResponse[OrganizationRegionalSettingsResponse]
-)
+@router.get("/regional-settings", response_model=ApiResponse[OrganizationRegionalSettingsResponse])
 async def get_organization_regional_settings(
     ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
     _: Annotated[None, Depends(require_org_permission("admin.organizations.read"))],
@@ -209,9 +207,7 @@ async def get_organization_regional_settings(
     )
 
 
-@router.put(
-    "/regional-settings", response_model=ApiResponse[OrganizationRegionalSettingsResponse]
-)
+@router.put("/regional-settings", response_model=ApiResponse[OrganizationRegionalSettingsResponse])
 async def update_organization_regional_settings(
     data: OrganizationRegionalSettingsUpdate,
     ctx: Annotated[OrganizationContext, Depends(get_organization_context)],

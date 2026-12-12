@@ -30,7 +30,13 @@ from app.modules.patients.models import Patient
 
 
 async def _world(db: AsyncSession) -> dict[str, UUID]:
-    clinic = Clinic(id=uuid4(), name="Override Test Clinic", tax_id=f"B{uuid4().hex[:8]}", timezone="UTC", settings={})
+    clinic = Clinic(
+        id=uuid4(),
+        name="Override Test Clinic",
+        tax_id=f"B{uuid4().hex[:8]}",
+        timezone="UTC",
+        settings={},
+    )
     professional = User(
         id=uuid4(),
         email=f"dentist-{uuid4().hex[:8]}@test.clinic",
@@ -63,7 +69,9 @@ def _future_appointment_data(world: dict[str, UUID]) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_override_flag_and_reason_land_in_the_activity_journal(db_session: AsyncSession) -> None:
+async def test_override_flag_and_reason_land_in_the_activity_journal(
+    db_session: AsyncSession,
+) -> None:
     world = await _world(db_session)
     data = {
         **_future_appointment_data(world),
@@ -74,13 +82,17 @@ async def test_override_flag_and_reason_land_in_the_activity_journal(db_session:
     appointment = await AppointmentService.create_appointment(db_session, world["clinic_id"], data)
 
     rows = (
-        await db_session.execute(
-            select(ActivityJournalEntry).where(
-                ActivityJournalEntry.event_type == "appointment.scheduled",
-                ActivityJournalEntry.source_entity_id == appointment.id,
+        (
+            await db_session.execute(
+                select(ActivityJournalEntry).where(
+                    ActivityJournalEntry.event_type == "appointment.scheduled",
+                    ActivityJournalEntry.source_entity_id == appointment.id,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
     payload = rows[0].payload
     assert payload["outside_hours_override"] is True
@@ -88,20 +100,26 @@ async def test_override_flag_and_reason_land_in_the_activity_journal(db_session:
 
 
 @pytest.mark.asyncio
-async def test_ordinary_appointment_without_override_is_not_flagged(db_session: AsyncSession) -> None:
+async def test_ordinary_appointment_without_override_is_not_flagged(
+    db_session: AsyncSession,
+) -> None:
     world = await _world(db_session)
     appointment = await AppointmentService.create_appointment(
         db_session, world["clinic_id"], _future_appointment_data(world)
     )
 
     rows = (
-        await db_session.execute(
-            select(ActivityJournalEntry).where(
-                ActivityJournalEntry.event_type == "appointment.scheduled",
-                ActivityJournalEntry.source_entity_id == appointment.id,
+        (
+            await db_session.execute(
+                select(ActivityJournalEntry).where(
+                    ActivityJournalEntry.event_type == "appointment.scheduled",
+                    ActivityJournalEntry.source_entity_id == appointment.id,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
     payload = rows[0].payload
     assert payload["outside_hours_override"] is False
@@ -109,7 +127,9 @@ async def test_ordinary_appointment_without_override_is_not_flagged(db_session: 
 
 
 @pytest.mark.asyncio
-async def test_outside_hours_override_is_not_a_real_appointment_column(db_session: AsyncSession) -> None:
+async def test_outside_hours_override_is_not_a_real_appointment_column(
+    db_session: AsyncSession,
+) -> None:
     """The two fields are audit-only — popped from ``data`` before the
     Appointment(**data) construction. If a future refactor accidentally
     stops popping them, this raises TypeError (unexpected keyword

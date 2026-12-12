@@ -51,7 +51,9 @@ def test_validate_rejects_missing_header_and_bad_encoding() -> None:
     # Unrecognized headers with no column_mapping are no longer a hard
     # rejection (Task 11): the caller gets detected_headers back to
     # drive a mapping UI instead of a 422.
-    valid, errors, total, lines, detected, _warnings = validate_patient_csv(b"nombre,apellido\nJuan,Perez\n")
+    valid, errors, total, lines, detected, _warnings = validate_patient_csv(
+        b"nombre,apellido\nJuan,Perez\n"
+    )
     assert detected == ["nombre", "apellido"]
     assert valid == [] and errors == [] and total == 0 and lines == []
     with pytest.raises(CsvImportError):
@@ -317,7 +319,9 @@ async def test_intra_file_duplicates_match_regardless_of_case(
 
 def test_full_name_column_splits_into_first_and_last() -> None:
     content = b"full_name,phone\nAna Garcia,+34600111222\n"
-    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert not errors
     assert valid[0].first_name == "Ana"
     assert valid[0].last_name == "Garcia"
@@ -325,7 +329,9 @@ def test_full_name_column_splits_into_first_and_last() -> None:
 
 def test_full_name_single_word_uses_placeholder_last_name() -> None:
     content = b"full_name,phone\nMadonna,+34600111222\n"
-    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert not errors
     assert valid[0].first_name == "Madonna"
     assert valid[0].last_name == "—"  # same placeholder migration_import uses
@@ -339,7 +345,9 @@ def test_phone_normalized_at_ingest_using_clinic_country() -> None:
 
 def test_unnormalizable_phone_is_a_row_error_not_a_stored_guess() -> None:
     content = b"first_name,last_name,phone\nAna,Garcia,not-a-number\n"
-    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert valid == []
     assert len(errors) == 1
     assert "phone" in errors[0]["message"].lower()
@@ -353,7 +361,9 @@ async def test_intra_file_phone_and_name_repeat_uses_the_same_rule_as_database_m
     exact same tier the database check uses — not a separate, weaker
     national_id/email-only same-file rule."""
     content = b"first_name,last_name,phone\nAna,Garcia,+34600111222\nAna,Garcia,+34600111222\n"
-    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert not errors
     duplicates = await find_duplicate_lines(
         db_session, test_clinic.id, valid, lines, default_country="LB"
@@ -375,7 +385,9 @@ async def test_dry_run_and_commit_agree_on_the_same_duplicate(
         {"first_name": "Ana", "last_name": "Garcia", "phone": "+34600111222"},
     )
     content = b"first_name,last_name,phone\nAna,Garcia,+34600111222\n"
-    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert not errors
     duplicates = await find_duplicate_lines(
         db_session, test_clinic.id, valid, lines, default_country="LB"
@@ -411,7 +423,9 @@ async def test_import_never_queues_notifications_or_webhooks(
         f"P{i},Test,70{i:06d}".encode() for i in range(1000)
     )
     content += b"\n"
-    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, _detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert not errors
     assert len(valid) == 1000
     created, skipped = await import_patients(
@@ -428,7 +442,9 @@ async def test_import_never_queues_notifications_or_webhooks(
 
 def test_unmapped_headers_return_detected_headers_and_no_rows() -> None:
     content = b"Name,Phone\nAna Garcia,+34600111222\n"
-    valid, errors, total, lines, detected, _warnings = validate_patient_csv(content, clinic_country="LB")
+    valid, errors, total, lines, detected, _warnings = validate_patient_csv(
+        content, clinic_country="LB"
+    )
     assert detected == ["Name", "Phone"]
     assert valid == []
     assert errors == []

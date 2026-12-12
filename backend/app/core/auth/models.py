@@ -59,9 +59,7 @@ class Organization(Base, TimestampMixin):
     # override, never a competing authoritative value. Default matches
     # the pre-existing Lebanon signup preset (country_presets.py), now
     # promoted to the organization-level default for every new org.
-    timezone: Mapped[str] = mapped_column(
-        String(64), nullable=False, server_default="Asia/Beirut"
-    )
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, server_default="Asia/Beirut")
     # "DD/MM/YYYY" | "MM/DD/YYYY" | "YYYY-MM-DD" — validated at the schema
     # layer (schemas.py), not by a DB constraint (same convention as
     # Clinic.timezone, which also relies on application-level IANA

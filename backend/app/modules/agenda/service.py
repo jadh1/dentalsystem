@@ -417,7 +417,9 @@ class AppointmentService:
             data["cabinet"] = None
 
     @staticmethod
-    async def reject_if_start_in_past(db: AsyncSession, clinic_id: UUID, start_time: datetime) -> None:
+    async def reject_if_start_in_past(
+        db: AsyncSession, clinic_id: UUID, start_time: datetime
+    ) -> None:
         """Hard-fail ordinary scheduling of a start time already in the past.
 
         Called from the router (not from ``create_appointment``/

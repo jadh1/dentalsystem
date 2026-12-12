@@ -51,6 +51,7 @@ def _zip_bomb_bytes() -> bytes:
         zf.writestr("bomb.xml", b"0" * (25 * 1024 * 1024))
     return buf.getvalue()
 
+
 # Every notification type's auto_send flipped True, deliberately — suppression
 # (Task 3) must override this, not depend on nothing being configured to fire
 # in the first place. Three of these (budget_sent, welcome, invoice_sent)
@@ -93,9 +94,11 @@ async def test_1000_row_import_sends_zero_external_communications(
     )
     await db_session.commit()
 
-    content = "first_name,last_name,phone\n" + "\n".join(
-        f"P{i},Test,70{i:06d}" for i in range(1000)
-    ) + "\n"
+    content = (
+        "first_name,last_name,phone\n"
+        + "\n".join(f"P{i},Test,70{i:06d}" for i in range(1000))
+        + "\n"
+    )
     response = await client.post(
         "/api/v1/patients/import.csv?dry_run=false",
         files={"file": ("patients.csv", content.encode(), "text/csv")},

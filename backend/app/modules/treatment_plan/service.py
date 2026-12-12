@@ -746,7 +746,9 @@ class TreatmentPlanService:
                     scope="global_mouth",
                 )
                 items.append(
-                    await TreatmentPlanService.add_item(db, clinic_id, plan_id, {"treatment_id": treatment.id})
+                    await TreatmentPlanService.add_item(
+                        db, clinic_id, plan_id, {"treatment_id": treatment.id}
+                    )
                 )
         return items
 

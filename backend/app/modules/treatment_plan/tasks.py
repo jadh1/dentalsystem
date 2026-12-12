@@ -113,9 +113,7 @@ async def auto_close_expired_plans() -> None:
                 select(
                     Clinic.id,
                     Clinic.settings,
-                    func.coalesce(Clinic.timezone, Organization.timezone, "UTC").label(
-                        "timezone"
-                    ),
+                    func.coalesce(Clinic.timezone, Organization.timezone, "UTC").label("timezone"),
                 ).outerjoin(Organization, Organization.id == Clinic.organization_id)
             )
         ).all()

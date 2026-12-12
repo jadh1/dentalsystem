@@ -241,7 +241,9 @@ def test_verify_platform_signature_accepts_correct_and_rejects_forged():
 @pytest.mark.asyncio
 async def test_stage_platform_event_persists_new_event(db_session):
     body = _event("whatsapp.phone_number.created")
-    event = await KapsoService.stage_platform_event(db_session, body, {"Content-Type": "application/json"})
+    event = await KapsoService.stage_platform_event(
+        db_session, body, {"Content-Type": "application/json"}
+    )
     await db_session.commit()
     assert event is not None
     assert event.status == "pending"
@@ -259,11 +261,7 @@ async def test_stage_platform_event_duplicate_delivery_is_a_noop(db_session):
     assert first is not None
     assert second is None
     count = (
-        await db_session.execute(
-            select(
-                func.count()
-            ).select_from(WhatsappKapsoPlatformEvent)
-        )
+        await db_session.execute(select(func.count()).select_from(WhatsappKapsoPlatformEvent))
     ).scalar()
     assert count == 1
 
@@ -321,11 +319,7 @@ async def test_phone_number_created_auto_registers_webhook_and_connects(
     assert captured["url"] == "https://backend.example.com/api/v1/whatsapp_kapso/webhook"
     assert "whatsapp.message.received" in captured["events"]
 
-    event = (
-        await db_session.execute(
-            select(WhatsappKapsoPlatformEvent)
-        )
-    ).scalar_one()
+    event = (await db_session.execute(select(WhatsappKapsoPlatformEvent))).scalar_one()
     assert event.status == "done"
     assert event.clinic_id == test_clinic.id
 
@@ -343,11 +337,7 @@ async def test_unknown_customer_is_staged_but_not_applied_anywhere(db_session):
     processed = await KapsoService.process_staged_platform_events(db_session)
     assert processed == 1
 
-    event = (
-        await db_session.execute(
-            select(WhatsappKapsoPlatformEvent)
-        )
-    ).scalar_one()
+    event = (await db_session.execute(select(WhatsappKapsoPlatformEvent))).scalar_one()
     assert event.status == "done"
     assert event.clinic_id is None
 
@@ -390,11 +380,7 @@ async def test_phone_number_created_rejects_cross_organization_collision(
     processed = await KapsoService.process_staged_platform_events(db_session)
     assert processed == 1
 
-    event = (
-        await db_session.execute(
-            select(WhatsappKapsoPlatformEvent)
-        )
-    ).scalar_one()
+    event = (await db_session.execute(select(WhatsappKapsoPlatformEvent))).scalar_one()
     assert event.status == "failed"
     assert "already owned" in (event.error_message or "")
 
@@ -503,9 +489,5 @@ async def test_out_of_order_events_do_not_crash_processing(db_session, test_clin
 
     processed = await KapsoService.process_staged_platform_events(db_session)
     assert processed == 1
-    event = (
-        await db_session.execute(
-            select(WhatsappKapsoPlatformEvent)
-        )
-    ).scalar_one()
+    event = (await db_session.execute(select(WhatsappKapsoPlatformEvent))).scalar_one()
     assert event.status == "done"

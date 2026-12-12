@@ -38,13 +38,18 @@ import sys
 # terms. A package may legitimately dual-license with a permissive
 # option (e.g. "BSD-3-Clause OR GPL-2.0"); this flags it for a human
 # to confirm which election applies, it does not assume the worst one.
-_COPYLEFT_RE = re.compile(r"(^|[^A-Za-z])(GPL|LGPL|AGPL|MPL|EPL|CDDL|CPL|OSL|EUPL|SSPL)", re.IGNORECASE)
+_COPYLEFT_RE = re.compile(
+    r"(^|[^A-Za-z])(GPL|LGPL|AGPL|MPL|EPL|CDDL|CPL|OSL|EUPL|SSPL)", re.IGNORECASE
+)
 
 
 def main() -> int:
     uvx = shutil.which("uvx")
     if uvx is None:
-        print("uvx not found on PATH — install uv (https://docs.astral.sh/uv/) to run this audit.", file=sys.stderr)
+        print(
+            "uvx not found on PATH — install uv (https://docs.astral.sh/uv/) to run this audit.",
+            file=sys.stderr,
+        )
         return 1
 
     try:

@@ -150,8 +150,13 @@ def _validate_xlsx_zip_safety(content: bytes) -> None:
             raise CsvImportError(
                 f"'.xlsx' entry '{info.filename}' is larger than allowed when uncompressed"
             )
-        if info.compress_size > 0 and info.file_size / info.compress_size > MAX_XLSX_COMPRESSION_RATIO:
-            raise CsvImportError(f"'.xlsx' entry '{info.filename}' has a suspicious compression ratio")
+        if (
+            info.compress_size > 0
+            and info.file_size / info.compress_size > MAX_XLSX_COMPRESSION_RATIO
+        ):
+            raise CsvImportError(
+                f"'.xlsx' entry '{info.filename}' has a suspicious compression ratio"
+            )
         total_uncompressed += info.file_size
         if total_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
             raise CsvImportError("'.xlsx' file is larger than allowed when uncompressed")
@@ -168,7 +173,9 @@ def _xlsx_cell_to_str(value: object) -> tuple[str, bool]:
     if isinstance(value, bool):
         return str(value), False
     if isinstance(value, int | float):
-        return (str(int(value)) if isinstance(value, int) or value.is_integer() else repr(value)), True
+        return (
+            str(int(value)) if isinstance(value, int) or value.is_integer() else repr(value)
+        ), True
     if isinstance(value, datetime | date):
         return value.isoformat(), False
     return str(value).strip(), False
