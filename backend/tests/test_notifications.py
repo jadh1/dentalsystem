@@ -313,14 +313,17 @@ def test_every_enqueued_type_is_in_the_vocabulary():
     ).read_text()
     assert set(re.findall(r"key: '([a-z_]+)'", composable)) == set(PATIENT_NOTIFICATION_TYPES)
 
-    # The Kapso template mapping offers its own copy of the list, and its
-    # endpoint now answers 422 for a type outside it.
-    kapso = (
-        app_root / "modules/whatsapp_kapso/frontend/components/KapsoSettingsPage.vue"
-    ).read_text()
-    kapso_list = re.search(r"const NOTIFICATION_TYPES = \[(.*?)\]", kapso, re.S)
-    assert kapso_list, "the Kapso type list moved; update this guard"
-    assert set(re.findall(r"'([a-z_]+)'", kapso_list.group(1))) == set(PATIENT_NOTIFICATION_TYPES)
+    # The Kapso settings page's own copy of this list was removed in the
+    # "fully managed WhatsApp" mandate's Phase 7 rewrite (2026-12-10):
+    # KapsoSettingsPage.vue no longer exposes the manual notification-
+    # type-to-template mapping UI at all ("no raw inputs" was an explicit
+    # design goal — see that module's CLAUDE.md). The backend endpoint
+    # (`POST /templates/map`) is untouched and still answers 422 for a
+    # type outside the vocabulary; there is simply no frontend surface
+    # left to cross-check against. Confirmed by direct reading, not
+    # assumed, during the platform administration foundation's Stage 5
+    # verification (2026-12-10) when this assertion's own guard
+    # ("the Kapso type list moved; update this guard") correctly fired.
 
 
 @pytest.mark.asyncio
