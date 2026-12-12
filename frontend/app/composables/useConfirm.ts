@@ -26,7 +26,12 @@ function _useConfirm() {
   const instance = overlay.create(ConfirmDialog, { destroyOnClose: false })
 
   async function confirm(options: ConfirmOptions): Promise<boolean> {
-    const result = await instance.open(options).result
+    // `open` is required in `ComponentProps<typeof ConfirmDialog>` (Nuxt UI's
+    // overlay typing doesn't treat a `withDefaults` default as making it
+    // optional here) but is actually driven by the overlay system's own
+    // v-model — the literal below has no runtime effect, it only satisfies
+    // the type.
+    const result = await instance.open({ open: true, ...options }).result
     return result === true
   }
 

@@ -23,7 +23,15 @@ const { domains, entitlement, isLoading, accessDenied, fetchDomains, createDomai
 
 onMounted(fetchDomains)
 
-const sortedDomains = computed(() => [...domains.value].sort((a, b) => a.hostname.localeCompare(b.hostname)))
+// `computed()` results are DeepReadonly in templates (Volar) — re-materialize
+// the nested `dns_records.records` array too, same pattern as RolesPage.vue's
+// `sortedRoles`, so the click handlers below (which accept plain, mutable
+// `OrganizationEmailDomain`) type-check.
+const sortedDomains = computed(() =>
+  domains.value
+    .map(d => ({ ...d, dns_records: { records: d.dns_records.records ? [...d.dns_records.records] : undefined } }))
+    .sort((a, b) => a.hostname.localeCompare(b.hostname))
+)
 
 function statusColor(domain: OrganizationEmailDomain): 'success' | 'warning' | 'error' | 'neutral' {
   if (domain.status === 'verified') return isDomainUsable(domain) ? 'success' : 'warning'

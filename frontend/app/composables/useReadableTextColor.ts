@@ -15,11 +15,12 @@
 function relativeLuminance(hex: string): number {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex)
   if (!m) return 1 // unparsable input: fall back to the dark-text side
+  const [r, g, b] = m.slice(1) as [string, string, string]
   const channel = (hexPair: string) => {
     const c = parseInt(hexPair, 16) / 255
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
   }
-  return 0.2126 * channel(m[1]) + 0.7152 * channel(m[2]) + 0.0722 * channel(m[3])
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
 /** Dark near-black text, the same shade `--color-primary-solid-text` uses. */

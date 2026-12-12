@@ -7,6 +7,7 @@ import type {
 } from '~~/app/types'
 
 const { t } = useI18n()
+const { formatDateTime: formatDate } = useOrgDateTime()
 const { isAdmin } = usePermissions()
 const auth = useAuth()
 const {

@@ -26,7 +26,7 @@
  */
 import { parseDateOnly } from '~/utils/wallClock'
 
-type DateInput = string | Date
+type DateInput = string | Date | null | undefined
 
 function isDateOnly(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -38,7 +38,7 @@ function isDateOnly(value: string): boolean {
  * that must never shift) — `true` means `date` is a real instant that
  * still needs converting into the organization's IANA timezone.
  */
-function resolve(value: DateInput): { date: Date, applyTimeZone: boolean } {
+function resolve(value: string | Date): { date: Date, applyTimeZone: boolean } {
   if (value instanceof Date) return { date: value, applyTimeZone: false }
   if (isDateOnly(value)) return { date: parseDateOnly(value), applyTimeZone: false }
   return { date: new Date(value), applyTimeZone: true }
@@ -48,7 +48,7 @@ export function useOrgDateTime() {
   const { timezone, dateFormat, timeFormat } = useAuth()
   const { locale } = useLocale()
 
-  function dateParts(value: DateInput): { y: string, m: string, d: string } {
+  function dateParts(value: string | Date): { y: string, m: string, d: string } {
     const { date, applyTimeZone } = resolve(value)
     const opts: Intl.DateTimeFormatOptions = { year: 'numeric', month: '2-digit', day: '2-digit' }
     if (applyTimeZone) opts.timeZone = timezone.value
@@ -57,8 +57,9 @@ export function useOrgDateTime() {
     return { y: get('year'), m: get('month'), d: get('day') }
   }
 
-  /** `date_format`-shaped: `DD/MM/YYYY`, `MM/DD/YYYY`, or `YYYY-MM-DD`. */
+  /** `date_format`-shaped: `DD/MM/YYYY`, `MM/DD/YYYY`, or `YYYY-MM-DD`. `null`/`undefined` → `'—'`. */
   function formatDate(value: DateInput): string {
+    if (value === null || value === undefined) return '—'
     const { y, m, d } = dateParts(value)
     switch (dateFormat.value) {
       case 'MM/DD/YYYY': return `${m}/${d}/${y}`
@@ -67,8 +68,9 @@ export function useOrgDateTime() {
     }
   }
 
-  /** `time_format`-shaped: 12h (`06:30 PM`) or 24h (`18:30`). */
+  /** `time_format`-shaped: 12h (`06:30 PM`) or 24h (`18:30`). `null`/`undefined` → `'—'`. */
   function formatTime(value: DateInput): string {
+    if (value === null || value === undefined) return '—'
     const { date, applyTimeZone } = resolve(value)
     const opts: Intl.DateTimeFormatOptions = {
       // `2-digit` (not `numeric`): ICU's padding of a single-digit
@@ -85,7 +87,9 @@ export function useOrgDateTime() {
     return new Intl.DateTimeFormat(locale.value, opts).format(date)
   }
 
+  /** `null`/`undefined` → `'—'` (checked once here, not duplicated in `formatDate`+`formatTime`). */
   function formatDateTime(value: DateInput): string {
+    if (value === null || value === undefined) return '—'
     return `${formatDate(value)} ${formatTime(value)}`
   }
 
