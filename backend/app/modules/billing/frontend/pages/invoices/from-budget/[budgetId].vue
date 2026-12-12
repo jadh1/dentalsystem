@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import type { ApiResponse, BudgetDetail, BudgetItem, InvoiceItemFromBudget, Patient, VatType } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+// POST /invoices/from-budget needs billing.write — this page had no
+// guard at all, unlike /invoices' own gated "from budget" trigger.
+const { can } = usePermissions()
+if (!can(PERMISSIONS.billing.write)) await navigateTo('/invoices')
 const { fetchBudget } = useBudgets()
 const { createFromBudget } = useInvoices()
 const { currentClinic, fetchClinic, defaultPaymentTermDays } = useClinic()

@@ -7,6 +7,7 @@
  * - List of recorded conditions with hover linking
  * - Contextual CTA to create/continue treatment plan
  */
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 const props = defineProps<{
   patientId: string
@@ -19,6 +20,13 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+
+// `mode="diagnosis"` lets the chart add/delete conditions — a write
+// (odontogram.treatments.write), which `assistant` doesn't hold by
+// default (read-only per the module manifest). Fall back to the
+// chart's own existing view-only rendering rather than build a new one.
+const { can } = usePermissions()
+const canEditOdontogram = computed(() => can(PERMISSIONS.odontogram.treatmentsWrite))
 
 // ============================================================================
 // Composables
@@ -164,7 +172,7 @@ async function handleTreatmentsChanged() {
 
           <OdontogramChart
             :patient-id="patientId"
-            mode="diagnosis"
+            :mode="canEditOdontogram ? 'diagnosis' : 'view-only'"
             :highlighted-teeth-prop="hoveredTeeth"
             @tooth-hover="handleToothHover"
             @treatments-changed="handleTreatmentsChanged"

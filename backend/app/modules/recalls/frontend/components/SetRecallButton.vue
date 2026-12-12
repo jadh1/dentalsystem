@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 // Slot entry into `patient.summary.actions`. `<ModuleSlot>` passes
 // the slot ctx as a single `ctx` prop. Reads `do_not_contact` to
@@ -19,11 +20,12 @@ const props = defineProps<{
 const { t, locale } = useI18n()
 const open = ref(false)
 
+const { can } = usePermissions()
 const patient = computed(() => props.ctx?.patient)
 const doNotContact = computed(() => patient.value?.do_not_contact === true)
 const isArchived = computed(() => patient.value?.status === 'archived')
 const canSchedule = computed(
-  () => !!patient.value?.id && !doNotContact.value && !isArchived.value
+  () => !!patient.value?.id && !doNotContact.value && !isArchived.value && can(PERMISSIONS.recalls.write)
 )
 
 // Shared per-patient list — same useState that `RecallSummaryFeed`

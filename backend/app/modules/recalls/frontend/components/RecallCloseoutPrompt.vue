@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 // Slot entry into `appointment.completed.followup`. Receives an
 // `appointment` ctx with at least patient_id + treatment_type +
@@ -18,8 +19,9 @@ const emit = defineEmits<{ done: [] }>()
 const { t } = useI18n()
 const open = ref(false)
 
+const { can } = usePermissions()
 const patientId = computed(() => props.appointment.patient_id ?? null)
-const canPrompt = computed(() => !!patientId.value)
+const canPrompt = computed(() => !!patientId.value && can(PERMISSIONS.recalls.write))
 
 function openModal() {
   open.value = true

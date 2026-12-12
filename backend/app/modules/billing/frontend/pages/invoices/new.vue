@@ -7,8 +7,15 @@
  * underneath with the modal pre-opened, so that existing link keeps
  * working without touching the other component.
  */
+import { PERMISSIONS } from '~~/app/config/permissions'
+
 const route = useRoute()
 const router = useRouter()
+
+// Deep-link bypasses /invoices' own `v-if="can(billing.write)"` on the
+// "New invoice" trigger — guard the route itself too.
+const { can } = usePermissions()
+if (!can(PERMISSIONS.billing.write)) await navigateTo('/invoices')
 
 const comesFromPatient = computed(() => route.query.from === 'patient' && !!route.query.patient_id)
 

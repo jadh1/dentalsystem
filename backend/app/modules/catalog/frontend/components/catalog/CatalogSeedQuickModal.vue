@@ -5,11 +5,18 @@
  * server. Emits `saved` on success; "create my own" hands off to the
  * catalog page instead.
  */
+import { PERMISSIONS } from '~~/app/config/permissions'
+
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'update:open', v: boolean): void, (e: 'saved'): void }>()
 
 const { t } = useI18n()
 const catalog = useCatalog()
+// Reachable at catalog.read (the getting-started rule is an
+// informational nudge, visible more broadly) but POST /catalog/seed
+// requires catalog.admin — gate the actual write action here.
+const { can } = usePermissions()
+const canSeed = computed(() => can(PERMISSIONS.catalog.admin))
 
 const isOpen = computed({
   get: () => props.open,
@@ -68,6 +75,7 @@ function createOwn() {
             {{ t('catalog.onboarding.createOwn') }}
           </UButton>
           <UButton
+            v-if="canSeed"
             icon="i-lucide-download"
             :loading="isSeeding"
             class="min-h-11 sm:min-h-0"

@@ -22,6 +22,7 @@ import { PERMANENT_TEETH, DECIDUOUS_TEETH, TREATMENT_SHORTCUTS } from '~~/app/co
 import { calculateToothRange, getMultiToothConfig, isSameArch, multiToothLabel } from '~~/app/config/odontogramConstants'
 import { viewsForTooth } from '~~/app/utils/treatmentView'
 import { isSurfaceTreatment } from './TreatmentIcons'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 export type OdontogramMode = 'full' | 'view-only' | 'diagnosis' | 'planning'
 
@@ -147,7 +148,17 @@ const showLateral = true
 // Computed
 // ============================================================================
 
-const isReadonly = computed(() => props.mode === 'view-only' || isViewingHistory.value)
+// SA-7: enforced HERE, once, rather than trusting every current and
+// future caller to pass the right `mode` — a parent that forgets (or a
+// third call site nobody's audited yet) must still not be able to
+// mutate the chart without odontogram.treatments.write. `assistant`
+// holds odontogram.read only by default (module manifest) but DOES
+// hold treatment_plan.plans.write — the two are genuinely independent
+// privileges, not redundant with PlanDetailView's own check.
+const { can } = usePermissions()
+const isReadonly = computed(
+  () => props.mode === 'view-only' || isViewingHistory.value || !can(PERMISSIONS.odontogram.treatmentsWrite)
+)
 const isPlanningMode = computed(() => props.mode === 'planning')
 const isDiagnosisMode = computed(() => props.mode === 'diagnosis')
 

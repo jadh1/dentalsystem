@@ -2,10 +2,15 @@
 import { onMounted, ref, watch } from 'vue'
 import type { RecallSettings } from '../composables/useRecalls'
 import { errorDetail } from '~~/app/utils/error'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 const { t } = useI18n()
 const toast = useToast()
 const recallsApi = useRecalls()
+// This page is reachable at `recalls.read` (view-only roles can land
+// here) but every control below is a write — see settings.client.ts.
+const { can } = usePermissions()
+const canWrite = computed(() => can(PERMISSIONS.recalls.write))
 const { getCategoryLabel } = useTreatmentCatalog()
 const { categories: catalogCategories, getCategoryName, fetchCategories } = useCatalog()
 
@@ -126,6 +131,7 @@ function removeCategory(key: string) {
               min="0"
               max="60"
               class="w-full"
+              :disabled="!canWrite"
             >
               <template #trailing>
                 <span class="text-sm text-muted">{{ t('recalls.settings.months') }}</span>
@@ -151,6 +157,7 @@ function removeCategory(key: string) {
             <span class="text-subtle">→</span>
             <span class="flex-1">{{ t(`recalls.reasons.${row.reason}`) }}</span>
             <UButton
+              v-if="canWrite"
               icon="i-lucide-trash-2"
               :aria-label="t('common.delete')"
               variant="ghost"
@@ -160,7 +167,10 @@ function removeCategory(key: string) {
             />
           </li>
         </ul>
-        <div class="flex flex-col sm:flex-row sm:items-end gap-2 mt-3">
+        <div
+          v-if="canWrite"
+          class="flex flex-col sm:flex-row sm:items-end gap-2 mt-3"
+        >
           <UFormField
             :label="t('recalls.settings.categoryKeyLabel')"
             class="flex-1"
@@ -197,15 +207,24 @@ function removeCategory(key: string) {
       <UCard>
         <div class="space-y-3">
           <UFormField :label="t('recalls.settings.autoSuggest')">
-            <USwitch v-model="settings.auto_suggest_on_treatment_completed" />
+            <USwitch
+              v-model="settings.auto_suggest_on_treatment_completed"
+              :disabled="!canWrite"
+            />
           </UFormField>
           <UFormField :label="t('recalls.settings.autoLink')">
-            <USwitch v-model="settings.auto_link_on_appointment_scheduled" />
+            <USwitch
+              v-model="settings.auto_link_on_appointment_scheduled"
+              :disabled="!canWrite"
+            />
           </UFormField>
         </div>
       </UCard>
 
-      <div class="flex justify-end">
+      <div
+        v-if="canWrite"
+        class="flex justify-end"
+      >
         <UButton
           color="primary"
           :loading="isSaving"

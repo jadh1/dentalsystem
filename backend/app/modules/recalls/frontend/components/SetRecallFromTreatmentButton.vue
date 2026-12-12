@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { RecallReason } from '../composables/useRecalls'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 // Slot entry into `odontogram.condition.actions`. Host ctx (per
 // `clinical_notes.TreatmentNoteButton`) is
@@ -16,12 +17,13 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const api = useApi()
+const { can } = usePermissions()
 
 const open = ref(false)
 const patientId = ref<string | null>(null)
 const treatmentCategoryKey = ref<string | null>(null)
 
-const treatmentId = computed(() => props.ctx?.treatmentId ?? null)
+const treatmentId = computed(() => props.ctx?.treatmentId && can(PERMISSIONS.recalls.write) ? props.ctx.treatmentId : null)
 
 const reason = computed<RecallReason>(() => {
   switch (treatmentCategoryKey.value) {

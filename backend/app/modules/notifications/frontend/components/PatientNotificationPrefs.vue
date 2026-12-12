@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { errorDetail } from '~~/app/utils/error'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 type Channel = 'email_enabled' | 'whatsapp_enabled' | 'sms_enabled'
 
@@ -19,6 +20,11 @@ const api = useApi()
 // Same nine-type list the clinic settings page renders; the backend test
 // `test_every_enqueued_type_is_in_the_vocabulary` keeps it in step.
 const { notificationTypes } = useNotificationSettings()
+
+// This card is reachable at notifications.preferences.read; every
+// switch below is a write (PUT .../preferences needs preferences.write).
+const { can } = usePermissions()
+const canWrite = computed(() => can(PERMISSIONS.notifications.preferencesWrite))
 
 const patientId = props.ctx?.patient?.id ?? null
 const prefs = ref<PatientPrefs | null>(null)
@@ -117,19 +123,19 @@ async function onToggle(channel: Channel, value: boolean | 'indeterminate') {
         <USwitch
           :model-value="prefs.email_enabled"
           :label="t('notifications.channels.email')"
-          :disabled="saving"
+          :disabled="saving || !canWrite"
           @update:model-value="(v) => onToggle('email_enabled', v)"
         />
         <USwitch
           :model-value="prefs.whatsapp_enabled"
           :label="t('notifications.channels.whatsapp')"
-          :disabled="saving"
+          :disabled="saving || !canWrite"
           @update:model-value="(v) => onToggle('whatsapp_enabled', v)"
         />
         <USwitch
           :model-value="prefs.sms_enabled"
           :label="t('notifications.channels.sms')"
-          :disabled="saving"
+          :disabled="saving || !canWrite"
           @update:model-value="(v) => onToggle('sms_enabled', v)"
         />
       </div>
@@ -143,7 +149,7 @@ async function onToggle(channel: Channel, value: boolean | 'indeterminate') {
           :key="type.key"
           :model-value="typeEnabled(type.key)"
           :label="type.label"
-          :disabled="saving"
+          :disabled="saving || !canWrite"
           @update:model-value="(v) => onTypeToggle(type.key, v)"
         />
       </div>

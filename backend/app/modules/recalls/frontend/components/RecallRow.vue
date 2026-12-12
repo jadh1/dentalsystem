@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { Recall } from '../composables/useRecalls'
 import { errorDetail } from '~~/app/utils/error'
 import { parseDateOnly } from '~~/app/utils/wallClock'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 interface Props { recall: Recall }
 const props = defineProps<Props>()
@@ -15,6 +16,8 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const toast = useToast()
 const recallsApi = useRecalls()
+const { can } = usePermissions()
+const canWrite = computed(() => can(PERMISSIONS.recalls.write))
 
 const logOpen = ref(false)
 const snoozeOpen = ref(false)
@@ -200,6 +203,7 @@ async function onAttemptLogged() {
         {{ t('recalls.actions.call') }}
       </UButton>
       <UButton
+        v-if="canWrite"
         icon="i-lucide-phone-off"
         :aria-label="t('recalls.actions.noAnswer')"
         size="sm"
@@ -210,6 +214,7 @@ async function onAttemptLogged() {
         @click="quickNoAnswer"
       />
       <UButton
+        v-if="canWrite"
         icon="i-lucide-list-plus"
         :aria-label="t('recalls.actions.logAttempt')"
         size="sm"
@@ -228,6 +233,7 @@ async function onAttemptLogged() {
         @click="bookAppointment"
       />
       <UDropdownMenu
+        v-if="canWrite"
         :items="[
           {
             label: t('recalls.actions.snooze'),
