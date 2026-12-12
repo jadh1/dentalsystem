@@ -188,6 +188,27 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "seeds/reconciles the organization-system roles themselves — "
         "org-scoped sibling of _ensure_system_roles, same reason"
     ),
+    # Platform administration foundation (2026-12-10, ADR 0051) — applying
+    # the exact same ADR 0048 pattern a third time: platform-scoped Role
+    # rows (scope='platform') are never clinic_id-scoped by construction,
+    # same reasoning as the org-scoped entries above.
+    ("core/auth/rbac.py", "_load_platform_role"): (
+        "platform-scoped sibling of _load_role/_load_org_role (ADR 0051) — "
+        "queries scope='platform' rows, which are never clinic_id-scoped"
+    ),
+    ("core/auth/router_platform.py", "_platform_role_id"): (
+        "resolves one of the two seeded platform-system roles by name; "
+        "scope='platform', no clinic_id on these rows"
+    ),
+    ("core/auth/seed_rbac.py", "_ensure_platform_system_roles"): (
+        "seeds/reconciles the platform-system roles themselves — "
+        "platform-scoped sibling of _ensure_system_roles, same reason"
+    ),
+    ("cli/platform.py", "_cmd_grant_owner"): (
+        "break-glass CLI bootstrap (ADR 0051 §7.5) resolving the "
+        "platform_owner role by name; scope='platform', no clinic_id — "
+        "ops-DB-access tier only, never exposed over HTTP"
+    ),
 }
 
 
