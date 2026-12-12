@@ -78,6 +78,7 @@ export const ROUTE_CATALOG: RouteEntry[] = [
   { module: 'host', path: '/settings/people', kind: 'authenticated' },
   { module: 'host', path: '/settings/people/departments', kind: 'authenticated' },
   { module: 'host', path: '/settings/people/organization', kind: 'authenticated' },
+  { module: 'host', path: '/settings/people/organization-domains', kind: 'authenticated' },
   { module: 'host', path: '/settings/people/roles', kind: 'authenticated' },
   { module: 'host', path: '/settings/people/users', kind: 'authenticated' },
   { module: 'host', path: '/settings/workspace', kind: 'authenticated' },
