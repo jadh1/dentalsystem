@@ -244,7 +244,7 @@ const columns = computed(() => [
 
     <p
       v-if="seedToast"
-      class="text-sm text-primary"
+      class="text-sm text-[var(--color-primary-soft-text)]"
       role="status"
     >
       {{ seedToast }}
@@ -260,9 +260,10 @@ const columns = computed(() => [
       <USelect
         v-model="filterForm"
         :items="filterFormOptions"
+        :aria-label="t('medications.filterByForm')"
         class="max-w-48"
       />
-      <USwitch v-model="filterActiveOnly" />
+      <USwitch v-model="filterActiveOnly" :aria-label="t('medications.statusActive')" />
       <span class="text-ui text-subtle">{{ t('medications.statusActive') }}</span>
     </div>
 

@@ -192,6 +192,7 @@ onMounted(() => {
         v-model="filterType"
         :items="eventTypeOptions"
         :placeholder="t('journal.filterByType')"
+        :aria-label="t('journal.filterByType')"
         class="w-72 max-w-full"
       />
       <DatePicker

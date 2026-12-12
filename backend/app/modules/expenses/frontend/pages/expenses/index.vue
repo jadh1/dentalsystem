@@ -174,6 +174,7 @@ const columns = [
       v-model="filterCategory"
       :items="filterCategoryOptions"
       :placeholder="t('expenses.filterByCategory')"
+      :aria-label="t('expenses.filterByCategory')"
       class="max-w-xs"
     />
 

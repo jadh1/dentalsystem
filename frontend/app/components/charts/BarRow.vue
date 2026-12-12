@@ -49,6 +49,21 @@ const pct = computed(() => {
   const raw = (props.value / props.max) * 100
   return Math.max(0, Math.min(100, raw))
 })
+
+// The row's own visible text (label + value, the thing a screen reader
+// user "sees") must be part of the accessible name — `actionLabel` alone
+// replaced it outright, so every row in a list announced the same
+// generic phrase instead of which row it was (axe: label-content-name-
+// mismatch, surfaced on /reports/payments).
+const rowAriaLabel = computed(() => {
+  if (!props.actionLabel) return undefined
+  // Order matters: axe's label-content-name-mismatch check looks for the
+  // visible text as a substring in DOM order (label, then hint, then
+  // value — see the template below), not just presence anywhere in the
+  // accessible name.
+  const parts = [props.label, props.hint, props.valueLabel].filter(Boolean)
+  return `${props.actionLabel}: ${parts.join(', ')}`
+})
 </script>
 
 <template>
@@ -57,7 +72,7 @@ const pct = computed(() => {
     :type="clickable ? 'button' : undefined"
     class="block w-full text-start group"
     :class="clickable ? 'cursor-pointer rounded-token-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]' : ''"
-    :aria-label="actionLabel"
+    :aria-label="rowAriaLabel"
     @click="clickable && $emit('click')"
   >
     <div class="flex items-baseline justify-between gap-3 mb-1">

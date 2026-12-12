@@ -37,9 +37,9 @@ const STATUS_ROLE: Record<LeadStatus, SemanticRole> = {
 }
 
 const AVATAR_TINT: Record<LeadStatus, string> = {
-  new: 'bg-[var(--color-info-accent)]/15 text-[var(--color-info-accent)]',
-  contacted: 'bg-[var(--color-warning-accent)]/15 text-[var(--color-warning-accent)]',
-  converted: 'bg-[var(--color-success-accent)]/15 text-[var(--color-success-accent)]',
+  new: 'bg-[var(--color-info-accent)]/15 text-[var(--color-info-text)]',
+  contacted: 'bg-[var(--color-warning-accent)]/15 text-[var(--color-warning-text)]',
+  converted: 'bg-[var(--color-success-accent)]/15 text-[var(--color-success-text)]',
   discarded: 'bg-[var(--color-text-muted)]/15 text-[var(--color-text-muted)]'
 }
 

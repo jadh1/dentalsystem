@@ -79,6 +79,7 @@
       "document": "Documento",
       "operation": "Operazione",
       "state": "Stato",
+      "yearFilter": "Anno",
       "protocollo": "Protocollo",
       "retry": "Riprova",
       "requeued": "Rimesso in coda",

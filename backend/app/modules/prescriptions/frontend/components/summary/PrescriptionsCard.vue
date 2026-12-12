@@ -42,7 +42,7 @@ onMounted(async () => {
       </h3>
       <NuxtLink
         :to="`/prescriptions?patient_id=${props.ctx.patient.id}`"
-        class="text-sm text-primary"
+        class="text-sm text-[var(--color-primary-soft-text)]"
       >
         {{ t('prescriptions.openAll') }}
       </NuxtLink>

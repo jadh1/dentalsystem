@@ -141,6 +141,7 @@ const actionItems = computed(() => [
           <span
             v-else
             class="status-dot shrink-0"
+            role="img"
             :aria-label="t('patients.status.active')"
           />
         </div>

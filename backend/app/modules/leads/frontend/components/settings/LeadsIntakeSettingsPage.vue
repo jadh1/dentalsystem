@@ -390,6 +390,7 @@ function lastUsedLabel(iso: string | null): string {
             <UInput
               :model-value="freshKey"
               readonly
+              :aria-label="t('leads.settings.keyTitle')"
               class="flex-1 font-mono"
               dir="ltr"
             />
@@ -413,6 +414,7 @@ function lastUsedLabel(iso: string | null): string {
             <UInput
               :model-value="intakeUrl"
               readonly
+              :aria-label="t('leads.settings.intakeUrl')"
               class="flex-1"
               dir="ltr"
             />
@@ -444,6 +446,9 @@ function lastUsedLabel(iso: string | null): string {
             <pre
               class="text-caption bg-surface-muted rounded-token-md p-3 overflow-x-auto whitespace-pre"
               dir="ltr"
+              tabindex="0"
+              role="region"
+              :aria-label="t('leads.settings.example')"
             >{{ curlExample }}</pre>
           </div>
 

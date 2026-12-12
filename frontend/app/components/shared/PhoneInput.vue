@@ -225,7 +225,7 @@ const placeholderText = computed(() => props.placeholder ?? t('shared.phoneInput
           type="button"
           class="flex items-center gap-1 text-sm text-muted hover:text-default transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           :disabled="disabled"
-          :aria-label="t('shared.phoneInput.selectCountry')"
+          :aria-label="`${flagEmoji} +${callingCode} — ${t('shared.phoneInput.selectCountry')}`"
         >
           <span class="text-base leading-none">{{ flagEmoji }}</span>
           <span class="tnum">+{{ callingCode }}</span>

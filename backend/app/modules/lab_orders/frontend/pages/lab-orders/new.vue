@@ -131,6 +131,7 @@ async function submit() {
           <UFormField :label="t('labOrders.tooth')">
             <UInput
               v-model="form.tooth_reference"
+              :aria-label="t('labOrders.tooth')"
               class="w-full"
             />
           </UFormField>
@@ -156,6 +157,7 @@ async function submit() {
         <UFormField :label="t('labOrders.antagonistInfo')">
           <UInput
             v-model="form.antagonist_info"
+            :aria-label="t('labOrders.antagonistInfo')"
             class="w-full"
           />
         </UFormField>
@@ -180,6 +182,7 @@ async function submit() {
           <UTextarea
             v-model="form.notes"
             :rows="4"
+            :aria-label="t('labOrders.notes')"
             class="w-full"
           />
         </UFormField>

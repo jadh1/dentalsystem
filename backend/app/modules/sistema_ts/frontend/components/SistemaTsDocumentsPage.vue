@@ -90,6 +90,7 @@ async function onProcessNow() {
           :items="yearOptions"
           value-key="value"
           label-key="label"
+          :aria-label="t('sistema_ts.documents.yearFilter')"
           class="w-28"
         />
         <USelect
@@ -97,6 +98,7 @@ async function onProcessNow() {
           :items="stateOptions"
           value-key="value"
           label-key="label"
+          :aria-label="t('sistema_ts.documents.state')"
           class="w-52"
         />
         <UButton

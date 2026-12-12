@@ -460,6 +460,7 @@ async function onClearCertificate() {
                     value-key="value"
                     label-key="label"
                     class="w-full"
+                    :aria-label="`${t('sistema_ts.itemTypes.tipoSpesa')}: ${itemName(item)}`"
                     @update:model-value="(v: string) => onItemType(item, v)"
                   />
                 </td>

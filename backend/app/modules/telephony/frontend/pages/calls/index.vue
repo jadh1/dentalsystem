@@ -237,6 +237,7 @@ async function saveNote() {
             value-key="value"
             label-key="label"
             class="w-40"
+            :aria-label="t('telephony.calls.statusCol')"
             @update:model-value="(value) => setFilter('status', value === ALL ? '' : (value as string))"
           />
           <USelect
@@ -245,6 +246,7 @@ async function saveNote() {
             value-key="value"
             label-key="label"
             class="w-40"
+            :aria-label="t('telephony.calls.directionCol')"
             @update:model-value="(value) => setFilter('direction', value === ALL ? '' : (value as string))"
           />
 

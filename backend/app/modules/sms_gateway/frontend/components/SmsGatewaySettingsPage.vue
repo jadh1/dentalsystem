@@ -41,7 +41,7 @@
       </UFormField>
 
       <div class="flex items-start gap-3">
-        <USwitch v-model="form.is_active" />
+        <USwitch v-model="form.is_active" :aria-label="t('sms_gateway.settings.active')" />
         <div>
           <p class="text-sm font-medium text-default">
             {{ t('sms_gateway.settings.active') }}

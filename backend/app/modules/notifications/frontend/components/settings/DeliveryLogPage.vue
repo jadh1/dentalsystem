@@ -111,6 +111,9 @@ async function confirmResolve(action: ManualReviewAction) {
     <div
       v-else
       class="overflow-x-auto"
+      tabindex="0"
+      role="region"
+      :aria-label="t('notifications.logsPage.title')"
     >
       <table class="w-full text-sm">
         <thead>

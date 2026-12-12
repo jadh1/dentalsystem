@@ -79,6 +79,7 @@
       "document": "Beleg",
       "operation": "Vorgang",
       "state": "Zustand",
+      "yearFilter": "Jahr",
       "protocollo": "Protocollo",
       "retry": "Erneut senden",
       "requeued": "Wieder eingereiht",

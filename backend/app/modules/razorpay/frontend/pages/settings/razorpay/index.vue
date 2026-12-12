@@ -163,13 +163,12 @@ async function copyWebhookUrl() {
               :disabled="!canManage"
             />
           </UFormField>
-          <div class="flex items-center justify-between">
-            <span class="text-sm">{{ t('razorpay.settings.isActive') }}</span>
+          <UFormField :label="t('razorpay.settings.isActive')">
             <USwitch
               v-model="form.is_active"
               :disabled="!canManage"
             />
-          </div>
+          </UFormField>
           <p class="text-caption text-subtle">
             {{ t('razorpay.settings.isActiveHint') }}
           </p>
@@ -234,7 +233,7 @@ async function copyWebhookUrl() {
             </div>
             <div
               v-if="settings?.last_webhook_error"
-              class="mt-2 rounded-token-md bg-warning/10 p-2 text-caption text-warning"
+              class="mt-2 rounded-token-md bg-warning/10 p-2 text-caption text-[var(--color-warning-text)]"
             >
               <div class="font-medium">
                 {{ t('razorpay.settings.lastWebhookError') }} · {{ formatDate(settings.last_webhook_error_at) }}

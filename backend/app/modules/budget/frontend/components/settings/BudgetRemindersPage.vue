@@ -27,7 +27,7 @@ async function save() {
             {{ t('budget.settings.reminders.enabledHelp') }}
           </p>
         </div>
-        <USwitch v-model="remindersEnabled" />
+        <USwitch v-model="remindersEnabled" :aria-label="t('budget.settings.reminders.enabled')" />
       </div>
     </div>
     <template #footer>

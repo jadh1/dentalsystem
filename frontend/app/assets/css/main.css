@@ -63,7 +63,15 @@
   /* Semantics — accent / soft bg / text */
   --color-success-accent: #0F9D58;
   --color-success-soft: #E6F6EC;
-  --color-success-text: #15803D;
+  /* SA-10 full-catalog pass (2026-12-12): #15803D (green-700) measured
+     4.4:1 against the badge's own bg-success/10 tint at caption size
+     (/patients/:id "Issued" status badge) — just under WCAG AA's
+     4.5:1, the same category as the primary/info/danger/warning token
+     fixes above, just a calibration miss rather than a wrong token.
+     green-800 clears it with margin (6.26:1 computed) without needing
+     a different background or component change — every consumer of
+     this token gets the fix at once. */
+  --color-success-text: #166534;
   --color-info-accent: #0284C7;
   --color-info-soft: #E0F2FE;
   --color-info-text: #075985;

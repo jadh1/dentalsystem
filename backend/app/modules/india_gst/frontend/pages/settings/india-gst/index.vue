@@ -321,11 +321,11 @@ async function saveSac(catalogItemId: string) {
         <div class="space-y-3">
           <div class="flex items-center justify-between">
             <span class="text-sm">{{ t('indiaGst.settings.showGstin') }}</span>
-            <USwitch v-model="form.show_gstin_on_invoice" />
+            <USwitch v-model="form.show_gstin_on_invoice" :aria-label="t('indiaGst.settings.showGstin')" />
           </div>
           <div class="flex items-center justify-between">
             <span class="text-sm">{{ t('indiaGst.settings.showSac') }}</span>
-            <USwitch v-model="form.show_sac_on_invoice" />
+            <USwitch v-model="form.show_sac_on_invoice" :aria-label="t('indiaGst.settings.showSac')" />
           </div>
         </div>
       </UCard>

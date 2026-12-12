@@ -25,12 +25,14 @@
         v-model="filterType"
         :items="documentTypeOptions"
         :placeholder="t('documents.filterType')"
+        :aria-label="t('documents.filterType')"
         class="w-48"
       />
       <USelect
         v-model="filterStatus"
         :items="statusOptions"
         :placeholder="t('documents.filterStatus')"
+        :aria-label="t('documents.filterStatus')"
         class="w-40"
       />
     </div>

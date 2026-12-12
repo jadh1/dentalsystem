@@ -113,6 +113,7 @@ async function onProcessNow() {
           :items="stateOptions"
           value-key="value"
           label-key="label"
+          :aria-label="t('sdi_it.records.state')"
           class="w-48"
         />
         <UButton
@@ -138,12 +139,14 @@ async function onProcessNow() {
           type="file"
           accept=".xml,text/xml,application/xml"
           class="text-xs"
+          :aria-label="t('sdi_it.panel.importReceipt')"
           @change="onReceiptFile"
         >
         <UTextarea
           v-model="receiptXml"
           :rows="3"
           class="w-full font-mono text-xs"
+          :aria-label="t('sdi_it.panel.importReceipt')"
         />
         <UButton
           size="xs"

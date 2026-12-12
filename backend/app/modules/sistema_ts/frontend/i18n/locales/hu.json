@@ -79,6 +79,7 @@
       "document": "Bizonylat",
       "operation": "Művelet",
       "state": "Állapot",
+      "yearFilter": "Év",
       "protocollo": "Protocollo",
       "retry": "Újra",
       "requeued": "Visszakerült a sorba",

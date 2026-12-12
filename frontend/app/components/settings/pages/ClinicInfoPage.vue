@@ -150,7 +150,7 @@ function formatAddress(address?: Record<string, string>): string {
     </div>
 
     <!-- Read view -->
-    <div
+    <dl
       v-else-if="!editing && clinic.currentClinic.value"
       class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-3"
     >
@@ -206,7 +206,7 @@ function formatAddress(address?: Record<string, string>): string {
         :label="t('settings.currency')"
         :value="clinic.currentClinic.value.currency"
       />
-    </div>
+    </dl>
 
     <!-- Edit view -->
     <form

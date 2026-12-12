@@ -79,6 +79,7 @@
       "document": "Dokument",
       "operation": "Operacja",
       "state": "Stan",
+      "yearFilter": "Rok",
       "protocollo": "Protocollo",
       "retry": "Ponów",
       "requeued": "Wrócił do kolejki",

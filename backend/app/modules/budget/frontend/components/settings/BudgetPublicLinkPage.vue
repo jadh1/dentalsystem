@@ -27,7 +27,7 @@ async function save() {
             {{ t('budget.settings.publicLink.authDisabledHelp') }}
           </p>
         </div>
-        <USwitch v-model="authDisabled" />
+        <USwitch v-model="authDisabled" :aria-label="t('budget.settings.publicLink.authDisabled')" />
       </div>
       <UAlert
         v-if="authDisabled"

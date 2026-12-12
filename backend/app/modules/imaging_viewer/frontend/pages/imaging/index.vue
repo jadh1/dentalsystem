@@ -513,6 +513,7 @@ onMounted(() => {
             <UCheckbox
               v-if="canRvgWrite && activeQueueTab === 'pending'"
               :model-value="selectedIds.includes(row.id)"
+              :aria-label="row.filename"
               @update:model-value="toggleRow(row.id, $event as boolean | 'indeterminate')"
             />
             <div>

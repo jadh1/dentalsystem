@@ -33,7 +33,7 @@ const hasCredit = computed(() => Number(summary.value?.on_account_balance ?? 0) 
 <template>
   <span
     v-if="summary && hasDebt"
-    class="inline-flex items-center gap-1 text-caption font-medium text-[var(--color-danger)] tnum"
+    class="inline-flex items-center gap-1 text-caption font-medium text-[var(--color-danger-text)] tnum"
     :title="t('payments.list.row.debtTooltip')"
   >
     <UIcon
@@ -44,7 +44,7 @@ const hasCredit = computed(() => Number(summary.value?.on_account_balance ?? 0) 
   </span>
   <span
     v-else-if="summary && hasCredit"
-    class="inline-flex items-center gap-1 text-caption text-[var(--color-info,_var(--color-primary))] tnum"
+    class="inline-flex items-center gap-1 text-caption text-[var(--color-info-text)] tnum"
     :title="t('payments.list.row.creditTooltip')"
   >
     <UIcon

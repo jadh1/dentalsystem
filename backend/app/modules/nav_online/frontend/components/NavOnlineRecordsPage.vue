@@ -84,6 +84,7 @@ async function onProcessNow() {
           :items="stateOptions"
           value-key="value"
           label-key="label"
+          :aria-label="t('nav_online.records.state')"
           class="w-44"
         />
         <UButton

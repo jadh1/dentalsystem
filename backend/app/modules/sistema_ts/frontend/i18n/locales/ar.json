@@ -79,6 +79,7 @@
       "document": "المستند",
       "operation": "العملية",
       "state": "الحالة",
+      "yearFilter": "السنة",
       "protocollo": "Protocollo",
       "retry": "إعادة المحاولة",
       "requeued": "أُعيد إلى الطابور",

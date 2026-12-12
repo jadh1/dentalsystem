@@ -133,6 +133,7 @@ function copy(value: string) {
           <UInput
             :model-value="webhookUrl"
             readonly
+            :aria-label="t('telephony.webhook')"
             class="flex-1"
           />
           <UButton
@@ -156,6 +157,7 @@ function copy(value: string) {
           <UInput
             :model-value="freshSecret"
             readonly
+            :aria-label="t('telephony.secret')"
             class="flex-1 font-mono"
           />
           <UButton

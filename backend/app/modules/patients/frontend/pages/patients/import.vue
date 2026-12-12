@@ -336,6 +336,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
               class="w-full"
               type="file"
               accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              :aria-label="t('patients.import.file')"
               @change="onFileChange"
             />
           </UFormField>

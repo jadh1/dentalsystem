@@ -72,12 +72,14 @@ onMounted(refresh)
         v-model="stateFilter"
         :items="stateItems"
         :placeholder="t('verifactu.records.filterState')"
+        :aria-label="t('verifactu.records.filterState')"
         class="min-w-[140px]"
       />
       <USelect
         v-model="tipoFilter"
         :items="tipoItems"
         :placeholder="t('verifactu.records.filterTipo')"
+        :aria-label="t('verifactu.records.filterTipo')"
         class="min-w-[120px]"
       />
     </div>

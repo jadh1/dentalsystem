@@ -79,6 +79,7 @@
       "document": "ஆவணம்",
       "operation": "செயல்பாடு",
       "state": "நிலை",
+      "yearFilter": "ஆண்டு",
       "protocollo": "Protocollo",
       "retry": "மீண்டும் முயற்சி",
       "requeued": "மீண்டும் வரிசையில்",

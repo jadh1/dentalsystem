@@ -359,6 +359,7 @@ const columns = computed(() => [
         v-model="filterCategory"
         :items="filterCategoryOptions"
         :placeholder="t('inventory.filterByCategory')"
+        :aria-label="t('inventory.filterByCategory')"
         class="max-w-xs"
       />
       <UCheckbox

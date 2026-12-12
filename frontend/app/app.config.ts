@@ -65,7 +65,20 @@ export default defineAppConfig({
         { color: 'error', variant: 'outline', class: 'text-[var(--color-danger-text)]' },
         { color: 'info', variant: 'subtle', class: 'text-[var(--color-info-text)]' },
         { color: 'info', variant: 'soft', class: 'text-[var(--color-info-text)]' },
-        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' }
+        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' },
+        // SA-10 full-catalog pass (2026-12-12): `ghost` wasn't in the
+        // original variant list above — it renders `text-{color}` at
+        // rest (not just on hover), the identical bug, just not one of
+        // the three variants the original sweep happened to measure.
+        // Found on /procurement/items' per-row delete button
+        // (`color="error" variant="ghost"`, repeated 20×). Same fix,
+        // every color this app actually uses so the next ghost button
+        // in a new color doesn't reopen this.
+        { color: 'error', variant: 'ghost', class: 'text-[var(--color-danger-text)]' },
+        { color: 'info', variant: 'ghost', class: 'text-[var(--color-info-text)]' },
+        { color: 'primary', variant: 'ghost', class: 'text-[var(--color-primary-soft-text)]' },
+        { color: 'success', variant: 'ghost', class: 'text-[var(--color-success-text)]' },
+        { color: 'warning', variant: 'ghost', class: 'text-[var(--color-warning-text)]' }
       ]
     },
     alert: {
@@ -107,13 +120,34 @@ export default defineAppConfig({
       // `solid` (bg-error/bg-info + text-inverted) shares the same
       // category of bug but was not found failing anywhere in the
       // sweep — left alone rather than fixed speculatively.
+      // SA-10 full-catalog pass (2026-12-12): the same recipe shape with
+      // `color: primary` was still exposed — a category-tag badge (e.g.
+      // the recall-type chip on /recalls, "Hygiene") measured 2.44:1
+      // (`text-primary` on `bg-primary/10`), the exact bug this entry's
+      // error/info fix above describes, just never extended to `primary`
+      // even though `button`'s own `soft`/`solid` compound variants
+      // already cover it. Same fix, this component's already-audited
+      // --color-primary-soft-text token (used by `button`'s `soft`
+      // variant and `.text-primary-accent` already). `success`/`warning`
+      // share the identical stock recipe and would fail the same way the
+      // moment either color is used on a badge — fixed here too rather
+      // than waiting for the next route to surface it one at a time.
       compoundVariants: [
         { color: 'error', variant: 'subtle', class: 'text-[var(--color-danger-text)]' },
         { color: 'error', variant: 'soft', class: 'text-[var(--color-danger-text)]' },
         { color: 'error', variant: 'outline', class: 'text-[var(--color-danger-text)]' },
         { color: 'info', variant: 'subtle', class: 'text-[var(--color-info-text)]' },
         { color: 'info', variant: 'soft', class: 'text-[var(--color-info-text)]' },
-        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' }
+        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' },
+        { color: 'primary', variant: 'subtle', class: 'text-[var(--color-primary-soft-text)]' },
+        { color: 'primary', variant: 'soft', class: 'text-[var(--color-primary-soft-text)]' },
+        { color: 'primary', variant: 'outline', class: 'text-[var(--color-primary-soft-text)]' },
+        { color: 'success', variant: 'subtle', class: 'text-[var(--color-success-text)]' },
+        { color: 'success', variant: 'soft', class: 'text-[var(--color-success-text)]' },
+        { color: 'success', variant: 'outline', class: 'text-[var(--color-success-text)]' },
+        { color: 'warning', variant: 'subtle', class: 'text-[var(--color-warning-text)]' },
+        { color: 'warning', variant: 'soft', class: 'text-[var(--color-warning-text)]' },
+        { color: 'warning', variant: 'outline', class: 'text-[var(--color-warning-text)]' }
       ]
     },
     card: {
