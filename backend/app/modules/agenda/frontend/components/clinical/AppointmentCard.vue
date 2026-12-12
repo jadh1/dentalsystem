@@ -30,7 +30,7 @@ const emit = defineEmits<{
   transitioned: [appointment: Appointment, to: Appointment['status']]
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatTime } = useOrgDateTime()
 const { statusColour, statusLabel, isTerminal } = useAppointmentStatus()
 const notesIndicator = useAppointmentNotesIndicator()

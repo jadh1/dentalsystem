@@ -34,7 +34,7 @@ const emit = defineEmits<{
   'converted': [lead: Lead]
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate } = useOrgDateTime()
 const toast = useToast()
 const api = useApi()

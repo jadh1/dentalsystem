@@ -8,7 +8,7 @@ const props = defineProps<{
   q: string
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const { confirm } = useConfirm()
 const router = useRouter()

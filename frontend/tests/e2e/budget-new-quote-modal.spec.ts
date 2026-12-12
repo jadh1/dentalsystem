@@ -28,7 +28,7 @@ test.describe('budget — new quote modal', () => {
     await newQuoteBtn.click()
 
     // Still on /budgets — this is a modal, not a page navigation.
-    await expect(loggedIn).toHaveURL(/\/budgets$/);
+    await expect(loggedIn).toHaveURL(/\/budgets$/)
 
     const dialog = loggedIn.getByRole('dialog')
     await expect(dialog).toBeVisible({ timeout: 10_000 })

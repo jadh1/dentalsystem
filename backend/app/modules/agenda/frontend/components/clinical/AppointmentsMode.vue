@@ -10,7 +10,7 @@ const props = defineProps<{
   patientId: string
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 // Status labels come from the canonical composable, never from a local
 // copy of the vocabulary: the flat `appointments.<status>` keys this
 // component used to read were a stale duplicate that never grew

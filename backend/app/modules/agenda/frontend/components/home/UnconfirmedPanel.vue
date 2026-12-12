@@ -6,7 +6,7 @@ import { errorDetail } from '~~/app/utils/error'
 
 defineProps<{ ctx?: unknown }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatTime } = useOrgDateTime()
 const { can } = usePermissions()
 const {

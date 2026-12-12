@@ -198,9 +198,15 @@ async function handleVerify(domain: OrganizationEmailDomain) {
           >
             <thead>
               <tr class="text-left text-subtle text-caption">
-                <th class="pb-2 pr-4">{{ t('settings.organizationDomains.recordType') }}</th>
-                <th class="pb-2 pr-4">{{ t('settings.organizationDomains.recordName') }}</th>
-                <th class="pb-2 pr-4">{{ t('settings.organizationDomains.recordValue') }}</th>
+                <th class="pb-2 pr-4">
+                  {{ t('settings.organizationDomains.recordType') }}
+                </th>
+                <th class="pb-2 pr-4">
+                  {{ t('settings.organizationDomains.recordName') }}
+                </th>
+                <th class="pb-2 pr-4">
+                  {{ t('settings.organizationDomains.recordValue') }}
+                </th>
                 <th class="pb-2" />
               </tr>
             </thead>
@@ -210,9 +216,15 @@ async function handleVerify(domain: OrganizationEmailDomain) {
                 :key="idx"
                 class="border-t border-[var(--color-border-subtle)]"
               >
-                <td class="py-2 pr-4">{{ record.type }}</td>
-                <td class="py-2 pr-4 truncate max-w-[12rem]">{{ record.name }}</td>
-                <td class="py-2 pr-4 truncate max-w-[20rem]">{{ record.value }}</td>
+                <td class="py-2 pr-4">
+                  {{ record.type }}
+                </td>
+                <td class="py-2 pr-4 truncate max-w-[12rem]">
+                  {{ record.name }}
+                </td>
+                <td class="py-2 pr-4 truncate max-w-[20rem]">
+                  {{ record.value }}
+                </td>
                 <td class="py-2">
                   <UButton
                     v-if="record.value"
@@ -234,7 +246,9 @@ async function handleVerify(domain: OrganizationEmailDomain) {
   <UModal v-model:open="showAdd">
     <template #content>
       <div class="p-6 space-y-4">
-        <h3 class="font-semibold text-default">{{ t('settings.organizationDomains.addDomain') }}</h3>
+        <h3 class="font-semibold text-default">
+          {{ t('settings.organizationDomains.addDomain') }}
+        </h3>
         <UFormField :label="t('settings.organizationDomains.hostname')">
           <UInput
             v-model="formHostname"
@@ -264,7 +278,9 @@ async function handleVerify(domain: OrganizationEmailDomain) {
   <UModal v-model:open="showRemove">
     <template #content>
       <div class="p-6 space-y-4">
-        <h3 class="font-semibold text-default">{{ t('settings.organizationDomains.removeConfirmTitle') }}</h3>
+        <h3 class="font-semibold text-default">
+          {{ t('settings.organizationDomains.removeConfirmTitle') }}
+        </h3>
         <p class="text-muted">
           {{ t('settings.organizationDomains.removeConfirmBody', { hostname: toRemove?.hostname }) }}
         </p>

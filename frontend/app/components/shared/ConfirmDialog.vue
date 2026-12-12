@@ -23,7 +23,7 @@ interface Props {
   icon?: string
 }
 
-const props = withDefaults(defineProps<Props>(), {
+withDefaults(defineProps<Props>(), {
   confirmLabel: undefined,
   cancelLabel: undefined,
   confirmColor: 'primary',

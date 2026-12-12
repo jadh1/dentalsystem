@@ -40,8 +40,8 @@ for (const { pkg, license } of flagged.sort((a, b) => a.pkg.localeCompare(b.pkg)
 
 if (flagged.length > 0) {
   console.log(
-    '\nEngineering read: library use (no modification, no static linking) is the normal case for ' +
-    'these. Sign-off on whether that holds for this deployment is a legal/product-owner decision, ' +
-    'not an engineering self-approval.'
+    '\nEngineering read: library use (no modification, no static linking) is the normal case for '
+    + 'these. Sign-off on whether that holds for this deployment is a legal/product-owner decision, '
+    + 'not an engineering self-approval.'
   )
 }

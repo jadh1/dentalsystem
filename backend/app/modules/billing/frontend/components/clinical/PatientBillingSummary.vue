@@ -7,7 +7,7 @@ const props = defineProps<{
   patientId: string
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const api = useApi()

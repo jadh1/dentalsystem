@@ -450,7 +450,10 @@ function isActive(to: string): boolean {
               :aria-label="t('nav.switchClinic', 'Cambiar de clínica')"
               @update:model-value="(id: string) => id !== clinic.currentClinic.value?.id && clinic.switchClinic(id)"
             />
-            <span v-else class="text-ui text-muted truncate">
+            <span
+              v-else
+              class="text-ui text-muted truncate"
+            >
               {{ clinic.clinicName.value || t('nav.defaultClinicName') }}
             </span>
           </div>

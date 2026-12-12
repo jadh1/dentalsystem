@@ -28,7 +28,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   patient: null
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const { resolve } = useModuleSlots()

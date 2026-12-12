@@ -174,7 +174,7 @@ describe('errorReportCsv', () => {
   it('neutralizes a formula-injection-looking message before writing it', async () => {
     const { errorReportCsv } = await import('#module-layers/patients/frontend/composables/usePatientCsvImport')
     const csv = errorReportCsv({ total: 1, valid: 0, created: 0, skipped: 0, errors: [{ row: 2, message: '=cmd|/C calc|' }], duplicates: [] })
-    expect(csv).toContain("'=cmd")  // leading apostrophe defuses it in Excel/Sheets, same convention as every other CSV-export formula-injection fix
+    expect(csv).toContain('\'=cmd') // leading apostrophe defuses it in Excel/Sheets, same convention as every other CSV-export formula-injection fix
     expect(csv).not.toMatch(/^2,"=cmd/m)
   })
 })

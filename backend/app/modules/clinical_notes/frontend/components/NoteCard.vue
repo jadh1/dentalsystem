@@ -35,7 +35,7 @@ const emit = defineEmits<{
   'open-linked': [linked: ClinicalNoteLinked]
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate, formatDateTime } = useOrgDateTime()
 const { metaFor } = useNoteTypeMeta()
 

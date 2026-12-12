@@ -10,7 +10,7 @@ import { parseDateOnly, toISODate } from '~~/app/utils/wallClock'
 
 definePageMeta({ middleware: ['auth'] })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const toast = useToast()

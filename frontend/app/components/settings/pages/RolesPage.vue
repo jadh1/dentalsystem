@@ -303,7 +303,10 @@ async function saveOverrides() {
             </UFormField>
             <UFormField :label="t('settings.roles.permissions')">
               <div class="max-h-80 overflow-y-auto space-y-4 rounded-token-md ring-1 ring-[var(--color-border-subtle)] p-3">
-                <div v-for="group in catalogByModule" :key="group.module">
+                <div
+                  v-for="group in catalogByModule"
+                  :key="group.module"
+                >
                   <p class="text-caption font-medium text-subtle uppercase mb-1">
                     {{ group.module }}
                   </p>
@@ -388,7 +391,10 @@ async function saveOverrides() {
               {{ t('settings.roles.overridesHelp') }}
             </p>
             <div class="max-h-80 overflow-y-auto space-y-4 rounded-token-md ring-1 ring-[var(--color-border-subtle)] p-3">
-              <div v-for="group in catalogByModule" :key="group.module">
+              <div
+                v-for="group in catalogByModule"
+                :key="group.module"
+              >
                 <p class="text-caption font-medium text-subtle uppercase mb-1">
                   {{ group.module }}
                 </p>

@@ -17,7 +17,7 @@ import RotateKeyConfirmModal from './RotateKeyConfirmModal.vue'
  * Mounted by the host's dynamic route /settings/[category]/[page].vue,
  * so no definePageMeta here.
  */
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDateTime } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()

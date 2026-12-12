@@ -16,7 +16,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 
 definePageMeta({ middleware: 'auth' })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const api = useApi()
 const { can } = usePermissions()
@@ -395,7 +395,7 @@ function formatDate(s: string | undefined): string {
                 :key="a.label"
                 class="text-caption text-subtle tnum"
               >
-                {{ a.amount }} <span class="opacity-60">· {{ a.label }}</span>
+                {{ a.amount }} <span>· {{ a.label }}</span>
               </span>
             </div>
             <div class="shrink-0 text-end min-w-[100px]">

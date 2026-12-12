@@ -193,7 +193,7 @@ test.describe('dropdown width — previously-fixed Discount Type selects stay fi
     // clicking the first list row, which can land on any status.
     const res = await loggedIn.context().request.get(`${API_BASE}/api/v1/budget/budgets?page=1&page_size=50`)
     if (!res.ok()) throw new Error(`failed to list budgets: ${res.status()} ${await res.text()}`)
-    const body = (await res.json()) as { data: Array<{ id: string; status: string }> }
+    const body = (await res.json()) as { data: Array<{ id: string, status: string }> }
     const draft = body.data.find(b => b.status === 'draft')
     if (!draft) {
       test.skip(true, 'no draft budget available in seeded data to exercise the add-item modal')

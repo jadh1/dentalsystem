@@ -14,7 +14,7 @@ interface Nudge {
   expires_at: string
 }
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatTime } = useOrgDateTime()
 const api = useApi()
 const emit = defineEmits<{ act: [prompt: string] }>()

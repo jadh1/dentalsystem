@@ -9,13 +9,13 @@ import { errorMessage, errorStatus } from '~/utils/error'
  * backend; this composable only reflects what it returns).
  */
 
-export type OrganizationEmailDomainStatus =
-  | 'not_started'
-  | 'pending'
-  | 'verified'
-  | 'failed'
-  | 'creating'
-  | 'deleting'
+export type OrganizationEmailDomainStatus
+  = | 'not_started'
+    | 'pending'
+    | 'verified'
+    | 'failed'
+    | 'creating'
+    | 'deleting'
 
 export interface OrganizationEmailDomainRecord {
   record: string

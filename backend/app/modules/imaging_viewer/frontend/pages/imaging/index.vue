@@ -6,7 +6,7 @@ import { errorDetail } from '~~/app/utils/error'
 
 definePageMeta({ middleware: 'auth' })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { dateFormat } = useAuth()
 const { formatDate } = useOrgDateTime()
 const { can } = usePermissions()

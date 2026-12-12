@@ -22,7 +22,7 @@ const emit = defineEmits<{
   (e: 'updated', info: GatewayInfo): void
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDateTime } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()

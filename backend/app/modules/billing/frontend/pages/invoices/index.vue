@@ -21,7 +21,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
  * to payments-axis aggregates anywhere on this page.
  */
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const router = useRouter()
 const toast = useToast()

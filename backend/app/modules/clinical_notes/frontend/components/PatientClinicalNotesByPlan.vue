@@ -16,7 +16,7 @@ const props = defineProps<{
   ctx: { patientId: string }
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { formatDateTime } = useOrgDateTime()
 const { listGroupedForPatient } = useClinicalNotes()
 
