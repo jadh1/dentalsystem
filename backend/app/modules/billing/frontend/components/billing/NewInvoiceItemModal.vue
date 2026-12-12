@@ -190,124 +190,124 @@ watch(() => props.open, async (isOpen) => {
           class="space-y-4"
           @submit.prevent="handleSubmit"
         >
-            <!-- Treatment selector -->
-            <UFormField
-              :label="t('invoice.selectTreatment')"
-              required
-            >
-              <TreatmentVisualSelector
-                :model-value="selectedItem"
-                :in-modal="true"
-                @update:model-value="handleItemSelect"
-              />
-            </UFormField>
+          <!-- Treatment selector -->
+          <UFormField
+            :label="t('invoice.selectTreatment')"
+            required
+          >
+            <TreatmentVisualSelector
+              :model-value="selectedItem"
+              :in-modal="true"
+              @update:model-value="handleItemSelect"
+            />
+          </UFormField>
 
-            <!-- Quantity and tooth number -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <UFormField :label="t('invoice.itemQuantity')">
-                <UInput
-                  v-model.number="form.quantity"
-                  class="w-full"
-                  type="number"
-                  min="1"
-                  required
-                />
-              </UFormField>
-
-              <UFormField :label="t('budget.items.toothNumber')">
-                <UInput
-                  v-model.number="form.tooth_number"
-                  class="w-full"
-                  type="number"
-                  min="11"
-                  max="85"
-                  :placeholder="t('budget.items.toothNumberPlaceholder')"
-                />
-              </UFormField>
-            </div>
-
-            <!-- Tooth surfaces -->
-            <UFormField
-              v-if="form.tooth_number"
-              :label="t('budget.items.surfaces')"
-            >
-              <div class="flex flex-wrap gap-2">
-                <UButton
-                  v-for="surface in toothSurfaces"
-                  :key="surface"
-                  size="sm"
-                  :variant="form.surfaces?.includes(surface) ? 'solid' : 'outline'"
-                  :color="form.surfaces?.includes(surface) ? 'primary' : 'neutral'"
-                  @click="toggleSurface(surface)"
-                >
-                  {{ surface }}
-                </UButton>
-              </div>
-            </UFormField>
-
-            <!-- Price (editable) -->
-            <UFormField :label="t('invoice.itemPrice')">
+          <!-- Quantity and tooth number -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <UFormField :label="t('invoice.itemQuantity')">
               <UInput
-                v-model.number="form.unit_price"
+                v-model.number="form.quantity"
                 class="w-full"
                 type="number"
-                min="0"
-                step="0.01"
+                min="1"
                 required
               />
             </UFormField>
 
-            <!-- VAT type -->
-            <UFormField :label="t('invoice.vat')">
-              <USelectMenu
-                v-model="form.vat_type_id"
-                :items="vatTypeOptions"
-                :placeholder="t('invoice.selectVatType')"
-                :loading="isLoadingVat"
-                value-key="value"
+            <UFormField :label="t('budget.items.toothNumber')">
+              <UInput
+                v-model.number="form.tooth_number"
+                class="w-full"
+                type="number"
+                min="11"
+                max="85"
+                :placeholder="t('budget.items.toothNumberPlaceholder')"
               />
             </UFormField>
+          </div>
 
-            <!-- Discount -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <UFormField :label="t('budget.discountType')">
-                <USelectMenu
-                  v-model="form.discount_type"
-                  :items="[
-                    { label: '-', value: null },
-                    { label: t('budget.percentage'), value: 'percentage' },
-                    { label: t('budget.absolute'), value: 'absolute' }
-                  ]"
-                  value-key="value"
-                  class="w-full"
-                />
-              </UFormField>
-              <UFormField
-                v-if="form.discount_type"
-                :label="t('budget.discountValue')"
+          <!-- Tooth surfaces -->
+          <UFormField
+            v-if="form.tooth_number"
+            :label="t('budget.items.surfaces')"
+          >
+            <div class="flex flex-wrap gap-2">
+              <UButton
+                v-for="surface in toothSurfaces"
+                :key="surface"
+                size="sm"
+                :variant="form.surfaces?.includes(surface) ? 'solid' : 'outline'"
+                :color="form.surfaces?.includes(surface) ? 'primary' : 'neutral'"
+                @click="toggleSurface(surface)"
               >
-                <UInput
-                  v-model.number="form.discount_value"
-                  class="w-full"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  :max="form.discount_type === 'percentage' ? 100 : undefined"
-                />
-              </UFormField>
+                {{ surface }}
+              </UButton>
             </div>
+          </UFormField>
 
-            <!-- Preview total -->
-            <div
-              v-if="form.unit_price > 0"
-              class="flex justify-between items-center p-3 bg-surface-muted rounded-lg"
+          <!-- Price (editable) -->
+          <UFormField :label="t('invoice.itemPrice')">
+            <UInput
+              v-model.number="form.unit_price"
+              class="w-full"
+              type="number"
+              min="0"
+              step="0.01"
+              required
+            />
+          </UFormField>
+
+          <!-- VAT type -->
+          <UFormField :label="t('invoice.vat')">
+            <USelectMenu
+              v-model="form.vat_type_id"
+              :items="vatTypeOptions"
+              :placeholder="t('invoice.selectVatType')"
+              :loading="isLoadingVat"
+              value-key="value"
+            />
+          </UFormField>
+
+          <!-- Discount -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <UFormField :label="t('budget.discountType')">
+              <USelectMenu
+                v-model="form.discount_type"
+                :items="[
+                  { label: '-', value: null },
+                  { label: t('budget.percentage'), value: 'percentage' },
+                  { label: t('budget.absolute'), value: 'absolute' }
+                ]"
+                value-key="value"
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField
+              v-if="form.discount_type"
+              :label="t('budget.discountValue')"
             >
-              <span class="text-muted">{{ t('budget.items.lineTotal') }}</span>
-              <span class="text-h1 tnum text-default">
-                {{ formatPrice(previewTotal) }}
-              </span>
-            </div>
-          </form>
+              <UInput
+                v-model.number="form.discount_value"
+                class="w-full"
+                type="number"
+                step="0.01"
+                min="0"
+                :max="form.discount_type === 'percentage' ? 100 : undefined"
+              />
+            </UFormField>
+          </div>
+
+          <!-- Preview total -->
+          <div
+            v-if="form.unit_price > 0"
+            class="flex justify-between items-center p-3 bg-surface-muted rounded-lg"
+          >
+            <span class="text-muted">{{ t('budget.items.lineTotal') }}</span>
+            <span class="text-h1 tnum text-default">
+              {{ formatPrice(previewTotal) }}
+            </span>
+          </div>
+        </form>
 
         <template #footer>
           <div class="flex justify-end gap-3">

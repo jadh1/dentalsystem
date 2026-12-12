@@ -72,14 +72,20 @@ export default defineAppConfig({
       // SA-10 a11y sweep (2026-12-11): identical bug to `badge`/`button`
       // above, on the third Nuxt UI component sharing this recipe shape
       // — found live on /reports/organization (3.16:1), an `UAlert
-      // color="error"`. Same fix: swap only the text colour.
+      // color="error"`. Same fix: swap only the text colour. Unlike
+      // `badge`/`button` (single `base` slot — a plain string `class`
+      // resolves there), `UAlert` is multi-slot (root/title/description/
+      // icon/…) and its own stock theme sets `text-{color}` only on
+      // `root`, letting `title`/`description` inherit it via CSS
+      // `currentColor` — so the override has to target `root` by name
+      // too, or tailwind-variants has no slot to apply a bare string to.
       compoundVariants: [
-        { color: 'error', variant: 'subtle', class: 'text-[var(--color-danger-text)]' },
-        { color: 'error', variant: 'soft', class: 'text-[var(--color-danger-text)]' },
-        { color: 'error', variant: 'outline', class: 'text-[var(--color-danger-text)]' },
-        { color: 'info', variant: 'subtle', class: 'text-[var(--color-info-text)]' },
-        { color: 'info', variant: 'soft', class: 'text-[var(--color-info-text)]' },
-        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' }
+        { color: 'error', variant: 'subtle', class: { root: 'text-[var(--color-danger-text)]' } },
+        { color: 'error', variant: 'soft', class: { root: 'text-[var(--color-danger-text)]' } },
+        { color: 'error', variant: 'outline', class: { root: 'text-[var(--color-danger-text)]' } },
+        { color: 'info', variant: 'subtle', class: { root: 'text-[var(--color-info-text)]' } },
+        { color: 'info', variant: 'soft', class: { root: 'text-[var(--color-info-text)]' } },
+        { color: 'info', variant: 'outline', class: { root: 'text-[var(--color-info-text)]' } }
       ]
     },
     badge: {

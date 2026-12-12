@@ -167,7 +167,10 @@ function canEdit(_vatType: VatType): boolean {
       <div class="flex items-center gap-3">
         <!-- Show inactive toggle -->
         <div class="flex items-center gap-2">
-          <USwitch v-model="showInactive" :aria-label="t('vatTypes.showInactive')" />
+          <USwitch
+            v-model="showInactive"
+            :aria-label="t('vatTypes.showInactive')"
+          />
           <span class="text-sm text-muted dark:text-subtle">
             {{ t('vatTypes.showInactive') }}
           </span>
@@ -316,7 +319,10 @@ function canEdit(_vatType: VatType): boolean {
             </UFormField>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="newVatType.is_default" :aria-label="t('vatTypes.setAsDefault')" />
+              <USwitch
+                v-model="newVatType.is_default"
+                :aria-label="t('vatTypes.setAsDefault')"
+              />
               <span class="text-sm text-muted">
                 {{ t('vatTypes.setAsDefault') }}
               </span>
@@ -389,7 +395,10 @@ function canEdit(_vatType: VatType): boolean {
             </UFormField>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="editData.is_default" :aria-label="t('vatTypes.setAsDefault')" />
+              <USwitch
+                v-model="editData.is_default"
+                :aria-label="t('vatTypes.setAsDefault')"
+              />
               <span class="text-sm text-muted">
                 {{ t('vatTypes.setAsDefault') }}
               </span>
@@ -399,7 +408,10 @@ function canEdit(_vatType: VatType): boolean {
               v-if="!editingVatType?.is_system"
               class="flex items-center gap-3"
             >
-              <USwitch v-model="editData.is_active" :aria-label="t('vatTypes.active')" />
+              <USwitch
+                v-model="editData.is_active"
+                :aria-label="t('vatTypes.active')"
+              />
               <span class="text-sm text-muted">
                 {{ t('vatTypes.active') }}
               </span>

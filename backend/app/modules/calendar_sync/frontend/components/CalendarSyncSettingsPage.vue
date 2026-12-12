@@ -50,10 +50,16 @@ async function onDisconnect(provider: string) {
       </p>
     </div>
 
-    <USkeleton v-if="loading" class="h-40 w-full" />
+    <USkeleton
+      v-if="loading"
+      class="h-40 w-full"
+    />
 
     <template v-else>
-      <UCard v-for="provider in settings?.providers ?? []" :key="provider.provider">
+      <UCard
+        v-for="provider in settings?.providers ?? []"
+        :key="provider.provider"
+      >
         <template #header>
           <div class="flex items-center justify-between">
             <span class="font-medium">{{ t(`calendar_sync.providers.${provider.provider}`) }}</span>
@@ -82,15 +88,24 @@ async function onDisconnect(provider: string) {
         </template>
 
         <div class="space-y-3">
-          <p v-if="!provider.configured" class="text-sm text-gray-500">
+          <p
+            v-if="!provider.configured"
+            class="text-sm text-gray-500"
+          >
             {{ t('calendar_sync.notConfiguredHelp') }}
           </p>
 
           <template v-else>
-            <p v-if="provider.connection?.status === 'error'" class="text-sm text-red-600">
+            <p
+              v-if="provider.connection?.status === 'error'"
+              class="text-sm text-red-600"
+            >
               {{ provider.connection.last_error || t('calendar_sync.unknownError') }}
             </p>
-            <p v-if="provider.connection?.status === 'connected'" class="text-sm text-gray-500">
+            <p
+              v-if="provider.connection?.status === 'connected'"
+              class="text-sm text-gray-500"
+            >
               {{ t('calendar_sync.lastSynced', { date: provider.connection.last_synced_at ?? t('calendar_sync.never') }) }}
             </p>
 

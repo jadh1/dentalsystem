@@ -421,7 +421,6 @@ const allReportsEmpty = computed(() => {
               :key="b.label"
               type="button"
               class="rounded-token-sm border border-default p-2 text-center hover:border-[var(--color-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] transition-colors"
-              :aria-label="t('payments.reports.drilldown.viewPatients')"
               @click="goToPatientsWithDebt()"
             >
               <div class="text-caption text-muted">

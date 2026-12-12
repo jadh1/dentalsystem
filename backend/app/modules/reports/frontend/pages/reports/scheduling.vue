@@ -467,13 +467,13 @@ function goBack() {
         </div>
 
         <div class="alert-surface-success rounded-token-md px-4 py-3">
-          <p class="text-caption opacity-75">
+          <p class="text-caption">
             {{ t('reports.scheduling.labels.completionRate') }}
           </p>
           <p class="text-display tnum">
             {{ formatPercent(summary.completion_rate) }}
           </p>
-          <p class="text-caption opacity-75">
+          <p class="text-caption">
             {{ summary.completed }} {{ t('reports.scheduling.labels.completed') }}
           </p>
         </div>
@@ -482,25 +482,25 @@ function goBack() {
           :class="noShowSurface"
           class="rounded-token-md px-4 py-3"
         >
-          <p class="text-caption opacity-75">
+          <p class="text-caption">
             {{ t('reports.scheduling.labels.noShowRate') }}
           </p>
           <p class="text-display tnum">
             {{ formatPercent(summary.no_show_rate) }}
           </p>
-          <p class="text-caption opacity-75">
+          <p class="text-caption">
             {{ summary.no_show }} {{ t('reports.scheduling.labels.noShows') }}
           </p>
         </div>
 
         <div class="alert-surface-info rounded-token-md px-4 py-3">
-          <p class="text-caption opacity-75">
+          <p class="text-caption">
             {{ t('reports.scheduling.features.firstVisits') }}
           </p>
           <p class="text-display tnum">
             {{ firstVisits?.new_patients ?? 0 }}
           </p>
-          <p class="text-caption opacity-75">
+          <p class="text-caption">
             {{ formatPercent(firstVisits?.first_visit_rate) }} {{ t('reports.scheduling.labels.ofTotalAppointments') }}
           </p>
         </div>

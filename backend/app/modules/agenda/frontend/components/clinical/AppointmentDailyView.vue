@@ -222,11 +222,11 @@ function getStatusClass(status: Appointment['status']): string {
     case 'in_treatment':
       return `${baseClass} text-default`
     case 'completed':
-      return `${baseClass} text-muted opacity-70`
+      return `${baseClass} text-muted`
     case 'cancelled':
-      return `${baseClass} text-subtle line-through opacity-50`
+      return `${baseClass} text-subtle line-through`
     case 'no_show':
-      return `${baseClass} text-subtle opacity-60`
+      return `${baseClass} text-subtle`
     default:
       return baseClass
   }
@@ -689,7 +689,7 @@ const appointmentsByProfIndex = computed(() => {
                     </div>
                     <div
                       v-if="appointment.treatment_type"
-                      class="text-xs opacity-60 truncate"
+                      class="text-xs truncate"
                     >
                       {{ appointment.treatment_type }}
                     </div>

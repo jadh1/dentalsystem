@@ -890,14 +890,20 @@ if (!isAdmin.value) {
               <div class="flex gap-6">
                 <UFormField>
                   <div class="flex items-center gap-2">
-                    <USwitch v-model="smtpForm.use_tls" :aria-label="t('notifications.smtp.useTls')" />
+                    <USwitch
+                      v-model="smtpForm.use_tls"
+                      :aria-label="t('notifications.smtp.useTls')"
+                    />
                     <span class="text-sm text-muted">{{ t('notifications.smtp.useTls') }}</span>
                   </div>
                 </UFormField>
 
                 <UFormField>
                   <div class="flex items-center gap-2">
-                    <USwitch v-model="smtpForm.use_ssl" :aria-label="t('notifications.smtp.useSsl')" />
+                    <USwitch
+                      v-model="smtpForm.use_ssl"
+                      :aria-label="t('notifications.smtp.useSsl')"
+                    />
                     <span class="text-sm text-muted">{{ t('notifications.smtp.useSsl') }}</span>
                   </div>
                 </UFormField>

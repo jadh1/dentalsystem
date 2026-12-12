@@ -217,7 +217,7 @@ function entryKey(e: TimelineEntry, i: number): string {
       <button
         v-else-if="isFree(entry)"
         type="button"
-        class="w-full flex items-center gap-3 px-3 py-2 text-start text-caption text-muted opacity-60 hover:opacity-100 transition-opacity min-h-[44px]"
+        class="w-full flex items-center gap-3 px-3 py-2 text-start text-caption text-muted min-h-[44px]"
         :aria-label="freeAriaLabel(entry)"
         @click="emit('free-slot-tap', entry)"
       >
