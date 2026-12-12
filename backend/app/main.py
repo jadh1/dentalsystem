@@ -1,9 +1,11 @@
 """FastAPI application entry point."""
 
+import json
 import logging
 import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -337,6 +339,77 @@ async def readiness_check(
             content={"status": "unready", "version": "2.0.0"},
         )
     return JSONResponse(content={"status": "ready", "version": "2.0.0"})
+
+
+# Nightly backups are expected roughly every 24h (docs/workflows/backup-restore.md's
+# cron example); 36h gives one missed run's worth of slack before paging.
+_BACKUP_STALE_AFTER_HOURS = 36
+
+
+def _backup_status_check() -> dict:
+    """SB-1: surface `last_backup_status.json` (SB-5) through a health
+    endpoint instead of leaving it to a human reading a file by hand —
+    see that file's own docstring and `docs/workflows/backup-restore.md`.
+    Never raises: a backup-status read failure must not make the whole
+    detailed health check 500.
+    """
+    from app.cli.db import backup_out_dir
+
+    status_path = backup_out_dir(None) / "last_backup_status.json"
+    if not status_path.exists():
+        return {"ok": None, "detail": "no backup has run yet"}
+    try:
+        data = json.loads(status_path.read_text())
+    except Exception as exc:
+        return {"ok": False, "detail": f"last_backup_status.json unreadable: {exc}"}
+
+    stale = True
+    try:
+        ts = datetime.fromisoformat(data["timestamp"].replace("Z", "+00:00"))
+        age_hours = (datetime.now(UTC) - ts).total_seconds() / 3600
+        stale = age_hours > _BACKUP_STALE_AFTER_HOURS
+    except Exception:
+        pass  # malformed timestamp — `stale` stays True, same as "can't prove it's fresh"
+
+    return {
+        "ok": bool(data.get("ok")) and not stale,
+        "detail": data.get("detail"),
+        "timestamp": data.get("timestamp"),
+        "stale": stale,
+    }
+
+
+@app.get("/health/detailed")
+async def detailed_health_check(
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JSONResponse:
+    """SB-1: a thin aggregator over the checks above plus backup
+    freshness — one place an operator (or a monitor) reads instead of
+    hitting three endpoints and a log file by hand. Deliberately NOT a
+    liveness/readiness probe itself (orchestrators keep using `/health`
+    and `/health/ready` for that, per those endpoints' own docstrings);
+    this one always answers 200 — the per-check `ok` fields are the
+    signal, not the HTTP status, so a monitor can read "backup is
+    stale" without the proxy treating the backend as unhealthy over it.
+    """
+    try:
+        await db.execute(text("SELECT 1 FROM users LIMIT 1"))
+        database = {"ok": True}
+    except Exception as exc:
+        database = {"ok": False, "detail": str(exc)}
+
+    backup = _backup_status_check()
+
+    return JSONResponse(
+        content={
+            "version": "2.0.0",
+            "status": "healthy" if database["ok"] else "unhealthy",
+            "checks": {
+                "database": database,
+                "backup": backup,
+            },
+        }
+    )
 
 
 @app.get("/api/v1")
