@@ -6,6 +6,15 @@
 #     — for a stable run start the frontend with devtools off, or Vite
 #     devtools full-page reloads abort Playwright navigation (#260):
 #       NUXT_DEVTOOLS=false docker compose up -d frontend
+#   - for a full accessibility.spec.ts run against all 128 routes in
+#     tests/e2e/route-catalog.ts (SA-10): every module installed FIRST
+#     (most ship auto_install=False, so ambient dev state only has a
+#     fraction active) and migrations applied, THEN demo data seeded
+#     — seed_demo.py's per-module blocks are gated on install state at
+#     seed time, so installing after seeding misses them:
+#       docker compose exec -T backend python -m app.cli modules install-all
+#       docker compose restart backend
+#       docker compose exec -T backend python -m app.cli db upgrade
 #   - demo data is seeded (./scripts/seed-demo.sh)
 #   - multi-clinic fixture for clinic-switching.spec.ts / the RTL
 #     describe in responsive-rtl.spec.ts:

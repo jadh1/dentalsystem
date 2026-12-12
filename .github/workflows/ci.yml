@@ -655,10 +655,37 @@ jobs:
             sleep 2
           done
 
+      - name: Install every module (deterministic boundary, SA-10)
+        # Most modules ship `auto_install=False` — left to ambient dev
+        # state, only ~a third of route-catalog.ts's 128 routes are
+        # ever actually live; the rest 404 under the module-gate
+        # middleware while seed_demo.py's matching per-module demo
+        # blocks silently no-op (`_module_is_installed` checks the
+        # same DB state). Installing everything right after boot, in
+        # one deterministic command, before migrations or seeding run,
+        # closes both gaps at once instead of hand-picking modules one
+        # at a time (previously just `periodontogram`, for its own
+        # spec's sake — accessibility.spec.ts's full catalog needs
+        # every module, not one).
+        run: |
+          docker compose exec -T backend python -m app.cli modules install-all
+          docker compose restart backend
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/health > /dev/null; then
+              echo "backend ready"; break
+            fi
+            sleep 2
+          done
+
       - name: Run migrations
         run: docker compose exec -T backend python -m app.cli db upgrade
 
       - name: Seed demo data
+        # Runs after every module is installed above, so every
+        # `_module_is_installed(...)` — gated demo block in
+        # seed_demo.py actually fires (payroll periods included —
+        # accessibility.spec.ts's dynamic-route resolution for
+        # `/payroll/periods/:id` depends on at least one seeded row).
         run: ./scripts/seed-demo.sh --lang es
 
       - name: Seed multi-clinic E2E fixture
@@ -668,19 +695,6 @@ jobs:
         # explicit precondition — deliberately not part of seed_demo.py
         # itself (see that script's own docstring).
         run: docker compose exec -T backend python scripts/seed_second_demo_clinic.py
-
-      - name: Install optional modules covered by e2e
-        # `periodontogram` ships `auto_install=False`; its spec assumes an
-        # operator installed it. Pending installs apply on backend boot.
-        run: |
-          docker compose exec -T backend python -m app.cli modules install periodontogram
-          docker compose restart backend
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:8000/health > /dev/null; then
-              echo "backend ready"; break
-            fi
-            sleep 2
-          done
 
       - name: Set up Node.js
         uses: actions/setup-node@v5

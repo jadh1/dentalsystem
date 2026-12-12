@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.plugins import ModuleOperationError, ModuleService
 from app.core.plugins.loader import register_discovered
+from app.core.plugins.state import TRANSIENT_STATES, ModuleState
 from app.database import async_session_maker
 
 
@@ -56,6 +57,17 @@ def register(sub: argparse._SubParsersAction) -> None:
         help="Override installable=False checks",
     )
     p_install.set_defaults(func=_run(_cmd_install))
+
+    p_install_all = mod_sub.add_parser(
+        "install-all",
+        help="Schedule an install for every installable, not-yet-installed module",
+    )
+    p_install_all.add_argument(
+        "--force",
+        action="store_true",
+        help="Override installable=False checks",
+    )
+    p_install_all.set_defaults(func=_run(_cmd_install_all))
 
     p_uninstall = mod_sub.add_parser("uninstall", help="Schedule a module uninstall")
     p_uninstall.add_argument("name")
@@ -229,6 +241,51 @@ async def _cmd_install(svc: ModuleService, args: argparse.Namespace) -> int:
         print(f"  - {item}")
     print("\nRun `dentisflow modules restart` to apply.")
     return 0
+
+
+async def _cmd_install_all(svc: ModuleService, args: argparse.Namespace) -> int:
+    """Schedule every installable module, deterministically.
+
+    For SA-10 (accessibility scan coverage, route-catalog.ts): CI/local
+    environments otherwise only have auto_install modules active, so
+    most of the 128-route catalog's screens 404 under the module-gate
+    middleware and seed_demo.py's per-module blocks silently no-op —
+    this closes both gaps in one deterministic pass instead of hand
+    -picking modules one at a time.
+    """
+    infos = await svc.list_modules()
+    candidates = [
+        info
+        for info in infos
+        if info.state not in (ModuleState.INSTALLED, *TRANSIENT_STATES)
+        and (info.installable or args.force)
+    ]
+
+    scheduled: dict[str, None] = {}  # insertion-ordered dedup
+    failed: list[tuple[str, str]] = []
+    for info in candidates:
+        try:
+            for name in await svc.install(info.name, force=args.force):
+                scheduled[name] = None
+        except ModuleOperationError as exc:
+            failed.append((info.name, str(exc)))
+
+    if scheduled:
+        print("Scheduled for install on next restart:")
+        for name in scheduled:
+            print(f"  - {name}")
+    else:
+        print("Nothing to install — every installable module is already installed.")
+
+    if failed:
+        print("\nBlocked:", file=sys.stderr)
+        for name, err in failed:
+            print(f"  - {name}: {err}", file=sys.stderr)
+
+    if scheduled:
+        print("\nRun `dentisflow modules restart` to apply.")
+
+    return 3 if failed else 0
 
 
 async def _cmd_uninstall(svc: ModuleService, args: argparse.Namespace) -> int:

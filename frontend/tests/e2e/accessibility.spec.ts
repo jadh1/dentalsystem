@@ -1,10 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Page } from './_fixtures'
 import { ROUTE_CATALOG, type RouteEntry } from './route-catalog'
-
-const HERE = fileURLToPath(new URL('.', import.meta.url))
 
 /**
  * B46 (accessibility audit half; a11y testing, originally B20).
@@ -37,28 +33,44 @@ function describeViolations(results: Awaited<ReturnType<typeof scan>>): string {
     .join('\n')
 }
 
+let activeModuleNamesPromise: Promise<Set<string>> | null = null
+
 /**
- * Which module layers are actually mounted right now. Read directly —
- * the live file, not git history — because this is exactly the
- * "which denominator" question CLAUDE.md's modules.json caution is
- * about: a dev environment commonly has only a subset of modules
- * installed, and a route belonging to an uninstalled module 404s by
- * design (the module-gate route middleware, #326) — that is not an
- * accessibility defect in that page, there's no page to scan yet.
+ * The real, authoritative "is this module actually active" signal is
+ * the backend's own active-module list (`GET /api/v1/modules/-/active`
+ * — what `useModules()` and the module-gate middleware itself read),
+ * not the frontend's static `modules.json` baked-layer snapshot this
+ * used to read. The two diverge for every `auto_install: False`
+ * module (most of them): its frontend layer is baked (so it appears
+ * in `modules.json`) long before anyone installs it in this backend's
+ * DB. Reading the static file said "reachable" while the real route
+ * still 404ed under the module-gate middleware (issue #326) — axe was
+ * silently scanning the 404 page instead of the real screen for most
+ * of the catalog. Fetched once per run (an authenticated call),
+ * memoized.
  */
-function installedModules(): Set<string> | null {
-  const path = `${HERE}../../modules.json`
-  if (!existsSync(path)) return null
-  const data = JSON.parse(readFileSync(path, 'utf8')) as { modules: Array<{ name: string }> }
-  return new Set(data.modules.map(m => m.name))
+async function activeModuleNames(page: Page): Promise<Set<string>> {
+  activeModuleNamesPromise ??= (async () => {
+    const res = await page.context().request.get(`${API_BASE}/api/v1/modules/-/active`)
+    if (!res.ok()) return new Set<string>()
+    const body = (await res.json()) as { data?: Array<{ name: string }> }
+    return new Set((body.data ?? []).map(m => m.name))
+  })()
+  return activeModuleNamesPromise
 }
 
-const INSTALLED = installedModules()
-
-function isReachable(route: RouteEntry): boolean {
-  if (route.module === 'host') return true
-  if (INSTALLED === null) return true // can't tell — assume reachable, let the test itself fail loudly if not
-  return INSTALLED.has(route.module)
+/**
+ * `public`/`public-token` routes bypass the module-gate middleware by
+ * design — it only gates once an active list has loaded, which never
+ * happens for an unauthenticated navigation (see the middleware's own
+ * "Unauthenticated navigation ... passes untouched" comment) — so
+ * they're always reachable regardless of backend install state.
+ * `authenticated`/`dynamic` routes ARE gated, so their reachability
+ * must reflect the real backend state above, not a build-time file.
+ */
+async function isReachable(route: RouteEntry, page: Page): Promise<boolean> {
+  if (route.module === 'host' || route.kind === 'public' || route.kind === 'public-token') return true
+  return (await activeModuleNames(page)).has(route.module)
 }
 
 async function firstId(page: Page, path: string): Promise<string | undefined> {
@@ -108,7 +120,7 @@ test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
   test.describe('public', () => {
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'public')) {
       test(`${route.module} ${route.path}`, async ({ page }) => {
-        test.skip(!isReachable(route), `${route.module} is not installed in this environment`)
+        test.skip(!(await isReachable(route, page)), `${route.module} is not installed in this environment`)
         await runScan(page, route.path)
       })
     }
@@ -117,7 +129,7 @@ test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
   test.describe('public token (invalid token — the graceful error state is a real screen too)', () => {
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'public-token')) {
       test(`${route.module} ${route.path}`, async ({ page }) => {
-        test.skip(!isReachable(route), `${route.module} is not installed in this environment`)
+        test.skip(!(await isReachable(route, page)), `${route.module} is not installed in this environment`)
         await runScan(page, route.path.replace(':token', 'e2e-invalid-token'))
       })
     }
@@ -128,14 +140,14 @@ test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
 
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'authenticated')) {
       test(`${route.module} ${route.path}`, async ({ loggedIn }) => {
-        test.skip(!isReachable(route), `${route.module} is not installed in this environment`)
+        test.skip(!(await isReachable(route, loggedIn)), `${route.module} is not installed in this environment`)
         await runScan(loggedIn, route.path)
       })
     }
 
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'dynamic')) {
       test(`${route.module} ${route.path}`, async ({ loggedIn }) => {
-        test.skip(!isReachable(route), `${route.module} is not installed in this environment`)
+        test.skip(!(await isReachable(route, loggedIn)), `${route.module} is not installed in this environment`)
         const resolved = await resolveDynamicPath(loggedIn, route)
         test.skip(!resolved, `no seeded row available to resolve ${route.path}`)
         await runScan(loggedIn, resolved!)

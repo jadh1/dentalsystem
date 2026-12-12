@@ -15,9 +15,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cli.__main__ import build_parser
-from app.cli.modules import _cmd_doctor, _cmd_info, _cmd_list, _cmd_status
+from app.cli.modules import _cmd_doctor, _cmd_info, _cmd_install_all, _cmd_list, _cmd_status
 from app.core.plugins.loader import register_discovered
 from app.core.plugins.service import ModuleService
+from app.core.plugins.state import ModuleState
 
 
 @pytest.mark.asyncio
@@ -114,6 +115,42 @@ async def test_cli_doctor_clean(db_session: AsyncSession, capsys) -> None:
     assert data["ok"] is True
 
 
+@pytest.mark.asyncio
+async def test_cli_install_all_schedules_every_installable_module(
+    db_session: AsyncSession, capsys
+) -> None:
+    register_discovered()
+    svc = ModuleService(db_session)
+    await svc.reconcile_with_db()
+
+    exit_code = await _cmd_install_all(svc, argparse.Namespace(force=False))
+    assert exit_code == 0
+
+    out = capsys.readouterr().out
+    infos = await svc.list_modules()
+    installable_not_installed = [
+        info for info in infos if info.installable and info.state != ModuleState.INSTALLED
+    ]
+    for info in installable_not_installed:
+        assert info.name in out
+
+
+@pytest.mark.asyncio
+async def test_cli_install_all_is_idempotent_once_everything_is_installed(
+    db_session: AsyncSession, capsys
+) -> None:
+    register_discovered()
+    svc = ModuleService(db_session)
+    await svc.reconcile_with_db()
+    await _cmd_install_all(svc, argparse.Namespace(force=False))
+    capsys.readouterr()  # discard the first run's output
+
+    exit_code = await _cmd_install_all(svc, argparse.Namespace(force=False))
+    assert exit_code == 0
+    out = capsys.readouterr().out
+    assert "Nothing to install" in out
+
+
 def test_parser_has_modules_subcommand() -> None:
     parser = build_parser()
     args = parser.parse_args(["modules", "list"])
@@ -123,6 +160,6 @@ def test_parser_has_modules_subcommand() -> None:
 
 def test_parser_supports_all_subcommands() -> None:
     parser = build_parser()
-    for cmd in ("list", "info", "status", "doctor"):
+    for cmd in ("list", "info", "status", "doctor", "install-all"):
         args = parser.parse_args(["modules", cmd] + (["x"] if cmd == "info" else []))
         assert args.modules_command == cmd
