@@ -40,9 +40,12 @@ services:
       # 10.0.x), and without it every client collapses onto Traefik's IP
       # and the login limit goes global. A PaaS edge must set its own value.
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
-      # `console` never delivers: in production it logs metadata only,
-      # reports the send failed and logs an ERROR naming this remedy (#614).
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      # Resend is the production default (EA-4, 2026-12-12) — `console`
+      # never delivers: in production it logs metadata only, reports the
+      # send failed and logs an ERROR naming this remedy (#614). An
+      # organization/clinic may still override with its own SMTP server
+      # through the app's own settings.
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
       EMAIL_ENABLED: ${EMAIL_ENABLED:-true}
       EMAIL_SMTP_HOST: ${EMAIL_SMTP_HOST:-smtp.gmail.com}
       EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-587}

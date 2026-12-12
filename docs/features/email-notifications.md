@@ -38,18 +38,33 @@ The notifications module provides a complete email notification system with:
 │  - Email sending                                                 │
 └─────────────────────────┬───────────────────────────────────────┘
                           │
-          ┌───────────────┼───────────────┐
-          ▼               ▼               ▼
-    ┌──────────┐   ┌──────────┐   ┌──────────┐
-    │   SMTP   │   │ Console  │   │ Disabled │
-    │ Provider │   │ Provider │   │          │
-    └──────────┘   └──────────┘   └──────────┘
+          ┌───────────────┬───────────────┬───────────────┐
+          ▼               ▼               ▼               ▼
+    ┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐
+    │  Resend  │   │   SMTP   │   │ Console  │   │ Disabled │
+    │ (default)│   │ Provider │   │ Provider │   │          │
+    └──────────┘   └──────────┘   └──────────┘   └──────────┘
 ```
 
 ## Email Providers
 
+### Resend Provider (production default, EA-4)
+Native HTTP API delivery via [Resend](https://resend.com)
+(`backend/app/core/email/providers/resend.py`) — the platform's default
+email provider since 2026-12-12. Needs `RESEND_API_KEY` (sending-scoped);
+`RESEND_WEBHOOK_SECRET` for delivery/bounce/complaint status webhooks,
+`RESEND_DOMAINS_API_KEY` + `RESEND_SENDING_DOMAIN` for a verified custom
+sending domain, and organization-level domain management (SUB-K — see
+"Organization Email Configuration" below) are all optional enhancements,
+not required to send. `RESEND_TEST_RECIPIENT_ALLOWLIST` restricts which
+addresses a non-production environment's live Resend calls may reach —
+the dev/test stack (Mailpit, console) never touches a real Resend key at
+all, this allowlist only matters for a deliberate sandbox-testing pass.
+
 ### SMTP Provider
-Production email sending via SMTP server.
+A clinic or organization may override the platform default with its own
+SMTP server (unchanged by the Resend default above) — see "Per-Clinic
+SMTP Configuration" below.
 
 ```python
 # Configuration via ClinicSmtpSettings model
@@ -558,14 +573,20 @@ When no clinic SMTP is configured, falls back to:
 
 ```bash
 EMAIL_ENABLED=true
-EMAIL_PROVIDER=smtp           # smtp | console
+EMAIL_PROVIDER=resend         # resend | smtp | console — resend is the production default (EA-4)
+RESEND_API_KEY=re_...         # sending-only scoped key; required when EMAIL_PROVIDER=resend
+EMAIL_FROM_ADDRESS=noreply@example.com
+EMAIL_FROM_NAME=Dentisflow
+
+# SMTP (customer override — a clinic/organization can still point at its
+# own mail server through its own settings regardless of this global
+# default; the four values below are only the *global-fallback* SMTP
+# config, used when EMAIL_PROVIDER=smtp)
 EMAIL_SMTP_HOST=smtp.example.com
 EMAIL_SMTP_PORT=587
 EMAIL_SMTP_USER=user@example.com
 EMAIL_SMTP_PASSWORD=password
 EMAIL_SMTP_TLS=true
-EMAIL_FROM_ADDRESS=noreply@example.com
-EMAIL_FROM_NAME=Dentisflow
 ```
 
 `EMAIL_ENABLED=false` is the instance-wide master switch: it disables the
