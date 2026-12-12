@@ -18,7 +18,8 @@
     "test": "vitest",
     "test:ui": "vitest --ui",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "audit:licenses": "npx --yes license-checker --production --json | node scripts/audit-licenses.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cairo": "^5.3.0",
