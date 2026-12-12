@@ -19,6 +19,12 @@ on:
 permissions:
   contents: write
   packages: write
+  # SB-2: keyless cosign signing authenticates to Sigstore's Fulcio CA via
+  # GitHub's own OIDC token — no long-lived signing key to generate, store,
+  # or rotate, and the resulting signature is bound to this exact workflow
+  # run (repo + ref + commit), not to a secret that could leak or be reused
+  # from somewhere else.
+  id-token: write
 
 env:
   REGISTRY: ghcr.io
@@ -113,6 +119,7 @@ jobs:
             type=raw,value=latest
 
       - name: Create the manifest list
+        id: manifest
         run: |
           IMAGE="${REGISTRY}/${GITHUB_REPOSITORY}-${{ matrix.name }}"
           SOURCES=""
@@ -121,8 +128,16 @@ jobs:
           done
           # shellcheck disable=SC2086
           docker buildx imagetools create \
+            --metadata-file /tmp/manifest-metadata.json \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $SOURCES
+          # The manifest LIST's own digest (what a pull-by-digest or a
+          # signature actually pins) — distinct from each per-arch image's
+          # digest recorded in /tmp/digests/* above. Confirmed field name
+          # against buildx's own docs: `containerimage.descriptor.digest`,
+          # not the shorter `containerimage.digest` a quick skim suggests.
+          DIGEST=$(jq -r '.["containerimage.descriptor"].digest' /tmp/manifest-metadata.json)
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
 
       - name: Check both architectures made it
         run: |
@@ -138,6 +153,42 @@ jobs:
               || { echo "::error::$IMAGE is missing linux/$arch"; exit 1; }
           done
           echo "$IMAGE ships amd64 and arm64."
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign the manifest list (SB-2)
+        # Keyless: cosign exchanges the job's GitHub OIDC token for a
+        # short-lived Fulcio certificate, signs with an ephemeral key, and
+        # records the signature in Rekor's public transparency log — no
+        # signing key exists for anyone to steal. Signs the manifest
+        # LIST's own digest, so the signature covers both architectures as
+        # the one thing a self-hoster actually pulls (`image:tag`
+        # resolves to this digest, not either per-arch one).
+        run: |
+          IMAGE="${REGISTRY}/${GITHUB_REPOSITORY}-${{ matrix.name }}"
+          cosign sign --yes "${IMAGE}@${{ steps.manifest.outputs.digest }}"
+
+      - name: Generate SBOM (SB-3)
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.REGISTRY }}/${{ github.repository }}-${{ matrix.name }}@${{ steps.manifest.outputs.digest }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.name }}.spdx.json
+          upload-artifact: false
+
+      - name: Attest and sign the SBOM (SB-2 + SB-3)
+        # `cosign attest` wraps the SBOM in an in-toto statement and signs
+        # that — a self-hoster (or `cosign verify-attestation`) gets both
+        # "this image is unmodified since this workflow built it" and "here
+        # is exactly what's inside it," cryptographically tied together,
+        # not two separately-trusted artifacts.
+        run: |
+          IMAGE="${REGISTRY}/${GITHUB_REPOSITORY}-${{ matrix.name }}"
+          cosign attest --yes \
+            --predicate "sbom-${{ matrix.name }}.spdx.json" \
+            --type spdxjson \
+            "${IMAGE}@${{ steps.manifest.outputs.digest }}"
 
   release:
     needs: merge
@@ -192,6 +243,22 @@ jobs:
             echo '```'
             echo ""
             echo "Images (amd64 + arm64): \`${REPO_IMG}-backend:$VERSION\` · \`${REPO_IMG}-frontend:$VERSION\`"
+            echo ""
+            echo "## Verifying a pulled image (SB-2/SB-3)"
+            echo ""
+            echo "Both images are signed keylessly (Sigstore/cosign, no key file involved) and ship an SPDX SBOM as a signed attestation — verify either without trusting the registry alone:"
+            echo ""
+            echo '```bash'
+            echo "cosign verify ${REPO_IMG}-backend:$VERSION \\"
+            echo "  --certificate-identity-regexp 'https://github.com/${{ github.repository }}/.github/workflows/release.yml@.*' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo ""
+            echo "cosign verify-attestation ${REPO_IMG}-backend:$VERSION --type spdxjson \\"
+            echo "  --certificate-identity-regexp 'https://github.com/${{ github.repository }}/.github/workflows/release.yml@.*' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            echo ""
+            echo "Swap \`-backend\` for \`-frontend\` to verify the other image."
             echo ""
             echo "## Rolling back"
             echo ""
