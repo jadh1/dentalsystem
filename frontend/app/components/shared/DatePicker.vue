@@ -65,6 +65,7 @@ function clear() {
       icon="i-lucide-calendar"
       trailing-icon="i-lucide-chevron-down"
       :disabled="disabled"
+      :aria-label="labelText"
       block
       class="w-full justify-start"
     >

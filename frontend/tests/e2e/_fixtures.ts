@@ -1,4 +1,4 @@
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Cookie, type Page } from '@playwright/test'
 
 /**
  * Credentials for the seeded demo users (`./scripts/seed-demo.sh`).
@@ -33,7 +33,22 @@ export type Role = keyof typeof ROLES
 const API_BASE = process.env.E2E_API_BASE || 'http://localhost:8000'
 
 /**
- * Log in via direct API call + cookie set.
+ * One real `/login` call per role, per worker process, ever. The login
+ * endpoint is rate-limited (`5/minute`, `core/auth/router.py`) outside
+ * `TESTING=true` — a suite with many `loggedIn`-fixture tests (e.g. the
+ * a11y sweep's ~100+ authenticated routes) calling `login()` fresh for
+ * every single test trips that limiter well before the suite finishes,
+ * which looks like mass test failure but is actually the login step
+ * itself 429ing. Toggling `TESTING` on the shared dev backend is out of
+ * scope here (other sessions may depend on its current behaviour), so
+ * the fix lives entirely on this side: cache the session cookies the
+ * first successful login for a role returns, and replay them into every
+ * later `login()` call for that same role instead of posting again.
+ */
+const sessionCookieCache = new Map<Role, Cookie[]>()
+
+/**
+ * Log in via direct API call + cookie set (cache permitting).
  *
  * We bypass the browser form for two reasons:
  * 1. Chromium's preflight interaction with Nuxt's client-side fetch
@@ -46,24 +61,25 @@ const API_BASE = process.env.E2E_API_BASE || 'http://localhost:8000'
  */
 export async function login(page: Page, role: Role): Promise<void> {
   const ctx = page.context()
-
-  const form = new URLSearchParams({
-    username: ROLES[role],
-    password: 'demo1234'
-  })
-  const response = await ctx.request.post(`${API_BASE}/api/v1/auth/login`, {
-    data: form.toString(),
-    headers: { 'content-type': 'application/x-www-form-urlencoded' }
-  })
-  if (!response.ok()) {
-    throw new Error(`login failed: ${response.status()} ${await response.text()}`)
-  }
-  // ADR 0023: the backend answered with HttpOnly session cookies. The
-  // browser context's request client shares the context's cookie jar,
-  // and cookies are host-scoped (not port-scoped), so the `localhost`
-  // cookies set by the :8000 API are sent to the :3000 app as well —
-  // nothing to copy by hand any more.
   const origin = page.url() !== 'about:blank' ? new URL(page.url()).origin : 'http://localhost:3000'
+
+  const cached = sessionCookieCache.get(role)
+  if (cached) {
+    await ctx.addCookies(cached)
+  } else {
+    const form = new URLSearchParams({
+      username: ROLES[role],
+      password: 'demo1234'
+    })
+    const response = await ctx.request.post(`${API_BASE}/api/v1/auth/login`, {
+      data: form.toString(),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' }
+    })
+    if (!response.ok()) {
+      throw new Error(`login failed: ${response.status()} ${await response.text()}`)
+    }
+  }
+
   await ctx.addCookies([
     {
       // Pin the UI language. SSR and hydration then agree from the
@@ -87,6 +103,22 @@ export async function login(page: Page, role: Role): Promise<void> {
   // repo's 15s navigation timeout instead of the 10s that flaked under
   // memory pressure (#645).
   await page.waitForURL(url => url.pathname === '/', { timeout: 30_000 })
+
+  // ADR 0023: the backend answered with HttpOnly session cookies. The
+  // browser context's request client shares the context's cookie jar,
+  // and cookies are host-scoped (not port-scoped), so the `localhost`
+  // cookies set by the :8000 API are sent to the :3000 app as well —
+  // nothing to copy by hand any more. (Re)cache them *after* the dashboard
+  // load above, not right after the POST: the app's own access-token
+  // refresh can rotate the session cookie during that first hydration, and
+  // caching the pre-refresh value would hand every later `login()` call a
+  // cookie the app itself already considers stale — sending each of them
+  // through the client-side refresh flow instead (a *different*
+  // rate-limited endpoint, `10/minute`), trading one 429 source for
+  // another. Always refreshing the cache here keeps it on the latest
+  // valid cookie regardless of which call (this one or a cached replay)
+  // is what actually lands on this role next.
+  sessionCookieCache.set(role, await ctx.cookies())
 }
 
 type RoleFixture = {

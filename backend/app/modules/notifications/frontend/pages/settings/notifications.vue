@@ -372,6 +372,7 @@ if (!isAdmin.value) {
           <div class="flex items-start gap-3">
             <USwitch
               v-model="channelForm.fallback_enabled"
+              :aria-label="t('notifications.channels.fallbackLabel')"
               @update:model-value="onSettingChange"
             />
             <div>
@@ -498,6 +499,7 @@ if (!isAdmin.value) {
           <div class="flex items-start gap-3">
             <USwitch
               v-model="quietHoursForm.enabled"
+              :aria-label="t('notifications.quietHours.enableLabel')"
               @update:model-value="onSettingChange"
             />
             <div>
@@ -589,6 +591,7 @@ if (!isAdmin.value) {
                 <td class="py-4 px-4 text-center">
                   <USwitch
                     :model-value="settingsFor(type.key).enabled"
+                    :aria-label="`${type.label} — ${t('notifications.enabled')}`"
                     @update:model-value="(v: boolean) => updateLocalSetting(type.key, 'enabled', v)"
                   />
                 </td>
@@ -596,6 +599,7 @@ if (!isAdmin.value) {
                   <USwitch
                     :model-value="settingsFor(type.key).auto_send"
                     :disabled="!settingsFor(type.key).enabled"
+                    :aria-label="`${type.label} — ${t('notifications.autoSend')}`"
                     @update:model-value="(v: boolean) => updateLocalSetting(type.key, 'auto_send', v)"
                   />
                 </td>
@@ -611,6 +615,7 @@ if (!isAdmin.value) {
                       max="168"
                       class="w-16"
                       :disabled="!settingsFor(type.key).enabled"
+                      :aria-label="`${type.label} — ${t('notifications.hoursBefore')}`"
                       @update:model-value="(v: string | number) => updateLocalSetting(type.key, 'hours_before', Number(v))"
                     />
                     <span class="text-caption text-subtle">{{ t('notifications.hoursBefore') }}</span>
@@ -697,7 +702,7 @@ if (!isAdmin.value) {
               variant="subtle"
               size="xs"
             >
-              {{ new Date(smtpSettings.last_verified_at).toLocaleDateString() }}
+              {{ formatDate(smtpSettings.last_verified_at) }}
             </UBadge>
           </div>
 
@@ -872,14 +877,14 @@ if (!isAdmin.value) {
               <div class="flex gap-6">
                 <UFormField>
                   <div class="flex items-center gap-2">
-                    <USwitch v-model="smtpForm.use_tls" />
+                    <USwitch v-model="smtpForm.use_tls" :aria-label="t('notifications.smtp.useTls')" />
                     <span class="text-sm text-muted">{{ t('notifications.smtp.useTls') }}</span>
                   </div>
                 </UFormField>
 
                 <UFormField>
                   <div class="flex items-center gap-2">
-                    <USwitch v-model="smtpForm.use_ssl" />
+                    <USwitch v-model="smtpForm.use_ssl" :aria-label="t('notifications.smtp.useSsl')" />
                     <span class="text-sm text-muted">{{ t('notifications.smtp.useSsl') }}</span>
                   </div>
                 </UFormField>

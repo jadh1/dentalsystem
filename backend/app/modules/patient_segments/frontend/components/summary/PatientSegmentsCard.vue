@@ -95,7 +95,7 @@ async function createAndAssign() {
           v-for="segment in segments"
           :key="segment.id"
           variant="subtle"
-          :style="segment.color ? { backgroundColor: segment.color, color: '#fff' } : {}"
+          :style="segment.color ? { backgroundColor: segment.color, color: readableTextColor(segment.color) } : {}"
         >
           {{ segment.name }}
           <UButton

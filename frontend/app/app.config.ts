@@ -13,13 +13,102 @@ export default defineAppConfig({
         size: 'sm',
         color: 'neutral',
         variant: 'soft'
-      }
+      },
+      // SA-10 a11y sweep (2026-12-11): Nuxt UI's own `soft` recipe for
+      // `color: primary` is `text-primary bg-primary/10` — measured
+      // 2.44:1 (axe-core, login page's submit button) against this
+      // deployment's `primary: 'sky'`, well under WCAG AA's 4.5:1 floor.
+      // This is Nuxt UI's stock theme, not something this app wrote —
+      // narrowly overridden here to this app's own already-audited
+      // --color-primary-soft-text token (same fix as .text-primary-accent
+      // in typography.css) rather than retuning --ui-primary globally,
+      // which would also re-color every solid button, badge, and focus
+      // ring using `primary` — out of scope for an a11y fix.
+      // SA-10 a11y sweep (2026-12-11, continued): Nuxt UI's `solid` recipe
+      // for `color: primary` is `text-inverted bg-primary` — `text-inverted`
+      // is `#fff` (light) / neutral-900 (dark), a token shared by every
+      // solid-variant color, not just primary. Against this deployment's
+      // `--color-primary` that measures 2.77:1 (sky-500) / 2.14:1 (sky-400,
+      // dark) — both well under WCAG AA's 4.5:1 floor (the "New appointment"
+      // CTA on the dashboard, flagged by the original a11y sweep). Fixed by
+      // overriding the TEXT colour to a dark, near-black token instead of
+      // darkening `--color-primary` itself: the brand's sky-blue CTA stays
+      // exactly the same background colour in both themes (no product/
+      // design-system decision needed), and the dark text clears AA with
+      // room to spare (6.81:1 light, 8.81:1 dark). Scoped to `color:primary
+      // + variant:solid` only, same reasoning as the `soft` fix above —
+      // overriding `--ui-text-inverted` globally would also re-text every
+      // other solid-variant color (secondary/success/info/warning/error)
+      // and every solid badge/alert, none of which are known to fail.
+      compoundVariants: [
+        {
+          color: 'primary',
+          variant: 'soft',
+          class: 'text-[var(--color-primary-soft-text)] bg-primary/10 hover:bg-primary/15 active:bg-primary/15 focus:outline-none focus-visible:bg-primary/15 disabled:bg-primary/10 aria-disabled:bg-primary/10'
+        },
+        {
+          color: 'primary',
+          variant: 'solid',
+          class: 'text-[var(--color-primary-solid-text)] bg-primary hover:bg-primary/75 active:bg-primary/75 disabled:bg-primary aria-disabled:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+        },
+        // SA-10 a11y sweep (2026-12-11, continued): the same under-
+        // contrast-text-on-tinted-background bug as the `primary` soft
+        // fix above, found on an `error`-colour "Retry" button
+        // (/reports/organization, 2.78:1) — Nuxt UI's stock `subtle`/
+        // `soft`/`outline` recipes for any non-neutral colour render
+        // `text-{color}` (the raw accent) on a light tint, not a text
+        // colour chosen for contrast against that tint. Same fix as
+        // `badge` below: swap only the text colour to this app's
+        // already-audited --color-danger-text/--color-info-text.
+        { color: 'error', variant: 'subtle', class: 'text-[var(--color-danger-text)]' },
+        { color: 'error', variant: 'soft', class: 'text-[var(--color-danger-text)]' },
+        { color: 'error', variant: 'outline', class: 'text-[var(--color-danger-text)]' },
+        { color: 'info', variant: 'subtle', class: 'text-[var(--color-info-text)]' },
+        { color: 'info', variant: 'soft', class: 'text-[var(--color-info-text)]' },
+        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' }
+      ]
+    },
+    alert: {
+      // SA-10 a11y sweep (2026-12-11): identical bug to `badge`/`button`
+      // above, on the third Nuxt UI component sharing this recipe shape
+      // — found live on /reports/organization (3.16:1), an `UAlert
+      // color="error"`. Same fix: swap only the text colour.
+      compoundVariants: [
+        { color: 'error', variant: 'subtle', class: 'text-[var(--color-danger-text)]' },
+        { color: 'error', variant: 'soft', class: 'text-[var(--color-danger-text)]' },
+        { color: 'error', variant: 'outline', class: 'text-[var(--color-danger-text)]' },
+        { color: 'info', variant: 'subtle', class: 'text-[var(--color-info-text)]' },
+        { color: 'info', variant: 'soft', class: 'text-[var(--color-info-text)]' },
+        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' }
+      ]
     },
     badge: {
       defaultVariants: {
         variant: 'subtle',
         size: 'sm'
-      }
+      },
+      // SA-10 a11y sweep (2026-12-11): Nuxt UI's `subtle`/`soft`/`outline`
+      // badge recipes for `color: error`/`info` all render `text-error`/
+      // `text-info` — the raw accent colour — on a light `bg-{color}/10`
+      // (or transparent, for `outline`) background. Measured live
+      // (axe-core): error text 2.78-3.3:1 on /invoices, /settings/catalog,
+      // /settings/modules, /reports/payments, /reports/organization,
+      // /reports/budgets; info text 2.44:1 on /settings/modules, /recalls
+      // — both well under WCAG AA's 4.5:1. Fixed the same way as the
+      // `button` recipe above: override only the text colour to this
+      // app's own already-audited --color-danger-text/--color-info-text
+      // (≥6:1 against every background measured), background unchanged.
+      // `solid` (bg-error/bg-info + text-inverted) shares the same
+      // category of bug but was not found failing anywhere in the
+      // sweep — left alone rather than fixed speculatively.
+      compoundVariants: [
+        { color: 'error', variant: 'subtle', class: 'text-[var(--color-danger-text)]' },
+        { color: 'error', variant: 'soft', class: 'text-[var(--color-danger-text)]' },
+        { color: 'error', variant: 'outline', class: 'text-[var(--color-danger-text)]' },
+        { color: 'info', variant: 'subtle', class: 'text-[var(--color-info-text)]' },
+        { color: 'info', variant: 'soft', class: 'text-[var(--color-info-text)]' },
+        { color: 'info', variant: 'outline', class: 'text-[var(--color-info-text)]' }
+      ]
     },
     card: {
       slots: {

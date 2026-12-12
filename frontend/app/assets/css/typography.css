@@ -81,7 +81,18 @@
   }
 
   /* Semantic accent text colours */
-  .text-primary-accent { color: var(--color-primary); }
+  /* SA-10 a11y sweep (2026-12-11): --color-primary (sky-500, #0EA5E9 light
+     / sky-400 dark) is tuned as an ACCENT — icons, borders, button fills —
+     not as text-on-surface. Measured 2.77:1 on white via axe-core (the
+     "Forgot password?" link, one of 95 call sites of this class): fails
+     WCAG AA's 4.5:1 floor for normal-weight text. --color-primary-soft-text
+     is already the design system's "primary-colored text that must stay
+     legible" token (design-system.md: "Text on --color-primary-soft") —
+     reused here rather than inventing a second one, and strictly safe for
+     every current on-white/canvas/surface usage (a darker foreground only
+     gains contrast against a *brighter* background than its documented
+     --color-primary-soft pairing). */
+  .text-primary-accent { color: var(--color-primary-soft-text); }
   .text-primary-soft-text { color: var(--color-primary-soft-text); }
   .text-success-accent { color: var(--color-success-accent); }
   .text-success { color: var(--color-success-text); }

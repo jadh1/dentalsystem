@@ -34,11 +34,31 @@
   --color-text-subtle: #6E6A65;
   --color-text-disabled: #BAB6B0;
 
+  /* SA-10 a11y sweep (2026-12-11): Nuxt UI's own neutral-text tokens
+     (`text-dimmed`/`text-muted`, used by many stock component recipes —
+     table cells, descriptions, placeholders) default to raw
+     neutral-400/500, never audited against this app's own surfaces:
+     measured 2.44-2.61:1 live (axe-core) on /settings/catalog,
+     /payments, /reports/scheduling and others, all well under WCAG AA's
+     4.5:1. Re-pointed at this app's own already-audited
+     --color-text-subtle/--color-text-muted (≥5.3:1 on white, see their
+     definitions above) instead of inventing new values — every
+     component using Nuxt UI's stock dimmed/muted text inherits the fix
+     without a per-component patch. `--ui-text-toned` (neutral-600) is
+     left alone — it was not found failing anywhere in the sweep. */
+  --ui-text-dimmed: var(--color-text-subtle);
+  --ui-text-muted: var(--color-text-muted);
+
   /* Primary */
   --color-primary: #0EA5E9;
   --color-primary-hover: #0284C7;
   --color-primary-soft: #E0F2FE;
   --color-primary-soft-text: #0369A1;
+  /* SA-10 a11y sweep (2026-12-11): text colour for a `solid`-variant
+     primary button/CTA. White text (Nuxt UI's stock `text-inverted`)
+     measures 2.77:1 on this sky-500 background — this near-black clears
+     6.81:1 while the button's background colour stays unchanged. */
+  --color-primary-solid-text: #0F1116;
 
   /* Semantics — accent / soft bg / text */
   --color-success-accent: #0F9D58;
@@ -93,11 +113,19 @@
   --color-text-subtle: #928E87;
   --color-text-disabled: #525049;
 
+  /* SA-10 a11y sweep (2026-12-11): same Nuxt UI dimmed/muted re-point as
+     the light theme above — see that definition for the full rationale. */
+  --ui-text-dimmed: var(--color-text-subtle);
+  --ui-text-muted: var(--color-text-muted);
+
   /* Primary — sky-400 for better punch on dark */
   --color-primary: #38BDF8;
   --color-primary-hover: #7DD3FC;
   --color-primary-soft: rgba(56, 189, 248, 0.12);
   --color-primary-soft-text: #7DD3FC;
+  /* Same near-black as light mode clears 8.81:1 on sky-400 — see the
+     light-mode definition's comment for the full rationale. */
+  --color-primary-solid-text: #0F1116;
 
   /* Semantics — dark */
   --color-success-accent: #34D399;

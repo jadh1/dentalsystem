@@ -205,7 +205,7 @@ function getSeriesTypeLabel(type: string): string {
       <div class="flex items-center gap-3">
         <!-- Show inactive toggle -->
         <div class="flex items-center gap-2">
-          <USwitch v-model="showInactive" />
+          <USwitch v-model="showInactive" :aria-label="t('invoiceSeries.showInactive')" />
           <span class="text-sm text-muted dark:text-subtle">
             {{ t('invoiceSeries.showInactive') }}
           </span>
@@ -476,14 +476,14 @@ function getSeriesTypeLabel(type: string): string {
             </UFormField>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="newSeries.reset_yearly" />
+              <USwitch v-model="newSeries.reset_yearly" :aria-label="t('invoiceSeries.resetYearlyLabel')" />
               <span class="text-sm text-muted">
                 {{ t('invoiceSeries.resetYearlyLabel') }}
               </span>
             </div>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="newSeries.is_default" />
+              <USwitch v-model="newSeries.is_default" :aria-label="t('invoiceSeries.setAsDefault')" />
               <span class="text-sm text-muted">
                 {{ t('invoiceSeries.setAsDefault') }}
               </span>
@@ -545,21 +545,21 @@ function getSeriesTypeLabel(type: string): string {
             </UFormField>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="editData.reset_yearly" />
+              <USwitch v-model="editData.reset_yearly" :aria-label="t('invoiceSeries.resetYearlyLabel')" />
               <span class="text-sm text-muted">
                 {{ t('invoiceSeries.resetYearlyLabel') }}
               </span>
             </div>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="editData.is_default" />
+              <USwitch v-model="editData.is_default" :aria-label="t('invoiceSeries.setAsDefault')" />
               <span class="text-sm text-muted">
                 {{ t('invoiceSeries.setAsDefault') }}
               </span>
             </div>
 
             <div class="flex items-center gap-3">
-              <USwitch v-model="editData.is_active" />
+              <USwitch v-model="editData.is_active" :aria-label="t('invoiceSeries.activeLabel')" />
               <span class="text-sm text-muted">
                 {{ t('invoiceSeries.activeLabel') }}
               </span>

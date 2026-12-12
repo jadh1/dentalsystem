@@ -285,6 +285,7 @@ const categoryOptions = computed(() => [
             value-key="value"
             label-key="label"
             :placeholder="t('catalog.selectCategory')"
+            :aria-label="t('catalog.selectCategory')"
             class="w-full"
           />
         </div>

@@ -10,7 +10,8 @@
  */
 
 import type { DropdownMenuItem } from '@nuxt/ui'
-import type { PlannedTreatmentItem, TreatmentPlanDetail } from '~~/app/types'
+import type { PlannedTreatmentItem, TreatmentCatalogItem, TreatmentPlanDetail } from '~~/app/types'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 import ConfirmPlanModal from './modals/ConfirmPlanModal.vue'
 import ReopenPlanModal from './modals/ReopenPlanModal.vue'
@@ -44,6 +45,7 @@ const {
   completeSession,
   cancelSession,
   removeItem,
+  addItemsBulk,
   reorderItems,
   changeItemDoctor,
   fetchPlan,
@@ -176,7 +178,11 @@ const isLocked = computed(() => {
   return status === 'sent' || status === 'accepted'
 })
 
-const effectiveReadonly = computed(() => props.readonly || isLocked.value)
+// Never wired to a permission check before this — neither the detail
+// page nor PlansMode passed `readonly`, so the editable UI showed
+// regardless of treatment_plan.plans.write.
+const { can } = usePermissions()
+const effectiveReadonly = computed(() => props.readonly || isLocked.value || !can(PERMISSIONS.treatmentPlans.write))
 
 // ============================================================================
 // Cancel plan — delegated to the parent's ClosePlanModal. The legacy in-line
@@ -368,6 +374,29 @@ async function handleCompleteItem(
   await odontogramRef.value?.refetchTreatments()
   await notesTimelineRef.value?.refresh()
   emit('updated')
+}
+
+// Bulk-add global (non-tooth) catalog treatments — SA-6, the capability
+// a 2026 refactor dropped with no replacement (consultations, cleanings,
+// whitening: picked from the catalog, not the odontogram chart, since
+// they're not tied to any tooth).
+const showBulkAdd = ref(false)
+const bulkAddSelection = ref<TreatmentCatalogItem[]>([])
+const bulkAdding = ref(false)
+
+async function confirmBulkAdd() {
+  if (bulkAddSelection.value.length === 0 || bulkAdding.value) return
+  bulkAdding.value = true
+  try {
+    const created = await addItemsBulk(props.plan.id, bulkAddSelection.value.map(i => i.id))
+    if (created) {
+      bulkAddSelection.value = []
+      showBulkAdd.value = false
+      emit('updated')
+    }
+  } finally {
+    bulkAdding.value = false
+  }
 }
 
 // Removing a plan item is destructive (no undo endpoint) — the trash button
@@ -718,6 +747,54 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
             @reorder="handleReorder"
             @item-doctor-change="handleItemDoctorChange"
           />
+
+          <!-- Bulk-add global (non-tooth) catalog treatments — SA-6. -->
+          <div
+            v-if="!effectiveReadonly"
+            class="mt-3"
+          >
+            <UButton
+              v-if="!showBulkAdd"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-list-plus"
+              size="sm"
+              @click="showBulkAdd = true"
+            >
+              {{ t('clinical.plans.addFromCatalog') }}
+            </UButton>
+            <div
+              v-else
+              class="border border-default rounded-lg p-3 space-y-3"
+            >
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-medium text-muted">
+                  {{ t('clinical.plans.addFromCatalog') }}
+                </span>
+                <UButton
+                  variant="ghost"
+                  color="neutral"
+                  icon="i-lucide-x"
+                  :aria-label="t('common.close')"
+                  size="xs"
+                  @click="showBulkAdd = false; bulkAddSelection = []"
+                />
+              </div>
+              <TreatmentMultiSelector v-model="bulkAddSelection" />
+              <div class="flex justify-end">
+                <UButton
+                  color="primary"
+                  icon="i-lucide-check"
+                  size="sm"
+                  :loading="bulkAdding"
+                  :disabled="bulkAddSelection.length === 0"
+                  @click="confirmBulkAdd"
+                >
+                  {{ t('clinical.plans.addSelected', { count: bulkAddSelection.length }) }}
+                </UButton>
+              </div>
+            </div>
+          </div>
 
           <!-- Sticky confirm-plan CTA: only in draft, adapts to whether items exist. -->
           <template

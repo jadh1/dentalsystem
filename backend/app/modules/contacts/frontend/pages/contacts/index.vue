@@ -196,6 +196,7 @@ const columns = [
         v-model="filterType"
         :items="typeOptions"
         :placeholder="t('contacts.filterByType')"
+        :aria-label="t('contacts.filterByType')"
         class="max-w-xs"
       />
     </div>

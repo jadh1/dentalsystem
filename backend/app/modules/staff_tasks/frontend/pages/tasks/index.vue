@@ -11,6 +11,7 @@ import { parseDateOnly, toISODate } from '~~/app/utils/wallClock'
 definePageMeta({ middleware: ['auth'] })
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const toast = useToast()
 const tasksApi = useStaffTasks()
@@ -91,7 +92,7 @@ function statusItems(current: TaskStatus) {
 }
 
 function formatDate(iso: string | null | undefined): string {
-  return iso ? parseDateOnly(iso).toLocaleDateString(locale.value) : '—'
+  return iso ? formatOrgDate(parseDateOnly(iso)) : '—'
 }
 
 function isOverdue(task: StaffTask): boolean {
@@ -203,6 +204,7 @@ const columns = computed(() => [
         ...STATUSES.map(value => ({ value, label: t(`staffTasks.statuses.${value}`) }))
       ]"
       :placeholder="t('staffTasks.filterByStatus')"
+      :aria-label="t('staffTasks.filterByStatus')"
       class="w-48"
     />
 
@@ -249,6 +251,7 @@ const columns = computed(() => [
           v-if="canWrite && NEXT_STATUSES[row.original.status].length > 0"
           :model-value="row.original.status"
           :items="statusItems(row.original.status)"
+          :aria-label="t('staffTasks.status')"
           size="xs"
           class="w-36"
           @update:model-value="value => updateStatus(row.original.id, value as TaskStatus)"
