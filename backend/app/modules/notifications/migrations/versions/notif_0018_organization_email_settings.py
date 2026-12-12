@@ -22,7 +22,13 @@ from alembic import op
 revision: str = "notif_0018"
 down_revision: str | None = "notif_0017"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+# The notifications branch's own down_revision chain predates core's
+# organizations table (0011) and never threads through it, so a fresh
+# `alembic upgrade heads` has no ordering constraint between the two
+# branches. Both FKs below point at `organizations.id` — without this,
+# alembic's topological sort is free to apply this revision before 0011
+# creates the table, raising UndefinedTableError on an empty database.
+depends_on: str | Sequence[str] | None = "0011"
 
 
 def upgrade() -> None:

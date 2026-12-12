@@ -103,7 +103,10 @@ def _fetch_display_columns(org_id: uuid.UUID) -> tuple[str, str, str]:
 
 def test_organizations_display_columns_get_a_real_server_default() -> None:
     try:
-        _alembic("upgrade", _PRE)
+        # Other `alembic_roundtrip` tests leave the shared DB at heads when
+        # they finish (see this test's own `finally` below) — `upgrade` is a
+        # no-op if we're already past `_PRE`, so this must walk backwards.
+        _alembic("downgrade", _PRE)
 
         before = _column_defaults()
         for col in _COLUMNS:
