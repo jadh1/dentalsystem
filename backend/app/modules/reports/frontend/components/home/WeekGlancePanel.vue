@@ -135,8 +135,8 @@ const allMissing = computed(() =>
           v-if="k.delta && k.delta.pct !== null"
           class="flex items-center gap-1 text-caption mt-0.5 tnum"
           :class="{
-            'text-success-accent': k.delta.dir === 'up',
-            'text-danger-accent': k.delta.dir === 'down',
+            'text-success': k.delta.dir === 'up',
+            'text-danger': k.delta.dir === 'down',
             'text-subtle': k.delta.dir === 'flat'
           }"
         >

@@ -344,7 +344,7 @@ const hasAnyEntry = computed(() => entries.value.length > 0)
           <span class="text-ui tnum font-medium">{{ d.getDate() }}</span>
           <span
             v-if="countForDay(d) > 0"
-            class="text-[10px] leading-none px-1.5 py-0.5 rounded-full bg-[var(--color-primary)] text-white tnum"
+            class="text-[10px] leading-none px-1.5 py-0.5 rounded-full bg-[var(--color-primary)] text-[var(--color-primary-solid-text)] tnum"
           >
             {{ countForDay(d) }}
           </span>

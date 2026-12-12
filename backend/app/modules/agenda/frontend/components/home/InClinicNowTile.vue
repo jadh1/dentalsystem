@@ -38,7 +38,7 @@ const isEmpty = computed(() => !pending.value && counts.value.total === 0)
     <div class="flex items-center justify-between mb-1">
       <p
         class="text-caption"
-        :class="isEmpty ? 'text-subtle' : 'opacity-75'"
+        :class="isEmpty ? 'text-subtle' : ''"
       >
         {{ t('dashboard.inClinic.title') }}
       </p>
@@ -63,7 +63,7 @@ const isEmpty = computed(() => !pending.value && counts.value.total === 0)
 
     <div
       v-if="!pending && !isEmpty"
-      class="flex flex-wrap items-center gap-x-3 text-caption mt-1 opacity-75"
+      class="flex flex-wrap items-center gap-x-3 text-caption mt-1"
     >
       <span v-if="counts.inTreatment">
         {{ t('dashboard.inClinic.inTreatment', { n: counts.inTreatment }) }}

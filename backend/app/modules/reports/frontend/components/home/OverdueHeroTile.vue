@@ -33,7 +33,7 @@ const { format: formatMoney } = useCurrency()
     <div class="flex items-center justify-between mb-1">
       <p
         class="text-caption"
-        :class="total === 0 ? 'text-subtle' : 'opacity-75'"
+        :class="total === 0 ? 'text-subtle' : ''"
       >
         {{ t('dashboard.overdue.title') }}
       </p>
@@ -58,7 +58,7 @@ const { format: formatMoney } = useCurrency()
 
     <p
       v-if="!pending && total > 0"
-      class="text-caption tnum opacity-75 mt-1"
+      class="text-caption tnum mt-1"
     >
       {{ formatMoney(balance) }}
     </p>
