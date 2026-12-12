@@ -359,6 +359,21 @@ jobs:
             exit 1
           }
 
+  route-catalog-freshness:
+    # tests/e2e/route-catalog.ts (SA-10's accessibility scan coverage)
+    # is hand-reviewed, committed source — not CI-regenerated output
+    # like modules.json above — but it still has to track every real
+    # route in the app or new screens silently go unscanned. Fails on
+    # drift instead of silently falling behind, same intent as
+    # modules-json-freshness just above.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check route-catalog.ts is fresh
+        working-directory: frontend
+        run: node scripts/check-route-catalog-freshness.mjs
+
   node-image-freshness:
     # A stale local Node image once hid a missing font package behind a
     # traceless SSR death (#581), so the Dockerfile base and every CI
