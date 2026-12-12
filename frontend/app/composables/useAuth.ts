@@ -1,4 +1,4 @@
-import type { User, LoginCredentials, AuthResponse, MeResponse, ApiResponse } from '~/types'
+import type { User, LoginCredentials, AuthResponse, MeResponse, ApiResponse, DateFormat, TimeFormat } from '~/types'
 
 // Client-only module-level dedupe slot for the in-flight refresh promise.
 // Storing a Promise inside useState() leaks it into the SSR payload, which
@@ -27,6 +27,11 @@ export function useAuth() {
     'auth:clinics',
     () => []
   )
+  // Resolved display preferences for the user's current clinic (SA-1,
+  // useOrgDateTime.ts) — same useState-per-field shape as the above.
+  const timezone = useState<string>('auth:timezone', () => 'UTC')
+  const dateFormat = useState<DateFormat>('auth:dateFormat', () => 'DD/MM/YYYY')
+  const timeFormat = useState<TimeFormat>('auth:timeFormat', () => '12h')
   // ADR 0023: the tokens are HttpOnly cookies set by the backend — JS
   // never sees them. ``dp_csrf`` (readable) doubles as the "a session
   // probably exists" hint, so anonymous visitors don't cost a /me call.
@@ -86,6 +91,9 @@ export function useAuth() {
     user.value = null
     permissions.value = []
     clinics.value = []
+    timezone.value = 'UTC'
+    dateFormat.value = 'DD/MM/YYYY'
+    timeFormat.value = '12h'
     // SSR: skip router.push — calling it from middleware can crash the
     // response. The global auth middleware redirects to /login once it
     // sees isAuthenticated === false.
@@ -142,6 +150,9 @@ export function useAuth() {
         })
         user.value = me.data.user
         permissions.value = me.data.permissions
+        timezone.value = me.data.timezone
+        dateFormat.value = me.data.date_format
+        timeFormat.value = me.data.time_format
         return true
       } catch {
         await logout()
@@ -171,6 +182,9 @@ export function useAuth() {
       user.value = response.data.user
       permissions.value = response.data.permissions
       clinics.value = response.data.clinics
+      timezone.value = response.data.timezone
+      dateFormat.value = response.data.date_format
+      timeFormat.value = response.data.time_format
     } catch (error: unknown) {
       const fetchError = error as { statusCode?: number }
       // Only try refresh on 401 (expired token), not on other errors
@@ -201,6 +215,9 @@ export function useAuth() {
     } catch {
       user.value = null
       permissions.value = []
+      timezone.value = 'UTC'
+      dateFormat.value = 'DD/MM/YYYY'
+      timeFormat.value = '12h'
     }
   }
 
@@ -208,6 +225,9 @@ export function useAuth() {
     user: readonly(user),
     permissions: readonly(permissions),
     clinics: readonly(clinics),
+    timezone: readonly(timezone),
+    dateFormat: readonly(dateFormat),
+    timeFormat: readonly(timeFormat),
     hasSession,
     isAuthenticated,
     login,

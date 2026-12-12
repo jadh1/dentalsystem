@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
 
 mockNuxtImport('useApi', () => () => api)
 mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
-mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
+mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key, locale: { value: 'en' } }))
 
 const SETTINGS = {
   provider: 'openrouter',

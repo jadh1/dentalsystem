@@ -44,11 +44,15 @@ export interface CallTimeLabel {
  * `iso` — a UTC-instant timestamp (`CallLog.started_at` / `.created_at`).
  * `timeZone` — the clinic's IANA zone (`Clinic.timezone`); falls back to
  * the viewer's own zone when the clinic record hasn't loaded yet.
+ * `hour12` — the organization's configured 12h/24h preference
+ * (`useAuth().timeFormat === '12h'`, SA-1); the hour cycle is a display
+ * setting, not a function of `locale`, same principle as `useOrgDateTime`.
  */
 export function formatCallTime(
   iso: string,
   locale: string,
-  timeZone: string | null | undefined
+  timeZone: string | null | undefined,
+  hour12: boolean
 ): CallTimeLabel {
   const date = new Date(iso)
   const now = new Date()
@@ -57,7 +61,8 @@ export function formatCallTime(
   const timeOnly = new Intl.DateTimeFormat(locale, {
     timeZone: zone,
     hour: 'numeric',
-    minute: '2-digit'
+    minute: '2-digit',
+    hour12
   }).format(date)
 
   let primary: string
@@ -80,7 +85,8 @@ export function formatCallTime(
   const full = new Intl.DateTimeFormat(locale, {
     timeZone: zone,
     dateStyle: 'full',
-    timeStyle: 'medium'
+    timeStyle: 'medium',
+    hour12
   }).format(date)
 
   return { primary, full }

@@ -2,6 +2,8 @@
 
 export function useCopilotFormat() {
   const { locale } = useI18n()
+  const { timeFormat } = useAuth()
+  const hour12 = computed(() => timeFormat.value === '12h')
 
   function dateTime(iso: string): string {
     const d = new Date(iso)
@@ -11,7 +13,8 @@ export function useCopilotFormat() {
       day: 'numeric',
       month: 'short',
       hour: '2-digit',
-      minute: '2-digit'
+      minute: '2-digit',
+      hour12: hour12.value
     }).format(d)
   }
 
@@ -24,7 +27,7 @@ export function useCopilotFormat() {
       month: 'short'
     }).format(start)
     const t = (d: Date) =>
-      new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }).format(d)
+      new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hour12: hour12.value }).format(d)
     const end = endIso ? new Date(endIso) : null
     const range = end && !Number.isNaN(end.getTime()) ? `${t(start)}–${t(end)}` : t(start)
     return `${day} · ${range}`
@@ -33,7 +36,7 @@ export function useCopilotFormat() {
   function time(iso: string): string {
     const d = new Date(iso)
     if (Number.isNaN(d.getTime())) return iso
-    return new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }).format(d)
+    return new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hour12: hour12.value }).format(d)
   }
 
   function money(value: number, currency = 'EUR'): string {

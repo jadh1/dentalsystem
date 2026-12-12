@@ -161,11 +161,27 @@ export function isMinorPatient(dateOfBirth: string | null | undefined): boolean 
   return age !== null && age < 18
 }
 
-export function formatPatientDate(dateStr: string | null | undefined, locale = 'es-ES'): string | null {
+/**
+ * SA-1/SA-11: `date_of_birth` is always a date-only `YYYY-MM-DD` value —
+ * the organization's `date_format` (not the UI language) decides its
+ * order, same contract as `useOrgDateTime().formatDate`. A plain utils
+ * file can't call that composable directly (no guaranteed setup
+ * context), so callers pass the already-resolved `dateFormat` instead
+ * of a raw locale tag.
+ */
+export function formatPatientDate(
+  dateStr: string | null | undefined,
+  dateFormat: 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD' = 'DD/MM/YYYY'
+): string | null {
   if (!dateStr) return null
-  const d = new Date(dateStr)
-  if (Number.isNaN(d.getTime())) return null
-  return d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr)
+  if (!match) return null
+  const [, y, m, d] = match
+  switch (dateFormat) {
+    case 'MM/DD/YYYY': return `${m}/${d}/${y}`
+    case 'YYYY-MM-DD': return `${y}-${m}-${d}`
+    default: return `${d}/${m}/${y}`
+  }
 }
 
 export function nextAppointmentProximity(

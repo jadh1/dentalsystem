@@ -115,10 +115,18 @@ export interface AuthResponse extends AuthTokens {
   clinics: Array<{ id: string, name: string, role: string }>
 }
 
+export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD'
+export type TimeFormat = '12h' | '24h'
+
 export interface MeResponse {
   user: User
   clinics: Array<{ id: string, name: string, role: string }>
   permissions: string[]
+  // Resolved for the user's current clinic — SA-1, useOrgDateTime.ts.
+  // Always present (server-default fallback when no clinic/org exists).
+  timezone: string
+  date_format: DateFormat
+  time_format: TimeFormat
 }
 
 export type SystemRole = 'admin' | 'dentist' | 'hygienist' | 'assistant' | 'receptionist'
