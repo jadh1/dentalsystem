@@ -11,11 +11,11 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | Module | Version | Category | Depends | Install | Removable | Permissions | Emits | Consumes | FE layer |
 |--------|---------|----------|---------|---------|-----------|-------------|-------|----------|----------|
 | `accounting_export` | 0.1.0 | official | billing, payments | manual | yes | 2 | 0 | 0 | yes |
-| `activity_journal` | 0.1.0 | community | — | manual | yes | 1 | 0 | 31 | yes |
+| `activity_journal` | 0.1.0 | community | — | manual | yes | 1 | 0 | 32 | yes |
 | `agenda` | 0.4.0 | official | patients, catalog, odontogram | auto | no | 4 | 11 | 1 | yes |
 | `billing` | 0.1.0 | official | patients, catalog, budget, payments | auto | no | 3 | 4 | 3 | yes |
 | `budget` | 0.1.0 | official | patients, catalog, odontogram | auto | no | 5 | 9 | 3 | yes |
-| `calendar_sync` | 0.1.0 | community | agenda | manual | yes | 2 | 0 | 3 | yes |
+| `calendar_sync` | 0.1.0 | community | agenda | auto | yes | 2 | 0 | 3 | yes |
 | `catalog` | 0.1.0 | official | — | auto | no | 3 | 0 | 1 | yes |
 | `clinical_notes` | 0.2.0 | official | patients, odontogram, treatment_plan, media, agenda | auto | no | 2 | 6 | 0 | yes |
 | `contacts` | 0.1.0 | community | — | manual | yes | 2 | 0 | 0 | yes |
@@ -121,6 +121,7 @@ Append-only staff activity log recorded from module events.
   - `invoice.sent`
   - `lab_order.status_changed`
   - `odontogram.treatment.performed`
+  - `organization.settings_updated`
   - `patient.archived`
   - `patient.created`
   - `payment.allocated`
@@ -232,7 +233,7 @@ One-way sync of Dentisflow appointments to a staff member's Google Calendar or O
 - **Author:** Dentisflow Core Team
 - **License:** BSL-1.1
 - **Category:** community
-- **Install policy:** installable=True · auto_install=False · removable=True
+- **Install policy:** installable=True · auto_install=True · removable=True
 - **Depends:** `agenda`
 - **Frontend layer:** `frontend`
 - **Permissions:**

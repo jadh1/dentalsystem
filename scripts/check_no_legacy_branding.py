@@ -68,6 +68,11 @@ HISTORICAL_EXACT_FILES = (
     # record of what was actually found. Never retroactively "corrected".
     "docs/technical/DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md",
     "docs/technical/RECONCILIATION_PROGRESS_LEDGER.md",
+    # Same category as the two reconciliation/ledger docs above: a dated
+    # investigation record quoting the old branding as evidentiary fact
+    # (Compose project/volume naming drift it found and tracked), not
+    # current product copy. Never retroactively "corrected".
+    "docs/technical/EXECUTION_LEDGER_12_PARTIALS.md",
 )
 
 # Alembic migration files that already shipped are never retroactively
@@ -204,6 +209,10 @@ LINE_EXCEPTIONS: dict[str, tuple[str, ...]] = {
     # renders it as Markdown prose, which doesn't match that marker's
     # exact JSON-literal string.
     "docs/modules-catalog.md": ("**Author:** DentalPin Core Team",),
+    # This workflow's own comment names the patterns the job below checks
+    # for — same self-reference exemption as this script's own
+    # PATH_EXCEPTIONS entry, just inside a YAML comment instead of Python.
+    ".github/workflows/ci.yml": ("Fails on any unauthorized legacy-branding reference",),
 }
 
 # Individual-contributor / team authorship credits — never rebranded,
