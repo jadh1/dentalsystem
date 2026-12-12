@@ -19,6 +19,7 @@ from app.config import settings
 from app.core.events import EventType, event_bus
 from app.core.plugins import module_registry
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.dates import effective_timezone
 from app.database import get_db
 
 from . import rate_limit_storage
@@ -541,10 +542,12 @@ async def get_me(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[MeResponse]:
     """Get current user info, clinics, and permissions."""
-    # Fetch memberships with clinics
+    # Fetch memberships with clinics (+ each clinic's organization, for
+    # the resolved display preferences below — effective_timezone is
+    # sync and needs it already loaded).
     result = await db.execute(
         select(ClinicMembership)
-        .options(selectinload(ClinicMembership.clinic))
+        .options(selectinload(ClinicMembership.clinic).selectinload(Clinic.organization))
         .where(ClinicMembership.user_id == current_user.id)
     )
     memberships = result.scalars().all()
@@ -562,18 +565,28 @@ async def get_me(
     # granted_permissions_for is flag-aware (DB when RBAC_FROM_DB is on,
     # static merged map otherwise) — one call covers both.
     permissions: list[str] = []
+    timezone = "UTC"
+    date_format = "DD/MM/YYYY"
+    time_format = "12h"
     if memberships:
         role = memberships[0].role
-        clinic_id = memberships[0].clinic.id
+        clinic = memberships[0].clinic
         all_perms = module_registry.get_all_permissions() + CORE_PERMISSIONS
-        role_perms = await granted_permissions_for(db, clinic_id, role)
+        role_perms = await granted_permissions_for(db, clinic.id, role)
         permissions = expand_permissions(role_perms, all_perms)
+        timezone = effective_timezone(clinic)
+        if clinic.organization is not None:
+            date_format = clinic.organization.date_format
+            time_format = clinic.organization.time_format
 
     return ApiResponse(
         data=MeResponse(
             user=UserResponse.model_validate(current_user),
             clinics=clinics,
             permissions=permissions,
+            timezone=timezone,
+            date_format=date_format,
+            time_format=time_format,
         )
     )
 

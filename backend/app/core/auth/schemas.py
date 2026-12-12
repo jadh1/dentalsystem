@@ -222,6 +222,16 @@ class MeResponse(BaseModel):
     user: UserResponse
     clinics: list[ClinicResponse]
     permissions: list[str]
+    # Resolved display preferences for the user's current clinic (SA-1:
+    # every authenticated user needs these to format dates/times, but
+    # `/organizations/regional-settings` requires `admin.organizations.read`
+    # — most roles don't hold it. `timezone` is the clinic's own override
+    # if set, else its organization's; `date_format`/`time_format` have
+    # no per-clinic override (see `Organization` model), so they always
+    # come straight from the organization.
+    timezone: str
+    date_format: str
+    time_format: str
 
 
 class AuthResponse(BaseModel):

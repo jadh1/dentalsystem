@@ -7,8 +7,10 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from uuid import uuid4
+
 from app.config import settings
-from app.core.auth.models import User
+from app.core.auth.models import Clinic, ClinicMembership, Organization, User
 from app.core.auth.rbac import invalidate_rbac_cache
 from app.core.auth.seed_rbac import seed_rbac
 from app.core.auth.service import create_access_token
@@ -173,6 +175,53 @@ async def test_me_without_auth(client: AsyncClient) -> None:
     """Test /me endpoint requires authentication."""
     response = await client.get("/api/v1/auth/me")
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_me_resolves_display_preferences_without_a_clinic(
+    client: AsyncClient, auth_headers: dict[str, str]
+) -> None:
+    """SA-1: every authenticated user needs timezone/date_format/
+    time_format to format dates — `/organizations/regional-settings`
+    requires `admin.organizations.read`, which most roles don't hold,
+    so `/me` carries the resolved values instead. A user with no
+    clinic membership at all (nothing created this fixture yet) still
+    gets the documented ultimate fallback, never a missing field."""
+    response = await client.get("/api/v1/auth/me", headers=auth_headers)
+    data = response.json()["data"]
+    assert data["timezone"] == "UTC"
+    assert data["date_format"] == "DD/MM/YYYY"
+    assert data["time_format"] == "12h"
+
+
+@pytest.mark.asyncio
+async def test_me_resolves_display_preferences_from_organization(
+    client: AsyncClient, auth_headers: dict[str, str], db_session: AsyncSession
+) -> None:
+    """The organization's own configured format wins once a clinic (with
+    no timezone override of its own) belongs to one — not just the
+    server-default fallback."""
+    me = (await client.get("/api/v1/auth/me", headers=auth_headers)).json()["data"]
+    org = Organization(
+        id=uuid4(), name="Resolved Org", timezone="Asia/Kolkata", date_format="MM/DD/YYYY", time_format="24h"
+    )
+    db_session.add(org)
+    await db_session.flush()
+    clinic = Clinic(
+        id=uuid4(), name="Org Clinic", tax_id="B22222222", organization_id=org.id
+    )
+    db_session.add(clinic)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(id=uuid4(), user_id=me["user"]["id"], clinic_id=clinic.id, role="admin")
+    )
+    await db_session.commit()
+
+    response = await client.get("/api/v1/auth/me", headers=auth_headers)
+    data = response.json()["data"]
+    assert data["timezone"] == "Asia/Kolkata"
+    assert data["date_format"] == "MM/DD/YYYY"
+    assert data["time_format"] == "24h"
 
 
 @pytest.mark.asyncio
