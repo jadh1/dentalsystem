@@ -217,6 +217,18 @@ class PlannedTreatmentItemCreate(BaseModel):
     assigned_professional_id: UUID | None = None
 
 
+class PlannedTreatmentItemsBulkCreate(BaseModel):
+    """Add several global (non-tooth) catalog treatments to a plan in one
+    sitting (SA-6) — e.g. a consultation + a whitening + a cleaning,
+    picked from the catalog rather than the odontogram chart. Each
+    becomes its own ``global_mouth``-scope ``Treatment`` (odontogram's
+    existing, already-validated scope for exactly this case — no new
+    treatment shape invented) plus its own plan item, all in the one
+    transaction this request already runs in."""
+
+    catalog_item_ids: list[UUID] = Field(min_length=1, max_length=50)
+
+
 class PlannedTreatmentItemUpdate(BaseModel):
     """Update a planned treatment item (scheduling metadata only)."""
 

@@ -873,7 +873,9 @@
         "subtitle": "Kostenvoranschlag {number} wurde ausgestellt. Um Behandlungen zu bearbeiten, verwenden Sie „Wieder öffnen“ (falls offen) oder verhandeln Sie den Kostenvoranschlag neu.",
         "viewBudget": "Kostenvoranschlag anzeigen"
       },
-      "removeItemConfirm": "{name} aus diesem Plan entfernen? Diese Aktion kann nicht rückgängig gemacht werden."
+      "removeItemConfirm": "{name} aus diesem Plan entfernen? Diese Aktion kann nicht rückgängig gemacht werden.",
+      "addFromCatalog": "Aus Katalog hinzufügen",
+      "addSelected": "{count} ausgewählte hinzufügen"
     },
     "tooth": "Zahn"
   },

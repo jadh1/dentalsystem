@@ -962,7 +962,9 @@
         "subtitle": "Le devis {number} a été émis. Pour modifier les traitements, utilisez Rouvrir (si en attente) ou Renégocier le devis.",
         "viewBudget": "Voir le devis"
       },
-      "removeItemConfirm": "Retirer {name} de ce plan ? Cette action est irréversible."
+      "removeItemConfirm": "Retirer {name} de ce plan ? Cette action est irréversible.",
+      "addFromCatalog": "Ajouter depuis le catalogue",
+      "addSelected": "Ajouter {count} sélectionné(s)"
     },
     "tooth": "Dent"
   },

@@ -873,7 +873,9 @@
         "subtitle": "O orçamento {number} já foi emitido. Para editar os tratamentos, use Reabrir (se estiver pendente) ou Renegociar o orçamento.",
         "viewBudget": "Ver orçamento"
       },
-      "removeItemConfirm": "Remover {name} deste plano? Esta ação não pode ser anulada."
+      "removeItemConfirm": "Remover {name} deste plano? Esta ação não pode ser anulada.",
+      "addFromCatalog": "Adicionar do catálogo",
+      "addSelected": "Adicionar {count} selecionado(s)"
     },
     "tooth": "Dente"
   },

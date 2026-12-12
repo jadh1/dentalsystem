@@ -9,6 +9,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const { confirm } = useConfirm()
 const router = useRouter()
 const toast = useToast()
@@ -92,7 +93,7 @@ async function handleDelete(plan: TreatmentPlan, event: Event) {
 }
 
 function formatDate(dateStr: string): string {
-  return parseDateOnly(dateStr).toLocaleDateString(locale.value)
+  return formatOrgDate(parseDateOnly(dateStr))
 }
 
 function getPatientName(plan: TreatmentPlan): string {

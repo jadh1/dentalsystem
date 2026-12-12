@@ -21,6 +21,7 @@ from .schemas import (
     PipelineRow,
     PlannedTreatmentItemCreate,
     PlannedTreatmentItemResponse,
+    PlannedTreatmentItemsBulkCreate,
     PlannedTreatmentItemUpdate,
     ReorderItemsRequest,
     SessionInput,
@@ -396,6 +397,34 @@ async def add_plan_item(
     try:
         item = await TreatmentPlanService.add_item(db, ctx.clinic_id, plan_id, data.model_dump())
         return ApiResponse(data=PlannedTreatmentItemResponse.model_validate(item))
+    except PlanLockedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post(
+    "/treatment-plans/{plan_id}/items/bulk",
+    response_model=ApiResponse[list[PlannedTreatmentItemResponse]],
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_plan_items_bulk(
+    plan_id: UUID,
+    data: PlannedTreatmentItemsBulkCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treatment_plan.plans.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[PlannedTreatmentItemResponse]]:
+    """Add several global (non-tooth) catalog treatments to the plan in
+    one sitting — SA-6. All-or-nothing: the request's own session
+    commits once at the end, so one bad catalog_item_id rolls back
+    every item this call already created, not just the failing one.
+    """
+    try:
+        items = await TreatmentPlanService.add_items_bulk(
+            db, ctx.clinic_id, plan_id, ctx.user_id, data.catalog_item_ids
+        )
+        return ApiResponse(data=[PlannedTreatmentItemResponse.model_validate(i) for i in items])
     except PlanLockedError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:

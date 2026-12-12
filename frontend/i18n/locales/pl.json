@@ -873,7 +873,9 @@
         "subtitle": "Kosztorys {number} został wystawiony. Aby edytować zabiegi, użyj opcji Otwórz ponownie (jeśli oczekuje) lub renegocjuj kosztorys.",
         "viewBudget": "Zobacz kosztorys"
       },
-      "removeItemConfirm": "Usunąć {name} z tego planu? Tej operacji nie można cofnąć."
+      "removeItemConfirm": "Usunąć {name} z tego planu? Tej operacji nie można cofnąć.",
+      "addFromCatalog": "Dodaj z katalogu",
+      "addSelected": "Dodaj {count} wybranych"
     },
     "tooth": "Ząb"
   },

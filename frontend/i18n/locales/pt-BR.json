@@ -9,7 +9,9 @@
       },
       "steps": {
         "plan": "Planejar"
-      }
+      },
+      "addFromCatalog": "Adicionar do catálogo",
+      "addSelected": "Adicionar {count} selecionado(s)"
     }
   },
   "clinicalNotes": {

@@ -693,6 +693,64 @@ class TreatmentPlanService:
         return item
 
     @staticmethod
+    async def add_items_bulk(
+        db: AsyncSession,
+        clinic_id: UUID,
+        plan_id: UUID,
+        user_id: UUID,
+        catalog_item_ids: list[UUID],
+    ) -> list[PlannedTreatmentItem]:
+        """Add several global (non-tooth) catalog treatments to the plan
+        in one sitting (SA-6 — the bulk-add capability a 2026 refactor
+        dropped with no replacement; see master ledger).
+
+        Each catalog item becomes its own ``global_mouth``-scope
+        ``Treatment`` via odontogram's own, already-validated creation
+        path (:meth:`TreatmentService.create` — no parallel treatment-
+        creation logic here), then a plan item via :meth:`add_item`
+        itself — so every existing per-item check (lock state, plan
+        status, professional inheritance) and side effect (the
+        budget-sync event) applies identically to a bulk add as to a
+        one-at-a-time add. Wrapped in its own savepoint
+        (``db.begin_nested()``) rather than relying on the caller's
+        request-boundary commit/rollback for atomicity — a failure
+        partway through (a bad catalog_item_id, a locked plan
+        discovered on item 3 of 5) rolls back every item this call
+        already created, regardless of when or how the surrounding
+        session eventually commits. True all-or-nothing, not
+        "whatever succeeded so far."
+        """
+        from app.modules.odontogram.service import TreatmentService
+
+        plan = await TreatmentPlanService.get(db, clinic_id, plan_id)
+        if not plan:
+            raise ValueError("Treatment plan not found")
+
+        items: list[PlannedTreatmentItem] = []
+        async with db.begin_nested():
+            for catalog_item_id in catalog_item_ids:
+                treatment = await TreatmentService.create(
+                    db=db,
+                    clinic_id=clinic_id,
+                    patient_id=plan.patient_id,
+                    user_id=user_id,
+                    catalog_item_id=catalog_item_id,
+                    clinical_type=None,
+                    tooth_numbers=[],
+                    teeth=None,
+                    common_surfaces=None,
+                    status="planned",
+                    notes=None,
+                    budget_item_id=None,
+                    source_module="treatment_plan",
+                    scope="global_mouth",
+                )
+                items.append(
+                    await TreatmentPlanService.add_item(db, clinic_id, plan_id, {"treatment_id": treatment.id})
+                )
+        return items
+
+    @staticmethod
     async def update_item(
         db: AsyncSession,
         clinic_id: UUID,

@@ -873,7 +873,9 @@
         "subtitle": "Il preventivo {number} è stato emesso. Per modificare i trattamenti usa Riapri (se in sospeso) o rinegozia il preventivo.",
         "viewBudget": "Vedi preventivo"
       },
-      "removeItemConfirm": "Rimuovere {name} da questo piano? Questa azione non può essere annullata."
+      "removeItemConfirm": "Rimuovere {name} da questo piano? Questa azione non può essere annullata.",
+      "addFromCatalog": "Aggiungi dal catalogo",
+      "addSelected": "Aggiungi {count} selezionati"
     },
     "tooth": "Dente"
   },

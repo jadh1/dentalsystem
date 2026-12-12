@@ -962,7 +962,9 @@
         "subtitle": "Quote {number} has been issued. To edit treatments, use Reopen (if pending) or Renegotiate the quote.",
         "viewBudget": "View quote"
       },
-      "removeItemConfirm": "Remove {name} from this plan? This cannot be undone."
+      "removeItemConfirm": "Remove {name} from this plan? This cannot be undone.",
+      "addFromCatalog": "Add from catalog",
+      "addSelected": "Add {count} selected"
     },
     "tooth": "Tooth"
   },

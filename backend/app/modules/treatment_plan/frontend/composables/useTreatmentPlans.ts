@@ -250,6 +250,32 @@ export function useTreatmentPlans() {
     }
   }
 
+  // Add several global (non-tooth) catalog treatments to the plan in
+  // one sitting — SA-6.
+  async function addItemsBulk(planId: string, catalogItemIds: string[]) {
+    loading.value = true
+    try {
+      const response = await api.post<ApiResponse<PlannedTreatmentItem[]>>(
+        `/api/v1/treatment_plan/treatment-plans/${planId}/items/bulk`,
+        { catalog_item_ids: catalogItemIds },
+        { errorToast: false }
+      )
+      if (currentPlan.value?.id === planId) {
+        currentPlan.value.items.push(...response.data)
+      }
+      return response.data
+    } catch (error) {
+      console.error('Error bulk-adding treatment items:', error)
+      toast.add({
+        title: t('errors.createFailed'),
+        color: 'error'
+      })
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
   // Update item
   async function updateItem(
     planId: string,
@@ -730,6 +756,7 @@ export function useTreatmentPlans() {
 
     // Item operations
     addItem,
+    addItemsBulk,
     updateItem,
     removeItem,
     reorderItems,

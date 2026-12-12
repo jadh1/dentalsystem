@@ -277,6 +277,140 @@ async def test_add_global_treatment_from_unmapped_item_to_plan(
     assert items[0]["treatment_id"] == treatment["id"]
 
 
+async def _seed_global_catalog_item(
+    db_session: AsyncSession, clinic_id: str, code: str, name: str, price: str
+) -> str:
+    """A non-tooth catalog item (consultation, cleaning, whitening, …) —
+    SA-6's bulk-add targets exactly this family, never a tooth-specific one."""
+    category_id = (
+        await db_session.execute(
+            select(TreatmentCategory.id).where(TreatmentCategory.clinic_id == clinic_id)
+        )
+    ).scalar_one()
+    vat_id = (
+        await db_session.execute(select(VatType.id).where(VatType.clinic_id == clinic_id))
+    ).scalar_one()
+    item = TreatmentCatalogItem(
+        clinic_id=clinic_id,
+        category_id=category_id,
+        internal_code=code,
+        names={"es": name},
+        default_price=Decimal(price),
+        pricing_strategy="flat",
+        treatment_scope="global_mouth",
+        vat_type_id=vat_id,
+    )
+    db_session.add(item)
+    await db_session.commit()
+    return str(item.id)
+
+
+@pytest.mark.asyncio
+async def test_bulk_add_creates_one_item_per_catalog_id(
+    client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
+) -> None:
+    """SA-6: several unrelated global treatments added in one sitting —
+    the capability a 2026 refactor dropped with no replacement."""
+    cleaning = await _seed_global_catalog_item(
+        db_session, setup["clinic_id"], "PLAN-CLEAN", "Limpieza", "60.00"
+    )
+    whitening = await _seed_global_catalog_item(
+        db_session, setup["clinic_id"], "PLAN-WHITE", "Blanqueamiento", "150.00"
+    )
+    plan_resp = await client.post(
+        "/api/v1/treatment_plan/treatment-plans",
+        headers=auth_headers,
+        json={"patient_id": setup["patient_id"], "title": "Bulk"},
+    )
+    plan_id = plan_resp.json()["data"]["id"]
+
+    r = await client.post(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/bulk",
+        headers=auth_headers,
+        json={"catalog_item_ids": [cleaning, whitening]},
+    )
+    assert r.status_code == 201, r.text
+    created = r.json()["data"]
+    assert len(created) == 2
+    assert {c["treatment"]["catalog_item_id"] for c in created} == {cleaning, whitening}
+
+    listing = await client.get(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}", headers=auth_headers
+    )
+    assert len(listing.json()["data"]["items"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_bulk_add_is_all_or_nothing(
+    client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
+) -> None:
+    """Transaction integrity: a bad id anywhere in the batch must leave
+    zero items behind, not "whichever ones happened to succeed first"."""
+    cleaning = await _seed_global_catalog_item(
+        db_session, setup["clinic_id"], "PLAN-CLEAN2", "Limpieza", "60.00"
+    )
+    plan_resp = await client.post(
+        "/api/v1/treatment_plan/treatment-plans",
+        headers=auth_headers,
+        json={"patient_id": setup["patient_id"], "title": "Bulk fail"},
+    )
+    plan_id = plan_resp.json()["data"]["id"]
+
+    r = await client.post(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/bulk",
+        headers=auth_headers,
+        json={"catalog_item_ids": [cleaning, str(uuid4())]},
+    )
+    assert r.status_code == 400, r.text
+
+    listing = await client.get(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}", headers=auth_headers
+    )
+    assert listing.json()["data"]["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_bulk_add_rejects_empty_list(
+    client: AsyncClient, auth_headers: dict, setup: dict
+) -> None:
+    plan_resp = await client.post(
+        "/api/v1/treatment_plan/treatment-plans",
+        headers=auth_headers,
+        json={"patient_id": setup["patient_id"]},
+    )
+    plan_id = plan_resp.json()["data"]["id"]
+    r = await client.post(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/bulk",
+        headers=auth_headers,
+        json={"catalog_item_ids": []},
+    )
+    assert r.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_bulk_add_respects_plan_lock(
+    client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
+) -> None:
+    """Same lock the one-at-a-time add already honours (issue #867) —
+    the bulk path must not be a backdoor around a sent/accepted budget."""
+    cleaning = await _seed_global_catalog_item(
+        db_session, setup["clinic_id"], "PLAN-CLEAN3", "Limpieza", "60.00"
+    )
+    plan_id, _ = await _create_plan_with_items(client, auth_headers, setup, [16])
+    r = await client.post(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/confirm", headers=auth_headers
+    )
+    assert r.status_code == 200, r.text
+    await _send_plan_budget(client, auth_headers, plan_id)
+
+    r = await client.post(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/bulk",
+        headers=auth_headers,
+        json={"catalog_item_ids": [cleaning]},
+    )
+    assert r.status_code == 409, r.text
+
+
 @pytest.mark.asyncio
 async def test_duplicate_treatment_id_rejected(
     client: AsyncClient, auth_headers: dict, setup: dict

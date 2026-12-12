@@ -873,7 +873,9 @@
         "subtitle": "A(z) {number} árajánlat ki lett állítva. A kezelések szerkesztéséhez nyissa újra (ha függőben van), vagy tárgyalja újra az árajánlatot.",
         "viewBudget": "Árajánlat megtekintése"
       },
-      "removeItemConfirm": "Eltávolítja a következőt a tervből: {name}? Ez a művelet nem vonható vissza."
+      "removeItemConfirm": "Eltávolítja a következőt a tervből: {name}? Ez a művelet nem vonható vissza.",
+      "addFromCatalog": "Hozzáadás a katalógusból",
+      "addSelected": "{count} kiválasztott hozzáadása"
     },
     "tooth": "Fog"
   },

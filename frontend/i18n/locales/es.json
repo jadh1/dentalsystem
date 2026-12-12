@@ -906,7 +906,9 @@
         "subtitle": "Presupuesto {number} emitido. Para editar tratamientos, usa Reabrir (si está pendiente) o Renegociar el presupuesto.",
         "viewBudget": "Ver presupuesto"
       },
-      "removeItemConfirm": "¿Quitar {name} de este plan? Esta acción no se puede deshacer."
+      "removeItemConfirm": "¿Quitar {name} de este plan? Esta acción no se puede deshacer.",
+      "addFromCatalog": "Añadir del catálogo",
+      "addSelected": "Añadir {count} seleccionados"
     },
     "tooth": "Diente"
   },
