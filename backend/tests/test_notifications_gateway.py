@@ -1437,3 +1437,146 @@ async def test_delivery_status_failed_still_applies_from_sent(db_session, test_p
         db_session, test_patient.clinic_id, "wamid.sent.1", "failed"
     )
     assert updated.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_bounced_status_is_accepted_and_terminal(db_session, test_patient):
+    """SUB-A task 4: 'bounced' is a new, valid terminal status reachable
+    from 'sent' (the normal case: an email bounces after Resend accepted
+    it for delivery)."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="resend",
+        provider_message_id="re_bounced_1",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_bounced_1", "bounced"
+    )
+    assert updated.status == "bounced"
+    assert updated.error_message is not None
+
+
+@pytest.mark.asyncio
+async def test_delivered_after_bounced_does_not_regress(db_session, test_patient):
+    """'bounced' is terminal: a late 'delivered' webhook arriving after it
+    must never un-bounce the message."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="bounced",
+        provider="resend",
+        provider_message_id="re_bounced_2",
+        error_message="Bounced: see email_suppressions",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_bounced_2", "delivered"
+    )
+    assert updated.status == "bounced"
+
+
+@pytest.mark.asyncio
+async def test_complained_after_delivered_is_accepted(db_session, test_patient):
+    """A spam complaint arriving after a message was already marked
+    delivered is a legitimate, later terminal state — unlike a stale
+    'failed'/'delivered' webhook, this one must actually apply."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="delivered",
+        provider="resend",
+        provider_message_id="re_complained_1",
+        delivered_at=datetime.now(UTC),
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    updated = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_complained_1", "complained"
+    )
+    assert updated.status == "complained"
+    assert updated.error_message is not None
+
+
+@pytest.mark.asyncio
+async def test_duplicate_same_status_webhook_does_not_republish_event(
+    db_session, test_patient, monkeypatch
+):
+    """A second webhook reporting the identical status (e.g. two
+    different Resend event_ids both describing the same delivery) must be
+    a pure no-op: no second NOTIFICATION_DELIVERED publish."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="resend",
+        provider_message_id="re_dup_1",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    publish_calls = []
+    original_publish = NotificationGateway._publish
+
+    async def spy_publish(msg_arg, event_type):
+        publish_calls.append(event_type)
+        await original_publish(msg_arg, event_type)
+
+    monkeypatch.setattr(NotificationGateway, "_publish", spy_publish)
+
+    await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_dup_1", "delivered"
+    )
+    await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_dup_1", "delivered"
+    )
+
+    assert len(publish_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_duplicate_same_status_webhook_does_not_shift_delivered_at(db_session, test_patient):
+    """Latent defect this task's rewrite fixes: a duplicate 'delivered'
+    webhook must not re-stamp delivered_at with a fresh timestamp."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="resend",
+        provider_message_id="re_dup_2",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    first = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_dup_2", "delivered"
+    )
+    first_delivered_at = first.delivered_at
+    assert first_delivered_at is not None
+
+    second = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_dup_2", "delivered"
+    )
+    assert second.delivered_at == first_delivered_at

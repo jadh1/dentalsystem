@@ -1373,6 +1373,39 @@
       "setPasswordSubtitle": "మిమ్మల్ని {productName} కు ఆహ్వానించారు. సైన్ ఇన్ చేయడానికి మీ పాస్‌వర్డ్ సృష్టించండి.",
       "setPasswordSubmit": "సేవ్ చేసి సైన్ ఇన్ చేయండి",
       "invalidToken": "ఈ లింక్ చెల్లదు లేదా ఇప్పటికే వాడబడింది. మీ క్లినిక్ అడ్మినిస్ట్రేటర్‌ను కొత్తది అడగండి."
+    },
+    "organizationDomains": {
+      "title": "Sending domains",
+      "description": "Register and verify your organization's own domain to send email as yourselves instead of the platform default.",
+      "addDomain": "Add domain",
+      "accessDenied": "You don't have organization-admin access here.",
+      "notEntitled": "Your organization doesn't have custom sending domains enabled. Contact your platform administrator.",
+      "noDomains": "No domains registered yet.",
+      "verifyNow": "Verify now",
+      "remove": "Remove",
+      "hostname": "Domain name",
+      "removeConfirmTitle": "Remove this domain?",
+      "removeConfirmBody": "Remove {hostname}? Any email identity using this domain will fall back to the platform default.",
+      "added": "Domain added",
+      "removed": "Domain removed",
+      "recordType": "Type",
+      "recordName": "Name",
+      "recordValue": "Value",
+      "errors": {
+        "fetchFailed": "Could not load domains",
+        "addFailed": "Could not add domain",
+        "verifyFailed": "Could not verify domain",
+        "removeFailed": "Could not remove domain"
+      },
+      "status": {
+        "not_started": "Not started",
+        "pending": "Pending verification",
+        "verified": "Verified",
+        "failed": "Failed",
+        "creating": "Creating...",
+        "deleting": "Removing...",
+        "stuck": "Needs reverification"
+      }
     }
   },
   "selector": {
@@ -2561,6 +2594,9 @@
         "fetch_failed": "SMTP సెట్టింగ్‌లను లోడ్ చేయడంలో లోపం",
         "save_failed": "SMTP సెట్టింగ్‌లను సేవ్ చేయడంలో లోపం",
         "test_failed": "SMTP కనెక్షన్ పరీక్షించడంలో లోపం"
+      },
+      "overrideDisabled": {
+        "title": "మీ సంస్థ ఈ క్లినిక్ స్వంత SMTP కాన్ఫిగరేషన్‌ను నిలిపివేసింది"
       }
     },
     "onboarding": {

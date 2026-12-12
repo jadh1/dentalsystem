@@ -71,6 +71,83 @@ async def dispatch_outbox() -> None:
         logger.error("Outbox dispatch tick failed: %s", exc, exc_info=True)
 
 
+async def reconcile_pending_webhook_events_tick() -> None:
+    """Scheduled tick: retry EmailWebhookEvent rows left unapplied by the
+    early-arrival race (SUB-A task 5). See
+    ``webhook_reconciliation.reconcile_pending_webhook_events`` for why a
+    row that stays unresolved too long is flagged for manual review
+    rather than retried forever."""
+    from app.modules.notifications.webhook_reconciliation import (
+        reconcile_pending_webhook_events,
+    )
+
+    try:
+        async with async_session_maker() as db:
+            result = await reconcile_pending_webhook_events(db)
+            if result["applied"] or result["given_up"]:
+                logger.info(
+                    "Webhook reconciliation tick: applied=%d still_pending=%d given_up=%d",
+                    result["applied"],
+                    result["still_pending"],
+                    result["given_up"],
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Webhook reconciliation tick failed: %s", exc, exc_info=True)
+
+
+async def purge_expired_webhook_events_tick() -> None:
+    """Scheduled tick: purge EmailWebhookEvent rows past the retention
+    window (SUB-A task 9)."""
+    from app.modules.notifications.webhook_retention import purge_expired_webhook_events
+
+    try:
+        async with async_session_maker() as db:
+            deleted = await purge_expired_webhook_events(db)
+            if deleted:
+                logger.info("Webhook retention tick: purged %d expired event(s)", deleted)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Webhook retention tick failed: %s", exc, exc_info=True)
+
+
+async def refresh_domains_tick() -> None:
+    """Scheduled tick: two-pass domain status refresh (SUB-K task 5)."""
+    from app.modules.notifications.domain_refresh import refresh_domains
+
+    try:
+        async with async_session_maker() as db:
+            result = await refresh_domains(db)
+            if result["checked"]:
+                logger.info(
+                    "Domain refresh tick: checked=%d updated=%d",
+                    result["checked"],
+                    result["updated"],
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Domain refresh tick failed: %s", exc, exc_info=True)
+
+
+async def reconcile_stuck_domain_operations_tick() -> None:
+    """Scheduled tick: retry/resolve OrganizationEmailDomain rows stuck
+    mid-create or mid-delete (SUB-K task 3)."""
+    from app.modules.notifications.domain_reconciliation import (
+        reconcile_stuck_domain_operations,
+    )
+
+    try:
+        async with async_session_maker() as db:
+            result = await reconcile_stuck_domain_operations(db)
+            if any(result.values()):
+                logger.info(
+                    "Domain reconciliation tick: adopted=%d failed=%d deleted=%d still_stuck=%d",
+                    result["adopted"],
+                    result["failed"],
+                    result["deleted"],
+                    result["still_stuck"],
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Domain reconciliation tick failed: %s", exc, exc_info=True)
+
+
 async def recover_stuck_sending() -> None:
     """Scheduled tick: reclaim rows stuck in 'sending' past the crash-
     recovery threshold (bug A2). See ``NotificationGateway

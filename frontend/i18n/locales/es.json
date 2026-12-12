@@ -1458,6 +1458,39 @@
         "approveFailed": "No se pudo aprobar la solicitud",
         "rejectFailed": "No se pudo rechazar la solicitud"
       }
+    },
+    "organizationDomains": {
+      "title": "Dominios de envío",
+      "description": "Registra y verifica el dominio propio de tu organización para enviar correos como vosotros mismos en lugar del dominio por defecto de la plataforma.",
+      "addDomain": "Añadir dominio",
+      "accessDenied": "No tienes acceso de administrador de organización aquí.",
+      "notEntitled": "Tu organización no tiene habilitados los dominios de envío propios. Contacta con tu administrador de plataforma.",
+      "noDomains": "Aún no hay dominios registrados.",
+      "verifyNow": "Verificar ahora",
+      "remove": "Eliminar",
+      "hostname": "Nombre de dominio",
+      "removeConfirmTitle": "¿Eliminar este dominio?",
+      "removeConfirmBody": "¿Eliminar {hostname}? Cualquier identidad de correo que use este dominio volverá al valor por defecto de la plataforma.",
+      "added": "Dominio añadido",
+      "removed": "Dominio eliminado",
+      "recordType": "Tipo",
+      "recordName": "Nombre",
+      "recordValue": "Valor",
+      "errors": {
+        "fetchFailed": "No se pudieron cargar los dominios",
+        "addFailed": "No se pudo añadir el dominio",
+        "verifyFailed": "No se pudo verificar el dominio",
+        "removeFailed": "No se pudo eliminar el dominio"
+      },
+      "status": {
+        "not_started": "No iniciado",
+        "pending": "Verificación pendiente",
+        "verified": "Verificado",
+        "failed": "Fallido",
+        "creating": "Creando...",
+        "deleting": "Eliminando...",
+        "stuck": "Necesita reverificación"
+      }
     }
   },
   "selector": {
@@ -3179,6 +3212,9 @@
         "fetch_failed": "Error al cargar configuración SMTP",
         "save_failed": "Error al guardar configuración SMTP",
         "test_failed": "Error al probar conexión SMTP"
+      },
+      "overrideDisabled": {
+        "title": "Tu organización ha desactivado la configuración SMTP propia de esta clínica"
       }
     },
     "onboarding": {

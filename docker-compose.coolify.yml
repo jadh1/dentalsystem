@@ -52,8 +52,27 @@ services:
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # Versioned credential keyring (SUB-J task 3) — EMAIL_ENCRYPTION_
+      # KEYRING is dict-typed, same JSON-parsing rule as RESEND_TEST_
+      # RECIPIENT_ALLOWLIST below: an unset env var falls back to the
+      # field's own {} default, but a literally empty string fails to
+      # parse, so the forwarded default must itself be valid JSON ({}).
+      EMAIL_ENCRYPTION_KEYRING: ${EMAIL_ENCRYPTION_KEYRING:-{}}
+      EMAIL_ENCRYPTION_KEY_CURRENT_VERSION: ${EMAIL_ENCRYPTION_KEY_CURRENT_VERSION:-1}
+      EMAIL_ENCRYPTION_RETIRED_VERSIONS: ${EMAIL_ENCRYPTION_RETIRED_VERSIONS:-[]}
       # EMAIL_FROM_NAME is derived from DENTISFLOW_PRODUCT_NAME, not
       # forwarded as its own setting.
+      # Resend native HTTP provider (EMAIL_PROVIDER=resend). See the
+      # credential-scoping comment on these fields in app/config.py.
+      # RESEND_TEST_RECIPIENT_ALLOWLIST defaults to the JSON literal
+      # "[]", not an empty string — pydantic-settings parses list-typed
+      # settings from env vars as JSON, and an empty string fails that
+      # parse.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_DOMAINS_API_KEY: ${RESEND_DOMAINS_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      RESEND_SENDING_DOMAIN: ${RESEND_SENDING_DOMAIN:-}
+      RESEND_TEST_RECIPIENT_ALLOWLIST: ${RESEND_TEST_RECIPIENT_ALLOWLIST:-[]}
       DENTISFLOW_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
       ENVIRONMENT: production
       # Self-hosted Ollama endpoint (#332). No bundled Ollama service: run
@@ -75,6 +94,10 @@ services:
       KAPSO_WEBHOOK_SECRET: ${KAPSO_WEBHOOK_SECRET:-}
       KAPSO_WEBHOOK_BASE_URL: ${KAPSO_WEBHOOK_BASE_URL:-}
       ALLOWED_ORIGINS: ${FRONTEND_URL}
+      # Previously never forwarded, same gap as EMAIL_*/KAPSO_*/COPILOT_*
+      # before their own fixes: an operator's .env change had zero effect
+      # on the real enforced /login throttle no matter what they set.
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-5/minute}
       # App and API live on different hosts here, so the session cookies
       # (ADR 0023) must be set on the shared parent domain, e.g.
       # ".your-domain.example" — host-only cookies of the API host would never

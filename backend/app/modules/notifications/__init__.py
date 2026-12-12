@@ -124,6 +124,15 @@ class NotificationsModule(BaseModule):
             return
         channel_registry.register(PushAdapter())
 
+        # SUB-K task 5: domain.* webhook events route through SUB-A's
+        # one shared webhook endpoint via its injectable handler —
+        # registered here, at module activation, same idempotent
+        # re-attach-per-boot shape as the channel adapters above.
+        from .domain_refresh import handle_domain_webhook_event
+        from .public_router import register_domain_event_handler
+
+        register_domain_event_handler(handle_domain_webhook_event)
+
     def get_models(self) -> list:
         return [
             NotificationTemplate,
@@ -139,15 +148,26 @@ class NotificationsModule(BaseModule):
     def get_router(self) -> APIRouter:
         from fastapi import APIRouter
 
-        from .public_router import public_router
+        from .public_router import public_router, resend_webhook_router
+        from .router_organizations import router as organizations_router
 
         # Compose authenticated + public sub-routers under one mount.
         # Public endpoints sit under ``/public/push/...`` and carry no
         # clinic-context dependency — the token is the auth (budget
-        # public_router precedent).
+        # public_router precedent). ``resend_webhook_router`` is a
+        # sibling public router (SUB-A task 3) at a plain ``/public``
+        # prefix — signature-verified, not token-bound.
+        # ``organizations_router`` (SUB-J task 5) lands at
+        # ``/organizations/email-settings`` under this module's own
+        # ``/api/v1/notifications`` prefix — a bare
+        # ``/api/v1/organizations/...`` path is not reachable from
+        # inside a module (the loader always prefixes the whole module
+        # router with ``/api/v1/<module name>``).
         combined = APIRouter()
         combined.include_router(router)
         combined.include_router(public_router)
+        combined.include_router(resend_webhook_router)
+        combined.include_router(organizations_router)
         return combined
 
     def get_tools(self) -> list:
@@ -159,7 +179,11 @@ class NotificationsModule(BaseModule):
         from .tasks import (
             dispatch_outbox,
             process_appointment_reminders,
+            purge_expired_webhook_events_tick,
+            reconcile_pending_webhook_events_tick,
+            reconcile_stuck_domain_operations_tick,
             recover_stuck_sending,
+            refresh_domains_tick,
         )
 
         return [
@@ -183,6 +207,34 @@ class NotificationsModule(BaseModule):
                 trigger="interval",
                 trigger_args={"minutes": 5},
                 name="Recover messages stuck in 'sending' (bug A2, every 5 minutes)",
+            ),
+            ScheduledJob(
+                id="notifications_reconcile_pending_webhook_events",
+                func=reconcile_pending_webhook_events_tick,
+                trigger="interval",
+                trigger_args={"minutes": 5},
+                name="Reconcile pending email webhook events (SUB-A task 5, every 5 minutes)",
+            ),
+            ScheduledJob(
+                id="notifications_purge_expired_webhook_events",
+                func=purge_expired_webhook_events_tick,
+                trigger="cron",
+                trigger_args={"hour": 3, "minute": 0},
+                name="Purge expired email webhook events (SUB-A task 9, daily 03:00)",
+            ),
+            ScheduledJob(
+                id="notifications_reconcile_stuck_domain_operations",
+                func=reconcile_stuck_domain_operations_tick,
+                trigger="interval",
+                trigger_args={"minutes": 30},
+                name="Reconcile stuck domain create/delete operations (SUB-K task 3, every 30 minutes)",
+            ),
+            ScheduledJob(
+                id="notifications_refresh_domains",
+                func=refresh_domains_tick,
+                trigger="interval",
+                trigger_args={"minutes": 15},
+                name="Refresh domain verification status, two-pass (SUB-K task 5, every 15 minutes)",
             ),
         ]
 

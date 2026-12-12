@@ -52,6 +52,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/whatsapp_kapso/service.py",
         "stage_platform_event",
     ): "platform event keyed by Kapso's own event id; WhatsappKapsoPlatformEvent.clinic_id is nullable by design (resolved to a clinic only during later processing, per the model's own docstring) — same shape as the public_token/bearer-token precedents above",
+    (
+        "core/auth/router.py",
+        "get_me",
+    ): "scoped by ClinicMembership.user_id == current_user.id — the JWT-authenticated caller's own id is the access factor, same family as the token/signature precedents above. Deliberately returns every clinic the user belongs to (not one clinic_id) since a user can have multiple memberships; this was already true pre-merge (the function previously happened to hold a local variable literally named clinic_id for an unrelated permissions lookup, which coincidentally satisfied this test's textual heuristic until that variable was renamed in the SA-1 date/time-preferences change).",
     # -- internal helper operating on an already clinic-authorized id/object passed by its only caller(s) --
     (
         "modules/whatsapp_kapso/service.py",
@@ -188,10 +192,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "seeds/reconciles the organization-system roles themselves — "
         "org-scoped sibling of _ensure_system_roles, same reason"
     ),
-    # Platform administration foundation (2026-12-10, ADR 0051) — applying
-    # the exact same ADR 0048 pattern a third time: platform-scoped Role
-    # rows (scope='platform') are never clinic_id-scoped by construction,
-    # same reasoning as the org-scoped entries above.
+    # -- platform-scoped by design (platform administration foundation,
+    # 2026-12-10, ADR 0051): a third, orthogonal role scope alongside
+    # clinic and organization. Role.clinic_id is always NULL on these
+    # rows (scope='platform') — there is exactly one platform, so there
+    # is no clinic_id to scope by; the isolation boundary is
+    # require_platform_permission/PlatformMembership instead --
     ("core/auth/rbac.py", "_load_platform_role"): (
         "platform-scoped sibling of _load_role/_load_org_role (ADR 0051) — "
         "queries scope='platform' rows, which are never clinic_id-scoped"
@@ -202,12 +208,29 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ),
     ("core/auth/seed_rbac.py", "_ensure_platform_system_roles"): (
         "seeds/reconciles the platform-system roles themselves — "
-        "platform-scoped sibling of _ensure_system_roles, same reason"
+        "platform-scoped sibling of _ensure_org_system_roles, same reason"
     ),
     ("cli/platform.py", "_cmd_grant_owner"): (
         "break-glass CLI bootstrap (ADR 0051 §7.5) resolving the "
         "platform_owner role by name; scope='platform', no clinic_id — "
         "ops-DB-access tier only, never exposed over HTTP"
+    ),
+    # -- global one-off maintenance job, by design --
+    ("cli/reencrypt_email_credentials.py", "reencrypt_all_credentials"): (
+        "one-off re-encryption pass run once across every clinic/org after "
+        "an encryption-key rotation — deliberately not scoped to one tenant"
+    ),
+    # -- EmailSuppression is platform-wide by design: a bounced/complained
+    # address must stay suppressed for every clinic, not just the one that
+    # triggered the Resend webhook (same spirit as a real mail provider's
+    # own global suppression list). Rows are created with clinic_id=None. --
+    ("modules/notifications/public_router.py", "_upsert_suppression"): (
+        "EmailSuppression is a platform-wide list by design (clinic_id=None) "
+        "— a suppressed address stays suppressed for every clinic"
+    ),
+    ("modules/notifications/public_router.py", "_remove_suppression"): (
+        "EmailSuppression is a platform-wide list by design (clinic_id=None) "
+        "— lookup/removal mirrors _upsert_suppression's own scope"
     ),
 }
 

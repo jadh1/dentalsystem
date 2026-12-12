@@ -2,6 +2,7 @@
 
 from app.core.email.providers.base import EmailMessage, EmailProvider, EmailResult
 from app.core.email.providers.console import ConsoleProvider
+from app.core.email.providers.resend import ResendProvider
 from app.core.email.providers.smtp import SMTPProvider
 
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     "EmailResult",
     "SMTPProvider",
     "ConsoleProvider",
+    "ResendProvider",
 ]

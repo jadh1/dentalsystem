@@ -91,19 +91,14 @@ class KapsoAdapter:
                 error_message="whatsapp_kapso not configured for this clinic",
             )
 
-        try:
-            api_key, _ = KapsoService.resolve_credentials(settings)
-        except KapsoNotConfiguredError as exc:
-            return AdapterResult(
-                status=SendStatus.FAILED,
-                provider=self.adapter_name,
-                error_message=str(exc),
-            )
-
         # Organization-level WhatsApp quota (platform administration
         # foundation, Stage 3). organization_id is resolved server-side
         # from the clinic's own FK — never client-supplied — closing the
-        # cross-tenant-attribution requirement by construction.
+        # cross-tenant-attribution requirement by construction. Checked
+        # BEFORE credential resolution: this is a data-integrity refusal,
+        # not a credential problem, and must never surface as one (nor
+        # depend on whether this deployment happens to have a central
+        # KAPSO_API_KEY configured at all).
         organization_id = await db.scalar(
             select(Clinic.organization_id).where(Clinic.id == msg.clinic_id)
         )
@@ -124,6 +119,15 @@ class KapsoAdapter:
                 provider=self.adapter_name,
                 error_message="clinic has no organization_id — refusing to send "
                 "(data integrity violation)",
+            )
+
+        try:
+            api_key, _ = KapsoService.resolve_credentials(settings)
+        except KapsoNotConfiguredError as exc:
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message=str(exc),
             )
 
         credential_mode = settings.credential_mode

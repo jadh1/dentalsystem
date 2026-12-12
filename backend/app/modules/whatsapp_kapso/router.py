@@ -30,6 +30,7 @@ from app.core.auth.dependencies import (
 from app.core.auth.models import Organization
 from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse
+from app.core.utils.dates import usage_period_start_utc
 from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
@@ -59,7 +60,6 @@ from .service import (
     KapsoNotConfiguredError,
     KapsoService,
     OrganizationWhatsappQuotaAdmin,
-    _current_period_start,
     _parse_ts,
 )
 
@@ -422,7 +422,7 @@ async def list_platform_organization_quotas(
                     effective_allowance=default,
                     centrally_managed_messages_used=0,
                     self_managed_messages_used=0,
-                    period_start=_current_period_start(),
+                    period_start=usage_period_start_utc(),
                 )
             )
             continue

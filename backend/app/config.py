@@ -4,7 +4,7 @@ import warnings
 from pathlib import Path
 from typing import ClassVar
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIN_SECRET_KEY_LENGTH = 32
@@ -278,14 +278,70 @@ class Settings(BaseSettings):
 
     # Email configuration
     EMAIL_ENABLED: bool = True
-    EMAIL_PROVIDER: str = "console"  # console, smtp (sendgrid, mailgun in future)
+    EMAIL_PROVIDER: str = "console"  # console, smtp, resend
 
     # SMTP configuration
     EMAIL_SMTP_HOST: str = "smtp.gmail.com"
     EMAIL_SMTP_PORT: int = 587
     EMAIL_SMTP_TLS: bool = True
-    EMAIL_SMTP_USER: str = ""
-    EMAIL_SMTP_PASSWORD: str = ""
+    # SecretStr (not plain str): these are credentials, not merely
+    # optional config — a stray `print(settings)`/repr, log statement, or
+    # error response must never leak them. Read with
+    # `.get_secret_value()` at the one call site that needs the real
+    # value (app/core/email/service.py `_initialize`).
+    EMAIL_SMTP_USER: SecretStr = SecretStr("")
+    EMAIL_SMTP_PASSWORD: SecretStr = SecretStr("")
+
+    # Resend (native HTTP API provider, EMAIL_PROVIDER=resend). Two
+    # separate API keys by design (SUB-A plan, credential-scoping
+    # correction): Resend supports a restricted "sending access" key
+    # scope distinct from full/domain-management access.
+    # RESEND_API_KEY is sending-only scoped and is the only credential
+    # `ResendProvider.send()` ever reads. RESEND_DOMAINS_API_KEY is
+    # full/domain-management scoped and is read only by the separate
+    # domain-management client (SUB-K's `ResendDomainsClient`, not yet
+    # built) — which falls back to RESEND_API_KEY when
+    # RESEND_DOMAINS_API_KEY is left empty, so a deployment that hasn't
+    # bothered to scope its keys separately still works. Keeping them as
+    # two distinct settings (rather than one shared key) means a
+    # deployment that *has* scoped them keeps its sending path
+    # least-privileged: a leaked sending key can never touch domain/DNS
+    # configuration.
+    RESEND_API_KEY: SecretStr = SecretStr("")
+    RESEND_DOMAINS_API_KEY: SecretStr = SecretStr("")
+    RESEND_WEBHOOK_SECRET: SecretStr = SecretStr("")
+    RESEND_SENDING_DOMAIN: str = ""
+    # Recipient addresses a live Resend call is allowed to reach while
+    # ENVIRONMENT is not "production" (enforced in `ResendProvider.send()`
+    # itself, not just here) — the Global Constraint that no test/staging
+    # run may ever email a real patient address through a live key. JSON
+    # array syntax in .env (e.g. ["qa@dentisflow.test"]), matching
+    # pydantic-settings' default env parsing for list fields — a literally
+    # empty string here fails to parse, so an unset env var (falls back to
+    # this `[]` default) is the correct way to leave it empty, not
+    # `RESEND_TEST_RECIPIENT_ALLOWLIST=`.
+    RESEND_TEST_RECIPIENT_ALLOWLIST: list[str] = []
+
+    # Extensible, retirable versioned credential keyring (SUB-J task 3,
+    # `app/core/email/encryption.py`). Adding a new key version is an
+    # env var edit, never a code change: `EMAIL_ENCRYPTION_KEYRING=
+    # '{"2": "...", "3": "..."}'` (JSON object, matching this project's
+    # existing list-field convention above), keyed by the integer
+    # version `encrypt_password`'s `v{N}:` prefix carries. Version 1 is
+    # never looked up here — it always derives from `SECRET_KEY`
+    # directly, the pre-existing scheme, so a brand-new deployment never
+    # needs this var set at all.
+    EMAIL_ENCRYPTION_KEYRING: dict[int, SecretStr] = {}
+    # Which keyring entry new `encrypt_password` calls use. Defaults to
+    # 1 (the pre-existing scheme) so a deployment that never touches
+    # this feature is unaffected.
+    EMAIL_ENCRYPTION_KEY_CURRENT_VERSION: int = 1
+    # A version in this list makes `decrypt_password` raise
+    # `RetiredKeyError` instead of succeeding — retirement is a
+    # deliberate, auditable cutover an operator flips only after running
+    # `app/cli/reencrypt_email_credentials.py`, never a passive side
+    # effect of adding a new key.
+    EMAIL_ENCRYPTION_RETIRED_VERSIONS: list[int] = []
 
     # Default sender. The address has no real-world default (see
     # DENTISFLOW_PRODUCT_NAME below and _validate_email_from_address):
@@ -460,6 +516,82 @@ class Settings(BaseSettings):
                 "with no sender address configured, or with the unconfigured "
                 "placeholder still set (noreply@dentisflow.invalid)."
             )
+        return self
+
+    #: EMAIL_PROVIDER values this deployment actually knows how to send
+    #: through. Anything else reaching production (a typo, or a value
+    #: from a plan/doc that doesn't exist in code yet, e.g. "sendgrid")
+    #: used to silently fall back to the console provider — in
+    #: production that must be a boot failure, not a silent downgrade to
+    #: no delivery (see complete production-boot validation, SUB-A plan
+    #: task 1). Outside production, EmailService._initialize still
+    #: degrades to console with a loud warning (#614) — unchanged.
+    _RECOGNIZED_EMAIL_PROVIDERS: ClassVar[tuple[str, ...]] = ("console", "smtp", "resend")
+
+    #: RESEND_API_KEY values that mean "not actually configured":
+    #: genuinely empty, or still the literal placeholder text shipped in
+    #: .env.example / .env.prod.example. A deployment that copy-pasted
+    #: the example file without editing it must fail loudly in
+    #: production, not boot with a non-functional key that merely looks
+    #: present.
+    _UNCONFIGURED_RESEND_API_KEYS: ClassVar[tuple[str, ...]] = (
+        "",
+        "your_resend_api_key_here",
+    )
+
+    @model_validator(mode="after")
+    def _validate_email_provider_production_readiness(self) -> "Settings":
+        """Complete production-boot validation for EMAIL_PROVIDER.
+
+        Two checks, folded into one validator rather than duplicated:
+
+        1. An EMAIL_PROVIDER value outside {console, smtp, resend} must
+           refuse to boot in production — today's runtime code
+           (EmailService._initialize) silently falls back to console for
+           an unrecognized value, which is the correct degrade for
+           dev/test but must be a loud boot failure in production.
+        2. When EMAIL_PROVIDER=resend, RESEND_API_KEY must be a real,
+           non-placeholder value in production: empty (never configured)
+           and the literal .env.example/.env.prod.example placeholder
+           string (copy-pasted without editing) both fail with distinct,
+           actionable messages.
+
+        Bare EMAIL_PROVIDER=console in production is deliberately NOT a
+        boot failure here: that was tried and reverted (see git history
+        on #614 — "refuse production boot on console/unknown provider"
+        followed by "loud-no-delivery instead of boot refusal") in favor
+        of the current, documented maintainer decision — production
+        boots, loud (ERROR-logged, metadata-only, reports FAILED) — which
+        `test_console_provider_in_production_boots` /
+        `test_console_send_in_production_is_metadata_only_and_failed`
+        still cover. Only a value this app does not recognize at all is
+        new ground for a boot failure.
+        """
+        if self.ENVIRONMENT != "production":
+            return self
+
+        if self.EMAIL_PROVIDER not in self._RECOGNIZED_EMAIL_PROVIDERS:
+            raise ValueError(
+                f"EMAIL_PROVIDER={self.EMAIL_PROVIDER!r} is not recognized "
+                f"(must be one of {list(self._RECOGNIZED_EMAIL_PROVIDERS)}): "
+                "refusing to start in production rather than silently "
+                "falling back to the console provider with no delivery."
+            )
+
+        if self.EMAIL_PROVIDER == "resend":
+            resend_api_key = self.RESEND_API_KEY.get_secret_value().strip()
+            if not resend_api_key:
+                raise ValueError(
+                    "RESEND_API_KEY is required in production when "
+                    "EMAIL_PROVIDER=resend: refusing to start with no "
+                    "sending-scoped API key configured."
+                )
+            if resend_api_key in self._UNCONFIGURED_RESEND_API_KEYS:
+                raise ValueError(
+                    "RESEND_API_KEY still has its placeholder value from "
+                    ".env.example/.env.prod.example: refusing to start in "
+                    "production with a copy-pasted, non-functional key."
+                )
         return self
 
     #: Valid ENVIRONMENT values (#530). Anything else (a typo like

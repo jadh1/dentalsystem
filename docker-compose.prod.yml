@@ -60,10 +60,31 @@ services:
       EMAIL_SMTP_USER: ${EMAIL_SMTP_USER:-}
       EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
       EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@dentisflow.invalid}
+      # Versioned credential keyring (SUB-J task 3) — EMAIL_ENCRYPTION_
+      # KEYRING is dict-typed, same JSON-parsing rule as RESEND_TEST_
+      # RECIPIENT_ALLOWLIST below: an unset env var falls back to the
+      # field's own {} default, but a literally empty string fails to
+      # parse, so the forwarded default must itself be valid JSON ({}).
+      EMAIL_ENCRYPTION_KEYRING: ${EMAIL_ENCRYPTION_KEYRING:-{}}
+      EMAIL_ENCRYPTION_KEY_CURRENT_VERSION: ${EMAIL_ENCRYPTION_KEY_CURRENT_VERSION:-1}
+      EMAIL_ENCRYPTION_RETIRED_VERSIONS: ${EMAIL_ENCRYPTION_RETIRED_VERSIONS:-[]}
       # EMAIL_FROM_NAME is derived from DENTISFLOW_PRODUCT_NAME, not
       # forwarded as its own setting. config.py's production validator
       # refuses to boot if EMAIL_FROM_ADDRESS is left at this placeholder
       # — set a real address in your .env before going live.
+      # Resend native HTTP provider (EMAIL_PROVIDER=resend). See the
+      # credential-scoping comment on these fields in app/config.py.
+      # config.py's production validator refuses to boot if
+      # RESEND_API_KEY is left empty or at its .env.prod.example
+      # placeholder while EMAIL_PROVIDER=resend. RESEND_TEST_RECIPIENT_
+      # ALLOWLIST defaults to the JSON literal "[]", not an empty string
+      # — pydantic-settings parses list-typed settings from env vars as
+      # JSON, and an empty string fails that parse.
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_DOMAINS_API_KEY: ${RESEND_DOMAINS_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      RESEND_SENDING_DOMAIN: ${RESEND_SENDING_DOMAIN:-}
+      RESEND_TEST_RECIPIENT_ALLOWLIST: ${RESEND_TEST_RECIPIENT_ALLOWLIST:-[]}
       DENTISFLOW_PRODUCT_NAME: ${DENTISFLOW_PRODUCT_NAME:-Dentisflow}
       # Required in production since #538 (config.py refuses to boot
       # without them): generate each with `openssl rand -hex 32`.
@@ -72,6 +93,10 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
       ENVIRONMENT: production
       ALLOWED_ORIGINS: ${PUBLIC_URL:-http://localhost}
+      # Previously never forwarded, same gap as EMAIL_*/KAPSO_*/COPILOT_*
+      # before their own fixes: an operator's .env change had zero effect
+      # on the real enforced /login throttle no matter what they set.
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-5/minute}
       STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
       STORAGE_LOCAL_PATH: ${STORAGE_LOCAL_PATH:-/app/storage}
       # Media S3 backend. STORAGE_BACKEND defaults to local; set

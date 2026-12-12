@@ -178,8 +178,11 @@ class SMTPProvider(EmailProvider):
                 from_email = email.from_email or self._default_from_email
                 server.sendmail(from_email, recipients, msg.as_string())
 
+                # SUB-A task 9: never log the raw recipient address or
+                # subject (CLAUDE.md: no raw patient email addresses or
+                # sensitive subjects in operational logs).
                 logger.info(
-                    f"Email sent via SMTP: {email.subject} to {email.to_email}",
+                    "Email sent via SMTP",
                     extra={"message_id": msg_id_header},
                 )
 
@@ -226,7 +229,8 @@ class SMTPProvider(EmailProvider):
                 error_message=str(e),
             )
 
-    async def send(self, message: EmailMessage) -> EmailResult:
+    async def send(self, message: EmailMessage, idempotency_key: str | None = None) -> EmailResult:
+        # idempotency_key: SMTP has no provider-side idempotency mechanism — ignored.
         """Send an email via SMTP asynchronously.
 
         The actual SMTP communication is done in a thread pool

@@ -8,14 +8,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import (
     ClinicContext,
+    PlatformContext,
     get_clinic_context,
     get_current_user,
+    get_platform_context,
     require_permission,
+    require_platform_permission,
 )
+from app.core.auth.models import Organization
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.dates import usage_period_start_utc
 from app.database import get_db
 
+from .domain_reconciliation import get_platform_max_total_domains, set_platform_max_total_domains
 from .gateway import NotificationGateway
+from .models import OrganizationEmailQuota
 from .schemas import (
     ChannelAvailabilityResponse,
     ClinicNotificationSettingsResponse,
@@ -26,10 +33,15 @@ from .schemas import (
     EmailTemplateCreate,
     EmailTemplateResponse,
     EmailTemplateUpdate,
+    EmailUsageResponse,
     ManualSendRequest,
     ManualSendResponse,
     NotificationPreferenceResponse,
     NotificationPreferenceUpdate,
+    PlatformDomainCapResponse,
+    PlatformDomainCapUpdate,
+    PlatformEmailQuotaResponse,
+    PlatformEmailQuotaUpdate,
     PushSubscribeTokenCreate,
     PushSubscribeTokenResponse,
     PushSubscriptionCreate,
@@ -45,6 +57,126 @@ from .schemas import (
 from .service import NotificationService, budget_treatments_context
 
 router = APIRouter()
+
+
+@router.get(
+    "/platform/email-quota/organizations/{organization_id}",
+    response_model=ApiResponse[PlatformEmailQuotaResponse],
+)
+async def get_platform_email_quota(
+    organization_id: UUID,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.email_quota.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformEmailQuotaResponse]:
+    """SUB-J task 5: platform-scoped, mirroring
+    ``whatsapp_kapso``'s own ``platform.whatsapp_quota.*``-gated
+    endpoints exactly. Touches only ``OrganizationEmailQuota`` — never
+    reachable via ``require_org_permission``."""
+    org = await db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+
+    quota = await db.get(OrganizationEmailQuota, organization_id)
+    if quota is None:
+        quota = OrganizationEmailQuota(
+            organization_id=organization_id,
+            period_start=usage_period_start_utc(),
+        )
+        db.add(quota)
+        await db.flush()
+        await db.commit()
+
+    return ApiResponse(
+        data=PlatformEmailQuotaResponse(
+            organization_id=organization_id,
+            organization_name=org.name,
+            monthly_allowance_override=quota.monthly_allowance_override,
+            is_unlimited=quota.is_unlimited,
+            bonus_allowance_this_period=quota.bonus_allowance_this_period,
+            custom_domains_enabled=quota.custom_domains_enabled,
+            max_domains=quota.max_domains,
+            period_start=quota.period_start,
+            emails_sent_this_period=quota.emails_sent_this_period,
+        )
+    )
+
+
+@router.put(
+    "/platform/email-quota/organizations/{organization_id}",
+    response_model=ApiResponse[PlatformEmailQuotaResponse],
+)
+async def update_platform_email_quota(
+    organization_id: UUID,
+    data: PlatformEmailQuotaUpdate,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.email_quota.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformEmailQuotaResponse]:
+    org = await db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Organization not found")
+
+    quota = await db.get(OrganizationEmailQuota, organization_id)
+    if quota is None:
+        quota = OrganizationEmailQuota(
+            organization_id=organization_id,
+            period_start=usage_period_start_utc(),
+        )
+        db.add(quota)
+        await db.flush()
+
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(quota, key, value)
+
+    await db.commit()
+    await db.refresh(quota)
+
+    return ApiResponse(
+        data=PlatformEmailQuotaResponse(
+            organization_id=organization_id,
+            organization_name=org.name,
+            monthly_allowance_override=quota.monthly_allowance_override,
+            is_unlimited=quota.is_unlimited,
+            bonus_allowance_this_period=quota.bonus_allowance_this_period,
+            custom_domains_enabled=quota.custom_domains_enabled,
+            max_domains=quota.max_domains,
+            period_start=quota.period_start,
+            emails_sent_this_period=quota.emails_sent_this_period,
+        )
+    )
+
+
+@router.get(
+    "/platform/email-domain-cap",
+    response_model=ApiResponse[PlatformDomainCapResponse],
+)
+async def get_platform_domain_cap(
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.email_domain_cap.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformDomainCapResponse]:
+    """SUB-K task 6: the platform's own real Resend plan domain limit —
+    reuses ``PlatformSetting`` directly, read fresh on every check, no
+    new table."""
+    limit = await get_platform_max_total_domains(db)
+    return ApiResponse(data=PlatformDomainCapResponse(limit=limit))
+
+
+@router.put(
+    "/platform/email-domain-cap",
+    response_model=ApiResponse[PlatformDomainCapResponse],
+)
+async def set_platform_domain_cap(
+    data: PlatformDomainCapUpdate,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.email_domain_cap.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformDomainCapResponse]:
+    """Runtime-editable, no restart — Task 4's own entitlement check
+    reads this fresh on every domain-creation attempt."""
+    limit = await set_platform_max_total_domains(db, data.limit, actor_user_id=ctx.user_id)
+    return ApiResponse(data=PlatformDomainCapResponse(limit=limit))
 
 
 # ============================================================================
@@ -385,6 +517,31 @@ async def list_email_logs(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.get("/email-usage", response_model=ApiResponse[EmailUsageResponse])
+async def get_email_usage(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    days: int = Query(default=30, ge=1, le=365),
+) -> ApiResponse[EmailUsageResponse]:
+    """Local email usage for the clinic over the last ``days`` days
+    (default 30), distinguished from provider-reported quota (SUB-A task
+    8) — see ``EmailUsageSummary``'s own docstring for why
+    ``provider_reported`` is explicitly best-effort/process-local.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from .usage import get_local_email_usage
+
+    since = datetime.now(UTC) - timedelta(days=days)
+    summary = await get_local_email_usage(db, ctx.clinic_id, since)
+    return ApiResponse(
+        data=EmailUsageResponse(
+            local_counts=summary.local_counts, provider_reported=summary.provider_reported
+        )
     )
 
 
@@ -730,6 +887,24 @@ async def get_smtp_settings(
     """
     settings = await NotificationService.get_or_create_smtp_settings(db, ctx.clinic_id)
 
+    # SUB-J task 8: checked even when this clinic's own row is otherwise
+    # valid — an organization's allow_clinic_smtp_override=False policy
+    # silently stops using it, so the clinic admin must see why.
+    from app.core.email.service import email_service
+
+    override_disabled = False
+    override_reason = None
+    organization_id = await email_service._clinic_organization_id(db, ctx.clinic_id)
+    if organization_id is not None:
+        allowed = await email_service._clinic_smtp_override_allowed(db, organization_id)
+        if not allowed:
+            override_disabled = True
+            override_reason = (
+                "Tu organización ha desactivado el uso de la configuración SMTP propia de "
+                "esta clínica. Los correos se envían a través de la configuración de la "
+                "organización o del proveedor por defecto de la plataforma."
+            )
+
     return ApiResponse(
         data=SmtpSettingsResponse(
             provider=settings.provider,
@@ -744,6 +919,8 @@ async def get_smtp_settings(
             is_active=settings.is_active,
             is_verified=settings.is_verified,
             last_verified_at=settings.last_verified_at,
+            override_disabled_by_organization=override_disabled,
+            override_disabled_reason=override_reason,
         )
     )
 

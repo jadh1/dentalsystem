@@ -109,6 +109,40 @@ def _quiet_hours_resume_at(quiet_hours: dict, tz, now_utc: datetime) -> datetime
     return resume_local.astimezone(UTC)
 
 
+# SUB-A task 4: explicit delivery-status transition policy for
+# record_delivery_status, replacing an earlier numeric-rank design. Keys
+# are the message's *current* status; values are the set of statuses it
+# may move to from there. A transition not listed (including the
+# same-status case, handled separately above the lookup) is a no-op:
+# acknowledged, state unchanged, no event published. Writing every
+# allowed move down as a named fact — rather than deriving it from a
+# number comparison — means a reviewer can check each one against the
+# actual business rule directly, and a careless future edit can't
+# silently reorder two statuses' relative priority by changing one
+# integer.
+#
+# Reproduces the pre-existing behavior for the three original statuses
+# exactly: "delivered" was reachable from everything except "read" itself
+# (old `not in ("read",)` guard); "read" applied unconditionally
+# regardless of prior status for every status this codebase had ever
+# produced before "bounced"/"complained" existed; "failed" could not
+# override "delivered"/"read" (old `not in ("delivered", "read")` guard).
+# "bounced" and "complained" are new terminal statuses: once reached,
+# nothing (including a late "delivered") can move the message again.
+_ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
+    "queued": frozenset(
+        {"sending", "sent", "delivered", "read", "failed", "bounced", "complained"}
+    ),
+    "sending": frozenset({"sent", "delivered", "read", "failed", "bounced", "complained"}),
+    "sent": frozenset({"delivered", "read", "failed", "bounced", "complained"}),
+    "delivered": frozenset({"read", "bounced", "complained"}),
+    "read": frozenset({"bounced", "complained"}),
+    "failed": frozenset(),
+    "bounced": frozenset(),
+    "complained": frozenset(),
+}
+
+
 class NotificationGateway:
     """Owns enqueue + dispatch for every channel."""
 
@@ -638,6 +672,7 @@ class NotificationGateway:
             to_address=msg.to_address,
             clinic_id=msg.clinic_id,
             template_key=msg.template_key,
+            id=msg.id,
             locale=_locale_of(msg),
             context=msg.context_data or {},
             to_name=(msg.context_data or {}).get("patient_name"),
@@ -687,6 +722,14 @@ class NotificationGateway:
                 msg,
                 result.error_message or "send failed",
                 retry_after_seconds=result.retry_after_seconds,
+                # SUB-A task 7: a "permanent" classification (e.g. a
+                # revoked/misconfigured credential) means retrying the
+                # exact same request will never succeed — stop consuming
+                # retry attempts immediately rather than burning the
+                # whole retry budget on a misconfiguration. Any other
+                # classification (including None, every non-email
+                # channel today) keeps the existing backoff unchanged.
+                permanent=(result.failure_classification == "permanent"),
             )
 
     @staticmethod
@@ -696,10 +739,24 @@ class NotificationGateway:
         error: str,
         *,
         retry_after_seconds: float | None = None,
+        permanent: bool = False,
     ) -> None:
         msg.status = "failed"
         msg.error_message = error[:2000]
-        if msg.attempts < msg.max_attempts:
+        if permanent:
+            # SUB-A task 7: a permanent failure (e.g. a revoked/
+            # misconfigured credential) means every remaining attempt
+            # would hit the identical error — exhaust the retry budget
+            # immediately rather than scheduling a next_attempt_at that
+            # would otherwise let dispatch_outbox keep re-selecting this
+            # row on the normal backoff schedule. attempts is clamped to
+            # max_attempts directly (not just leaving next_attempt_at
+            # unset) because dispatch_outbox's own WHERE clause treats a
+            # NULL next_attempt_at as "due now" — only the attempts
+            # ceiling actually excludes the row from re-selection.
+            msg.attempts = msg.max_attempts
+            msg.next_attempt_at = None
+        elif msg.attempts < msg.max_attempts:
             # A provider-suggested delay (e.g. a 429's Retry-After) wins
             # over our own exponential schedule when given; otherwise fall
             # through to the existing backoff unchanged.
@@ -754,25 +811,56 @@ class NotificationGateway:
         ).scalar_one_or_none()
         if msg is None:
             return None
+
         previous_status = msg.status
+
+        # SUB-A task 4: a same-status call is an explicit idempotent
+        # no-op, checked before anything else — a duplicate webhook
+        # delivery (two different provider event_ids describing the same
+        # ultimate outcome, or a plain retry) must not re-stamp
+        # delivered_at/read_at with a fresh timestamp, and must not
+        # re-publish. This replaces the old implicit behavior where the
+        # "delivered"/"read" branches re-applied unconditionally even
+        # when nothing had actually changed.
+        if status == previous_status:
+            if commit:
+                await db.commit()
+            else:
+                await db.flush()
+            return msg
+
+        if status not in _ALLOWED_TRANSITIONS.get(previous_status, frozenset()):
+            # Out-of-order or regressing webhook: acknowledged, state
+            # left exactly as it was, nothing published. Logged so an
+            # operator can see a stale/out-of-order delivery was
+            # received, rather than it being silently invisible.
+            logger.info(
+                "record_delivery_status: ignoring disallowed transition "
+                f"{previous_status!r} -> {status!r} for provider_message_id={provider_message_id!r}"
+            )
+            if commit:
+                await db.commit()
+            else:
+                await db.flush()
+            return msg
+
         now = datetime.now(UTC)
-        if status == "delivered" and msg.status not in ("read",):
+        if status == "delivered":
             msg.status = "delivered"
             msg.delivered_at = now
         elif status == "read":
             msg.status = "read"
             msg.read_at = now
             msg.delivered_at = msg.delivered_at or now
-        elif status == "failed" and msg.status not in ("delivered", "read"):
-            # A stale/delayed/out-of-order "failed" webhook arriving after
-            # this message already reached a later, positive state must
-            # never regress it — same non-regression principle as the
-            # "delivered" branch above (which already refuses to undo
-            # "read"), just not previously extended to "failed". Without
-            # this, a provider's retried or reordered delivery of an
-            # earlier failure webhook could silently flip an already-read
-            # message's status backward.
+        elif status == "failed":
             msg.status = "failed"
+        elif status == "bounced":
+            msg.status = "bounced"
+            msg.error_message = "Bounced: see email_suppressions"
+        elif status == "complained":
+            msg.status = "complained"
+            msg.error_message = "Complaint: see email_suppressions"
+
         if commit:
             await db.commit()
         else:

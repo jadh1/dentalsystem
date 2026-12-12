@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, User
 from app.core.utils import dates as dates_module
-from app.core.utils.dates import clinic_day_bounds, clinic_today_for
+from app.core.utils.dates import clinic_day_bounds, clinic_today_for, usage_period_start_utc
 from app.modules.billing.models import Invoice
 from app.modules.billing.service import InvoiceSeriesService, InvoiceService
 from app.modules.notifications import gateway as gateway_module
@@ -195,3 +195,16 @@ async def test_sms_daily_cap_uses_the_clinic_local_day_not_utc(
     # have wrongly counted both (2 of 2) and reported the clinic as
     # already at its cap.
     assert await NotificationGateway._sms_within_limit(db_session, test_clinic.id) is True
+
+
+def test_usage_period_start_utc_is_the_utc_month_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deliberately UTC, not clinic-local: shared by every organization
+    alike for monthly usage/quota-allowance accounting (WhatsApp message
+    quota, email send quota) — same "UTC by design" choice already
+    established for Copilot's own LLM usage period
+    (app/modules/copilot/service.py). Centralizing this in dates.py (the
+    one module test_no_server_calendar_day.py's ALLOWED list exempts)
+    is what lets the quota call sites avoid their own raw
+    datetime.now(UTC) expression."""
+    _freeze_dates_module(monkeypatch, datetime(2026, 6, 15, 23, 30, tzinfo=UTC))
+    assert usage_period_start_utc() == date(2026, 6, 1)

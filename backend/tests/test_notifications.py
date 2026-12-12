@@ -26,6 +26,7 @@ from app.modules.notifications.models import (
     ClinicNotificationSettings,
     NotificationPreference,
     NotificationTemplate,
+    NotificationType,
 )
 from app.modules.notifications.service import NotificationService
 from app.modules.patients.models import Patient
@@ -313,17 +314,17 @@ def test_every_enqueued_type_is_in_the_vocabulary():
     ).read_text()
     assert set(re.findall(r"key: '([a-z_]+)'", composable)) == set(PATIENT_NOTIFICATION_TYPES)
 
-    # The Kapso settings page's own copy of this list was removed in the
-    # "fully managed WhatsApp" mandate's Phase 7 rewrite (2026-12-10):
-    # KapsoSettingsPage.vue no longer exposes the manual notification-
-    # type-to-template mapping UI at all ("no raw inputs" was an explicit
-    # design goal — see that module's CLAUDE.md). The backend endpoint
-    # (`POST /templates/map`) is untouched and still answers 422 for a
-    # type outside the vocabulary; there is simply no frontend surface
-    # left to cross-check against. Confirmed by direct reading, not
-    # assumed, during the platform administration foundation's Stage 5
-    # verification (2026-12-10) when this assertion's own guard
-    # ("the Kapso type list moved; update this guard") correctly fired.
+    # whatsapp_kapso's POST /templates/map still answers 422 for a type
+    # outside the vocabulary — enforced at the schema level
+    # (TemplateMapRequest.notification_type: NotificationType), not by a
+    # frontend-held copy of the list. Phase 7 (doctor-facing connection
+    # experience, 2026-12-10) removed KapsoSettingsPage.vue's own manual
+    # notification-type -> template-name mapper entirely (no replacement
+    # surface — mapping is admin/API-only now), so there is no longer a
+    # frontend `NOTIFICATION_TYPES` array to cross-check here.
+    from app.modules.whatsapp_kapso.schemas import KapsoTemplateMapRequest
+
+    assert KapsoTemplateMapRequest.model_fields["notification_type"].annotation is NotificationType
 
 
 @pytest.mark.asyncio

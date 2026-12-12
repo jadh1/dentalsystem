@@ -11,13 +11,14 @@ Generalized from email-only to a channel-agnostic gateway:
   channel per clinic (no secrets — those live in the vendor module).
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Literal, get_args
 from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -543,3 +544,220 @@ class PushSubscribeToken(Base, TimestampMixin):
         Index("ix_push_subscribe_tokens_patient_id", "patient_id"),
         Index("uq_push_subscribe_tokens_token", "token", unique=True),
     )
+
+
+class EmailWebhookEvent(Base):
+    """Durable, idempotent log of every Resend (or future provider)
+    webhook event received (SUB-A task 2).
+
+    Unique on ``(provider, event_id)`` — not ``event_id`` alone, since a
+    future second provider's event IDs are not guaranteed globally
+    unique. A row is inserted exactly once per real event (the webhook
+    route catches the unique-constraint violation on a replay and treats
+    it as an idempotent no-op); ``applied``/``pending_reason``/
+    ``applied_at`` separately track whether that event was *successfully
+    applied* to a ``CommunicationMessage`` — the durability correction:
+    an event can be durably recorded (this row exists) before it is
+    resolvable (the referenced message's ``provider_message_id`` hasn't
+    been persisted yet, the early-arrival race). Task 5's reconciliation
+    sweep retries rows where ``applied`` is still ``False``.
+
+    No ``TimestampMixin`` — ``received_at`` is the one timestamp this
+    table needs (set at insert, never updated); ``applied_at`` is a
+    second, independent timestamp for a different fact, so adding
+    ``updated_at``/``created_at`` on top would be redundant.
+    """
+
+    __tablename__ = "email_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "event_id", name="uq_email_webhook_events_provider_event_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    provider: Mapped[str] = mapped_column(String(50))
+    event_id: Mapped[str] = mapped_column(String(255))
+    event_type: Mapped[str] = mapped_column(String(100))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    applied: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    pending_reason: Mapped[str | None] = mapped_column(String(100), default=None)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    raw_payload: Mapped[dict] = mapped_column(JSONB)
+
+
+class EmailSuppression(Base):
+    """Provider-scoped email suppression list (SUB-A task 2).
+
+    Unique on ``(provider, email_address)`` — deliberately *not* scoped
+    by ``clinic_id``: a suppression is a fact about the recipient address
+    and the provider's willingness to deliver to it, not about which
+    clinic happened to trigger the bounce. ``clinic_id`` is kept only as
+    an informational "first observed via this clinic" pointer, nullable
+    for a platform-wide/no-clinic-context observation. ``email_address``
+    is always stored normalized (lower-cased, see
+    ``webhook_support.normalize_email_address``) — every write and every
+    lookup must go through that one function so the normalization rule
+    never drifts between callers.
+
+    No ``TimestampMixin`` — this table has no mutable "last updated"
+    concept (a suppression is upserted by reason, not edited field by
+    field); ``created_at`` alone is enough.
+    """
+
+    __tablename__ = "email_suppressions"
+    __table_args__ = (
+        UniqueConstraint("provider", "email_address", name="uq_email_suppressions_provider_email"),
+        Index("ix_email_suppressions_email_address", "email_address"),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID | None] = mapped_column(ForeignKey("clinics.id"), default=None)
+    provider: Mapped[str] = mapped_column(String(50))
+    email_address: Mapped[str] = mapped_column(String(255))
+    reason: Mapped[str] = mapped_column(String(20))  # "bounce" | "complaint" | "manual"
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
+
+class OrganizationEmailSettings(Base, TimestampMixin):
+    """Organization-level email identity and SMTP-override policy
+    (SUB-J task 1, org-editable half of the split).
+
+    Deliberately carries no quota, allowance, or usage field — that is
+    the structural fix for Review Focus #1 (an org admin must not be
+    able to grant itself quota by writing a field that doesn't exist on
+    this table, not merely be blocked by a permission check).
+    Platform-controlled entitlements live on the separate
+    ``OrganizationEmailQuota`` table instead. ``organization_id`` is the
+    primary key — one row per organization, lazily created on first
+    write (no row is the default/unconfigured state, same convention as
+    ``WhatsappOrganizationQuota``).
+
+    ``smtp_password_encrypted`` reuses the one authoritative keyring
+    this plan extends (Task 3) — never a second encryption scheme.
+    ``active_domain_id`` has no FK constraint yet; SUB-K's own migration
+    adds it once ``OrganizationEmailDomain`` exists.
+    """
+
+    __tablename__ = "organization_email_settings"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    from_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    from_email: Mapped[str | None] = mapped_column(String(255), default=None)
+    reply_to: Mapped[str | None] = mapped_column(String(255), default=None)
+    smtp_provider: Mapped[str | None] = mapped_column(String(50), default=None)
+    smtp_host: Mapped[str | None] = mapped_column(String(255), default=None)
+    smtp_port: Mapped[int] = mapped_column(Integer, default=587)
+    smtp_username: Mapped[str | None] = mapped_column(String(255), default=None)
+    smtp_password_encrypted: Mapped[str | None] = mapped_column(Text, default=None)
+    smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    smtp_use_ssl: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Whether a clinic under this organization may keep using its own
+    # ClinicSmtpSettings row. Defaults True: an organization that never
+    # touches this feature changes nothing about any existing clinic's
+    # behavior (Review Focus #5).
+    allow_clinic_smtp_override: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true")
+    )
+    # No FK yet — added by SUB-K's migration once OrganizationEmailDomain exists.
+    active_domain_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+
+
+class OrganizationEmailQuota(Base, TimestampMixin):
+    """Organization-level email sending allowance (SUB-J task 1,
+    platform-controlled half of the split).
+
+    Mirrors ``WhatsappOrganizationQuota``'s exact shape and lazy-create
+    convention. Reachable only via platform-scoped endpoints
+    (``notifications/router.py``'s ``platform.email_quota.*``-gated
+    routes, Task 5) — never via ``require_org_permission``. Usage
+    counters (``emails_sent_this_period``) are written only by
+    ``OrganizationEmailQuotaGuard`` under its row lock (Task 6), never
+    by a request handler directly. ``is_unlimited`` takes precedence
+    over any numeric value when both are set.
+    """
+
+    __tablename__ = "organization_email_quotas"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    monthly_allowance_override: Mapped[int | None] = mapped_column(Integer, default=None)
+    is_unlimited: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    bonus_allowance_this_period: Mapped[int] = mapped_column(Integer, default=0)
+    # Platform entitlement gating SUB-K's custom-domain feature — kept
+    # here (not on OrganizationEmailSettings) since it is platform-
+    # controlled, not org-editable.
+    custom_domains_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    max_domains: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    period_start: Mapped[date] = mapped_column(Date)
+    emails_sent_this_period: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class OrganizationEmailQuotaReservation(Base):
+    """One row per outbox message that has consumed an organization's
+    email quota (SUB-J task 6) — the idempotency correction.
+
+    The primary key is the outbox message's own id (``communication_
+    messages.id``), not a surrogate — a second reservation attempt for
+    the same message (an outbox retry after a transient send failure)
+    is a plain ``IntegrityError`` on insert, caught by
+    ``OrganizationEmailQuotaGuard.check_and_reserve`` and treated as
+    "already reserved, proceed without incrementing again." This is
+    what makes the guard safe to call on every retry of the same
+    logical send, not just the first attempt.
+
+    No ``TimestampMixin`` — a reservation is never updated after
+    creation, only ever inserted once; ``created_at`` alone is enough.
+    """
+
+    __tablename__ = "organization_email_quota_reservations"
+
+    communication_message_id: Mapped[UUID] = mapped_column(
+        ForeignKey("communication_messages.id"), primary_key=True
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    period_start: Mapped[date] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
+
+class OrganizationEmailDomain(Base, TimestampMixin):
+    """An organization's custom sending domain, verified via Resend's
+    Domains API (SUB-K task 1).
+
+    ``hostname`` is unique **globally**, not scoped to
+    ``organization_id`` — the mandatory correction: a second
+    organization must never be able to even create a local row for a
+    hostname another organization already holds, regardless of that
+    first row's verification status. This is enforced at the database
+    layer, not merely checked in application code, so there is no
+    check-then-insert race.
+
+    ``status`` has six values: Resend itself reports
+    ``not_started``/``pending``/``verified``/``failed``; ``creating``
+    and ``deleting`` are local-only transient states Task 3's
+    recoverable create/delete flow uses between writing the local row
+    and the Resend API call actually completing — Resend never reports
+    either of those two.
+
+    ``last_checked_at`` is the one field `EmailService` (Task 7) and
+    the monitoring sweep (Task 5) both read to decide whether a
+    ``verified`` status is still trustworthy — a status that hasn't
+    been reconfirmed recently is treated the same as unverified at send
+    time, never assumed to still hold.
+    """
+
+    __tablename__ = "organization_email_domains"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), index=True)
+    resend_domain_id: Mapped[str | None] = mapped_column(String(100), default=None)
+    hostname: Mapped[str] = mapped_column(String(255), unique=True)
+    region: Mapped[str] = mapped_column(String(50), default="us-east-1")
+    status: Mapped[str] = mapped_column(String(20), default="not_started")
+    dns_records: Mapped[dict] = mapped_column(JSONB, default=dict)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)

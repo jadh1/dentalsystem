@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 
 class EmailHeaderInjectionError(ValueError):
@@ -89,6 +90,11 @@ class EmailResult:
         error_message: Error description (if failed).
         provider: Name of the provider that handled the email.
         sent_at: Timestamp when the email was sent.
+        provider_metadata: Provider-specific diagnostic data (e.g. HTTP
+            status code, rate-limit/retry-after headers) that a caller may
+            use to decide whether a failed send is worth retrying. Never
+            populated with request/response bodies or credentials — only
+            small, non-PII scalars (status codes, retry hints).
     """
 
     status: EmailStatus
@@ -96,6 +102,19 @@ class EmailResult:
     message_id: str | None = None
     error_message: str | None = None
     sent_at: datetime | None = None
+    provider_metadata: dict | None = None
+    # SUB-A task 7: precise failure classification, read by the outbox's
+    # retry loop (NotificationGateway._mark_failed) to decide how to
+    # retry, not just whether to. "permanent" (e.g. 401/403 — the exact
+    # same request will never succeed) stops further retry attempts
+    # immediately rather than burning the retry budget on a
+    # misconfiguration; "rate_limited" is honored via the existing
+    # provider_metadata retry_after mechanism; "transient"/"ambiguous"
+    # use the normal backoff. None means "no provider opinion" (e.g.
+    # ConsoleProvider, or SUCCESS/SKIPPED results, where this is moot).
+    failure_classification: (
+        Literal["permanent", "transient", "rate_limited", "ambiguous"] | None
+    ) = None
 
     @property
     def is_success(self) -> bool:
@@ -117,11 +136,18 @@ class EmailProvider(ABC):
         pass
 
     @abstractmethod
-    async def send(self, message: EmailMessage) -> EmailResult:
+    async def send(self, message: EmailMessage, idempotency_key: str | None = None) -> EmailResult:
         """Send an email message.
 
         Args:
             message: The email message to send.
+            idempotency_key: When provided, a stable identifier (SUB-A
+                task 7: the outbox row's own id) a provider that supports
+                idempotent retries may use so a retried call after an
+                ambiguous outcome (e.g. a request timeout) does not
+                produce a duplicate send. A provider with no such
+                mechanism (``ConsoleProvider``, ``SMTPProvider``) ignores
+                this parameter.
 
         Returns:
             EmailResult with the status of the operation.

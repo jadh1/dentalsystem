@@ -27,6 +27,19 @@ def test_modules_declare_their_jobs() -> None:
             "notifications_dispatch_outbox",
             # Bug A2: crash-recovery sweep for rows stuck in 'sending'.
             "notifications_recover_stuck_sending",
+            # SUB-A task 5: retry EmailWebhookEvent rows left unapplied by
+            # the early-arrival race. Pre-existing gap, closed here: this
+            # job existed since SUB-A but was never added to this guard's
+            # expected set (confirmed failing without any SUB-K change).
+            "notifications_reconcile_pending_webhook_events",
+            # SUB-A task 9: purge EmailWebhookEvent rows past retention.
+            # Same pre-existing gap as above.
+            "notifications_purge_expired_webhook_events",
+            # SUB-K task 3: retry/resolve OrganizationEmailDomain rows
+            # stuck mid-create or mid-delete.
+            "notifications_reconcile_stuck_domain_operations",
+            # SUB-K task 5: two-pass domain status refresh.
+            "notifications_refresh_domains",
         },
         BudgetModule: {"expire_budgets", "send_budget_reminders", "purge_budget_access_logs"},
         TreatmentPlanModule: {"auto_close_expired_plans"},

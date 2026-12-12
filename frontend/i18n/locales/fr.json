@@ -1597,6 +1597,39 @@
       "errors": {
         "fetchFailed": "Impossible de charger l'état des intégrations"
       }
+    },
+    "organizationDomains": {
+      "title": "Domaines d'envoi",
+      "description": "Enregistrez et vérifiez le domaine de votre organisation pour envoyer des e-mails en votre nom plutôt qu'avec le domaine par défaut de la plateforme.",
+      "addDomain": "Ajouter un domaine",
+      "accessDenied": "Vous n'avez pas d'accès administrateur d'organisation ici.",
+      "notEntitled": "Votre organisation n'a pas activé les domaines d'envoi personnalisés. Contactez votre administrateur de plateforme.",
+      "noDomains": "Aucun domaine enregistré pour le moment.",
+      "verifyNow": "Vérifier maintenant",
+      "remove": "Supprimer",
+      "hostname": "Nom de domaine",
+      "removeConfirmTitle": "Supprimer ce domaine ?",
+      "removeConfirmBody": "Supprimer {hostname} ? Toute identité d'e-mail utilisant ce domaine reviendra au domaine par défaut de la plateforme.",
+      "added": "Domaine ajouté",
+      "removed": "Domaine supprimé",
+      "recordType": "Type",
+      "recordName": "Nom",
+      "recordValue": "Valeur",
+      "errors": {
+        "fetchFailed": "Impossible de charger les domaines",
+        "addFailed": "Impossible d'ajouter le domaine",
+        "verifyFailed": "Impossible de vérifier le domaine",
+        "removeFailed": "Impossible de supprimer le domaine"
+      },
+      "status": {
+        "not_started": "Non démarré",
+        "pending": "Vérification en attente",
+        "verified": "Vérifié",
+        "failed": "Échoué",
+        "creating": "Création...",
+        "deleting": "Suppression...",
+        "stuck": "Revérification nécessaire"
+      }
     }
   },
   "selector": {
@@ -2815,6 +2848,9 @@
         "fetch_failed": "Erreur lors du chargement des paramètres SMTP",
         "save_failed": "Erreur lors de l'enregistrement des paramètres SMTP",
         "test_failed": "Erreur lors du test de connexion SMTP"
+      },
+      "overrideDisabled": {
+        "title": "Votre organisation a désactivé la configuration SMTP propre à cette clinique"
       }
     },
     "onboarding": {

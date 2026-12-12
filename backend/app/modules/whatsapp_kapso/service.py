@@ -7,7 +7,7 @@ import hmac
 import json
 import logging
 import secrets
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, ClassVar
 from uuid import UUID, uuid4
 
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.auth.models import Organization, PlatformAuditLog, PlatformSetting
 from app.core.email.encryption import decrypt_password, encrypt_password
+from app.core.utils.dates import usage_period_start_utc
 from app.modules.notifications.gateway import NotificationGateway
 from app.modules.notifications.service import NotificationService
 
@@ -75,7 +76,7 @@ class KapsoService:
     """All clinic-scoped. Secrets encrypted at rest (Fernet)."""
 
     @staticmethod
-    def resolve_credentials(kapso_settings: WhatsappKapsoSettings) -> tuple[str, str]:
+    def resolve_credentials(kapso_settings: WhatsappKapsoSettings) -> tuple[str, str | None]:
         """The single authoritative (api_key, webhook_secret) resolution.
 
         Precedence, atomic per clinic (never a partial mix across modes):
@@ -87,12 +88,23 @@ class KapsoService:
         clinic was actually onboarded through the central flow, not an
         accident of a blank row). Every caller that today decrypts
         ``api_key_encrypted`` directly must go through this instead.
+
+        Only ``api_key`` is guaranteed non-empty on success — a missing
+        webhook secret never raises here. 4 of this function's 5 call
+        sites (sending, template sync/provisioning, connection testing)
+        discard the secret entirely; only ``verify_signature`` needs it,
+        and it already treats a falsy secret as "cannot verify" on its
+        own. Found during the comprehensive system-wide audit, 2026-12-11:
+        requiring both together meant a centrally-managed clinic with a
+        real ``KAPSO_API_KEY`` but no webhook secret configured anywhere
+        could not even send a message, though sending has nothing to do
+        with webhook-signature verification.
         """
         mode = kapso_settings.credential_mode
         if mode == "self_managed":
             api_key = decrypt_password(kapso_settings.api_key_encrypted)
             webhook_secret = decrypt_password(kapso_settings.webhook_secret_encrypted)
-            if not api_key or not webhook_secret:
+            if not api_key:
                 raise KapsoNotConfiguredError(
                     "self-managed credentials present but failed to decrypt"
                 )
@@ -119,11 +131,6 @@ class KapsoService:
                 webhook_secret = decrypt_password(kapso_settings.webhook_secret_encrypted)
             else:
                 webhook_secret = settings.KAPSO_WEBHOOK_SECRET
-            if not webhook_secret:
-                raise KapsoNotConfiguredError(
-                    "clinic is centrally managed but no webhook secret is available "
-                    "(neither a per-clinic secret nor KAPSO_WEBHOOK_SECRET)"
-                )
             return settings.KAPSO_API_KEY, webhook_secret
         raise KapsoNotConfiguredError("whatsapp_kapso not configured for this clinic")
 
@@ -2077,21 +2084,6 @@ QUOTA_DEFAULT_SETTING_KEY = "whatsapp_kapso.default_monthly_quota"
 _DEFAULT_MONTHLY_ALLOWANCE = 200
 
 
-def _current_period_start() -> date:
-    """First of the current calendar month, UTC. The one place this
-    organization-quota billing period's month boundary is computed —
-    every call site in this module and in router.py goes through this,
-    never a bare ``datetime.now(UTC).date()`` of its own (see this
-    file's entry in ``test_no_server_calendar_day.py``'s ALLOWLIST: an
-    organization-wide monthly usage period rolls on the UTC month for
-    every clinic in it alike, the same accepted design
-    ``copilot/service.py`` already uses for its own usage-period
-    rollover — an organization's own clinics can span multiple
-    timezones, so there is no single "clinic-local" day to resolve this
-    against)."""
-    return datetime.now(UTC).date().replace(day=1)
-
-
 class OrganizationWhatsappQuotaGuard:
     """Row-locked organization-level WhatsApp send quota (platform
     administration foundation, Stage 3, 2026-12-10). Mirrors
@@ -2124,7 +2116,7 @@ class OrganizationWhatsappQuotaGuard:
         if row is None:
             row = WhatsappOrganizationQuota(
                 organization_id=organization_id,
-                period_start=_current_period_start(),
+                period_start=usage_period_start_utc(),
             )
             db.add(row)
             try:
@@ -2147,7 +2139,7 @@ class OrganizationWhatsappQuotaGuard:
         """Reset the period's counters when the calendar month has
         changed — lazy-on-read, same shape as
         ``CopilotSettingsService._roll_period``, no cron dependency."""
-        first_of_month = _current_period_start()
+        first_of_month = usage_period_start_utc()
         if row.period_start != first_of_month:
             row.period_start = first_of_month
             row.centrally_managed_messages_used = 0
@@ -2289,7 +2281,7 @@ class OrganizationWhatsappQuotaAdmin:
         total_central = sum(r.centrally_managed_messages_used for r in rows)
         total_self = sum(r.self_managed_messages_used for r in rows)
         with_usage = sum(1 for r in rows if r.centrally_managed_messages_used > 0)
-        period_start = rows[0].period_start if rows else _current_period_start()
+        period_start = rows[0].period_start if rows else usage_period_start_utc()
         return {
             "period_start": period_start,
             "total_centrally_managed_messages_used": total_central,
