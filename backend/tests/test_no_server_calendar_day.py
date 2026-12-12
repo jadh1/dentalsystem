@@ -28,6 +28,16 @@ ALLOWED = {
     "app/modules/migration_import/mappers/payment.py": "undated source payment",
     # Usage accounting rolls on the UTC month for every clinic alike.
     "app/modules/copilot/service.py": "LLM usage period, UTC by design",
+    # Organization-level WhatsApp quota billing period (platform
+    # administration foundation, Stage 3, 2026-12-10) — same reasoning as
+    # copilot/service.py directly above: an organization's own clinics
+    # can span multiple timezones, so there is no single clinic-local
+    # day to roll the period on; UTC month for every clinic in the
+    # organization alike, by the same accepted design. The one raw call
+    # lives in _current_period_start(), the single place this boundary
+    # is computed — every other call site in this module and in
+    # router.py goes through that function, never its own raw call.
+    "app/modules/whatsapp_kapso/service.py": "organization WhatsApp quota period, UTC by design",
 }
 
 

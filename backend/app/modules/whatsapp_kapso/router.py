@@ -59,6 +59,7 @@ from .service import (
     KapsoNotConfiguredError,
     KapsoService,
     OrganizationWhatsappQuotaAdmin,
+    _current_period_start,
     _parse_ts,
 )
 
@@ -421,7 +422,7 @@ async def list_platform_organization_quotas(
                     effective_allowance=default,
                     centrally_managed_messages_used=0,
                     self_managed_messages_used=0,
-                    period_start=datetime.now(UTC).date().replace(day=1),
+                    period_start=_current_period_start(),
                 )
             )
             continue

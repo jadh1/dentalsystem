@@ -7,7 +7,7 @@ import hmac
 import json
 import logging
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, ClassVar
 from uuid import UUID, uuid4
 
@@ -2077,6 +2077,21 @@ QUOTA_DEFAULT_SETTING_KEY = "whatsapp_kapso.default_monthly_quota"
 _DEFAULT_MONTHLY_ALLOWANCE = 200
 
 
+def _current_period_start() -> date:
+    """First of the current calendar month, UTC. The one place this
+    organization-quota billing period's month boundary is computed —
+    every call site in this module and in router.py goes through this,
+    never a bare ``datetime.now(UTC).date()`` of its own (see this
+    file's entry in ``test_no_server_calendar_day.py``'s ALLOWLIST: an
+    organization-wide monthly usage period rolls on the UTC month for
+    every clinic in it alike, the same accepted design
+    ``copilot/service.py`` already uses for its own usage-period
+    rollover — an organization's own clinics can span multiple
+    timezones, so there is no single "clinic-local" day to resolve this
+    against)."""
+    return datetime.now(UTC).date().replace(day=1)
+
+
 class OrganizationWhatsappQuotaGuard:
     """Row-locked organization-level WhatsApp send quota (platform
     administration foundation, Stage 3, 2026-12-10). Mirrors
@@ -2109,7 +2124,7 @@ class OrganizationWhatsappQuotaGuard:
         if row is None:
             row = WhatsappOrganizationQuota(
                 organization_id=organization_id,
-                period_start=datetime.now(UTC).date().replace(day=1),
+                period_start=_current_period_start(),
             )
             db.add(row)
             try:
@@ -2132,7 +2147,7 @@ class OrganizationWhatsappQuotaGuard:
         """Reset the period's counters when the calendar month has
         changed — lazy-on-read, same shape as
         ``CopilotSettingsService._roll_period``, no cron dependency."""
-        first_of_month = datetime.now(UTC).date().replace(day=1)
+        first_of_month = _current_period_start()
         if row.period_start != first_of_month:
             row.period_start = first_of_month
             row.centrally_managed_messages_used = 0
@@ -2274,7 +2289,7 @@ class OrganizationWhatsappQuotaAdmin:
         total_central = sum(r.centrally_managed_messages_used for r in rows)
         total_self = sum(r.self_managed_messages_used for r in rows)
         with_usage = sum(1 for r in rows if r.centrally_managed_messages_used > 0)
-        period_start = rows[0].period_start if rows else datetime.now(UTC).date().replace(day=1)
+        period_start = rows[0].period_start if rows else _current_period_start()
         return {
             "period_start": period_start,
             "total_centrally_managed_messages_used": total_central,
