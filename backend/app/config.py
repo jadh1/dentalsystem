@@ -255,6 +255,13 @@ class Settings(BaseSettings):
     STORAGE_S3_ACCESS_KEY_ID: str = ""
     STORAGE_S3_SECRET_ACCESS_KEY: str = ""
     STORAGE_MAX_FILE_SIZE: int = 10 * 1024 * 1024  # 10MB
+
+    # `db backup`'s own age public-key recipient (SB-5) — see
+    # docs/workflows/backup-restore.md §2. Optional: unset means every
+    # backup artifact stays plaintext-only, exactly as before this setting
+    # existed. Never a secret itself (an age *public* key), so no encrypted
+    # storage of this value is needed.
+    BACKUP_AGE_RECIPIENT: str = ""
     STORAGE_ALLOWED_MIME_TYPES: str = "application/pdf,image/jpeg,image/png"
 
     @property

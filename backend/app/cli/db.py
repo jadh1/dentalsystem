@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
+import io
+import json
 import shutil
 import subprocess
 import tarfile
@@ -67,6 +70,15 @@ def register(sub: argparse._SubParsersAction) -> None:
         "--skip-storage",
         action="store_true",
         help="Skip the storage tarball (database dump only)",
+    )
+    p_backup.add_argument(
+        "--age-recipient",
+        default=None,
+        help=(
+            "age public key (age1...) to also write an encrypted .age copy of each "
+            "artifact, for off-host storage. Defaults to BACKUP_AGE_RECIPIENT. The "
+            "plaintext artifact is kept too, for fast same-host restores (#B13-DR)."
+        ),
     )
     p_backup.set_defaults(func=_cmd_backup)
 
@@ -127,10 +139,19 @@ def prune_backups(
     filename embeds a ``%Y%m%dT%H%M%SZ`` timestamp.
     """
     keep = max(keep, 1)
-    candidates = sorted(out_dir.glob(f"{prefix}*"))
+    # Only primary artifacts count against `keep` — a `.sha256`/`.age`
+    # sidecar is never on its own in this glob (it never starts with
+    # the bare prefix without its primary file's full name first), so
+    # it can't dilute the budget; it's swept below once its primary is.
+    candidates = sorted(
+        p for p in out_dir.glob(f"{prefix}*") if p.suffix not in {".sha256", ".age"}
+    )
     pruned = [p for p in candidates[: max(0, len(candidates) - keep)] if p not in protect]
     for path in pruned:
         path.unlink()
+        for sidecar_suffix in (".sha256", ".age"):
+            sidecar = path.with_name(path.name + sidecar_suffix)
+            sidecar.unlink(missing_ok=True)
     return pruned
 
 
@@ -227,6 +248,152 @@ def snapshot_storage(storage_root: Path, target: Path, out_dir: Path) -> str | N
     return None
 
 
+def write_checksum(target: Path) -> Path:
+    """SHA-256 of ``target``, written to ``<target>.sha256`` in the
+    standard ``sha256sum``-compatible ``<digest>  <filename>`` form
+    (so ``sha256sum -c`` works directly against it during a restore —
+    integrity verification, not just a side-effect)."""
+    digest = hashlib.sha256()
+    with target.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    sidecar = target.with_name(target.name + ".sha256")
+    sidecar.write_text(f"{digest.hexdigest()}  {target.name}\n")
+    return sidecar
+
+
+def verify_checksum(target: Path) -> bool:
+    """Recompute ``target``'s SHA-256 and compare against its
+    ``.sha256`` sidecar. Used by the DR drill (SD-4) and restore docs —
+    a backup that cannot verify its own checksum is not a backup."""
+    sidecar = target.with_name(target.name + ".sha256")
+    if not sidecar.exists():
+        return False
+    recorded = sidecar.read_text().split()[0]
+    digest = hashlib.sha256()
+    with target.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest() == recorded
+
+
+def encrypt_backup_file(target: Path, recipient: str) -> str | None:
+    """Write ``<target>.age`` alongside the plaintext (never replacing
+    it — same-host restores stay fast and don't need the private key;
+    see docs/workflows/backup-restore.md §2 for the off-host-copy
+    rationale). None on success, else a human-readable error. Mirrors
+    :func:`dump_database`'s "never leave a partial file" contract."""
+    if shutil.which("age") is None:
+        return "age not found on PATH; cannot encrypt (artifact is still written, plaintext)"
+    encrypted = target.with_name(target.name + ".age")
+    proc = subprocess.run(
+        ["age", "-r", recipient, "-o", str(encrypted), str(target)],
+        capture_output=True,
+        timeout=3600,
+    )
+    if proc.returncode != 0:
+        encrypted.unlink(missing_ok=True)
+        return f"age encryption failed: {proc.stderr.decode(errors='replace').strip()}"
+    return None
+
+
+def snapshot_s3_storage(
+    bucket: str,
+    region: str,
+    endpoint_url: str,
+    access_key_id: str,
+    secret_access_key: str,
+    target: Path,
+) -> str | None:
+    """Tarball every object in the S3(-compatible) media bucket into
+    ``target``. This is the actual backup ``db backup`` only *warned*
+    about missing before (SB-5) — relying solely on "enable versioning
+    on the bucket, provider-side" is a runbook suggestion an operator
+    may never act on, not a backup this tool can verify. Portable
+    across providers (plain GET per object), so it needs no
+    provider-specific replication/versioning feature to be enabled.
+    None on success, else a human-readable error; never leaves a
+    partial file behind, same contract as :func:`snapshot_storage`."""
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return "boto3 not installed; cannot back up S3 storage"
+
+    session = boto3.Session(
+        region_name=region or None,
+        aws_access_key_id=access_key_id or None,
+        aws_secret_access_key=secret_access_key or None,
+    )
+    client_kwargs: dict[str, object] = {}
+    if endpoint_url:
+        client_kwargs["endpoint_url"] = endpoint_url
+    client = session.client("s3", **client_kwargs)
+
+    try:
+        with tarfile.open(target, "w:gz") as tar:
+            paginator = client.get_paginator("list_objects_v2")
+            object_count = 0
+            for page in paginator.paginate(Bucket=bucket):
+                for obj in page.get("Contents", []):
+                    key = obj["Key"]
+                    body = client.get_object(Bucket=bucket, Key=key)["Body"].read()
+                    info = tarfile.TarInfo(name=key)
+                    info.size = len(body)
+                    info.mtime = int(obj["LastModified"].timestamp())
+                    tar.addfile(info, io.BytesIO(body))
+                    object_count += 1
+    except ClientError as exc:
+        target.unlink(missing_ok=True)
+        return f"S3 storage snapshot failed: {exc}"
+    except OSError as exc:
+        target.unlink(missing_ok=True)
+        return f"S3 storage snapshot failed: {exc}"
+    if object_count == 0:
+        # An empty bucket is plausible (a brand-new clinic) — not an
+        # error, but worth being loud about so a silent misconfiguration
+        # (wrong bucket name, wrong credentials scoping to nothing)
+        # doesn't masquerade as "backed up fine" forever.
+        print(f"db backup: WARNING — S3 bucket '{bucket}' snapshot contains 0 objects", flush=True)
+    return None
+
+
+def write_backup_status(out_dir: Path, ok: bool, detail: str, artifacts: list[str]) -> None:
+    """Durable, queryable last-run result (SB-5's "failure detection and
+    operational alerts" — a human/monitor reads this, and `GET
+    /health/detailed` (SB-1, `app/main.py`) does too). Deliberately a
+    plain file, not a DB row: a backup that depends on the database
+    it's backing up being reachable to report its own status is a bad
+    design."""
+    status_path = out_dir / "last_backup_status.json"
+    status_path.write_text(
+        json.dumps(
+            {
+                "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "ok": ok,
+                "detail": detail,
+                "artifacts": artifacts,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
+def _finalize_artifact(path: Path, age_recipient: str | None) -> None:
+    """Checksum, then (optionally) encrypt — every artifact goes
+    through the same two steps, so no backup kind can accidentally
+    skip integrity verification or off-host encryption support."""
+    write_checksum(path)
+    print(f"db backup: checksum -> {path.name}.sha256")
+    if age_recipient:
+        error = encrypt_backup_file(path, age_recipient)
+        if error is not None:
+            print(f"db backup: {error}", flush=True)
+        else:
+            print(f"db backup: encrypted -> {path.name}.age")
+
+
 def _cmd_backup(args: argparse.Namespace) -> int:
     from app.core.plugins.processor import _pg_dump_dsn
 
@@ -236,39 +403,60 @@ def _cmd_backup(args: argparse.Namespace) -> int:
     out_dir = backup_out_dir(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    age_recipient = args.age_recipient or settings.BACKUP_AGE_RECIPIENT or None
 
     db_target = out_dir / f"full_{timestamp}.dump"
     error = dump_database(_pg_dump_dsn(settings.DATABASE_URL), db_target)
     if error is not None:
         print(f"db backup: {error}", flush=True)
+        write_backup_status(out_dir, ok=False, detail=error, artifacts=[])
         return 3
     print(f"db backup: database -> {db_target}")
     written = {db_target}
+    artifacts = [db_target.name]
+    _finalize_artifact(db_target, age_recipient)
 
-    # S3 media is outside the tarball below; the notice prints even with
-    # --skip-storage so a dump-only cron still sees the reminder.
     if settings.STORAGE_BACKEND == "s3":
-        print(
-            "db backup: STORAGE_BACKEND=s3 - the media lives in S3 bucket "
-            f"'{settings.STORAGE_S3_BUCKET}' and is NOT in this backup. "
-            "Back the bucket up on the provider side (enable versioning or "
-            "replication). The tarball still covers the local volume, which "
-            "keeps documents/ and migration-import/ even in S3 mode.",
-            flush=True,
+        s3_target = out_dir / f"s3_{timestamp}.tar.gz"
+        error = snapshot_s3_storage(
+            settings.STORAGE_S3_BUCKET,
+            settings.STORAGE_S3_REGION,
+            settings.STORAGE_S3_ENDPOINT_URL,
+            settings.STORAGE_S3_ACCESS_KEY_ID,
+            settings.STORAGE_S3_SECRET_ACCESS_KEY,
+            s3_target,
         )
+        if error is not None:
+            print(f"db backup: {error}", flush=True)
+            write_backup_status(out_dir, ok=False, detail=error, artifacts=artifacts)
+            return 5
+        print(f"db backup: s3 media -> {s3_target}")
+        written.add(s3_target)
+        artifacts.append(s3_target.name)
+        _finalize_artifact(s3_target, age_recipient)
+        # The local volume still holds documents/ and migration-import/
+        # even in S3 mode (media/CLAUDE.md) — the tarball below still
+        # covers those, same as local-backend mode.
 
     if not args.skip_storage:
         storage_target = out_dir / f"storage_{timestamp}.tar.gz"
         error = snapshot_storage(Path(settings.STORAGE_LOCAL_PATH), storage_target, out_dir)
         if error is not None:
             print(f"db backup: {error}", flush=True)
+            write_backup_status(out_dir, ok=False, detail=error, artifacts=artifacts)
             return 4
         print(f"db backup: storage -> {storage_target}")
         written.add(storage_target)
-    # Prune both kinds even when --skip-storage: without this a cron
-    # switched to dump-only keeps every old tarball forever.
+        artifacts.append(storage_target.name)
+        _finalize_artifact(storage_target, age_recipient)
+    # Prune every kind even when --skip-storage/local-only: without this
+    # a cron that only ever hits one branch keeps every old artifact of
+    # the others forever. Harmless to call for a kind with zero files.
     pruned = prune_backups(out_dir, "storage_", args.keep, protect=written)
     pruned += prune_backups(out_dir, "full_", args.keep, protect=written)
+    pruned += prune_backups(out_dir, "s3_", args.keep, protect=written)
     for path in pruned:
         print(f"db backup: pruned {path.name}")
+
+    write_backup_status(out_dir, ok=True, detail="ok", artifacts=artifacts)
     return 0

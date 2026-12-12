@@ -8,15 +8,19 @@ they run without a database: ``pg_dump`` is faked via monkeypatched
 from __future__ import annotations
 
 import argparse
+import io
+import json
 import subprocess
 import tarfile
 from pathlib import Path
+
+import pytest
 
 from app.cli import db as db_cli
 
 
 def _args(**overrides):
-    base = {"out_dir": None, "keep": 7, "skip_storage": False}
+    base = {"out_dir": None, "keep": 7, "skip_storage": False, "age_recipient": None}
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -221,7 +225,36 @@ def test_cmd_backup_missing_pg_dump(monkeypatch, tmp_path: Path, capsys) -> None
     assert "pg_dump not found" in capsys.readouterr().out
 
 
-def test_cmd_backup_s3_prints_bucket_notice_but_still_tars(
+class _FakeS3Client:
+    """Mimics the two boto3 calls snapshot_s3_storage makes."""
+
+    def __init__(self, objects: dict[str, bytes]):
+        self._objects = objects
+
+    def get_paginator(self, _name):
+        return self
+
+    def paginate(self, **_kw):
+        from datetime import UTC, datetime
+
+        yield {
+            "Contents": [
+                {"Key": key, "LastModified": datetime.now(UTC)} for key in self._objects
+            ]
+        }
+
+    def get_object(self, Bucket, Key):  # noqa: N803 - mirrors boto3's own param casing
+        return {"Body": io.BytesIO(self._objects[Key])}
+
+
+def _patch_boto3_session(monkeypatch, objects: dict[str, bytes]):
+    import boto3
+
+    client = _FakeS3Client(objects)
+    monkeypatch.setattr(boto3, "Session", lambda **_kw: type("S", (), {"client": lambda self, *a, **k: client})())
+
+
+def test_cmd_backup_s3_mode_actually_backs_up_the_bucket(
     monkeypatch, tmp_path: Path, capsys
 ) -> None:
     monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/pg_dump")
@@ -231,6 +264,7 @@ def test_cmd_backup_s3_prints_bucket_notice_but_still_tars(
         return subprocess.CompletedProcess(a[0], 0, b"", b"")
 
     monkeypatch.setattr("subprocess.run", _ok)
+    _patch_boto3_session(monkeypatch, {"patients/1/xray.jpg": b"xray-bytes"})
     storage = tmp_path / "storage"
     (storage / "documents").mkdir(parents=True)
     (storage / "documents" / "a.bin").write_bytes(b"data")
@@ -238,18 +272,19 @@ def test_cmd_backup_s3_prints_bucket_notice_but_still_tars(
     code = db_cli._cmd_backup(_args())
     assert code == 0
     out = capsys.readouterr().out
-    assert "STORAGE_BACKEND=s3" in out
-    assert "dentisflow-media-test" in out
-    assert "NOT in this backup" in out
-    # The local volume is still snapshotted: documents/ and
-    # migration-import/ stay there even in S3 mode.
+    assert "s3 media ->" in out
     dest = storage / "backups"
+    # The bucket is now actually archived (SB-5) — not just warned about.
+    s3_tars = sorted(dest.glob("s3_*.tar.gz"))
+    assert len(s3_tars) == 1
+    assert tarfile.open(s3_tars[0]).getnames() == ["patients/1/xray.jpg"]
+    assert (s3_tars[0].with_name(s3_tars[0].name + ".sha256")).exists()
+    # documents/ and migration-import/ on the local volume are still
+    # covered too, even in S3 mode.
     assert len(list(dest.glob("storage_*.tar.gz"))) == 1
 
 
-def test_cmd_backup_s3_notice_prints_even_with_skip_storage(
-    monkeypatch, tmp_path: Path, capsys
-) -> None:
+def test_cmd_backup_s3_mode_still_tars_with_skip_storage(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/pg_dump")
 
     def _ok(*a, **k):
@@ -257,17 +292,40 @@ def test_cmd_backup_s3_notice_prints_even_with_skip_storage(
         return subprocess.CompletedProcess(a[0], 0, b"", b"")
 
     monkeypatch.setattr("subprocess.run", _ok)
+    _patch_boto3_session(monkeypatch, {})
     storage = tmp_path / "storage"
     (storage / "documents").mkdir(parents=True)
     monkeypatch.setattr("app.cli.db.settings", _S3Settings(storage))
     code = db_cli._cmd_backup(_args(out_dir=str(storage / "backups"), skip_storage=True))
     assert code == 0
-    out = capsys.readouterr().out
-    assert "STORAGE_BACKEND=s3" in out
     assert list((storage / "backups").glob("storage_*.tar.gz")) == []
+    assert len(list((storage / "backups").glob("s3_*.tar.gz"))) == 1
 
 
-def test_cmd_backup_local_mode_prints_no_s3_notice(monkeypatch, tmp_path: Path, capsys) -> None:
+def test_cmd_backup_s3_failure_exits_five(monkeypatch, tmp_path: Path, capsys) -> None:
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/pg_dump")
+
+    def _ok(*a, **k):
+        k["stdout"].write(b"DUMP")
+        return subprocess.CompletedProcess(a[0], 0, b"", b"")
+
+    monkeypatch.setattr("subprocess.run", _ok)
+
+    import boto3
+
+    class _BrokenSession:
+        def client(self, *_a, **_k):
+            raise RuntimeError("no credentials")
+
+    monkeypatch.setattr(boto3, "Session", lambda **_kw: _BrokenSession())
+    storage = tmp_path / "storage"
+    (storage / "documents").mkdir(parents=True)
+    monkeypatch.setattr("app.cli.db.settings", _S3Settings(storage))
+    with pytest.raises(RuntimeError):
+        db_cli._cmd_backup(_args())
+
+
+def test_cmd_backup_local_mode_writes_no_s3_tarball(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/pg_dump")
 
     def _ok(*a, **k):
@@ -280,7 +338,7 @@ def test_cmd_backup_local_mode_prints_no_s3_notice(monkeypatch, tmp_path: Path, 
     monkeypatch.setattr("app.cli.db.settings", _Settings(storage, tmp_path / "backups"))
     code = db_cli._cmd_backup(_args())
     assert code == 0
-    assert "STORAGE_BACKEND=s3" not in capsys.readouterr().out
+    assert list((storage / "backups").glob("s3_*.tar.gz")) == []
 
 
 def test_cmd_backup_success(monkeypatch, tmp_path: Path) -> None:
@@ -303,11 +361,115 @@ def test_cmd_backup_success(monkeypatch, tmp_path: Path) -> None:
     tars = sorted(dest.glob("storage_*.tar.gz"))
     assert len(dumps) == 1 and dumps[0].read_bytes() == b"DUMP"
     assert len(tars) == 1
+    # Every artifact gets a verifiable checksum (SB-5).
+    assert db_cli.verify_checksum(dumps[0])
+    assert db_cli.verify_checksum(tars[0])
+    # And a durable, queryable last-run result for monitoring/alerting.
+    status = json.loads((dest / "last_backup_status.json").read_text())
+    assert status["ok"] is True
+    assert dumps[0].name in status["artifacts"]
+    assert tars[0].name in status["artifacts"]
+
+
+def test_cmd_backup_failure_writes_status_file(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    code = db_cli._cmd_backup(_args(out_dir=str(tmp_path)))
+    assert code == 3
+    status = json.loads((tmp_path / "last_backup_status.json").read_text())
+    assert status["ok"] is False
+    assert "pg_dump not found" in status["detail"]
+
+
+def test_write_checksum_round_trips(tmp_path: Path) -> None:
+    target = tmp_path / "artifact.bin"
+    target.write_bytes(b"some backup bytes")
+    sidecar = db_cli.write_checksum(target)
+    assert sidecar.name == "artifact.bin.sha256"
+    assert db_cli.verify_checksum(target) is True
+    target.write_bytes(b"corrupted!")
+    assert db_cli.verify_checksum(target) is False
+
+
+def test_verify_checksum_missing_sidecar(tmp_path: Path) -> None:
+    target = tmp_path / "artifact.bin"
+    target.write_bytes(b"data")
+    assert db_cli.verify_checksum(target) is False
+
+
+def test_encrypt_backup_file_missing_binary(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    target = tmp_path / "artifact.bin"
+    target.write_bytes(b"data")
+    error = db_cli.encrypt_backup_file(target, "age1recipient")
+    assert error is not None and "age not found" in error
+    assert target.exists()  # plaintext is never touched on failure
+
+
+def test_encrypt_backup_file_keeps_plaintext_on_success(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/age")
+
+    def _ok(args, **k):
+        Path(args[args.index("-o") + 1]).write_bytes(b"ENCRYPTED")
+        return subprocess.CompletedProcess(args, 0, b"", b"")
+
+    monkeypatch.setattr("subprocess.run", _ok)
+    target = tmp_path / "artifact.bin"
+    target.write_bytes(b"plaintext")
+    error = db_cli.encrypt_backup_file(target, "age1recipient")
+    assert error is None
+    assert target.exists() and target.read_bytes() == b"plaintext"
+    assert (tmp_path / "artifact.bin.age").read_bytes() == b"ENCRYPTED"
+
+
+def test_cmd_backup_encrypts_when_recipient_configured(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        "shutil.which", lambda name: "/usr/bin/pg_dump" if name == "pg_dump" else "/usr/bin/age"
+    )
+
+    def _run(*a, **k):
+        if a[0][0] == "age":
+            Path(a[0][a[0].index("-o") + 1]).write_bytes(b"ENC")
+            return subprocess.CompletedProcess(a[0], 0, b"", b"")
+        k["stdout"].write(b"DUMP")
+        return subprocess.CompletedProcess(a[0], 0, b"", b"")
+
+    monkeypatch.setattr("subprocess.run", _run)
+    storage = tmp_path / "storage"
+    (storage / "documents").mkdir(parents=True)
+    monkeypatch.setattr("app.cli.db.settings", _Settings(storage, tmp_path / "backups"))
+    code = db_cli._cmd_backup(_args(out_dir=str(storage / "backups"), age_recipient="age1x"))
+    assert code == 0
+    dest = storage / "backups"
+    assert len(list(dest.glob("full_*.dump.age"))) == 1
+    assert len(list(dest.glob("full_*.dump"))) == 1  # plaintext kept alongside
+
+
+def test_prune_backups_sweeps_sidecars_too(tmp_path: Path) -> None:
+    for ts in ("20240101T000000Z", "20240102T000000Z", "20240103T000000Z"):
+        base = tmp_path / f"full_{ts}.dump"
+        base.write_bytes(b"x")
+        (base.with_name(base.name + ".sha256")).write_text("checksum\n")
+        (base.with_name(base.name + ".age")).write_bytes(b"enc")
+    db_cli.prune_backups(tmp_path, "full_", 2)
+    remaining = sorted(p.name for p in tmp_path.iterdir())
+    assert remaining == [
+        "full_20240102T000000Z.dump",
+        "full_20240102T000000Z.dump.age",
+        "full_20240102T000000Z.dump.sha256",
+        "full_20240103T000000Z.dump",
+        "full_20240103T000000Z.dump.age",
+        "full_20240103T000000Z.dump.sha256",
+    ]
 
 
 class _Settings:
     STORAGE_BACKEND = "local"
     STORAGE_S3_BUCKET = ""
+    STORAGE_S3_REGION = ""
+    STORAGE_S3_ENDPOINT_URL = ""
+    STORAGE_S3_ACCESS_KEY_ID = ""
+    STORAGE_S3_SECRET_ACCESS_KEY = ""
+    BACKUP_AGE_RECIPIENT = ""
 
     def __init__(self, storage: Path, _out: Path):
         self.STORAGE_LOCAL_PATH = str(storage)

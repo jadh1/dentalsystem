@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y \
     libffi-dev \
     shared-mime-info \
     fonts-noto-core \
+    age \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies from the lockfile (#356). The venv lives
