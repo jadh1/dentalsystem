@@ -25,4 +25,4 @@ without importing this module.
 
 | Event | Handler | Mode | Effect |
 |---|---|---|---|
-| `call.missed` | `handlers.on_call_missed` | transactional (ADR 0019) | When the call matched a patient: creates an unassigned `StaffTask` ("Llamada perdida: <patient>"), assigned to the clinic's longest-standing admin so the existing `staff_task.created` email wiring also fires (Phase 5 missed-call follow-up). |
+| `call.missed` | `handlers.on_call_missed` | transactional (ADR 0019) | When the call matched a patient: creates an unassigned `StaffTask` ("Llamada perdida: `<patient>`"), assigned to the clinic's longest-standing admin so the existing `staff_task.created` email wiring also fires (Phase 5 missed-call follow-up). |
