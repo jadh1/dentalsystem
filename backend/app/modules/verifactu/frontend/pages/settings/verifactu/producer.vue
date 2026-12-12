@@ -11,6 +11,7 @@ import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { getSettings, getProducerDefaults, updateProducer, revokeDeclaration } = useVerifactu()
 const { can } = usePermissions()
 const toast = useToast?.()
@@ -56,7 +57,7 @@ const alreadySigned = computed(() => !!settings.value?.declaracion_responsable_s
 const signedAtFormatted = computed(() => {
   const at = settings.value?.declaracion_responsable_signed_at
   if (!at) return null
-  return new Date(at).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' })
+  return formatDateTime(at)
 })
 
 const formFilled = computed(() =>
@@ -129,6 +130,15 @@ function downloadPdf() {
   }
 }
 
+// SA-11: the two regional-tagged dates below are deliberately NOT
+// locale-aware. This renders Spain's "declaración responsable"
+// (RD 1007/2023 art. 13)
+// — a legal document whose body text is hardcoded Spanish throughout
+// ("Firmado electrónicamente", etc.), regardless of the signer's own
+// UI language. Formatting just the date through the org/UI locale
+// while the surrounding legal prose stays Spanish would be
+// inconsistent, not more correct — this is the legitimate
+// locale-specific exception the family-wide fix preserves.
 function renderDeclarationHtml(f: ProducerInfoUpdate, s: VerifactuSettings | null): string {
   const today = new Date().toLocaleDateString('es-ES')
   const signed = s?.declaracion_responsable_signed_at

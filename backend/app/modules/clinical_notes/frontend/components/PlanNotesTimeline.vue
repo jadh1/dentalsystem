@@ -36,6 +36,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { confirm } = useConfirm()
 const { user } = useAuth()
 const { can } = usePermissions()
@@ -269,7 +270,7 @@ function resolveTreatmentName(item: PlannedTreatmentItem): string | null {
 
 function formatDate(iso: string): string {
   try {
-    return new Date(iso).toLocaleString(locale.value)
+    return formatDateTime(iso)
   } catch {
     return iso
   }

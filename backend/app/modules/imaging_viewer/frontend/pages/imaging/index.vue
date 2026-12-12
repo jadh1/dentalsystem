@@ -7,6 +7,8 @@ import { errorDetail } from '~~/app/utils/error'
 definePageMeta({ middleware: 'auth' })
 
 const { t, locale } = useI18n()
+const { dateFormat } = useAuth()
+const { formatDate } = useOrgDateTime()
 const { can } = usePermissions()
 const route = useRoute()
 const router = useRouter()
@@ -118,9 +120,27 @@ function formatStudyDate(s: ImagingStudy) {
   if (!s.study_date) return t('imagingViewer.list.noStudyDate')
   const d = new Date(s.study_date)
   if (Number.isNaN(d.getTime())) return t('imagingViewer.list.noStudyDate')
-  // Backend stores StudyDate as UTC midnight: format in UTC so the displayed
-  // calendar day never shifts with the viewer's device timezone.
-  return d.toLocaleDateString(locale.value, { timeZone: 'UTC' })
+  // Backend stores StudyDate as UTC midnight: extract Y/M/D in UTC so the
+  // displayed calendar day never shifts with the viewer's device timezone
+  // (useOrgDateTime always converts into the org's own timezone instead,
+  // which is the wrong axis for a value that is a date, not an instant),
+  // then order the digits per the organization's date_format (SA-1) rather
+  // than the UI language.
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: 'UTC'
+  }).formatToParts(d)
+  const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
+  const y = get('year')
+  const m = get('month')
+  const day = get('day')
+  switch (dateFormat.value) {
+    case 'MM/DD/YYYY': return `${m}/${day}/${y}`
+    case 'YYYY-MM-DD': return `${y}-${m}-${day}`
+    default: return `${day}/${m}/${y}`
+  }
 }
 
 const queueStatuses = ['pending', 'approved', 'rejected', 'failed'] as const
@@ -308,7 +328,7 @@ function linkLabel(l: RvgLink) {
 function formatLinkDate(l: RvgLink) {
   const d = new Date(l.created_at)
   if (Number.isNaN(d.getTime())) return l.created_at
-  return d.toLocaleDateString(locale.value)
+  return formatDate(l.created_at)
 }
 
 async function unlink(id: string) {

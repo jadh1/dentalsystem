@@ -13,7 +13,8 @@ import { SYSTEM_ROLES } from '~/composables/useUsers'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'update:open', v: boolean): void, (e: 'saved'): void }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { formatDate } = useOrgDateTime()
 const toast = useToast()
 const { availableRoles, fetchAvailableRoles, createUser, createInviteLink } = useUsers()
 const { public: { productName } } = useRuntimeConfig()
@@ -106,7 +107,7 @@ const whatsappHref = computed(() => {
 })
 
 const expiresLabel = computed(() =>
-  invite.value ? new Date(invite.value.expiresAt).toLocaleDateString(locale.value) : ''
+  invite.value ? formatDate(invite.value.expiresAt) : ''
 )
 </script>
 

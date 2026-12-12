@@ -12,7 +12,8 @@ const props = defineProps<Props>()
 
 const emit = defineEmits<{ edit: [] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { dateFormat } = useAuth()
 
 const age = computed(() => computeAge(props.patient.date_of_birth))
 
@@ -27,7 +28,7 @@ const statusColor = computed<'success' | 'neutral'>(() =>
 )
 
 const birthDisplay = computed(() => {
-  const formatted = formatPatientDate(props.patient.date_of_birth, locale.value === 'en' ? 'en-US' : 'es-ES')
+  const formatted = formatPatientDate(props.patient.date_of_birth, dateFormat.value)
   if (!formatted) return null
   if (age.value === null) return formatted
   return t('patients.personalInfo.birthWithAge', { date: formatted, age: age.value })

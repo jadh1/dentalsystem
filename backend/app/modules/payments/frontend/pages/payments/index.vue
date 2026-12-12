@@ -17,6 +17,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 definePageMeta({ middleware: 'auth' })
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const api = useApi()
 const { can } = usePermissions()
 // Passed as `ctx.clinic` to `payments.list.row.meta` — the shape the
@@ -239,7 +240,7 @@ function allocationBreakdown(p: PaymentRecord): Array<{ label: string, amount: s
 
 function formatDate(s: string | undefined): string {
   if (!s) return '—'
-  return parseDateOnly(s).toLocaleDateString(locale.value)
+  return formatOrgDate(parseDateOnly(s))
 }
 </script>
 

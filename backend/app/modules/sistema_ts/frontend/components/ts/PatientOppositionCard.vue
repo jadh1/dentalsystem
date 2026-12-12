@@ -2,7 +2,7 @@
 // Patient summary card: the patient's opposition to the Sistema TS
 // (spec table 5 — documents still go, anonymised). Renders only for
 // Italian clinics; toggling needs `sistema_ts.opposition.write`.
-import { useSistemaTs, fmtDate, type Opposition } from '../../composables/useSistemaTs'
+import { useSistemaTs, type Opposition } from '../../composables/useSistemaTs'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
@@ -12,6 +12,7 @@ interface Ctx {
 
 const props = defineProps<{ ctx: Ctx }>()
 const { t } = useI18n()
+const { formatDate: fmtDate } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const country = useClinicCountry()

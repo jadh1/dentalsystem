@@ -15,6 +15,7 @@ const { t, locale } = useI18n()
 const { can } = usePermissions()
 const { clock, listEvents, dailyReport, listStaff } = useAttendance()
 const { currentClinic } = useClinic()
+const { formatTime: formatOrgTime } = useOrgDateTime()
 const toast = useToast()
 
 const canWrite = computed(() => can(PERMISSIONS.staffAttendance.write))
@@ -57,16 +58,7 @@ function formatHours(seconds: number): string {
 }
 
 function formatTime(iso: string): string {
-  const tz = currentClinic.value?.timezone
-  try {
-    return new Intl.DateTimeFormat(locale.value, {
-      hour: '2-digit',
-      minute: '2-digit',
-      ...(tz ? { timeZone: tz } : {})
-    }).format(new Date(iso))
-  } catch {
-    return new Date(iso).toLocaleTimeString()
-  }
+  return formatOrgTime(iso)
 }
 
 const eventColumns = [

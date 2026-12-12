@@ -49,6 +49,7 @@ interface CopilotMetrics {
 }
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 
 function toolDisplayName(name: string): string {
   const i18nKey = name.replace(/\./g, '_')
@@ -550,7 +551,7 @@ async function testConnection() {
 
           <p class="text-xs text-muted">
             {{ providerUsage.synced_at
-              ? t('copilot.settings.providerUsage.lastSynced', { time: new Date(providerUsage.synced_at).toLocaleString() })
+              ? t('copilot.settings.providerUsage.lastSynced', { time: formatDateTime(providerUsage.synced_at) })
               : t('copilot.settings.providerUsage.neverSynced') }}
           </p>
         </div>

@@ -10,6 +10,8 @@ import type { EmailLog, EmailLogStatus, ManualReviewAction } from '../../composa
 
 const { t, locale: uiLocale } = useI18n()
 const { logs, isLoading, isResolving, fetchLogs, resolveManualReview } = useEmailLogs()
+const { timezone } = useAuth()
+const { formatTime } = useOrgDateTime()
 
 const statusFilter = ref<EmailLogStatus | 'all'>('all')
 const statusOptions: { value: EmailLogStatus | 'all', label: string }[] = [
@@ -41,7 +43,8 @@ onMounted(load)
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString(uiLocale.value, { dateStyle: 'medium', timeStyle: 'short' })
+  const dateLabel = new Date(iso).toLocaleDateString(uiLocale.value, { dateStyle: 'medium', timeZone: timezone.value })
+  return `${dateLabel} ${formatTime(iso)}`
 }
 
 function statusColor(status: EmailLogStatus): 'success' | 'warning' | 'error' | 'neutral' {

@@ -15,6 +15,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 const props = defineProps<{ caseId: string }>()
 
 const { t, te, locale } = useI18n()
+const { timeFormat } = useAuth()
 const { confirm } = useConfirm()
 const toast = useToast()
 const { can } = usePermissions()
@@ -90,7 +91,7 @@ function formatDate(iso: string | null): string {
 
 function formatDateTime(iso: string | null): string {
   if (!iso) return '—'
-  return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
+  return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium', timeStyle: 'short', hour12: timeFormat.value === '12h' }).format(new Date(iso))
 }
 
 function planStatusLabel(status: string): string {

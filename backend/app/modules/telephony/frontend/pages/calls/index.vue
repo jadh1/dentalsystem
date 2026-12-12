@@ -18,6 +18,7 @@ const { t, locale } = useI18n()
 const { can } = usePermissions()
 const telephony = useTelephony()
 const { currentClinic } = useClinicState()
+const { timeFormat } = useAuth()
 
 if (!can(PERMISSIONS.telephony.callsRead)) await navigateTo('/')
 
@@ -91,7 +92,7 @@ function statusRole(status: string): SemanticRole {
 }
 
 function timeLabel(c: CallLog) {
-  return formatCallTime(c.started_at || c.created_at, locale.value, timeZone.value)
+  return formatCallTime(c.started_at || c.created_at, locale.value, timeZone.value, timeFormat.value === '12h')
 }
 
 function directionIcon(c: CallLog): string {

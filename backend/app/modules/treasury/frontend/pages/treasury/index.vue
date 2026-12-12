@@ -15,6 +15,7 @@ const { t, locale } = useI18n()
 const { can } = usePermissions()
 const { listAccounts, createAccount, updateAccount, transfer, statement, correct } = useTreasury()
 const { currentClinic } = useClinic()
+const { formatDateTime } = useOrgDateTime()
 const { symbol: currencySymbol } = useCurrency()
 const toast = useToast()
 
@@ -68,18 +69,7 @@ function normAmount(raw: string): string {
 }
 
 function formatDate(iso: string): string {
-  const tz = currentClinic.value?.timezone
-  try {
-    return new Intl.DateTimeFormat(locale.value, {
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      ...(tz ? { timeZone: tz } : {})
-    }).format(new Date(iso))
-  } catch {
-    return new Date(iso).toLocaleString()
-  }
+  return formatDateTime(iso)
 }
 
 function isOut(kind: string): boolean {

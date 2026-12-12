@@ -4,7 +4,8 @@ import { clinicNow, parseWallClock } from '~~/app/utils/wallClock'
 
 defineProps<{ ctx?: unknown }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { formatTime } = useOrgDateTime()
 const { todayAppointments, todayLoaded, fetchToday } = useHomeAgenda()
 const { professionals, fetchProfessionals, getProfessionalColor, getProfessionalFullName } = useProfessionals()
 const { currentClinic } = useClinic()
@@ -72,7 +73,7 @@ const nowLeftPct = computed(() => {
 })
 
 const nowLabel = computed(() =>
-  now.value.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+  formatTime(now.value)
 )
 
 interface Lane { id: string, label: string, color: string, appts: Appointment[] }
@@ -96,7 +97,7 @@ const professionalLanes = computed<Lane[]>(() => {
 })
 
 function formatApptTime(iso: string): string {
-  return parseWallClock(iso).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+  return formatTime(parseWallClock(iso))
 }
 
 function statusIcon(a: Appointment): string | null {
@@ -200,7 +201,7 @@ const isEmpty = computed(() => !pending.value && todayAppointments.value.length 
             :style="{ left: `${nowLeftPct}%` }"
             :aria-label="`${t('dashboard.timeline.now')} ${nowLabel}`"
           >
-            <div class="absolute top-0 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-[var(--color-primary)] text-white text-micro tnum whitespace-nowrap">
+            <div class="absolute top-0 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-[var(--color-primary)] text-[var(--color-primary-solid-text)] text-micro tnum whitespace-nowrap">
               {{ nowLabel }}
             </div>
             <div class="absolute top-5 bottom-0 start-0 w-px bg-[var(--color-primary)]" />

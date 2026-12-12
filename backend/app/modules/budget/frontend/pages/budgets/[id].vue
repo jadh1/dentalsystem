@@ -15,6 +15,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { can } = usePermissions()
@@ -453,7 +454,7 @@ async function handleDownloadPDF() {
 const { format: formatMoney } = useCurrency()
 
 function formatDate(dateStr: string): string {
-  return parseDateOnly(dateStr).toLocaleDateString(locale.value)
+  return formatOrgDate(parseDateOnly(dateStr))
 }
 
 const statusChips = computed<EntityChip[]>(() => {

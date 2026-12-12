@@ -13,7 +13,6 @@
  * via the ``collect`` emit so the host owns the modal lifecycle.
  */
 import { useCurrency } from '~~/app/composables/useCurrency'
-import { parseDateOnly } from '~~/app/utils/wallClock'
 
 interface PendingCharge {
   entry_id: string
@@ -35,6 +34,8 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n()
 const { format: formatCurrency } = useCurrency()
+const { timezone } = useAuth()
+const { formatTime } = useOrgDateTime()
 
 const total = computed(() =>
   props.charges.reduce((acc, c) => acc + (Number(c.amount) || 0), 0)
@@ -44,12 +45,8 @@ const visibleCharges = computed(() => props.charges.slice(0, 5))
 const overflow = computed(() => Math.max(0, props.charges.length - visibleCharges.value.length))
 
 function formatDate(iso: string): string {
-  return parseDateOnly(iso).toLocaleDateString(locale.value, {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  const dateLabel = new Date(iso).toLocaleDateString(locale.value, { day: '2-digit', month: 'short', timeZone: timezone.value })
+  return `${dateLabel} ${formatTime(iso)}`
 }
 </script>
 

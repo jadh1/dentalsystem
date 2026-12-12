@@ -38,6 +38,7 @@ interface PatientPaymentsCtx {
 const props = defineProps<{ ctx: PatientPaymentsCtx }>()
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const { format: formatCurrency } = useCurrency()
 const { fetchPatientLedger, fetchPendingCharges } = usePayments()
@@ -156,11 +157,7 @@ function entryAmountSign(entry: PatientLedgerEntry): string {
 }
 
 function formatDate(iso: string): string {
-  return parseDateOnly(iso).toLocaleDateString(locale.value, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric'
-  })
+  return formatOrgDate(parseDateOnly(iso))
 }
 
 function entryDescription(entry: PatientLedgerEntry): string {

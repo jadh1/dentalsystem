@@ -10,6 +10,8 @@ import type { AgentApproval, ApprovalStatus } from '~/composables/useAgentApprov
 
 const { t, locale } = useI18n()
 const { approvals, isLoading, fetchApprovals, approve, reject } = useAgentApprovals()
+const { timezone } = useAuth()
+const { formatTime } = useOrgDateTime()
 
 const statusFilter = ref<ApprovalStatus>('pending')
 const statusOptions: { value: ApprovalStatus, label: string }[] = [
@@ -28,10 +30,8 @@ watch(statusFilter, load)
 onMounted(load)
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(locale.value, {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  })
+  const dateLabel = new Date(iso).toLocaleDateString(locale.value, { dateStyle: 'medium', timeZone: timezone.value })
+  return `${dateLabel} ${formatTime(iso)}`
 }
 
 function statusColor(status: ApprovalStatus): 'warning' | 'success' | 'neutral' | 'error' {

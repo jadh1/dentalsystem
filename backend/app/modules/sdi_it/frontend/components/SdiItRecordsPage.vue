@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { useSdiIt, SDI_STATES, fmtWhen, type SdiRecord } from '../composables/useSdiIt'
+import { useSdiIt, SDI_STATES, type SdiRecord } from '../composables/useSdiIt'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDateTime: fmtWhen } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const { fetchRecords, downloadXml, markExported, requeue, importReceipt, processNow, fetchSettings } = useSdiIt()

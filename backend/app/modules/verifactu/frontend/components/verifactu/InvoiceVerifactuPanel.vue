@@ -9,6 +9,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 
 const data = computed(() => {
   const cd = props.complianceData ?? {}
@@ -54,7 +55,7 @@ const stateColor = computed<UiColor>(() => {
       </div>
       <div v-if="data.submitted_at">
         <span class="text-gray-500">{{ t('verifactu.panel.submittedAt') }}:</span>
-        <span class="ms-2">{{ new Date(data.submitted_at).toLocaleString() }}</span>
+        <span class="ms-2">{{ formatDateTime(data.submitted_at) }}</span>
       </div>
       <div v-else-if="data.state === 'pending'">
         <span class="text-gray-500">{{ t('verifactu.panel.stillPending') }}</span>

@@ -4,7 +4,7 @@
 // SDI document at all (art. 10-bis DL 119/2018) — with the manual-
 // transport actions: download the FPR12, mark it exported, import the
 // receipt, requeue after a scarto.
-import { useSdiIt, fmtWhen, type SdiRecord } from '../../composables/useSdiIt'
+import { useSdiIt, type SdiRecord } from '../../composables/useSdiIt'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
@@ -15,6 +15,7 @@ interface InvoiceCtx {
 
 const props = defineProps<{ ctx: InvoiceCtx }>()
 const { t } = useI18n()
+const { formatDateTime: fmtWhen } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const { fetchLatestForInvoice, downloadXml, markExported, requeue, importReceipt } = useSdiIt()

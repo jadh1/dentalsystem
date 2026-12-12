@@ -22,6 +22,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
  */
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const router = useRouter()
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -142,7 +143,7 @@ const activeFilterCount = computed(() => {
 
 function formatDate(s: string | undefined | null): string {
   if (!s) return '—'
-  return parseDateOnly(s).toLocaleDateString(locale.value)
+  return formatOrgDate(parseDateOnly(s))
 }
 
 function patientName(inv: InvoiceListItem): string {

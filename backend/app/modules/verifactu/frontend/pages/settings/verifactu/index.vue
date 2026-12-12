@@ -10,6 +10,7 @@ import type { UiColor } from '~~/app/config/severity'
 import { errorMessage as resolveErrorMessage } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDate } = useOrgDateTime()
 const { health, getSettings, updateSettings } = useVerifactu()
 const { can } = usePermissions()
 
@@ -171,7 +172,7 @@ const certWarning = computed<{ color: UiColor, message: string } | null>(() => {
 
 const certValidUntilFormatted = computed(() => {
   const v = summary.value?.certificate_valid_until
-  return v ? new Date(v).toLocaleDateString() : null
+  return v ? formatDate(v) : null
 })
 
 onMounted(refresh)

@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { useConversation } from '../composables/useConversation'
 import { errorDetail } from '~~/app/utils/error'
+import { PERMISSIONS } from '~~/app/config/permissions'
 
 const props = defineProps<{ ctx: { patient: { id: string } } }>()
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const toast = useToast()
+// This card is reachable at notifications.logs.read; the reply box is a
+// write (POST .../reply needs notifications.send) — gate it separately.
+const { can } = usePermissions()
+const canSend = computed(() => can(PERMISSIONS.notifications.send))
 
 const patientId = props.ctx?.patient?.id ?? null
 const conv = patientId ? useConversation(patientId) : null
@@ -80,13 +86,16 @@ function label(m: { body_text: string | null, subject: string | null, template_k
           >
             <div>{{ label(m) }}</div>
             <div class="text-[10px] text-gray-400 mt-1">
-              {{ m.status }} · {{ new Date(m.created_at).toLocaleString() }}
+              {{ m.status }} · {{ formatDateTime(m.created_at) }}
             </div>
           </div>
         </li>
       </ul>
 
-      <div class="flex gap-2 mt-3">
+      <div
+        v-if="canSend"
+        class="flex gap-2 mt-3"
+      >
         <UInput
           v-model="draft"
           class="flex-1"

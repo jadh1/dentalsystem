@@ -16,6 +16,7 @@ const props = defineProps<{
 }>()
 
 const { t } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 
 // ============================================================================
 // Composables
@@ -50,7 +51,7 @@ const historyLoading = ref(false)
 // Format viewing date for display
 const formattedViewingDate = computed(() => {
   if (!viewingDate.value) return t('common.today')
-  return parseDateOnly(viewingDate.value).toLocaleDateString()
+  return formatOrgDate(parseDateOnly(viewingDate.value))
 })
 
 // Changes at the currently selected date

@@ -27,8 +27,9 @@ const emit = defineEmits<{
   'free-slot-tap': [slot: FreeSlotEntry]
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const notesIndicator = useAppointmentNotesIndicator()
+const { formatTime } = useOrgDateTime()
 
 function isFree(e: TimelineEntry): e is FreeSlotEntry {
   return e.type === 'free'
@@ -38,10 +39,6 @@ function isBusy(e: TimelineEntry): e is BusyEntry {
 }
 function isBlocked(e: TimelineEntry): e is BlockedEntry {
   return e.type === 'blocked'
-}
-
-function formatTime(d: Date): string {
-  return d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
 function professionalFor(id: string): ProfessionalWithColor | undefined {

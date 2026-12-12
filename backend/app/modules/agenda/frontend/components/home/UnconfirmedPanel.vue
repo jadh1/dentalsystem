@@ -7,6 +7,7 @@ import { errorDetail } from '~~/app/utils/error'
 defineProps<{ ctx?: unknown }>()
 
 const { t, locale } = useI18n()
+const { formatTime } = useOrgDateTime()
 const { can } = usePermissions()
 const {
   tomorrowUnconfirmed,
@@ -49,8 +50,8 @@ async function confirm(a: Appointment) {
   }
 }
 
-function formatTime(iso: string): string {
-  return parseWallClock(iso).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+function formatApptTime(iso: string): string {
+  return formatTime(parseWallClock(iso))
 }
 
 function isoDay(iso: string): string {
@@ -97,7 +98,7 @@ function appointmentHref(a: Appointment): string {
         <ListRow :to="appointmentHref(a)">
           <template #leading>
             <span class="text-ui tnum text-default w-12">
-              {{ formatTime(a.start_time) }}
+              {{ formatApptTime(a.start_time) }}
             </span>
           </template>
           <template #title>

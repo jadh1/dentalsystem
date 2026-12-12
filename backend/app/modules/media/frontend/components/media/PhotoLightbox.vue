@@ -16,6 +16,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { pairPhotos, unpair } = usePhotos()
 
 const api = useApi()
@@ -119,7 +120,7 @@ function onTouchEnd(e: TouchEvent) {
 const captureLabel = computed(() => {
   if (!current.value) return ''
   const ts = current.value.captured_at ?? current.value.created_at
-  return ts ? new Date(ts).toLocaleString() : ''
+  return ts ? formatDateTime(ts) : ''
 })
 
 // ----- Pairing -----

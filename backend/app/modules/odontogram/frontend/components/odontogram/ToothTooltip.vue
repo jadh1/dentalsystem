@@ -16,6 +16,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 
 // Get tooth name based on number
 function getToothName(toothNumber: number): string {
@@ -68,7 +69,7 @@ function _getStatusColor(status: TreatmentStatus): string {
 }
 
 function formatDate(dateString: string): string {
-  return parseDateOnly(dateString).toLocaleDateString()
+  return formatOrgDate(parseDateOnly(dateString))
 }
 
 function handleEditClick(event: Event, treatment: ToothTreatmentView) {

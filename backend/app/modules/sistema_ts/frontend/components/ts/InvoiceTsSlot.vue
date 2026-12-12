@@ -2,7 +2,7 @@
 // Invoice page panel: what the Sistema TS did with this patient invoice
 // (inserimento / rimborso / cancellazione / variazione rows). Hidden for
 // B2B invoices (the SDI's) and until the first document exists.
-import { useSistemaTs, fmtWhen, type TsDocument } from '../../composables/useSistemaTs'
+import { useSistemaTs, type TsDocument } from '../../composables/useSistemaTs'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
@@ -12,6 +12,7 @@ interface InvoiceCtx {
 
 const props = defineProps<{ ctx: InvoiceCtx }>()
 const { t } = useI18n()
+const { formatDateTime: fmtWhen } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const { fetchForInvoice, retry } = useSistemaTs()

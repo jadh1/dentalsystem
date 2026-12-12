@@ -11,6 +11,7 @@ const props = defineProps<Props>()
 
 const { t, locale } = useI18n()
 const { can } = usePermissions()
+const { timeFormat } = useAuth()
 
 const patientIdRef = computed(() => props.patientId)
 
@@ -53,10 +54,15 @@ const showTreatmentSlot = computed(
 
 // ---- Date formatting ---------------------------------------------------
 
-const localeCode = computed(() => (locale.value === 'es' ? 'es-ES' : 'en-US'))
+// Month/weekday *names* follow the UI language (locale.value, every
+// supported code — the old two-locale ternary this replaced silently
+// fell back to English for the other 11 locales, SA-11); the hour12/24
+// *format* follows the organization's time_format instead, same
+// principle as useOrgDateTime.
+const hour12 = computed(() => timeFormat.value === '12h')
 
 function formatTime(date: Date): string {
-  return date.toLocaleTimeString(localeCode.value, { hour: '2-digit', minute: '2-digit' })
+  return date.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', hour12: hour12.value })
 }
 
 function formatEntryDate(dateStr: string): string {
@@ -65,12 +71,12 @@ function formatEntryDate(dateStr: string): string {
   if (bucket === 'today') return `${t('patients.timeline.groups.today')} · ${formatTime(date)}`
   if (bucket === 'yesterday') return `${t('patients.timeline.groups.yesterday')} · ${formatTime(date)}`
   if (bucket === 'thisWeek') {
-    return date.toLocaleDateString(localeCode.value, {
-      weekday: 'long', hour: '2-digit', minute: '2-digit'
+    return date.toLocaleDateString(locale.value, {
+      weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: hour12.value
     })
   }
-  return date.toLocaleDateString(localeCode.value, {
-    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  return date.toLocaleDateString(locale.value, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: hour12.value
   })
 }
 

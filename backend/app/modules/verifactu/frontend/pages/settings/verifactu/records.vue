@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { listRecords } = useVerifactu()
 
 const page = ref(1)
@@ -124,7 +125,7 @@ onMounted(refresh)
             :key="r.id"
           >
             <td class="py-2 px-2 whitespace-nowrap">
-              {{ new Date(r.created_at).toLocaleString() }}
+              {{ formatDateTime(r.created_at) }}
             </td>
             <td class="py-2 px-2">
               <UBadge variant="subtle">

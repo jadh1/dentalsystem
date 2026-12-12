@@ -15,6 +15,7 @@ import { hasAvailability } from '../../utils/leadAvailability'
 definePageMeta({ middleware: ['auth'] })
 
 const { t, locale } = useI18n()
+const { formatDate } = useOrgDateTime()
 const { can } = usePermissions()
 
 if (!can(PERMISSIONS.leads.read)) await navigateTo('/')
@@ -138,7 +139,7 @@ function initials(fullName: string): string {
 function receivedLabel(iso: string): string {
   const days = Math.round((new Date(iso).getTime() - Date.now()) / 86_400_000)
   if (Math.abs(days) < 7) return new Intl.RelativeTimeFormat(locale.value, { numeric: 'auto' }).format(days, 'day')
-  return new Date(iso).toLocaleDateString(locale.value)
+  return formatDate(iso)
 }
 
 // --- Drawer / modal wiring ------------------------------------------------

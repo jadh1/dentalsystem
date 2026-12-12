@@ -19,6 +19,7 @@ interface Ctx {
 const props = defineProps<{ ctx: Ctx }>()
 
 const { t, locale } = useI18n()
+const { formatTime } = useOrgDateTime()
 const api = useApi()
 const { currentClinic } = useClinic()
 
@@ -52,10 +53,7 @@ const dayLabel = computed(() => {
 
 const timeLabel = computed(() => {
   if (!lastVisit.value) return ''
-  return parseWallClock(lastVisit.value.start_time).toLocaleTimeString(locale.value, {
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  return formatTime(parseWallClock(lastVisit.value.start_time))
 })
 
 const href = computed(() => {

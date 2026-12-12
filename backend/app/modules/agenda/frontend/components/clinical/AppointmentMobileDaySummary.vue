@@ -33,7 +33,8 @@ const emit = defineEmits<{
   'update:minDurationMin': [value: number]
 }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { formatTime: formatNextFreeTime } = useOrgDateTime()
 
 const MIN_DURATION_OPTIONS = [15, 20, 30, 45, 60]
 
@@ -55,10 +56,6 @@ function professionalInitials(p: ProfessionalWithColor): string {
 
 function professionalLabel(p: ProfessionalWithColor): string {
   return `${p.first_name ?? ''} ${p.last_name ?? ''}`.trim()
-}
-
-function formatNextFreeTime(d: Date): string {
-  return d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
 function minDurationLabel(value: number): string {

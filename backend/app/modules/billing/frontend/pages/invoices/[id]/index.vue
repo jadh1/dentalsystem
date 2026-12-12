@@ -12,6 +12,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { can } = usePermissions()
@@ -117,7 +118,7 @@ onMounted(async () => {
 // Format date
 function formatDate(dateStr: string | undefined): string {
   if (!dateStr) return '-'
-  return parseDateOnly(dateStr).toLocaleDateString(locale.value)
+  return formatOrgDate(parseDateOnly(dateStr))
 }
 
 // Days overdue (positive when due_date is past). Only meaningful for

@@ -10,6 +10,7 @@ import { errorMessage } from '~~/app/utils/error'
 definePageMeta({ layout: 'default' })
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const { currentClinic } = useClinic()
@@ -37,7 +38,7 @@ const webhookUrl = computed(() => {
 
 function formatDate(s: string | null): string {
   if (!s) return t('razorpay.settings.never')
-  return new Date(s).toLocaleString()
+  return formatDateTime(s)
 }
 
 // Razorpay key ids are self-declaring, so the environment is read off

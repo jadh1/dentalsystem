@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { useSistemaTs, fmtWhen, fmtDate, TS_STATES, type TsDocument } from '../composables/useSistemaTs'
+import { useSistemaTs, TS_STATES, type TsDocument } from '../composables/useSistemaTs'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDateTime: fmtWhen, formatDate: fmtDate } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const { fetchDocuments, retry, processNow } = useSistemaTs()

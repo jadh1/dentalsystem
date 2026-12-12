@@ -9,6 +9,7 @@ import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDate } = useOrgDateTime()
 const toast = useToast?.()
 const {
   getActiveCertificate,
@@ -181,13 +182,13 @@ onMounted(refresh)
               <dt class="text-gray-500 text-xs">
                 {{ t('verifactu.certificate.validFrom') }}
               </dt>
-              <dd>{{ active.valid_from ? new Date(active.valid_from).toLocaleDateString() : '—' }}</dd>
+              <dd>{{ active.valid_from ? formatDate(active.valid_from) : '—' }}</dd>
             </div>
             <div>
               <dt class="text-gray-500 text-xs">
                 {{ t('verifactu.certificate.validUntil') }}
               </dt>
-              <dd>{{ active.valid_until ? new Date(active.valid_until).toLocaleDateString() : '—' }}</dd>
+              <dd>{{ active.valid_until ? formatDate(active.valid_until) : '—' }}</dd>
             </div>
           </dl>
         </div>
@@ -417,7 +418,7 @@ onMounted(refresh)
             v-if="c.valid_until"
             class="text-gray-500 ms-auto text-xs"
           >
-            {{ t('verifactu.certificate.validUntil') }}: {{ new Date(c.valid_until).toLocaleDateString() }}
+            {{ t('verifactu.certificate.validUntil') }}: {{ formatDate(c.valid_until) }}
           </span>
         </li>
       </ul>

@@ -2,7 +2,8 @@
 import type { UserRole, UserUpdate } from '~/types'
 import { SYSTEM_ROLES, type ClinicUser } from '~/composables/useUsers'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { formatDate } = useOrgDateTime()
 const auth = useAuth()
 const { isAdmin } = usePermissions()
 const {
@@ -393,7 +394,7 @@ async function handleDelete() {
           </template>
           <div class="space-y-4">
             <p class="text-body text-muted">
-              {{ t('settings.invite.linkHelp', { name: `${invite.user.first_name} ${invite.user.last_name}`, date: new Date(invite.expiresAt).toLocaleDateString(locale) }) }}
+              {{ t('settings.invite.linkHelp', { name: `${invite.user.first_name} ${invite.user.last_name}`, date: formatDate(invite.expiresAt) }) }}
             </p>
             <UInput
               :model-value="invite.url"

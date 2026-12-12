@@ -30,6 +30,7 @@ const MAPPING_TARGET_FIELDS = [...CSV_IMPORT_COLUMNS, 'full_name'] as const
 definePageMeta({ middleware: ['auth'] })
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { can } = usePermissions()
 const csvImport = usePatientCsvImport()
 
@@ -464,7 +465,7 @@ function matchedOnLabel(dup: CsvRowDuplicate): string {
                   class="border-b border-default hover:bg-gray-50 dark:hover:bg-gray-900/50"
                 >
                   <td class="px-3 py-2">
-                    {{ new Date(item.created_at).toLocaleString() }}
+                    {{ formatDateTime(item.created_at) }}
                   </td>
                   <td class="px-3 py-2">
                     {{ item.source }}

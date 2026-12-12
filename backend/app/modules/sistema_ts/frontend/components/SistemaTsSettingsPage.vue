@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { useSistemaTs, fmtWhen, fmtDate, TIPI_SPESA, type TsSettings, type ItemType } from '../composables/useSistemaTs'
+import { useSistemaTs, TIPI_SPESA, type TsSettings, type ItemType } from '../composables/useSistemaTs'
 import { errorDetail } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDateTime: fmtWhen, formatDate: fmtDate } = useOrgDateTime()
 const toast = useToast()
 const api = useApi()
 const { fetchSettings, saveSettings, fetchItemTypes, setItemType } = useSistemaTs()

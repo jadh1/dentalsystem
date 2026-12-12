@@ -16,6 +16,7 @@ const { t, locale } = useI18n()
 // component used to read were a stale duplicate that never grew
 // `checked_in` / `in_treatment`.
 const { statusLabel } = useAppointmentStatus()
+const { formatDateTime: formatOrgDateTime } = useOrgDateTime()
 const api = useApi()
 const router = useRouter()
 
@@ -57,13 +58,7 @@ onMounted(loadAppointments)
 
 // Format date time
 function formatDateTime(dateStr: string): string {
-  return parseWallClock(dateStr).toLocaleString(locale.value, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+  return formatOrgDateTime(parseWallClock(dateStr))
 }
 
 // Status badge color

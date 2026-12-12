@@ -27,6 +27,7 @@ const props = defineProps<{ ctx: BudgetCtx }>()
 
 const { t } = useI18n()
 const { currentLocale } = useLocale()
+const { formatDate } = useOrgDateTime()
 const { can } = usePermissions()
 const { fetchBudgetAllocations } = usePayments()
 const { format: formatCurrency } = useCurrency()
@@ -76,7 +77,7 @@ function relDate(iso: string): string {
   const diffMs = d.getTime() - now.getTime()
   const diffDays = Math.round(diffMs / 86_400_000)
   if (Math.abs(diffDays) > 30) {
-    return d.toLocaleDateString(currentLocale.value)
+    return formatDate(iso)
   }
   const rtf = new Intl.RelativeTimeFormat(currentLocale.value, { numeric: 'auto' })
   if (Math.abs(diffDays) >= 1) return rtf.format(diffDays, 'day')

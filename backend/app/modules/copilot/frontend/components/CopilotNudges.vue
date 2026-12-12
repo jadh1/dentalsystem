@@ -4,6 +4,7 @@
 // The backend stores kind + payload only; text and the chat prompt are
 // rendered here so they stay locale-correct.
 import type { ApiResponse } from '~~/app/types'
+import { parseWallClock } from '~~/app/utils/wallClock'
 
 interface Nudge {
   id: string
@@ -14,6 +15,7 @@ interface Nudge {
 }
 
 const { t, locale } = useI18n()
+const { formatTime } = useOrgDateTime()
 const api = useApi()
 const emit = defineEmits<{ act: [prompt: string] }>()
 
@@ -34,7 +36,7 @@ defineExpose({ refresh: load })
 function timeOf(n: Nudge): string {
   const raw = n.payload?.start_time as string | undefined
   if (!raw) return ''
-  return new Date(raw).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+  return formatTime(parseWallClock(raw))
 }
 
 function textOf(n: Nudge): string {

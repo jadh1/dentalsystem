@@ -18,6 +18,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { can } = usePermissions()
 const { formatFileSize, getDocumentTypeLabel, getMimeTypeIcon, getDocumentBlobUrl } = useDocuments()
+const { formatDate } = useOrgDateTime()
 
 const canWrite = computed(() => can(PERMISSIONS.documents.write))
 
@@ -50,10 +51,7 @@ const canView = computed(() => {
   return mime === 'application/pdf' || mime.startsWith('image/')
 })
 
-const formattedDate = computed(() => {
-  const date = new Date(props.document.created_at)
-  return date.toLocaleDateString()
-})
+const formattedDate = computed(() => formatDate(props.document.created_at))
 
 const uploaderName = computed(() => {
   if (props.document.uploader) {

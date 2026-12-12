@@ -21,6 +21,8 @@ interface TemplateEditForm {
 
 const { t, locale: uiLocale } = useI18n()
 const { templates, isLoading, isSaving, fetchTemplates, createTemplate, updateTemplate, deleteTemplate } = useEmailTemplates()
+const { timezone } = useAuth()
+const { formatTime } = useOrgDateTime()
 
 const localeFilter = ref<string>('es')
 const localeOptions = [
@@ -43,7 +45,8 @@ const sorted = computed(() =>
 )
 
 function formatDate(iso: string): string {
-  return new Date(iso).toLocaleString(uiLocale.value, { dateStyle: 'medium', timeStyle: 'short' })
+  const dateLabel = new Date(iso).toLocaleDateString(uiLocale.value, { dateStyle: 'medium', timeZone: timezone.value })
+  return `${dateLabel} ${formatTime(iso)}`
 }
 
 // ---- Edit modal -----------------------------------------------------

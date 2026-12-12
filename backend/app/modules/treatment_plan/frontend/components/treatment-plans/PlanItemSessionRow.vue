@@ -19,6 +19,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { formatDate } = useOrgDateTime()
 const { format: formatCurrency } = useCurrency()
 
 function amountValue(amount: number | string): number {
@@ -66,7 +67,7 @@ function amountValue(amount: number | string): number {
       v-if="session.completed_at"
       class="text-xs text-muted shrink-0"
     >
-      {{ new Date(session.completed_at).toLocaleDateString() }}
+      {{ formatDate(session.completed_at) }}
     </span>
     <UButton
       v-if="canComplete && session.status === 'pending'"

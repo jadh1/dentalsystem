@@ -31,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatTime } = useOrgDateTime()
 const toast = useToast()
 const { fetchAppointments, transition, assignCabinet } = useAppointments()
 const completionFollowup = useCompletionFollowup()
@@ -590,8 +591,7 @@ function isInvalidHint(col: ColumnDef): boolean {
                   class="text-caption text-subtle italic px-1"
                 >
                   {{ t('appointments.kanban.nextIn', {
-                    time: parseWallClock(nextForCabinet(entry.cabinet.name)!.start_time)
-                      .toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+                    time: formatTime(parseWallClock(nextForCabinet(entry.cabinet.name)!.start_time))
                   }) }}
                 </div>
               </div>

@@ -10,6 +10,7 @@ const props = defineProps<Props>()
 defineEmits<{ open: [Document], select: [Document] }>()
 
 const api = useApi()
+const { formatDate } = useOrgDateTime()
 
 // Build a fully-qualified, auth-aware thumb URL. The server returns a
 // relative `/api/v1/...` path; we render it with an Authorization header
@@ -41,7 +42,7 @@ onBeforeUnmount(() => {
 
 const captureLabel = computed(() => {
   const ts = props.document.captured_at ?? props.document.created_at
-  return ts ? new Date(ts).toLocaleDateString() : ''
+  return ts ? formatDate(ts) : ''
 })
 
 const subtypeLabel = computed(() => props.document.media_subtype ?? props.document.media_category ?? '')

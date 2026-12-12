@@ -23,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const toast = useToast()
 const { can } = usePermissions()
 const { format: formatCurrency } = useCurrency()
@@ -40,7 +41,7 @@ const refundableAmount = computed(() => Number(props.payment.net_amount ?? 0))
 
 function formatDate(s: string | null | undefined): string {
   if (!s) return '—'
-  return new Date(s).toLocaleString(locale.value)
+  return formatDateTime(s)
 }
 
 function stateColor(state: string): 'success' | 'error' | 'warning' | 'neutral' {

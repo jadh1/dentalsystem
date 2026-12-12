@@ -31,6 +31,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatTime } = useOrgDateTime()
 const { statusColour, statusLabel, isTerminal } = useAppointmentStatus()
 const notesIndicator = useAppointmentNotesIndicator()
 const hasNotes = computed(() => notesIndicator.has(props.appointment.id))
@@ -71,12 +72,12 @@ const patientName = computed(() => {
 
 const startLabel = computed(() => {
   const d = parseWallClock(props.appointment.start_time)
-  return d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+  return formatTime(d)
 })
 
 const endLabel = computed(() => {
   const d = parseWallClock(props.appointment.end_time)
-  return d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+  return formatTime(d)
 })
 
 const plannedMinutes = computed(() => {
@@ -108,9 +109,8 @@ const timerLabel = computed(() => {
     })
   }
   if (apt.status === 'completed') {
-    const d = new Date(apt.current_status_since)
     return t('appointments.timer.completedAt', {
-      time: d.toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+      time: formatTime(apt.current_status_since)
     })
   }
   if (apt.status === 'cancelled') return t('appointments.timer.cancelledAt')
@@ -183,7 +183,7 @@ const cardStyle = computed(() => ({
           v-if="professional"
           :alt="`${professional.first_name} ${professional.last_name}`"
           :text="professionalInitials"
-          :style="{ backgroundColor: professional.color, color: '#fff' }"
+          :style="{ backgroundColor: professional.color, color: readableTextColor(professional.color) }"
           size="xs"
         />
         <AppointmentQuickActions
@@ -197,7 +197,7 @@ const cardStyle = computed(() => ({
       <UBadge
         v-if="cabinet"
         :label="cabinet.name"
-        :style="{ backgroundColor: cabinet.color, color: '#fff' }"
+        :style="{ backgroundColor: cabinet.color, color: readableTextColor(cabinet.color) }"
         size="xs"
       />
       <UBadge

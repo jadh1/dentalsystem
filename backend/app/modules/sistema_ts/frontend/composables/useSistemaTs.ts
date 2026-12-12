@@ -67,16 +67,6 @@ export interface ItemType {
 export const TS_STATES = ['pending', 'sending', 'accepted', 'accepted_with_warnings', 'rejected', 'failed'] as const
 export const TIPI_SPESA = ['SR', 'IC', 'AD', 'PI', 'SP', 'AA', 'TK', 'FC', 'AS', 'CT'] as const
 
-/** ISO timestamp → the viewer's locale, short. */
-export function fmtWhen(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : ''
-}
-
-/** ISO date (YYYY-MM-DD) → the viewer's locale. */
-export function fmtDate(iso: string | null | undefined): string {
-  return iso ? new Date(`${iso}T00:00:00`).toLocaleDateString() : ''
-}
-
 export function useSistemaTs() {
   const api = useApi()
 

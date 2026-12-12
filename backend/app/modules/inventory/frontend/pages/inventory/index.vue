@@ -12,6 +12,7 @@ import {
 definePageMeta({ middleware: ['auth'] })
 
 const { t } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { can } = usePermissions()
 const toast = useToast()
 const inventoryApi = useInventory()
@@ -681,7 +682,7 @@ const columns = computed(() => [
               >
                 {{ t(`inventory.reasons.${m.reason}`) }}
               </UBadge>
-              <span class="text-subtle tnum text-xs">{{ new Date(m.created_at).toLocaleString() }}</span>
+              <span class="text-subtle tnum text-xs">{{ formatDateTime(m.created_at) }}</span>
               <span
                 v-if="m.created_by_name"
                 class="text-subtle text-xs"

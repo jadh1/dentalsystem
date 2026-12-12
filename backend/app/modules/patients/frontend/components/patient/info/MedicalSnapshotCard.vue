@@ -4,7 +4,6 @@ import {
   buildConditionChips,
   buildMedicationItems,
   diseaseColor,
-  formatPatientDate,
   hasAnyMedicalData,
   hasCriticalAlert,
   severityColor,
@@ -28,6 +27,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { formatDate } = useOrgDateTime()
 
 const hasData = computed(() => hasAnyMedicalData(props.medicalHistory))
 const isExplicitlyReviewed = computed(() => Boolean(props.medicalHistory?.last_updated_at))
@@ -39,7 +39,7 @@ const showCriticalBorder = computed(() => hasCriticalAlert(props.activeAlerts))
 
 const reviewedDate = computed(() =>
   props.medicalHistory?.last_updated_at
-    ? formatPatientDate(props.medicalHistory.last_updated_at)
+    ? formatDate(props.medicalHistory.last_updated_at)
     : null
 )
 

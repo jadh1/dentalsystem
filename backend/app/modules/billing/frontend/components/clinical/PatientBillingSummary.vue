@@ -8,6 +8,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const api = useApi()
 const { fetchPatientSummary, fetchPayments, getPaymentMethodLabel } = useInvoices()
@@ -83,11 +84,7 @@ const { format: formatCurrency } = useCurrency()
 // Format date
 function formatDate(dateStr: string | undefined): string {
   if (!dateStr) return '-'
-  return parseDateOnly(dateStr).toLocaleDateString(locale.value, {
-    day: '2-digit',
-    month: '2-digit',
-    year: '2-digit'
-  })
+  return formatOrgDate(parseDateOnly(dateStr))
 }
 
 // Status badge color

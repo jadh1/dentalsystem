@@ -35,6 +35,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDate } = useOrgDateTime()
 const toast = useToast()
 const api = useApi()
 const { can } = usePermissions()
@@ -191,7 +192,7 @@ async function checkDuplicate(phone: string | null | undefined) {
 }
 
 function receivedLabel(iso: string): string {
-  return new Date(iso).toLocaleDateString(locale.value)
+  return formatDate(iso)
 }
 
 async function convert(allowDuplicate = false) {

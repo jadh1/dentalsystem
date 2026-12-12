@@ -152,6 +152,7 @@ import { errorMessage } from '~~/app/utils/error'
 import { parseDateOnly } from '~~/app/utils/wallClock'
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const toast = useToast()
 const { listDocuments, deleteDocument, generateDocument: generateDocumentRequest, downloadDocument: downloadDocumentRequest } = useManagedDocuments()
@@ -240,7 +241,7 @@ function getStatusLabel(status: string) {
 }
 
 function formatDate(date: string) {
-  return parseDateOnly(date).toLocaleDateString()
+  return formatOrgDate(parseDateOnly(date))
 }
 
 function openCreateModal() {

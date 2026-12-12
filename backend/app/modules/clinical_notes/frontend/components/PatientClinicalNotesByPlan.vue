@@ -17,6 +17,7 @@ const props = defineProps<{
 }>()
 
 const { t, locale } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const { listGroupedForPatient } = useClinicalNotes()
 
 const groups = ref<PlanNotesGroup[]>([])
@@ -36,7 +37,7 @@ watch(() => props.ctx?.patientId, refresh, { immediate: true })
 
 function formatDate(iso: string): string {
   try {
-    return new Date(iso).toLocaleString(locale.value)
+    return formatDateTime(iso)
   } catch {
     return iso
   }

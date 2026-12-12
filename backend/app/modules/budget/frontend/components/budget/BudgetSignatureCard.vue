@@ -10,6 +10,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), { locale: 'es' })
 
 const { t, locale: i18nLocale } = useI18n()
+const { formatDateTime } = useOrgDateTime()
 const toast = useToast()
 const { fetchSignature, downloadSignedPDF } = useBudgets()
 
@@ -66,13 +67,6 @@ async function onDownload() {
   } finally {
     isDownloading.value = false
   }
-}
-
-function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString(i18nLocale.value === 'es' ? 'es-ES' : 'en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  })
 }
 
 function shortHash(hash: string | null): string {

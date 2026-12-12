@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { useSdiIt, fmtWhen, type SdiSettings } from '../composables/useSdiIt'
+import { useSdiIt, type SdiSettings } from '../composables/useSdiIt'
 import { errorDetail } from '~~/app/utils/error'
 
 const { t } = useI18n()
+const { formatDateTime: fmtWhen } = useOrgDateTime()
 const toast = useToast()
 const { fetchSettings, saveSettings, testPec } = useSdiIt()
 

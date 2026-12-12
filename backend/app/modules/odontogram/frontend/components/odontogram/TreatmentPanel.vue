@@ -19,6 +19,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 
 // Flatten Treatment[] into per-tooth rows, then group by status.
 const groupedTreatments = computed(() => {
@@ -54,7 +55,7 @@ function getTreatmentColor(type: string): string {
 }
 
 function formatDate(dateString: string): string {
-  return parseDateOnly(dateString).toLocaleDateString()
+  return formatOrgDate(parseDateOnly(dateString))
 }
 </script>
 

@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<Props>(), {
   patient: null
 })
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const { resolve } = useModuleSlots()
 const api = useApi()
@@ -119,11 +120,7 @@ watch(availableModes, (modes) => {
 
 // Format date
 function formatDate(dateStr: string): string {
-  return parseDateOnly(dateStr).toLocaleDateString(locale.value, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric'
-  })
+  return formatOrgDate(parseDateOnly(dateStr))
 }
 
 // Format currency — clinic-wide via useCurrency.

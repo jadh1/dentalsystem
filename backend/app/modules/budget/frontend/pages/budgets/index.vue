@@ -35,6 +35,7 @@ interface PatientBrief {
 }
 
 const { t, locale } = useI18n()
+const { formatDate: formatOrgDate } = useOrgDateTime()
 const router = useRouter()
 const toast = useToast()
 const { confirm } = useConfirm()
@@ -261,7 +262,7 @@ async function professionalResolver(id: string) {
 // --- Row helpers ---------------------------------------------------------
 function formatDate(s: string | undefined | null): string {
   if (!s) return '—'
-  return parseDateOnly(s).toLocaleDateString(locale.value)
+  return formatOrgDate(parseDateOnly(s))
 }
 
 function patientName(p: PatientBrief | undefined): string {

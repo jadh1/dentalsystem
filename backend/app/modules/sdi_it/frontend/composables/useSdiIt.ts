@@ -58,11 +58,6 @@ export interface ReceiptImportResult {
 
 export const SDI_STATES = ['pending', 'exported', 'delivered', 'undeliverable', 'rejected', 'failed'] as const
 
-/** ISO timestamp → the viewer's locale, short; raw ISO with microseconds reads badly in a panel. */
-export function fmtWhen(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : ''
-}
-
 export function useSdiIt() {
   const api = useApi()
 

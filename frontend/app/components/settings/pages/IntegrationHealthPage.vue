@@ -12,6 +12,8 @@ import type { SemanticRole } from '~/config/severity'
 
 const { t, locale } = useI18n()
 const { statuses, isLoading, fetchHealth } = useIntegrationHealth()
+const { timezone } = useAuth()
+const { formatTime } = useOrgDateTime()
 
 onMounted(fetchHealth)
 
@@ -33,7 +35,8 @@ function stateRole(state: IntegrationHealthState): SemanticRole {
 
 function formatDate(iso: string | null): string {
   if (!iso) return t('settings.integrationHealth.never')
-  return new Date(iso).toLocaleString(locale.value, { dateStyle: 'medium', timeStyle: 'short' })
+  const dateLabel = new Date(iso).toLocaleDateString(locale.value, { dateStyle: 'medium', timeZone: timezone.value })
+  return `${dateLabel} ${formatTime(iso)}`
 }
 
 function countEntries(row: IntegrationHealthStatus): [string, number][] {
