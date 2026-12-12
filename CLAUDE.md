@@ -634,9 +634,66 @@ severity/reachability breakdown):
   typecheck clean via `npx vue-tsc --noEmit` directly (the `npm run typecheck`/`nuxt typecheck`
   wrapper has an unrelated, pre-existing module-resolution quirk against the `/module_layers`
   mount — confirmed not a real type error); the Nuxt dev server itself builds/bundles cleanly.
-  **`vitest` does not run at all** — see the confirmed-regression callout at the top of this
-  section and `§Q.51` for the full investigation. This is the one item still blocking this
-  program's closure.
+  **Superseded, 2026-12-11 (SA-5 reconciliation):** the "`vitest` does not run at all" line above
+  describes the state *before* the Nuxt pin-back (the `nuxt` 4.4.2 exact pin + `@nuxt/devtools`
+  override documented at the top of this section) was applied. `vitest` has run clean on every
+  task completed under the current engineering-completion pass — see e.g. the SA-11 regression
+  sweep (36/36 passed) and the SB-5 backup-system suite (30/30 passed) earlier in this same
+  program. Do not read the old line as current.
+
+**SA-5 reconciliation, 2026-12-11** — fresh `npm audit --json` against the real container: **23
+advisories today** (12 moderate / 5 high / 6 critical), down from the 2026-12-07 baseline of 69,
+confirming the intervening `npm audit fix` work above actually landed. Re-verified every one of
+the 23 directly (`npm audit fix --dry-run`, `npm view <pkg> dependencies`/`peerDependencies` against
+the exact installed/pinned versions) rather than trusting the prior narrative, and found a
+materially different — and simpler — picture than the "three independent families" framing just
+above:
+
+- **All 23 of today's advisories trace to the single already-known SA-4 root cause** (the `nuxt`
+  4.4.2 exact pin + `@nuxt/devtools`/`@nuxt/devtools-kit` 3.2.4 override, kept to avoid the
+  `rolldown` regression — see the top of this section). Direct evidence:
+  - `nuxt`, `@nuxt/schema`, `@nuxt/nitro-server`, `@nuxt/vite-builder`, `css-select`, `css-what`,
+    `svgo`, `postcss-svgo`, `cssnano`, `cssnano-preset-default` (10 advisories) — `npm audit fix
+    --dry-run` resolves these only via `--force`, installing `nuxt@4.7.1`, "outside the stated
+    dependency range." Direct re-opening of the pin, nothing new.
+  - `@nuxt/devtools`, `simple-git`, `@simple-git/argv-parser` (3 advisories) — **not previously
+    itemized by name in this section**, found via `npm ls simple-git` / the lockfile's reverse-dep
+    graph: `simple-git` is a transitive dependency of `@nuxt/devtools` (not of `nuxt` itself), so
+    it is pinned by the *same* `@nuxt/devtools` override as the rolldown fix, not a separate issue.
+  - `vue-i18n`, `@intlify/core`, `@intlify/core-base`, `@intlify/message-compiler`,
+    `@intlify/shared` (5 advisories) — confirmed via `npm view @nuxtjs/i18n@latest dependencies`
+    that the fix (`@nuxtjs/i18n@10.x`) itself now requires `"@nuxt/kit": "^4.7.0"` and
+    `"vue-i18n": "^11.4.25"`. `^4.7.0` does not resolve against the pinned `nuxt@4.4.2`'s own
+    `@nuxt/kit@4.4.2` — the `@nuxtjs/i18n` v9→v10 migration recommended below is no longer
+    independently actionable; it is gated on SA-4 too, not merely "its own dedicated item."
+  - `vitest`, `@vitest/mocker`, `tinypool`, `@nuxt/test-utils` (4 advisories) — same shape:
+    `@nuxt/test-utils@latest` (4.5.0, the version with a `vitest: ^4.0.2 || ^5.0.0` peer range)
+    requires `"@nuxt/kit": "^4.7.1"`. Even the *oldest* 4.x release (`4.0.0`) requires
+    `"@nuxt/kit": "^3.21.0"` — a line that `nuxt@4.4.2`'s embedded `@nuxt/kit@4.4.2` does not
+    satisfy either, since this Nuxt generation versions `@nuxt/kit` identically to `nuxt` itself
+    rather than on an independent 3.x track. So the vitest 3→4 migration previously framed as
+    "test-tooling only, independently fixable" is **also** blocked by the pin, not a separate,
+    schedulable item.
+  - `@nuxt/ui` (1 advisory) — confirmed via `npm view @nuxt/ui@4.8.1 dependencies` that the fix
+    requires `"@nuxt/kit": "^4.4.6"`; the pin is `4.4.2`. (The originally-documented blocker,
+    `@tanstack/charts`' Vite 8 peer conflict, may or may not still apply on top of this — doesn't
+    matter, the kit-version mismatch alone already blocks it.)
+- **Net result: zero of the 23 current advisories are independently actionable without touching
+  SA-4.** The prior "three evidenced, deferred families" framing is superseded — it undercounted
+  how entangled these are with the Nuxt pin (this Nuxt generation ties `@nuxt/kit`'s version to
+  `nuxt`'s own, so *every* ecosystem package wanting a current `@nuxt/kit` forces a `nuxt` bump).
+  This does not reduce risk or urgency — it clarifies that there is exactly one decision
+  (resolving SA-4) gating all of it, not several independent fronts to chase in parallel.
+- **The "live risk" previously flagged** (an uncommitted, self-inconsistent `package.json` edit in
+  another session's tree that would reopen the regression if installed) **is not present in the
+  current working tree** — `git diff frontend/package.json` shows only an unrelated, additive
+  `audit:licenses` script entry (license-checker wiring for SD-6), no dependency version drift.
+  Resolved by the time of this check; no action needed.
+- **No code or dependency changes made in this pass** — every remaining advisory is downstream of
+  SA-4, which is an explicitly postponed decision this engineering-completion mandate is barred
+  from touching. This entry is a reconciliation (confirms current counts against fresh evidence,
+  corrects the stale "three independent families" framing, retires the stale "vitest does not run
+  at all" line above), not a remediation.
 
 ---
 

@@ -5582,3 +5582,131 @@ verification gates already passed, rollback strategy, and explicit confirmation 
 registration, no production data, and no other worktree were touched at any point across Stages
 0-5). Standing authorization boundary unchanged throughout: sequential, one stage at a time, every
 change isolated to this worktree, nothing merged into `main` without separate explicit sign-off.
+
+## Q.79 — Five Readiness Ledger "Partial" items closed out (SA-1, SA-7, SA-10, SA-12, SD-6);
+one ledger-staleness correction
+
+**Correction to this ledger, confirmed via `git log` before any other work started**: Q.78 above
+describes the platform-admin/WhatsApp-quota work as still sitting in the `whatsapp-platform-admin`
+worktree awaiting approval. It had already merged to `main` (`ac9ceee2` through `8dc1da00`) by the
+time this entry was written — this ledger had drifted one merge event behind reality with no entry
+recording it. Noted here rather than silently; the carve-out's own residual items (live production
+topology verification, Kapso Free-plan capacity blocking a second-customer onboarding test) remain
+open and untouched by this entry.
+
+**SA-12 (migration `depends_on`) — was already CLOSED, not partial.** `ajr_0002_organization_scope.py`
+already carried `depends_on = "0011"` (fixed in `8dc1da00`, same day, before this reconciliation
+started) — no code change needed here, only verification. `tests/test_alembic_roundtrip.py`,
+`tests/test_boot_upgrade_roundtrip.py`, `tests/test_migration_depends_on.py` all pass against a
+real fresh DB.
+
+**SD-6 (dependency-license audit) — CLOSED.** Both halves existed only as one-off narrative before
+this entry (confirmed zero committed tooling). Added `backend/scripts/audit_licenses.py` (ephemeral
+`uvx pip-licenses` invocation, touches neither `pyproject.toml` nor `uv.lock`) and
+`frontend/scripts/audit-licenses.mjs` + one new `audit:licenses` entry in `frontend/package.json`'s
+`scripts` block (read-only `license-checker` scan, `package-lock.json` untouched). Re-ran both:
+backend flags the same 7 copyleft/weak-copyleft packages already on record (`certifi`, `psycopg`/
+`psycopg-binary`/`psycopg-pool`, `py-vapid`, `pyphen`, `pywebpush`); frontend flags 5
+(`dompurify`, 3 `lightningcss` platform variants, `node-forge`) — all dual-licensed with a
+permissive election available. Legal sign-off on either list stays a product-owner decision, not
+self-approved here.
+
+**SA-10 (accessibility scan coverage) — mechanism CLOSED; one real app-wide defect family found,
+partially fixed.** The old suite hand-picked 7 routes. Built one shared mechanism instead:
+`frontend/scripts/route-inventory.mjs` walks every real screen (host pages, every module's
+file-routes, every `registerSettingsPage()` registration) into 128 distinct routes — the true
+count, not the 78 a page-file-only count would suggest. `frontend/tests/e2e/route-catalog.ts` is
+the reviewed, committed result; `frontend/scripts/check-route-catalog-freshness.mjs` (wired into
+`.github/workflows/ci.yml` as a new `route-catalog-freshness` job) fails CI if a new route is added
+without a matching catalog entry. `accessibility.spec.ts` now runs axe-core against the full
+catalog, data-driven, with dynamic routes (`/patients/:id` etc.) resolved against a real seeded row
+and routes from an uninstalled module skipped with a named reason rather than failing.
+
+Actually running it against the live stack surfaced a real, previously-unverified defect family:
+`primary: 'sky'`'s resolved shade fails WCAG AA text contrast in at least three distinct UI
+contexts. Fixed two, narrowly: `frontend/app/assets/css/typography.css`'s `.text-primary-accent`
+(95 call sites) now resolves to the already-existing, already-audited `--color-primary-soft-text`
+token instead of the raw accent color; `frontend/app/app.config.ts` gained one `ui.button.
+compoundVariants` entry overriding Nuxt UI's own stock `variant: soft, color: primary` button
+recipe the same way. Both confirmed fixed live (`/login`'s a11y test now passes end-to-end).
+**Deliberately NOT fixed**: a `solid`-variant primary CTA (e.g. "New appointment") renders white
+text on the primary-500 background at ~2.7:1 — fixing it means darkening the actual brand CTA color
+app-wide, a visible product-identity decision, not a narrow accessibility patch. The home dashboard's
+a11y test still fails on this, confirmed on purpose. An independent audit of this work additionally
+found one more, smaller, undisclosed contrast failure on the same page (`.alert-surface-info` text,
+3.84:1) — not yet fixed, noted here instead of silently dropped. A full live run across all 128
+routes could not be completed in this environment (the sandbox's long-lived Chromium process
+reproducibly died partway through a 100+ sequential-page-load run, twice) — treat the full-catalog
+pass/fail tally as not yet obtained; the mechanism itself, and the fixes, were verified via isolated
+single-route and small-batch runs instead.
+
+**SA-1 (date/time display format) — mechanism + both confirmed functional bugs CLOSED; bulk
+call-site migration NOT done, scope corrected from the ledger's "~95" estimate.** Built
+`frontend/app/composables/useOrgDateTime.ts` (`formatDate`/`formatTime`/`formatDateTime`, driven by
+the organization's `date_format`/`time_format`/`timezone` — a per-organization *display*
+preference, never the UI language). The authoritative source didn't exist before: extended `/me`
+(`MeResponse` in `backend/app/core/auth/schemas.py`, resolved in `get_me`) to carry the resolved
+values for every authenticated user, rather than requiring the `admin.organizations.read`-gated
+`/organizations/regional-settings` endpoint most roles can't call; `useAuth.ts` stores them
+alongside `user`/`permissions`. Fixed the two confirmed hardcoded-24h bugs
+(`AppointmentMobileTimeline.vue`, `AppointmentMobileDaySummary.vue` in the `agenda` module).
+New backend tests (`test_me_resolves_display_preferences_without_a_clinic`,
+`test_me_resolves_display_preferences_from_organization`) and a new frontend suite
+(`tests/composables/useOrgDateTime.test.ts`, 6 cases) all pass.
+**Not done**: of the full call-site family, 68 `toLocaleDateString`/`toLocaleTimeString` sites
+across 54 files remain unmigrated (102 sites / 70 files once direct `Intl.DateTimeFormat` calls are
+folded in, a related pattern this reconciliation found but the original ledger entry didn't count) —
+a bounded, mechanical, low-risk cleanup, not attempted here given the size.
+**Correction, found during this entry and worth recording precisely**: `useLocale.ts` shows the app
+is NOT Spanish-only as this file's own root `CLAUDE.md` states ("UI strings in Spanish") — it is a
+13-locale, RTL-aware app, with English/Arabic/French as the three *visible* picker languages today
+(Spanish stays fully registered, just hidden from the picker). That `CLAUDE.md` line is stale and
+should be corrected separately from this entry.
+
+**SA-7 (RBAC permission-consistency audit) — scope widened per Q.60, 12 real gaps fixed; several
+originally-flagged files confirmed as false positives.** Real, confirmed-unguarded mutating
+controls fixed (frontend-UI gating added matching the exact backend `require_permission(...)`
+string in every case — verified, not assumed): `recalls` module (`RecallRow.vue`,
+`RecallSettingsPanel.vue`, and three recall-modal trigger components not in the original flagged
+list — `SetRecallButton.vue`, `RecallCloseoutPrompt.vue`, `SetRecallFromTreatmentButton.vue` — all
+→ `recalls.write`); `catalog`'s `CatalogSeedQuickModal.vue` (reachable at `catalog.read`, the
+actual seed action needs `catalog.admin`); `notifications`' `ConversationThread.vue` (reachable at
+`logs.read`, replying needs `notifications.send`) and `PatientNotificationPrefs.vue` (reachable at
+`preferences.read`, saving needs `preferences.write`); `odontogram`'s `DiagnosisMode.vue` (the
+chart's editable "diagnosis" mode was never conditioned on `odontogram.treatments.write` — an
+`assistant`, read-only by the module's own manifest, could reach full edit controls); `treatment_
+plan`'s `PlanDetailView.vue` (`effectiveReadonly` had no permission term at all — neither caller in
+its chain ever passed `readonly`, so the plan-edit UI showed regardless of `treatment_plan.plans.
+write`); `billing`'s `invoices/new.vue` and `invoices/from-budget/[budgetId].vue` pages (no guard
+at all, unlike the list page's own gated trigger buttons — a direct URL bypassed them entirely).
+**Confirmed false positives, fixed nowhere because nothing was actually broken**: `CatalogCategoriesModal.vue`,
+`CopilotNudges.vue`/`CopilotSettingsPanel.vue` (gated at the `registerSlot`/`registerSettingsPage`
+registration itself), `LeadEditModal.vue`, `PatientSectionEditModal.vue` (all gated at their one
+real trigger), and `frontend/app/components/settings/SettingsModuleForm.vue` (already correctly
+designed — the generic settings endpoint declares a real per-field `writable` flag and the form
+already disables/hides each control by it, which is finer-grained than a single module-level `can()`
+check would be). An independent audit agent re-verified every permission-string match against each
+module's own `router.py` and spot-checked three of the five false-positive claims directly — no
+mismatches found. **Not attempted**: `OdontogramChart.vue`/`TreatmentBar.vue` were not touched
+directly — the fix went in at their two known call sites (`DiagnosisMode.vue`, already-safe
+`HistoryMode.vue`, now-fixed `PlanDetailView.vue`) rather than inside the 1,000+-line chart
+component itself; a third, not-yet-found call site would reopen this gap and should be checked
+before this item is treated as fully closed.
+
+**Verification method**: an independent review agent (no access to the implementation session's
+own reasoning, read the real files and re-ran the real commands from scratch) confirmed all five
+items' core claims against actual code and passing tests, and surfaced the two imprecisions
+recorded above (the undisclosed second contrast failure; the "~90+" vs. literal-68 call-site
+count) — both corrected in this entry rather than left as originally stated.
+
+**Updated Readiness Ledger counts, this entry**: of the 6 items the 2026-12-10 ledger marked
+"Partial," 5 were in scope here (the 6th, the Resend email provider, is explicitly excluded —
+owned by the separate `email-production-completion` worktree). All 5 move from Partial to: SA-12
+Closed; SD-6 Closed (legal sign-off on the flagged packages remains a pending human decision, not
+an engineering gap); SA-10 and SA-1 move to Partial→Substantially-complete-with-named-remainder
+(the mechanism and the confirmed bugs are done; the long tail — full-catalog a11y pass/fail, the
+solid-CTA color decision, the bulk date-format call-site migration — is explicitly still open, not
+closed); SA-7 Closed for the 12 confirmed real gaps, with the caveat above about unfound
+odontogram-chart call sites. No Stage C/E item was started. No commit, push, or merge was made —
+this entry and the underlying code changes are local, uncommitted, awaiting the same explicit
+sign-off this ledger's standing convention requires before anything merges to `main`.
