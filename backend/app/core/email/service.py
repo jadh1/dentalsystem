@@ -489,6 +489,7 @@ class EmailService:
         db: AsyncSession | None = None,
         clinic_id: UUID | None = None,
         idempotency_key: str | None = None,
+        template_key: str | None = None,
     ) -> EmailResult:
         """Send an email message.
 
@@ -503,6 +504,13 @@ class EmailService:
                 timeout) reuses the identical key instead of looking
                 like a fresh send to a provider that supports idempotent
                 retries.
+            template_key: Which purpose-based platform sender address to
+                fall back to (see ``sender_purpose.py``) when neither the
+                caller nor an organization's own sender identity already
+                set ``message.from_email``. ``None`` (the default, used by
+                every caller that isn't ``send_templated``) keeps the old
+                single-address fallback — this only changes behavior for
+                templated sends.
 
         Returns:
             EmailResult with the status of the operation.
@@ -633,9 +641,28 @@ class EmailService:
                             ),
                         )
 
-        # Apply default from address if not set
+        # Apply default from address if not set. Precedence, highest first:
+        # an explicit message.from_email from the caller (untouched above);
+        # an organization's own sender identity (just above, gated by the
+        # domain rule); only then this platform default — purpose-routed
+        # when a template_key is known, the historical single address
+        # otherwise (every non-templated send, unchanged).
         if not message.from_email:
-            message.from_email = settings.EMAIL_FROM_ADDRESS
+            resolved_from = settings.EMAIL_FROM_ADDRESS
+            if template_key:
+                # Same "platform domain" concept as is_allowed_sender_domain
+                # above: RESEND_SENDING_DOMAIN first (the actual verified
+                # domain when using Resend), falling back to
+                # EMAIL_FROM_ADDRESS's own domain for SMTP/console
+                # deployments that have no Resend domain configured at all.
+                domain = settings.RESEND_SENDING_DOMAIN.strip()
+                if not domain and "@" in settings.EMAIL_FROM_ADDRESS:
+                    domain = settings.EMAIL_FROM_ADDRESS.rsplit("@", 1)[-1]
+                if domain:
+                    from app.core.email.sender_purpose import sender_address_for_template
+
+                    resolved_from = sender_address_for_template(template_key, domain)
+            message.from_email = resolved_from
             message.from_name = message.from_name or settings.EMAIL_FROM_NAME
 
         return await provider.send(message, idempotency_key=idempotency_key)
@@ -799,7 +826,13 @@ class EmailService:
             bcc=bcc or [],
         )
 
-        return await self.send(message, db=db, clinic_id=clinic_id, idempotency_key=idempotency_key)
+        return await self.send(
+            message,
+            db=db,
+            clinic_id=clinic_id,
+            idempotency_key=idempotency_key,
+            template_key=template_key,
+        )
 
     def _render_template(
         self,

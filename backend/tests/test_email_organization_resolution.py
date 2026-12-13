@@ -267,3 +267,88 @@ async def test_org_identity_from_email_allowed_on_platform_domain_local_part_cus
 
     assert message.from_email == "billing@dentisflow.test"
     assert message.from_name == "Acme Dental"
+
+
+# --------------------------------------------------------------------------- #
+# Sender-purpose routing precedence (2026-12-13): an organization's own
+# sender identity must still win over the new purpose-based platform
+# default — purpose routing only fills in when NEITHER the caller NOR an
+# org identity already set message.from_email.
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_org_identity_wins_over_purpose_routing(db_session, monkeypatch):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "RESEND_SENDING_DOMAIN", "dentisflow.test")
+
+    org = await _org(db_session)
+    clinic = await _clinic_in_org(db_session, org.id)
+    await _org_settings(
+        db_session, org.id, from_name="Acme Dental", from_email="custom@dentisflow.test"
+    )
+
+    message = EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>")
+    # template_key would normally route this to billing@ — the org's own
+    # identity must still take priority.
+    await email_service.send(
+        message, db=db_session, clinic_id=clinic.id, template_key="invoice_sent"
+    )
+
+    assert message.from_email == "custom@dentisflow.test"
+
+
+@pytest.mark.asyncio
+async def test_purpose_routing_applies_when_no_org_identity_exists(db_session, monkeypatch):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "RESEND_SENDING_DOMAIN", "dentisflow.test")
+
+    org = await _org(db_session)
+    clinic = await _clinic_in_org(db_session, org.id)
+    # No OrganizationEmailSettings row at all.
+
+    message = EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>")
+    await email_service.send(
+        message, db=db_session, clinic_id=clinic.id, template_key="invoice_sent"
+    )
+
+    assert message.from_email == "billing@dentisflow.test"
+
+
+@pytest.mark.asyncio
+async def test_no_template_key_keeps_the_single_flat_default(db_session, monkeypatch):
+    """Non-templated send() calls (template_key=None, e.g. a raw
+    connection-test send) must be completely unaffected by this feature."""
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "RESEND_SENDING_DOMAIN", "dentisflow.test")
+
+    org = await _org(db_session)
+    clinic = await _clinic_in_org(db_session, org.id)
+
+    message = EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>")
+    await email_service.send(message, db=db_session, clinic_id=clinic.id)
+
+    assert message.from_email == app_settings.EMAIL_FROM_ADDRESS
+
+
+@pytest.mark.asyncio
+async def test_explicit_caller_from_email_wins_over_purpose_routing(db_session, monkeypatch):
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "RESEND_SENDING_DOMAIN", "dentisflow.test")
+
+    org = await _org(db_session)
+    clinic = await _clinic_in_org(db_session, org.id)
+
+    message = EmailMessage(
+        to_email="patient@example.com",
+        subject="x",
+        body_html="<p>x</p>",
+        from_email="explicit@dentisflow.test",
+    )
+    await email_service.send(
+        message, db=db_session, clinic_id=clinic.id, template_key="invoice_sent"
+    )
+
+    assert message.from_email == "explicit@dentisflow.test"

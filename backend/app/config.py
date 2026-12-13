@@ -558,9 +558,9 @@ class Settings(BaseSettings):
         3. When EMAIL_PROVIDER=resend and RESEND_SENDING_DOMAIN is set,
            EMAIL_FROM_ADDRESS's own domain must match it exactly. Found
            live, EA-4 app-path verification (2026-12-13): the two can
-           silently drift (EMAIL_FROM_ADDRESS=noreply@dentisflow.com
-           while RESEND_SENDING_DOMAIN=mail.dentisflow.com, the domain
-           actually verified in Resend) — Resend then rejects every send
+           silently drift (e.g. EMAIL_FROM_ADDRESS on one domain while
+           RESEND_SENDING_DOMAIN names a different, actually-verified
+           one) — Resend then rejects every send
            with a 403 "domain not verified" that this app's own
            ResendProvider previously misreported as an API-key auth
            failure (now distinguished — see
