@@ -8,6 +8,8 @@
 
 import type { Surface, ToothTreatmentView, TreatmentStatus, TreatmentType } from '~~/app/types'
 
+const { t } = useI18n()
+
 const props = withDefaults(defineProps<{
   /** List of tooth numbers in this quadrant */
   teeth: readonly number[]
@@ -106,13 +108,16 @@ function isUpperTooth(toothNumber: number): boolean {
         :close-delay="100"
         :ui="{ content: 'min-w-48 w-[min(26rem,90vw)] max-h-[60vh] overflow-y-auto' }"
       >
-        <div
+        <button
+          type="button"
           class="tooth-cell"
           :class="[
             { 'tooth-cell-dual': showLateral },
             getGroupId(toothNum) && getGroupType(toothNum) !== 'bridge' ? 'in-group' : '',
             isInMultiSelection(toothNum) ? 'in-multi-selection' : ''
           ]"
+          :aria-label="`${t('odontogram.tooth')} ${toothNum}`"
+          @keydown.enter.space.prevent="emit('toothClick', toothNum)"
         >
           <ToothDualView
             :tooth-number="toothNum"
@@ -132,7 +137,7 @@ function isUpperTooth(toothNumber: number): boolean {
             @mouseenter="emit('toothHover', toothNum)"
             @mouseleave="emit('toothHover', null)"
           />
-        </div>
+        </button>
 
         <template #content>
           <ToothTooltip
@@ -180,6 +185,20 @@ function isUpperTooth(toothNumber: number): boolean {
 }
 
 .tooth-cell {
+  /* SA-10 final closure (2026-12-13): now a native <button> — the Reka
+     Popover trigger (hover-opened tooth info) forwards aria-haspopup/
+     aria-expanded/aria-controls onto this element, which axe rejects
+     on a role-less <div>. A real button gets those for free, plus
+     native keyboard activation — reset browser chrome back to how the
+     plain <div> looked. */
+  appearance: none;
+  background: none;
+  border: none;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
   width: 60px;
   height: 75px;
   display: flex;

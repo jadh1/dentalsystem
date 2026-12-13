@@ -294,6 +294,7 @@ async function onClearCertificate() {
                 type="file"
                 accept=".cer,.crt,.pem,.der"
                 class="text-xs"
+                :aria-label="t('sistema_ts.certificate')"
                 @change="onCertificateFile"
               >
               <UButton

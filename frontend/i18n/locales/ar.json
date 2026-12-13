@@ -3081,6 +3081,7 @@
     "fromBudget": "إنشاء فاتورة من عرض السعر",
     "selectItems": "اختر البنود للفوترة",
     "selectItemsHint": "اختر بنود عرض السعر التي تريد فوترتها",
+    "selectItemForInvoicing": "تحديد {item} للفوترة",
     "availableQuantity": "المتاح",
     "quantityToInvoice": "الكمية المطلوب فوترتها",
     "alreadyInvoiced": "مفوتر مسبقًا",

@@ -75,6 +75,19 @@ const tooltip = computed(() => {
   return getProfessionalFullName(currentDoctor.value)
 })
 
+// SA-10 final closure (2026-12-13): the chip's visible content is the
+// doctor's initials ("CL"), but the aria-label was a generic, static
+// action description ("Change assigned dentist") that never contains
+// those initials — WCAG 2.5.3 (Label in Name) / axe's
+// label-content-name-mismatch. Same root cause BarRow had: name the
+// control from its own visible content instead, and move the richer
+// context to aria-describedby. Only the empty/icon-only state (no
+// visible text to conflict with) still needs an aria-label of its own.
+const descId = useId()
+const chipAriaLabel = computed(() =>
+  currentDoctor.value ? undefined : t('treatmentPlans.items.assignedProfessionalAriaLabel')
+)
+
 function selectDoctor(professionalId: string | null) {
   emit('change', professionalId)
   open.value = false
@@ -97,11 +110,20 @@ function openPicker() {
       class="plan-item-doctor-chip"
       :class="{ 'is-override': isOverride, 'is-empty': !currentDoctor, 'is-readonly': readonly }"
       :title="tooltip"
-      :aria-label="t('treatmentPlans.items.assignedProfessionalAriaLabel')"
-      :style="currentDoctor ? { backgroundColor: getProfessionalColor(currentDoctor.id) } : undefined"
+      :aria-label="chipAriaLabel"
+      :aria-describedby="currentDoctor ? descId : undefined"
+      :style="currentDoctor ? {
+        backgroundColor: getProfessionalColor(currentDoctor.id),
+        color: useContrastText(getProfessionalColor(currentDoctor.id))
+      } : undefined"
       :disabled="readonly"
       @click.stop="openPicker"
     >
+      <span
+        v-if="currentDoctor"
+        :id="descId"
+        class="sr-only"
+      >{{ tooltip }} — {{ t('treatmentPlans.items.assignedProfessionalAriaLabel') }}</span>
       <span v-if="currentDoctor">{{ getProfessionalInitials(currentDoctor) }}</span>
       <UIcon
         v-else
@@ -135,7 +157,10 @@ function openPicker() {
         >
           <span
             class="picker-avatar"
-            :style="{ backgroundColor: getProfessionalColor(prof.id) }"
+            :style="{
+              backgroundColor: getProfessionalColor(prof.id),
+              color: useContrastText(getProfessionalColor(prof.id))
+            }"
           >
             {{ getProfessionalInitials(prof) }}
           </span>
@@ -167,11 +192,21 @@ function openPicker() {
       type="button"
       class="plan-item-doctor-chip is-mobile"
       :class="{ 'is-override': isOverride, 'is-empty': !currentDoctor, 'is-readonly': readonly }"
-      :aria-label="t('treatmentPlans.items.assignedProfessionalAriaLabel')"
-      :style="currentDoctor ? { backgroundColor: getProfessionalColor(currentDoctor.id) } : undefined"
+      :title="tooltip"
+      :aria-label="chipAriaLabel"
+      :aria-describedby="currentDoctor ? descId : undefined"
+      :style="currentDoctor ? {
+        backgroundColor: getProfessionalColor(currentDoctor.id),
+        color: useContrastText(getProfessionalColor(currentDoctor.id))
+      } : undefined"
       :disabled="readonly"
       @click.stop="openPicker"
     >
+      <span
+        v-if="currentDoctor"
+        :id="descId"
+        class="sr-only"
+      >{{ tooltip }} — {{ t('treatmentPlans.items.assignedProfessionalAriaLabel') }}</span>
       <span v-if="currentDoctor">{{ getProfessionalInitials(currentDoctor) }}</span>
       <UIcon
         v-else
@@ -212,7 +247,10 @@ function openPicker() {
           >
             <span
               class="picker-avatar"
-              :style="{ backgroundColor: getProfessionalColor(prof.id) }"
+              :style="{
+                backgroundColor: getProfessionalColor(prof.id),
+                color: useContrastText(getProfessionalColor(prof.id))
+              }"
             >
               {{ getProfessionalInitials(prof) }}
             </span>

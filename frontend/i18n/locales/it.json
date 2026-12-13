@@ -2819,6 +2819,7 @@
     "fromBudget": "Crea fattura da preventivo",
     "selectItems": "Seleziona le voci da fatturare",
     "selectItemsHint": "Seleziona le voci del preventivo che vuoi fatturare",
+    "selectItemForInvoicing": "Seleziona {item} per la fatturazione",
     "availableQuantity": "Disponibile",
     "quantityToInvoice": "Q.tà da fatturare",
     "alreadyInvoiced": "Già fatturato",

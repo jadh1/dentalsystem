@@ -44,6 +44,17 @@ const API_BASE = process.env.E2E_API_BASE || 'http://localhost:8000'
  * the fix lives entirely on this side: cache the session cookies the
  * first successful login for a role returns, and replay them into every
  * later `login()` call for that same role instead of posting again.
+ *
+ * SA-10 full-catalog pass (2026-12-12): `force` lets a caller bypass
+ * the cache and re-run the real `/login` POST. Added as a defence
+ * against the cached cookie set being a snapshot that could in
+ * principle outlive `ACCESS_TOKEN_EXPIRE_MINUTES` (15) on a run this
+ * long, surfacing as a 401 on `accessibility.spec.ts`'s raw API probes
+ * (which bypass the app's own client-side refresh-on-401 flow). That
+ * theory turned out not to be what was actually causing routes to skip
+ * there — verified directly, the real cause was three wrong hardcoded
+ * API paths in that file, fixed there — but `force` is still correct,
+ * harmless insurance against a genuine expiry on a slower run.
  */
 const sessionCookieCache = new Map<Role, Cookie[]>()
 
@@ -59,11 +70,11 @@ const sessionCookieCache = new Map<Role, Cookie[]>()
  * After this, a regular ``page.goto(...)`` hits the auth middleware
  * with the token already present and skips the redirect to ``/login``.
  */
-export async function login(page: Page, role: Role): Promise<void> {
+export async function login(page: Page, role: Role, force = false): Promise<void> {
   const ctx = page.context()
   const origin = page.url() !== 'about:blank' ? new URL(page.url()).origin : 'http://localhost:3000'
 
-  const cached = sessionCookieCache.get(role)
+  const cached = force ? undefined : sessionCookieCache.get(role)
   if (cached) {
     await ctx.addCookies(cached)
   } else {

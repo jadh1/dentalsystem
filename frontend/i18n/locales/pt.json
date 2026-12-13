@@ -2819,6 +2819,7 @@
     "fromBudget": "Criar fatura a partir do orçamento",
     "selectItems": "Selecionar as linhas a faturar",
     "selectItemsHint": "Selecione as linhas do orçamento que pretende faturar",
+    "selectItemForInvoicing": "Selecionar {item} para faturação",
     "availableQuantity": "Disponível",
     "quantityToInvoice": "Qtd. a faturar",
     "alreadyInvoiced": "Já faturado",

@@ -139,7 +139,11 @@ function onLeave() {
   gap: 4px;
   font-size: 11px;
   font-weight: 500;
-  color: #71717A;
+  /* SA-10 final closure (2026-12-13): #71717A (zinc-500) on this strip's
+     #F4F4F5 background measured 4.39:1 — just under WCAG AA's 4.5:1.
+     One step darker (zinc-600) clears it at 7.03:1; dark mode's own
+     #A1A1AA already passes (5.81:1) and is untouched. */
+  color: #52525B;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   margin-inline-end: 4px;

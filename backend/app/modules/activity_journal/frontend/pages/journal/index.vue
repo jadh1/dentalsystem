@@ -235,7 +235,7 @@ onMounted(() => {
         <NuxtLink
           v-if="row.original.patient_id"
           :to="`/patients/${row.original.patient_id}`"
-          class="text-primary hover:underline"
+          class="text-[var(--color-primary-soft-text)] hover:underline"
         >
           {{ patientNames[row.original.patient_id] ?? row.original.patient_id.slice(0, 8) }}
         </NuxtLink>
@@ -290,7 +290,7 @@ onMounted(() => {
                 <NuxtLink
                   v-if="key === 'patient_id' && value"
                   :to="`/patients/${value}`"
-                  class="text-primary hover:underline"
+                  class="text-[var(--color-primary-soft-text)] hover:underline"
                 >
                   {{ patientNames[value as string] ?? formatPayloadValue(value) }}
                 </NuxtLink>

@@ -270,7 +270,7 @@ onMounted(refresh)
               <p class="text-xs text-gray-500">
                 {{ t('verifactu.certificate.dropzoneSubtitle') }}
               </p>
-              <p class="text-xs text-gray-400 pt-1">
+              <p class="text-xs text-muted pt-1">
                 {{ t('verifactu.certificate.dropzoneFormats') }}
               </p>
             </div>
@@ -384,7 +384,7 @@ onMounted(refresh)
             href="https://www.sede.fnmt.gob.es/certificados/certificado-de-representante"
             target="_blank"
             rel="noopener noreferrer"
-            class="text-primary-600 hover:underline inline-flex items-center gap-1"
+            class="text-[var(--color-primary-soft-text)] hover:underline inline-flex items-center gap-1"
           >
             {{ t('verifactu.certificate.fnmtLink') }}
             <UIcon name="i-lucide-external-link" />

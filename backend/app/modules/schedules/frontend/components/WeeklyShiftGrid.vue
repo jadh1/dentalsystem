@@ -77,15 +77,17 @@ function timeForInput(value: string | undefined): string {
             :disabled="disabled"
             size="sm"
             class="w-28"
+            :aria-label="`${t(`schedules.weekday.${weekday - 1}`)} ${t('schedules.weekday.start')} ${idx + 1}`"
             @update:model-value="(v) => updateShift(weekday - 1, idx, 'start_time', String(v))"
           />
-          <span class="text-gray-400">—</span>
+          <span class="text-muted">—</span>
           <UInput
             type="time"
             :model-value="timeForInput(shift.end_time)"
             :disabled="disabled"
             size="sm"
             class="w-28"
+            :aria-label="`${t(`schedules.weekday.${weekday - 1}`)} ${t('schedules.weekday.end')} ${idx + 1}`"
             @update:model-value="(v) => updateShift(weekday - 1, idx, 'end_time', String(v))"
           />
           <UButton
@@ -100,7 +102,7 @@ function timeForInput(value: string | undefined): string {
         </div>
         <div
           v-if="shiftsForDay(weekday - 1).length === 0"
-          class="text-sm text-gray-400 italic"
+          class="text-sm text-muted italic"
         >
           {{ t('schedules.weekday.closed') }}
         </div>

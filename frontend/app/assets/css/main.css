@@ -81,6 +81,16 @@
   --color-danger-accent: #DC2626;
   --color-danger-soft: #FEE7E7;
   --color-danger-text: #991B1B;
+  /* SA-10 full-catalog pass (2026-12-12): added alongside `secondary:
+     'violet'` in app.config.ts — the color itself existed in real
+     usage (UsersPage's custom-role badge, plan-note chip/button) but
+     was never themed, so it fell back to Nuxt UI's stock, unthemed
+     blue. #5B21B6 (violet-800) measures 7.61:1 against the soft tint
+     below and 8.98:1 on plain white — comfortable margin, same shape
+     as the other four pairs above. */
+  --color-secondary-accent: #7C3AED;
+  --color-secondary-soft: #F3E8FF;
+  --color-secondary-text: #5B21B6;
 
   /* Radius */
   --radius-xs: 4px;
@@ -148,6 +158,9 @@
   --color-danger-accent: #F87171;
   --color-danger-soft: rgba(248, 113, 113, 0.12);
   --color-danger-text: #FCA5A5;
+  --color-secondary-accent: #C4B5FD;
+  --color-secondary-soft: rgba(167, 139, 250, 0.10);
+  --color-secondary-text: #DDD6FE;
 
   /* Shadows disabled in dark — elevation via surface colour */
   --shadow-xs: none;

@@ -142,8 +142,11 @@ function entryKey(e: TimelineEntry, i: number): string {
               class="inline-flex items-center gap-1"
             >
               <span
-                class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[9px] text-white font-medium"
-                :style="{ backgroundColor: professionalFor(entry.appointment.professional_id)?.color }"
+                class="inline-flex items-center justify-center w-4 h-4 rounded-full text-[9px] font-medium"
+                :style="{
+                  backgroundColor: professionalFor(entry.appointment.professional_id)?.color,
+                  color: useContrastText(professionalFor(entry.appointment.professional_id)?.color)
+                }"
               >
                 {{ professionalInitials(professionalFor(entry.appointment.professional_id)!) }}
               </span>

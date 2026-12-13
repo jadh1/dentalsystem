@@ -60,10 +60,9 @@ function signedValue(line: TotalLine): string {
         v-for="line in lines"
         :key="line.key"
       >
-        <hr
-          v-if="line.divider === 'above'"
-          class="my-2 border-default"
-        >
+        <div v-if="line.divider === 'above'">
+          <hr class="my-2 border-default">
+        </div>
         <div
           class="flex items-baseline justify-between gap-4"
           :class="[
@@ -86,10 +85,9 @@ function signedValue(line: TotalLine): string {
             {{ signedValue(line) }}
           </dd>
         </div>
-        <hr
-          v-if="line.divider === 'below'"
-          class="my-2 border-default"
-        >
+        <div v-if="line.divider === 'below'">
+          <hr class="my-2 border-default">
+        </div>
       </template>
     </dl>
   </UCard>

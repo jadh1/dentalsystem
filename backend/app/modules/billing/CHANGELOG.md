@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(a11y, SA-10 final closure): the invoice detail page's "Invoice details"
+  and "Notes" cards rendered `<dt>`/`<dd>` pairs without a `<dl>` ancestor
+  (axe `dlitem`) — both now use `<dl>` as the group wrapper instead of a
+  plain `<div>`. The shared `EntityTotalsCard` rendered its divider `<hr>`
+  as a direct `<dl>` child (axe `definition-list`), invalid regardless of
+  whether a line used it — now wrapped in a `<div>`, affecting every
+  consumer (this page, `budgets/[id].vue`, `PatientPaymentsPanel.vue`).
+  The two disabled checkboxes in the invoice-from-budget item list had no
+  accessible name at all (axe `button-name`); they now carry an
+  `aria-label` built from the line item's own name. That same page's
+  opacity-50 dimming of a whole non-invoiceable row — not just its
+  disabled checkbox — pushed several already-legitimate status labels
+  under WCAG AA contrast; removed, since the disabled checkbox plus the
+  existing "already invoiced"/"available: 0" text already communicate the
+  state without washing out the row's text.
 - fix(date/time architecture program): `issue_invoice`'s `today` was
   still reading `ctx.clinic.timezone` directly — a leftover bypass of
   the organization-inheritance resolver found by the new

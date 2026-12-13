@@ -213,7 +213,7 @@ watch(selectedId, async () => {
               <span>{{ account.name }}</span>
               <span
                 class="font-mono"
-                :class="{ 'text-error': Number(account.balance) < 0 }"
+                :class="{ 'text-[var(--color-danger-text)]': Number(account.balance) < 0 }"
               >{{ formatMoney(account.balance) }}</span>
             </button>
           </li>
@@ -259,6 +259,8 @@ watch(selectedId, async () => {
           v-else
           :data="entries"
           :columns="entryColumns"
+          :ui="{ root: 'focus:outline-none' }"
+          tabindex="0"
         >
           <template #at-cell="{ row }">
             {{ formatDate(row.original.at) }}
@@ -272,7 +274,7 @@ watch(selectedId, async () => {
           <template #amount-cell="{ row }">
             <span
               class="font-mono"
-              :class="{ 'text-error': isOut(row.original.kind) }"
+              :class="{ 'text-[var(--color-danger-text)]': isOut(row.original.kind) }"
             >{{ isOut(row.original.kind) ? '−' : '' }}{{ formatMoney(row.original.amount) }}</span>
           </template>
         </UTable>

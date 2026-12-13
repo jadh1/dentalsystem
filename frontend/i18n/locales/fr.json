@@ -3081,6 +3081,7 @@
     "fromBudget": "Créer une facture depuis un devis",
     "selectItems": "Sélectionner les lignes à facturer",
     "selectItemsHint": "Sélectionnez les lignes du devis que vous souhaitez facturer",
+    "selectItemForInvoicing": "Sélectionner {item} pour la facturation",
     "availableQuantity": "Disponible",
     "quantityToInvoice": "Qté à facturer",
     "alreadyInvoiced": "Déjà facturé",

@@ -36,9 +36,9 @@ const icon = computed(() => {
 const colorClass = computed(() => {
   switch (tone.value) {
     case 'success':
-      return 'text-[var(--color-success-accent)]'
+      return 'text-[var(--color-success-text)]'
     case 'danger':
-      return 'text-[var(--color-danger-accent)]'
+      return 'text-[var(--color-danger-text)]'
     default:
       return 'text-subtle'
   }

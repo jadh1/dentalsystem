@@ -318,167 +318,207 @@ function collect() {
       />
 
       <main class="w-full min-w-0">
-        <UTabs
-          v-model="activeTab"
-          :items="tabs"
-          default-value="summary"
-          class="w-full"
-          :ui="{ content: 'overflow-visible' }"
-        >
-          <!-- Resumen — smart-card grid + clinical-notes feed.
-               The whole Resumen body is slot-driven; modules register
-               their cards via `.client.ts` plugins that only run after
-               hydration. Wrapping in <ClientOnly> keeps the SSR tree
-               aligned with the client tree (an identically-shaped
-               skeleton grid) so Vue doesn't hit hydration mismatches
-               that re-layout the page after refresh. -->
-          <template #summary>
-            <ClientOnly>
-              <div class="mt-4 space-y-4 overflow-visible">
-                <div
-                  v-if="summaryCards.length === 0"
-                  class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4"
-                >
+        <!--
+          SA-10 full-catalog pass (2026-12-12): UTabs (Reka UI) derives
+          every trigger/panel id pair from one `baseId` it generates
+          itself via Vue's useId() at setup — Reka's TabsRoot exposes no
+          prop to override it (confirmed by reading
+          node_modules/reka-ui/src/Tabs/TabsRoot.vue — `useId(undefined,
+          'reka-tabs')`, no id prop in TabsRootProps), so this can't be
+          fixed from the call site with an explicit id the way the
+          UFormField/UInput id-mismatch elsewhere was. useId() is only
+          SSR-hydration-safe when the exact same sequence of useId()
+          calls happens server-side and client-side; the #summary
+          panel's content is module-contributed and async (loaded by
+          `.client.ts` plugins post-hydration, per the ClientOnly below)
+          — a different useId()-consuming shape than whatever the server
+          rendered — and axe caught the fallout: the live trigger's
+          `aria-controls` pointed at a content id matching neither the
+          live DOM nor any id that ever existed (/patients/:id,
+          aria-valid-attr-value). Wrapping the whole tab shell in
+          ClientOnly (same remedy the #summary panel's own ClientOnly
+          below already uses for the visual version of this exact
+          problem) means there is no SSR-rendered version to hydrate
+          against at all — UTabs mounts fresh, client-only, with one
+          single consistent useId() pass, closing the mismatch
+          structurally rather than papering over one instance of it.
+        -->
+        <ClientOnly>
+          <UTabs
+            v-model="activeTab"
+            :items="tabs"
+            default-value="summary"
+            class="w-full"
+            :ui="{ content: 'overflow-visible' }"
+          >
+            <!-- Resumen — smart-card grid + clinical-notes feed.
+                 The whole Resumen body is slot-driven; modules register
+                 their cards via `.client.ts` plugins that only run after
+                 hydration. Wrapping in <ClientOnly> keeps the SSR tree
+                 aligned with the client tree (an identically-shaped
+                 skeleton grid) so Vue doesn't hit hydration mismatches
+                 that re-layout the page after refresh. -->
+            <template #summary>
+              <ClientOnly>
+                <div class="mt-4 space-y-4 overflow-visible">
                   <div
-                    class="md:col-span-2 xl:col-span-3 rounded-token-md border border-dashed border-default px-4 py-8 text-center text-muted"
+                    v-if="summaryCards.length === 0"
+                    class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4"
                   >
-                    {{ t('patientDetail.noSummaryCards', 'No hay módulos registrados en el resumen.') }}
+                    <div
+                      class="md:col-span-2 xl:col-span-3 rounded-token-md border border-dashed border-default px-4 py-8 text-center text-muted"
+                    >
+                      {{ t('patientDetail.noSummaryCards', 'No hay módulos registrados en el resumen.') }}
+                    </div>
                   </div>
-                </div>
-                <div
-                  v-else
-                  class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4"
-                >
-                  <component
-                    :is="entry.component"
-                    v-for="entry in summaryCards"
-                    :key="entry.id"
-                    :ctx="{ patient }"
-                  />
-                </div>
-
-                <section id="new-note">
-                  <ModuleSlot
-                    name="patient.summary.feed"
-                    :ctx="{ patient }"
-                  />
-                </section>
-
-                <ModuleSlot
-                  name="patient.detail.sidebar"
-                  :ctx="{ patient }"
-                />
-              </div>
-
-              <template #fallback>
-                <div class="mt-4 space-y-4">
-                  <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4">
-                    <USkeleton
-                      v-for="i in 6"
-                      :key="i"
-                      class="h-36 w-full rounded-token-lg"
+                  <div
+                    v-else
+                    class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4"
+                  >
+                    <component
+                      :is="entry.component"
+                      v-for="entry in summaryCards"
+                      :key="entry.id"
+                      :ctx="{ patient }"
                     />
                   </div>
-                  <USkeleton class="h-40 w-full rounded-token-lg" />
+
+                  <section id="new-note">
+                    <ModuleSlot
+                      name="patient.summary.feed"
+                      :ctx="{ patient }"
+                    />
+                  </section>
+
+                  <ModuleSlot
+                    name="patient.detail.sidebar"
+                    :ctx="{ patient }"
+                  />
                 </div>
-              </template>
-            </ClientOnly>
-          </template>
 
-          <!-- Datos tab content -->
-          <template #info>
-            <div class="mt-4 space-y-3 lg:space-y-4 overflow-visible">
-              <MedicalSnapshotCard
-                :medical-history="medicalHistory"
-                :active-alerts="patient.active_alerts"
-                :can-edit="canEditMedicalHistory"
-                @edit="openSectionModal('medical')"
-                @complete-history="openSectionModal('medical')"
-              />
-
-              <PersonalInfoCard
-                :patient="patient"
-                :can-edit="canEditPatient"
-                @edit="openSectionModal('demographics')"
-              />
-
-              <ContactInfoCard
-                :patient="patient"
-                :is-minor="isMinor"
-                :can-edit="canEditPatient"
-                @edit-contact="openSectionModal('demographics')"
-                @edit-emergency="openSectionModal('emergency')"
-                @edit-guardian="openSectionModal('guardian')"
-              />
-
-              <AdministrativeCard
-                :patient="patient"
-                :can-edit="canEditPatient"
-                @edit="openSectionModal('billing')"
-              />
-
-              <SharedLocationsCard
-                :patient="patient"
-                :can-edit="canEditPatient"
-              />
-
-              <!-- Danger zone -->
-              <div class="alert-surface-danger rounded-token-lg px-4 py-3 flex items-center justify-between gap-4">
-                <div class="min-w-0">
-                  <div class="text-ui">
-                    {{ t('patients.dangerZone.title') }}
+                <template #fallback>
+                  <div class="mt-4 space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 lg:gap-4">
+                      <USkeleton
+                        v-for="i in 6"
+                        :key="i"
+                        class="h-36 w-full rounded-token-lg"
+                      />
+                    </div>
+                    <USkeleton class="h-40 w-full rounded-token-lg" />
                   </div>
-                  <div class="text-caption">
-                    {{ t('patients.dangerZone.archiveHelp') }}
+                </template>
+              </ClientOnly>
+            </template>
+
+            <!-- Datos tab content -->
+            <template #info>
+              <div class="mt-4 space-y-3 lg:space-y-4 overflow-visible">
+                <MedicalSnapshotCard
+                  :medical-history="medicalHistory"
+                  :active-alerts="patient.active_alerts"
+                  :can-edit="canEditMedicalHistory"
+                  @edit="openSectionModal('medical')"
+                  @complete-history="openSectionModal('medical')"
+                />
+
+                <PersonalInfoCard
+                  :patient="patient"
+                  :can-edit="canEditPatient"
+                  @edit="openSectionModal('demographics')"
+                />
+
+                <ContactInfoCard
+                  :patient="patient"
+                  :is-minor="isMinor"
+                  :can-edit="canEditPatient"
+                  @edit-contact="openSectionModal('demographics')"
+                  @edit-emergency="openSectionModal('emergency')"
+                  @edit-guardian="openSectionModal('guardian')"
+                />
+
+                <AdministrativeCard
+                  :patient="patient"
+                  :can-edit="canEditPatient"
+                  @edit="openSectionModal('billing')"
+                />
+
+                <SharedLocationsCard
+                  :patient="patient"
+                  :can-edit="canEditPatient"
+                />
+
+                <!-- Danger zone -->
+                <div class="alert-surface-danger rounded-token-lg px-4 py-3 flex items-center justify-between gap-4">
+                  <div class="min-w-0">
+                    <div class="text-ui">
+                      {{ t('patients.dangerZone.title') }}
+                    </div>
+                    <div class="text-caption">
+                      {{ t('patients.dangerZone.archiveHelp') }}
+                    </div>
                   </div>
+                  <UButton
+                    variant="outline"
+                    color="error"
+                    icon="i-lucide-archive"
+                    size="sm"
+                    @click="isArchiveModalOpen = true"
+                  >
+                    {{ t('patients.archive') }}
+                  </UButton>
                 </div>
-                <UButton
-                  variant="outline"
-                  color="error"
-                  icon="i-lucide-archive"
-                  size="sm"
-                  @click="isArchiveModalOpen = true"
-                >
-                  {{ t('patients.archive') }}
-                </UButton>
               </div>
+            </template>
+
+            <!-- Clinical tab content (Odontogram + Treatment Plans) -->
+            <template #clinical>
+              <div class="mt-4">
+                <ClinicalTab
+                  :patient-id="patientId"
+                  :readonly="!can(PERMISSIONS.odontogram.write)"
+                />
+              </div>
+            </template>
+
+            <!-- Administration tab content (Budgets + Billing + Payments) -->
+            <template #administration>
+              <div class="mt-4">
+                <AdministrationTab
+                  :patient-id="patientId"
+                  :patient="patient"
+                />
+              </div>
+            </template>
+
+            <!-- Gallery tab content -->
+            <template #gallery>
+              <UCard class="mt-4">
+                <PhotoGallery :patient-id="patientId" />
+              </UCard>
+            </template>
+
+            <!-- Timeline tab content -->
+            <template #timeline>
+              <UCard class="mt-4">
+                <PatientTimeline :patient-id="patientId" />
+              </UCard>
+            </template>
+          </UTabs>
+
+          <template #fallback>
+            <div class="space-y-4">
+              <div class="flex gap-4 border-b border-default pb-2">
+                <USkeleton
+                  v-for="n in 6"
+                  :key="n"
+                  class="h-5 w-20"
+                />
+              </div>
+              <USkeleton class="h-48 w-full" />
             </div>
           </template>
-
-          <!-- Clinical tab content (Odontogram + Treatment Plans) -->
-          <template #clinical>
-            <div class="mt-4">
-              <ClinicalTab
-                :patient-id="patientId"
-                :readonly="!can(PERMISSIONS.odontogram.write)"
-              />
-            </div>
-          </template>
-
-          <!-- Administration tab content (Budgets + Billing + Payments) -->
-          <template #administration>
-            <div class="mt-4">
-              <AdministrationTab
-                :patient-id="patientId"
-                :patient="patient"
-              />
-            </div>
-          </template>
-
-          <!-- Gallery tab content -->
-          <template #gallery>
-            <UCard class="mt-4">
-              <PhotoGallery :patient-id="patientId" />
-            </UCard>
-          </template>
-
-          <!-- Timeline tab content -->
-          <template #timeline>
-            <UCard class="mt-4">
-              <PatientTimeline :patient-id="patientId" />
-            </UCard>
-          </template>
-        </UTabs>
+        </ClientOnly>
       </main>
 
       <!-- Mobile bottom action bar -->

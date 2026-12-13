@@ -400,7 +400,7 @@ const columns = computed(() => [
             <button
               type="button"
               class="tnum underline decoration-dotted underline-offset-4 cursor-pointer"
-              :aria-label="t('inventory.adjustBy')"
+              :aria-label="`${fmtQty(row.original.stock_quantity)} ${row.original.unit}, ${t('inventory.adjustBy')}`"
             >
               {{ fmtQty(row.original.stock_quantity) }} {{ row.original.unit }}
             </button>

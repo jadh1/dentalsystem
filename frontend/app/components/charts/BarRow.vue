@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { useId } from 'vue'
+
 /**
  * BarRow — horizontal proportional bar with label + value.
  *
  * Reusable across modules. Use a list of these for breakdowns
  * (aging buckets, top professionals, refund reasons, etc.).
  *
- * Clickable variant emits @click — give it a meaningful aria-label
- * via the `actionLabel` prop so screen readers announce what
- * activating the row will do.
+ * Clickable variant emits @click — pass `actionLabel` to describe what
+ * activating the row will do; it becomes an aria-describedby hint, not
+ * the accessible name (the name is the row's own visible content).
  */
 type Tone = 'primary' | 'success' | 'danger' | 'info' | 'warning' | 'neutral'
 
@@ -50,20 +52,16 @@ const pct = computed(() => {
   return Math.max(0, Math.min(100, raw))
 })
 
-// The row's own visible text (label + value, the thing a screen reader
-// user "sees") must be part of the accessible name — `actionLabel` alone
-// replaced it outright, so every row in a list announced the same
-// generic phrase instead of which row it was (axe: label-content-name-
-// mismatch, surfaced on /reports/payments).
-const rowAriaLabel = computed(() => {
-  if (!props.actionLabel) return undefined
-  // Order matters: axe's label-content-name-mismatch check looks for the
-  // visible text as a substring in DOM order (label, then hint, then
-  // value — see the template below), not just presence anywhere in the
-  // accessible name.
-  const parts = [props.label, props.hint, props.valueLabel].filter(Boolean)
-  return `${props.actionLabel}: ${parts.join(', ')}`
-})
+// Two attempts at hand-building an aria-label that "contains" the visible
+// text both failed axe's label-content-name-mismatch check: it compares
+// against the literal concatenated DOM text content (no separators we
+// choose to insert), so any hand-rolled string with our own punctuation/
+// ordering is fragile. The standards-correct fix is to not override the
+// name at all — a <button> with no aria-label/aria-labelledby gets its
+// accessible name computed FROM its own visible content automatically,
+// which can never mismatch itself. `actionLabel` becomes a description
+// (aria-describedby, not subject to this rule) instead of the name.
+const descId = props.actionLabel ? useId() : undefined
 </script>
 
 <template>
@@ -72,9 +70,14 @@ const rowAriaLabel = computed(() => {
     :type="clickable ? 'button' : undefined"
     class="block w-full text-start group"
     :class="clickable ? 'cursor-pointer rounded-token-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]' : ''"
-    :aria-label="rowAriaLabel"
+    :aria-describedby="descId"
     @click="clickable && $emit('click')"
   >
+    <span
+      v-if="descId"
+      :id="descId"
+      class="sr-only"
+    >{{ actionLabel }}</span>
     <div class="flex items-baseline justify-between gap-3 mb-1">
       <div class="min-w-0">
         <div

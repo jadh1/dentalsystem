@@ -132,8 +132,8 @@ function onPillClick(pill: StripPill) {
       @click.stop="onPillClick(pill)"
     >
       <span
-        class="w-6 h-6 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-        :style="{ backgroundColor: colorForPill(pill) }"
+        class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
+        :style="{ backgroundColor: colorForPill(pill), color: useContrastText(colorForPill(pill)) }"
       >
         {{ initials(pill) }}
       </span>

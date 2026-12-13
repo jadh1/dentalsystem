@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- fix(a11y, SA-10 final closure): `PlanItemDoctorChip`'s aria-label was a
+  static, generic "change assigned dentist" string that never contains
+  the chip's own visible text (the doctor's initials) — axe
+  `label-content-name-mismatch`. Same root cause `BarRow` was fixed for
+  earlier: the accessible name now comes from the chip's own content
+  (initials, or the aria-label only in the icon-only "no doctor" state,
+  which has no visible text to conflict with), with the fuller context
+  moved to `aria-describedby`. Also wired the chip's and the picker rows'
+  per-professional avatar colour through the already-existing
+  `useContrastText` utility (previously hardcoded white text, which
+  failed badly on a couple of the 8-colour palette's brighter entries —
+  e.g. `#10B981` emerald measured 2.53:1) instead of adding a second,
+  module-local contrast mechanism. `PlanDetailView`'s stepper "complete"
+  label used a raw `#16A34A` inherited via `currentColor`, measuring
+  3.15:1 on the card's canvas background — swapped for this app's
+  already-audited `--color-success-text` token in both themes; the
+  marker's own fill (an aria-hidden checkmark icon, not text) is
+  untouched.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: the full-page `treatment-plans/new.vue`'s assigned-professional `USelect` was missing `class="w-full"` (already present on the equivalent field in `TreatmentPlanModal.vue`) — dropdown-width defect family, see root `CLAUDE.md`.

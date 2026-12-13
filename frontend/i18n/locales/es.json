@@ -2630,6 +2630,7 @@
     "fromBudget": "Crear desde presupuesto",
     "selectItems": "Seleccionar tratamientos",
     "selectItemsHint": "Selecciona los tratamientos del presupuesto que deseas facturar",
+    "selectItemForInvoicing": "Seleccionar {item} para facturar",
     "quantityToInvoice": "Cantidad a facturar",
     "availableQuantity": "Disponible",
     "alreadyInvoiced": "Ya facturado",

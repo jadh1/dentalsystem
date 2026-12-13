@@ -6,7 +6,17 @@ export default defineAppConfig({
       success: 'green',
       info: 'sky',
       warning: 'amber',
-      error: 'red'
+      error: 'red',
+      // SA-10 full-catalog pass (2026-12-12): 'secondary' was already
+      // in real use (UsersPage's custom-RBAC-role badge, the plan-note
+      // type chip and "add plan note" button, each deliberately
+      // reaching for a 6th color distinct from the 5 above — see their
+      // own comments) but was never added here, so Nuxt UI fell back to
+      // its own stock, unthemed default blue for every one of them —
+      // bypassing every compoundVariants contrast fix below in one shot
+      // (axe measured 3.6:1 on /patients/:id's note-type filter chip).
+      // 'violet' is otherwise unused in this palette.
+      secondary: 'violet'
     },
     button: {
       defaultVariants: {
@@ -51,6 +61,29 @@ export default defineAppConfig({
           variant: 'solid',
           class: 'text-[var(--color-primary-solid-text)] bg-primary hover:bg-primary/75 active:bg-primary/75 disabled:bg-primary aria-disabled:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
         },
+        // SA-10 final closure (2026-12-13): `EntityActionBar` defaults any
+        // primary action with no explicit `variant` to `solid` — the
+        // "Record Payment" action (`color: 'success'`) on the invoice
+        // detail page hit exactly the primary/warning/info bug above,
+        // just never measured until the full-catalog run exercised
+        // /invoices/:id: white `text-inverted` on `bg-success` (green-500,
+        // `#00c950`) measures 2.21:1. Computed every other solid-variant
+        // colour against the same dark token rather than waiting for the
+        // next route to surface each one: `error` (red-500, `#fb2c36`)
+        // also fails at 3.81:1 — clears 4.96:1 with this token, still
+        // comfortably AA. `secondary` is excluded: already verified
+        // passing with the default white text (alert's `secondary`
+        // comment below has the computed number).
+        {
+          color: 'success',
+          variant: 'solid',
+          class: 'text-[var(--color-primary-solid-text)] bg-success hover:bg-success/75 active:bg-success/75 disabled:bg-success aria-disabled:bg-success focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success'
+        },
+        {
+          color: 'error',
+          variant: 'solid',
+          class: 'text-[var(--color-primary-solid-text)] bg-error hover:bg-error/75 active:bg-error/75 disabled:bg-error aria-disabled:bg-error focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-error'
+        },
         // SA-10 a11y sweep (2026-12-11, continued): the same under-
         // contrast-text-on-tinted-background bug as the `primary` soft
         // fix above, found on an `error`-colour "Retry" button
@@ -78,7 +111,14 @@ export default defineAppConfig({
         { color: 'info', variant: 'ghost', class: 'text-[var(--color-info-text)]' },
         { color: 'primary', variant: 'ghost', class: 'text-[var(--color-primary-soft-text)]' },
         { color: 'success', variant: 'ghost', class: 'text-[var(--color-success-text)]' },
-        { color: 'warning', variant: 'ghost', class: 'text-[var(--color-warning-text)]' }
+        { color: 'warning', variant: 'ghost', class: 'text-[var(--color-warning-text)]' },
+        // 'secondary' added to ui.colors alongside this pass (see that
+        // comment) — same recipe, same fix, up front this time instead
+        // of waiting for a route to surface it.
+        { color: 'secondary', variant: 'subtle', class: 'text-[var(--color-secondary-text)]' },
+        { color: 'secondary', variant: 'soft', class: 'text-[var(--color-secondary-text)]' },
+        { color: 'secondary', variant: 'outline', class: 'text-[var(--color-secondary-text)]' },
+        { color: 'secondary', variant: 'ghost', class: 'text-[var(--color-secondary-text)]' }
       ]
     },
     alert: {
@@ -98,7 +138,36 @@ export default defineAppConfig({
         { color: 'error', variant: 'outline', class: { root: 'text-[var(--color-danger-text)]' } },
         { color: 'info', variant: 'subtle', class: { root: 'text-[var(--color-info-text)]' } },
         { color: 'info', variant: 'soft', class: { root: 'text-[var(--color-info-text)]' } },
-        { color: 'info', variant: 'outline', class: { root: 'text-[var(--color-info-text)]' } }
+        { color: 'info', variant: 'outline', class: { root: 'text-[var(--color-info-text)]' } },
+        // SA-10 full-catalog pass (2026-12-12): the `solid` variant this
+        // section's own comment flagged as "not found failing anywhere
+        // in the sweep — left alone rather than fixed speculatively" now
+        // has evidence: `UAlert color="warning"` (no explicit variant,
+        // defaults to solid) measured 2.13:1 — white text on this
+        // deployment's amber-500 — on /settings/integrations/sms-gateway.
+        // Same remedy as the `button` `solid`/`primary` fix above: a
+        // dark, near-black text colour clears AA against any bright
+        // solid background without touching the background colour
+        // itself (reusing that same token — it was never primary-
+        // specific, just "dark text for a bright solid fill").
+        { color: 'warning', variant: 'solid', class: { root: 'text-[var(--color-primary-solid-text)]' } },
+        // Same evidence for `info` + solid (no explicit variant):
+        // `UAlert color="info"` on /imaging — 2.44-2.7:1 against this
+        // deployment's sky-500.
+        { color: 'info', variant: 'solid', class: { root: 'text-[var(--color-primary-solid-text)]' } },
+        // No `solid` entry for `secondary`: unlike sky/amber above,
+        // violet-600's own luminance is low enough that the *default*
+        // white `text-inverted` already clears AA (computed 5.70:1) —
+        // near-black would actually fail here (3.31:1). Verified by
+        // computing both, not assumed from the other three.
+        { color: 'secondary', variant: 'subtle', class: { root: 'text-[var(--color-secondary-text)]' } },
+        { color: 'secondary', variant: 'soft', class: { root: 'text-[var(--color-secondary-text)]' } },
+        { color: 'secondary', variant: 'outline', class: { root: 'text-[var(--color-secondary-text)]' } },
+        // SA-10 final closure (2026-12-13): same `solid` gap as `button`/
+        // `badge` above, never exercised on this component either until
+        // now. Same dark token, same measured evidence.
+        { color: 'success', variant: 'solid', class: { root: 'text-[var(--color-primary-solid-text)]' } },
+        { color: 'error', variant: 'solid', class: { root: 'text-[var(--color-primary-solid-text)]' } }
       ]
     },
     badge: {
@@ -147,7 +216,17 @@ export default defineAppConfig({
         { color: 'success', variant: 'outline', class: 'text-[var(--color-success-text)]' },
         { color: 'warning', variant: 'subtle', class: 'text-[var(--color-warning-text)]' },
         { color: 'warning', variant: 'soft', class: 'text-[var(--color-warning-text)]' },
-        { color: 'warning', variant: 'outline', class: 'text-[var(--color-warning-text)]' }
+        { color: 'warning', variant: 'outline', class: 'text-[var(--color-warning-text)]' },
+        { color: 'secondary', variant: 'subtle', class: 'text-[var(--color-secondary-text)]' },
+        { color: 'secondary', variant: 'soft', class: 'text-[var(--color-secondary-text)]' },
+        { color: 'secondary', variant: 'outline', class: 'text-[var(--color-secondary-text)]' },
+        // SA-10 final closure (2026-12-13): same evidence as `button`'s
+        // `success`/`error` + `solid` entries above — this component's
+        // own `solid` variant was never actually exercised until the
+        // "Record Payment" action rendered one. Reusing the already-
+        // audited dark token rather than inventing a badge-specific one.
+        { color: 'success', variant: 'solid', class: 'text-[var(--color-primary-solid-text)]' },
+        { color: 'error', variant: 'solid', class: 'text-[var(--color-primary-solid-text)]' }
       ]
     },
     card: {

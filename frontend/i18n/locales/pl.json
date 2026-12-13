@@ -2819,6 +2819,7 @@
     "fromBudget": "Wystaw fakturę z kosztorysu",
     "selectItems": "Wybierz pozycje do zafakturowania",
     "selectItemsHint": "Wybierz pozycje kosztorysu, które chcesz zafakturować",
+    "selectItemForInvoicing": "Wybierz {item} do fakturowania",
     "availableQuantity": "Dostępne",
     "quantityToInvoice": "Ilość do zafakturowania",
     "alreadyInvoiced": "Już zafakturowane",

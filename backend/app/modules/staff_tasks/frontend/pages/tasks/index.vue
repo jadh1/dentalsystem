@@ -242,7 +242,7 @@ const columns = computed(() => [
         </span>
       </template>
       <template #due_date-cell="{ row }">
-        <span :class="isOverdue(row.original) ? 'text-error font-medium' : ''">
+        <span :class="isOverdue(row.original) ? 'text-[var(--color-danger-text)] font-medium' : ''">
           {{ formatDate(row.original.due_date) }}
         </span>
       </template>

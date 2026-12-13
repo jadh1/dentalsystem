@@ -3098,6 +3098,7 @@
     "fromBudget": "Create invoice from quote",
     "selectItems": "Select items to invoice",
     "selectItemsHint": "Select the quote items you want to invoice",
+    "selectItemForInvoicing": "Select {item} for invoicing",
     "availableQuantity": "Available",
     "quantityToInvoice": "Qty to invoice",
     "alreadyInvoiced": "Already invoiced",

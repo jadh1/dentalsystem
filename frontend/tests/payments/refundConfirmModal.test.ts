@@ -1,6 +1,7 @@
 import { flushPromises } from '@vue/test-utils'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import { describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 // Module-layer Vue SFCs are imported through the `module_layers/<name>`
 // symlink (resolved by Nuxt's layer extension), matching the convention in
 // tests/components/settingsModuleForm.test.ts — not the `#module-layers`
@@ -11,21 +12,57 @@ mockNuxtImport('useI18n', () => () => ({
   t: (key: string) => key
 }))
 
-// Mock at the `useApi` boundary (host-level composable), matching
-// tests/components/settingsModuleForm.test.ts — `mockNuxtImport` can't
-// reliably intercept `usePayments` itself here (it's a module-layer-only
-// composable with no precedent of being mocked anywhere in this repo);
-// this also exercises the real `usePayments().refund()` logic, not just
-// a hand-rolled stand-in.
-const api = {
+// `vi.hoisted` is required here, not just a style choice: `mockNuxtImport`
+// factories are hoisted above the rest of the file by vitest's transform,
+// same as `vi.mock`. A plain top-level `const api = {...}` referenced from
+// inside the (hoisted) `useApi` factory was being evaluated before its own
+// declaration ran — a real, independent bug, but NOT the cause of the
+// failure below (confirmed by isolated testing; left fixed anyway since
+// `settingsModuleForm.test.ts`'s own `api` already uses `vi.hoisted` for
+// exactly this reason).
+const api = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   patch: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
   raw: vi.fn()
-}
+}))
 mockNuxtImport('useApi', () => () => api)
+
+// Root cause (found by bisection against a from-scratch minimal
+// reproduction, 2026-12-13): this file let the REAL `usePayments()`
+// run — `mockNuxtImport` genuinely can't intercept it (confirmed —
+// "Cannot find import \"usePayments\" to mock" — it's a module-layer-
+// only auto-import, matching this file's original comment). The real
+// `usePayments()` calls Nuxt's `useState()` four times
+// (`usePayments.ts`); calling real `useState()` from a composable
+// invoked inside a component whose template has multiple sibling
+// block-level elements inside a named slot, under `mountSuspended`'s
+// Suspense boundary, corrupts the render context for every slot child
+// after the first — surfacing as `$setup.t is not a function` on the
+// *second* `<div>` in `<template #body>`, regardless of what's in it
+// (proved by swapping the two divs: the failure moved with the
+// position, not the content). Verified NOT reachable in the real app
+// (manual click-through on the live dev server hit no error); this is
+// a test-environment-only interaction, not a production defect.
+// `mockNuxtImport` can't reach `usePayments`, but `vi.stubGlobal` can —
+// composables are plain globals in this test runtime — so the real
+// composable never runs here at all, while `refund` still calls
+// through the (already-mocked) `api.post` with the exact same
+// url/payload/options the real implementation uses, preserving this
+// file's original intent of exercising that call shape instead of a
+// hand-rolled stand-in.
+vi.stubGlobal('usePayments', () => ({
+  refund: async (id: string, payload: unknown) => {
+    try {
+      const resp = await api.post(`/api/v1/payments/${id}/refunds`, payload, { errorToast: false })
+      return resp.data
+    } catch {
+      return null
+    }
+  }
+}))
 
 // UModal teleports its content behind a Dialog/Presence transition, and
 // USelect pulls in Reka UI's floating-ui positioning/portal machinery —
@@ -33,16 +70,26 @@ mockNuxtImport('useApi', () => () => api)
 // both). Stubbing them to plain elements lets this test focus on what's
 // actually ours: layout/fields rendered and the submit payload.
 const stubs = {
-  UModal: {
-    template: '<div><slot name="body" /><slot name="footer" /></div>'
-  },
-  USelect: {
+  UModal: defineComponent({
+    setup(_props, { slots }) {
+      return () => h('div', [slots.body?.(), slots.footer?.()])
+    }
+  }),
+  USelect: defineComponent({
     props: ['modelValue', 'items'],
     emits: ['update:modelValue'],
-    template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)">
-      <option v-for="i in items" :key="i.value" :value="i.value">{{ i.label }}</option>
-    </select>`
-  }
+    setup(props, { emit }) {
+      return () => h(
+        'select',
+        {
+          value: props.modelValue,
+          onChange: (e: Event) => emit('update:modelValue', (e.target as HTMLSelectElement).value)
+        },
+        (props.items ?? []).map((i: { value: string, label: string }) =>
+          h('option', { key: i.value, value: i.value }, i.label))
+      )
+    }
+  })
 }
 
 describe('RefundConfirmModal', () => {

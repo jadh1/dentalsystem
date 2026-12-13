@@ -177,7 +177,7 @@ onMounted(refresh)
         v-for="t_ in (['pending', 'rejected', 'failed_transient'] as const)"
         :key="t_"
         class="px-3 py-2 text-sm border-b-2"
-        :class="tab === t_ ? 'border-primary text-primary' : 'border-transparent text-gray-500'"
+        :class="tab === t_ ? 'border-primary text-[var(--color-primary-soft-text)]' : 'border-transparent text-muted'"
         @click="tab = t_"
       >
         {{ t(`verifactu.queue.tabs.${t_ === 'failed_transient' ? 'transient' : t_}`) }}

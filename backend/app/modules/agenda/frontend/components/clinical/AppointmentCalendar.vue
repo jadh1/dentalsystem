@@ -805,8 +805,11 @@ const allAppointmentsWithDayIndex = computed(() => {
                     <!-- Professional badge -->
                     <div
                       v-if="professionals && professionals.length > 0"
-                      class="absolute top-0.5 end-0.5 w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-bold shadow-sm"
-                      :style="{ backgroundColor: getProfessionalColor(appointment.professional_id) }"
+                      class="absolute top-0.5 end-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shadow-sm"
+                      :style="{
+                        backgroundColor: getProfessionalColor(appointment.professional_id),
+                        color: useContrastText(getProfessionalColor(appointment.professional_id))
+                      }"
                       :title="getProfessionalFullName(appointment.professional_id)"
                     >
                       {{ getProfessionalInitials(appointment.professional_id) }}

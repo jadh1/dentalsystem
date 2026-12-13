@@ -94,12 +94,20 @@
      --color-primary-soft pairing). */
   .text-primary-accent { color: var(--color-primary-soft-text); }
   .text-primary-soft-text { color: var(--color-primary-soft-text); }
-  .text-success-accent { color: var(--color-success-accent); }
+  /* SA-10 full-catalog pass (2026-12-12): the exact same bug as
+     .text-primary-accent above — these four were never given the
+     same fix, and reports/scheduling (stat numbers on plain white,
+     e.g. `text-h1 text-success-accent`) measured 3.18-3.5:1. Same
+     remedy: resolve to the already-audited -text token instead of
+     the raw accent. */
+  .text-success-accent { color: var(--color-success-text); }
   .text-success { color: var(--color-success-text); }
-  .text-info-accent { color: var(--color-info-accent); }
+  .text-info-accent { color: var(--color-info-text); }
   .text-info { color: var(--color-info-text); }
-  .text-warning-accent { color: var(--color-warning-accent); }
+  .text-warning-accent { color: var(--color-warning-text); }
   .text-warning { color: var(--color-warning-text); }
-  .text-danger-accent { color: var(--color-danger-accent); }
+  .text-danger-accent { color: var(--color-danger-text); }
   .text-danger { color: var(--color-danger-text); }
+  .text-secondary-accent { color: var(--color-secondary-text); }
+  .text-secondary { color: var(--color-secondary-text); }
 }

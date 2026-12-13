@@ -559,8 +559,8 @@ const appointmentsByProfIndex = computed(() => {
           >
             <div class="flex items-center justify-center gap-2">
               <span
-                class="w-6 h-6 rounded-full flex items-center justify-center text-white text-[10px] font-semibold"
-                :style="{ backgroundColor: prof.color }"
+                class="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-semibold"
+                :style="{ backgroundColor: prof.color, color: useContrastText(prof.color) }"
               >
                 {{ prof.first_name.charAt(0) }}{{ prof.last_name.charAt(0) }}
               </span>

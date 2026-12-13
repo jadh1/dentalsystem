@@ -32,7 +32,7 @@ const { t } = useI18n()
 
     <div
       v-if="overrides.length === 0"
-      class="text-sm text-gray-400 italic text-center py-6 border border-dashed rounded-lg"
+      class="text-sm text-muted italic text-center py-6 border border-dashed rounded-lg"
     >
       {{ t('schedules.overrides.noOverrides') }}
     </div>
@@ -56,7 +56,7 @@ const { t } = useI18n()
           <div class="font-medium truncate">
             {{ o.reason || '—' }}
           </div>
-          <div class="text-sm text-gray-500">
+          <div class="text-sm text-muted">
             {{ o.start_date }} → {{ o.end_date }}
           </div>
         </div>

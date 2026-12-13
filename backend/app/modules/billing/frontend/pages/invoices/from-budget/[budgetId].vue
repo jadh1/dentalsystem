@@ -321,16 +321,19 @@ function goBack() {
               v-for="item in budget.items"
               :key="item.id"
               class="py-4"
-              :class="{
-                'opacity-50': !isInvoiceable(item)
-              }"
             >
               <div class="flex items-start gap-4">
-                <!-- Checkbox -->
+                <!-- Checkbox. The row's disabled/unavailable state is
+                     carried by the checkbox's own `disabled` styling and
+                     by the explicit "already invoiced" / "available: 0"
+                     status text below — not by dimming the whole row's
+                     text, which would otherwise wash informational
+                     content below WCAG AA contrast (SA-10, #budgetId). -->
                 <div class="pt-1">
                   <UCheckbox
                     :model-value="selectedItems.has(item.id)"
                     :disabled="!isInvoiceable(item)"
+                    :aria-label="t('invoice.selectItemForInvoicing', { item: getItemName(item) })"
                     @update:model-value="toggleItem(item)"
                   />
                 </div>

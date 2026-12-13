@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(test infra): `refundConfirmModal.test.ts`'s 4 pre-existing failures
+  (`$setup.t is not a function`) resolved at root cause, not worked
+  around — bisected against a from-scratch minimal reproduction to
+  confirm: the test let the real `usePayments()` run because
+  `mockNuxtImport` genuinely cannot intercept a module-layer-only
+  composable; `usePayments()`'s 4 `useState()` calls, invoked from
+  inside a component whose template has two sibling blocks in a named
+  slot under `mountSuspended`'s Suspense boundary, corrupted the render
+  context for everything after the first sibling. Confirmed not
+  reachable in the real app (manual click-through, zero errors) — a
+  test-environment-only interaction. Fixed by `vi.stubGlobal
+  ('usePayments', ...)` instead (composables are plain globals in this
+  runtime, unlike `mockNuxtImport`'s static import scan), with the stub
+  still calling through to the mocked `api.post` so the test keeps
+  exercising the real request shape rather than a hand-rolled stand-in.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix(#779): aging-receivable buckets count days from the clinic's day, not the server's UTC day.

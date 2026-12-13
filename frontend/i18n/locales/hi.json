@@ -2819,6 +2819,7 @@
     "fromBudget": "उपचार अनुमान से चालान बनाएँ",
     "selectItems": "चालान के लिए मदें चुनें",
     "selectItemsHint": "उपचार अनुमान की वे मदें चुनें जिनका चालान बनाना है",
+    "selectItemForInvoicing": "चालान के लिए {item} चुनें",
     "availableQuantity": "उपलब्ध",
     "quantityToInvoice": "चालान की मात्रा",
     "alreadyInvoiced": "पहले से चालान बना",

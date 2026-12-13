@@ -226,7 +226,7 @@ onMounted(refresh)
           <li>{{ t('verifactu.producer.process.s2') }}</li>
           <li>{{ t('verifactu.producer.process.s3') }}</li>
         </ol>
-        <p class="mt-3 text-xs text-gray-500">
+        <p class="mt-3 text-xs">
           {{ t('verifactu.producer.process.legalNote') }}
         </p>
       </template>
@@ -365,7 +365,12 @@ onMounted(refresh)
         <!-- Inline preview of the declaration with the form values
              interpolated. Lets the user verify exactly what they're
              about to sign. Same content as the downloadable PDF. -->
-        <div class="border border-gray-200 dark:border-gray-700 rounded-md p-4 bg-gray-50 dark:bg-gray-900 text-sm leading-relaxed max-h-80 overflow-y-auto">
+        <div
+          class="border border-gray-200 dark:border-gray-700 rounded-md p-4 bg-gray-50 dark:bg-gray-900 text-sm leading-relaxed max-h-80 overflow-y-auto"
+          tabindex="0"
+          role="region"
+          :aria-label="t('verifactu.producer.declaration.heading')"
+        >
           <p class="font-semibold mb-2">
             {{ t('verifactu.producer.declaration.heading') }}
           </p>

@@ -2819,6 +2819,7 @@
     "fromBudget": "Rechnung aus Kostenvoranschlag erstellen",
     "selectItems": "Zu berechnende Positionen auswählen",
     "selectItemsHint": "Wählen Sie die Positionen des Kostenvoranschlags, die Sie in Rechnung stellen möchten",
+    "selectItemForInvoicing": "{item} zur Abrechnung auswählen",
     "availableQuantity": "Verfügbar",
     "quantityToInvoice": "Menge zu berechnen",
     "alreadyInvoiced": "Bereits berechnet",

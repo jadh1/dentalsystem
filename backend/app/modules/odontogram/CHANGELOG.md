@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(a11y, SA-10 final closure): `ToothQuadrant`'s tooth cell was a bare
+  `<div>` wrapped as the Reka Popover's trigger — Reka forwards
+  `aria-haspopup`/`aria-expanded`/`aria-controls` onto it regardless of
+  tag, and axe rejects those on an element with no interactive role
+  (`aria-allowed-attr`, 32 nodes on one odontogram — one per tooth cell).
+  Now a real `<button type="button">` (with a reset to match the
+  previous div's exact layout), which also gives it a real accessible
+  name (`aria-label`, the tooth number) and native keyboard activation
+  for the existing `toothClick` behaviour — previously mouse-only.
+  `GlobalTreatmentsStrip`'s "Whole mouth" category label (`#71717A` on
+  `#F4F4F5`) measured 4.39:1, just under AA; one shade darker clears it
+  at 7.03:1, dark mode was already fine and is untouched.
 - fix: picking a date on the clinical History tab now redraws the chart as it was on that date. `HistoryMode` kept the selected date in its own state, and the chart below it loaded today's treatments, so every date showed the current chart, including treatments added later. `OdontogramChart` takes an `atDate` prop, and `HistoryMode` passes the selected date.
 - fix: the "Continue plan" dropdown on the diagnosis banner rendered empty.
   `DiagnosisCTA` bound the Nuxt UI v3 `options` / `option-attribute` /

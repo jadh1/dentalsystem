@@ -2819,6 +2819,7 @@
     "fromBudget": "Számla készítése árajánlatból",
     "selectItems": "Válassza ki a számlázandó tételeket",
     "selectItemsHint": "Válassza ki az árajánlat számlázni kívánt tételeit",
+    "selectItemForInvoicing": "{item} kiválasztása számlázáshoz",
     "availableQuantity": "Elérhető",
     "quantityToInvoice": "Számlázandó menny.",
     "alreadyInvoiced": "Már számlázva",

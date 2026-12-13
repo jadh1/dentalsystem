@@ -688,7 +688,7 @@ function goToCreditNoteFor() {
               </h3>
             </template>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <dt class="text-caption text-subtle">
                   {{ t('invoice.issueDate') }}
@@ -796,7 +796,7 @@ function goToCreditNoteFor() {
                   </UButton>
                 </dd>
               </div>
-            </div>
+            </dl>
           </UCard>
 
           <!-- Items card -->
@@ -915,7 +915,7 @@ function goToCreditNoteFor() {
               </h3>
             </template>
 
-            <div class="space-y-4">
+            <dl class="space-y-4">
               <div v-if="currentInvoice.public_notes">
                 <dt class="text-caption text-subtle mb-1">
                   {{ t('invoice.publicNotes') }}
@@ -932,7 +932,7 @@ function goToCreditNoteFor() {
                   {{ currentInvoice.internal_notes }}
                 </dd>
               </div>
-            </div>
+            </dl>
           </UCard>
 
           <!--

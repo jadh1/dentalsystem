@@ -1015,7 +1015,12 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
 }
 
 .plan-step-complete {
-  color: #16A34A;
+  /* SA-10 final closure (2026-12-13): the raw #16A34A this label
+     inherited via currentColor measured 3.15:1 on the card's canvas
+     background — this app's own already-audited success-text token
+     clears AA. The marker's own fill/border below is unaffected (its
+     content is an aria-hidden checkmark icon, not text axe checks). */
+  color: var(--color-success-text);
 }
 
 .plan-step-complete .plan-step-marker {
@@ -1038,7 +1043,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
 }
 
 :root.dark .plan-step-complete {
-  color: #4ADE80;
+  color: var(--color-success-text);
 }
 
 /* Confirm CTA footer */
