@@ -53,6 +53,40 @@ authorization does **not** extend to the AI-budget governance program (`copilot/
 "Standing deferral," structurally similar but a different provider and a different decision) or
 to the full SaaS-owner dashboard — both remain Stage C/E, not yet authorized.
 
+**Explicitly authorized, 2026-12-13** (product owner, direct conversation — see master ledger
+items SC-1/SC-2/SC-3): three Stage C items as mandatory core dental-application functionality —
+**superseding the "not yet authorized" line above specifically for SC-1's AI-budget-governance
+scope** (the other two items above, platform-admin RBAC and the SaaS-owner dashboard, are
+unaffected and stay as previously stated).
+
+- **SC-1 — AI Copilot governance**: per-organization enable/disable, a $10 default managed-AI
+  allowance per organization, actual dollar-cost accounting, customer-owned-API-key support, a
+  clear managed-vs-customer-owned-key distinction, a platform-wide spending cap, automatic usage
+  monitoring/refresh, and tenant isolation with appropriate permissions. Recover and reconcile
+  whatever of this already exists in the codebase before building new pieces — do not assume a
+  blank slate.
+- **SC-2 — Clinic information**: general/billing information separation, dedicated tax
+  configuration, Google Maps address links, correct frontend consumption of the existing regional
+  fields, Lebanon as the default country/timezone for new clinics, and a minimal, professional,
+  responsive UI using the existing design system. Recover any previous implementation first.
+- **SC-3 — Calendar completion**: the full previously defined Google Calendar / Microsoft Outlook
+  program, including simultaneous per-professional connections, with Dentisflow preserved as the
+  authoritative source of truth. Covers the complete appointment lifecycle, reminders, retries,
+  deduplication, independent event mappings, OAuth refresh, reconnection alerts, centralized
+  Lebanese public holidays, caching, manual corrections, and location-specific closures. Patient
+  names and other sensitive patient information must never be exposed in external calendar
+  events. Preserve the existing working synchronization engine rather than rebuilding it.
+
+**Scheduling constraint on all three**: do not begin any of SC-1/SC-2/SC-3 concurrently with the
+in-progress Easy Items Closure Program — schedule them in the master roadmap's own sequential
+order, after that program and after the recovered December-8 financial-architecture program and
+full clinical-module acceptance, per the product owner's explicit sequencing instruction
+(2026-12-13). Production infrastructure, monitoring, disaster recovery, and deployment
+verification remain the designated production phase's own scope, not folded into SC-1/2/3. The
+SaaS-owner dashboard, commercial subscription management, and other Stage E commercial expansion
+remain explicitly deferred until the dental application itself is fully completed and accepted —
+this authorization does not advance that date.
+
 ---
 
 ## When adding X, do Y (agent checklists)

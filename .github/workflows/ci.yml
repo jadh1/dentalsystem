@@ -49,22 +49,16 @@ jobs:
         run: uv lock --check
 
   python-dependency-audit:
-    # Phase 8 "Dep. scanning" — zero vulnerability scanning existed for
-    # either Python or JS before this job (and its frontend-dependency-
-    # audit sibling below). pip-audit checks every installed package
-    # (including transitive deps pulled in by uv.lock) against the PyPI
-    # Advisory Database + OSV.
-    #
-    # `continue-on-error: true`, deliberately, until the existing backlog
-    # is triaged: a first run (2026-12-05) found real findings in pillow,
-    # weasyprint, aiohttp, urllib3, python-jose, dnspython, certifi,
-    # pyasn1, ecdsa, multidict, brotli — remediation means version bumps
-    # that need their own testing (weasyprint/pillow feed this app's own
-    # PDF/image features directly), not a blind CI flip. This job is
-    # visible and always runs — every PR's dependency posture is in the
-    # log — but does not yet block merges on the pre-existing backlog.
-    # Flip to blocking once that backlog has an owner and a plan; new
-    # findings introduced after that point should fail the build.
+    # Phase 8 "Dep. scanning", flipped to blocking SB-4 (2026-12-13): the
+    # backlog that justified `continue-on-error` has an owner and a plan
+    # now — Family 1/2 (aiohttp, pillow, weasyprint, etc.) were remediated
+    # outright (CLAUDE.md § Dependency vulnerability management); the only
+    # two findings with no upstream fix (ecdsa, python-jose) are each a
+    # named, dated exception in check_pip_audit_exceptions.py, backed by
+    # ADR 0053. Any OTHER finding — new vulnerability, new package,
+    # unexpected regression, or either of these two exceptions still
+    # present after its own review date — fails this job. Never widen the
+    # exception list here without a matching ADR card.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -81,9 +75,16 @@ jobs:
       - name: Install pip-audit
         run: pip install pip-audit
 
+      - name: Upgrade pip/setuptools themselves
+        # pip-audit scans the whole environment, including its own installer
+        # tooling — an outdated bundled pip/setuptools shows up as findings
+        # that have nothing to do with this app's dependencies. Fix via
+        # upgrade, not an exception (CLAUDE.md's "safest mechanism first").
+        run: pip install --upgrade pip setuptools
+
       - name: Audit installed packages for known vulnerabilities
-        continue-on-error: true
-        run: pip-audit
+        working-directory: backend
+        run: python scripts/check_pip_audit_exceptions.py
 
   backend-test-shards:
     strategy:
@@ -525,22 +526,20 @@ jobs:
         run: npm run lint
 
   frontend-dependency-audit:
-    # Phase 8 "Dep. scanning" — JS sibling of python-dependency-audit
-    # above. The install steps elsewhere in this file pass `--no-audit`
-    # deliberately (fast, deterministic `npm ci`, #388) — this is the
-    # one place `npm audit` actually runs.
+    # Phase 8 "Dep. scanning", flipped to blocking SB-4 (2026-12-13): JS
+    # sibling of python-dependency-audit above. The install steps elsewhere
+    # in this file pass `--no-audit` deliberately (fast, deterministic
+    # `npm ci`, #388) — this is the one place `npm audit` actually runs.
     #
-    # `continue-on-error: true`, deliberately, until the existing backlog
-    # is triaged: a first run (2026-12-05) found 69 findings (30 high, 8
-    # critical), almost entirely in dev-time tooling (vite, vitest, nuxt,
-    # @nuxt/devtools) rather than the production bundle — real, but not
-    # the same urgency as a runtime-shipped vulnerability, and resolving
-    # them means major-version bumps that need their own build/test pass,
-    # not a blind CI flip. This job is visible and always runs — the log
-    # always carries current findings — but does not yet block merges on
-    # the pre-existing backlog. Flip to blocking once that backlog has an
-    # owner and a plan; new findings introduced after that point should
-    # fail the build.
+    # 59 of the original 69 findings were remediated outright via a plain
+    # `npm audit fix` + scoped overrides (CLAUDE.md § Dependency
+    # vulnerability management). The remaining 23 all trace to the single
+    # `nuxt@4.4.2` pin (SA-5 reconciliation) — check-npm-audit-exceptions.mjs
+    # accepts only that named, dated package family, backed by ADR 0054.
+    # Any OTHER finding — a package outside that family, or any family
+    # member still present after the exception's own review date — fails
+    # this job. Never widen the exception list here without a matching
+    # ADR card.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -555,8 +554,7 @@ jobs:
         # `npm ci`/node_modules install needed — this job only reports,
         # it never builds or runs anything.
         working-directory: frontend
-        continue-on-error: true
-        run: npm audit --audit-level=high --package-lock-only
+        run: node scripts/check-npm-audit-exceptions.mjs
 
   frontend-typecheck:
     # vue-tsc over the host app plus every module Nuxt layer. The backend

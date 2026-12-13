@@ -96,6 +96,48 @@ async def test_send_403_is_also_classified_permanent(respx_mock) -> None:
 
 
 @pytest.mark.asyncio
+async def test_send_403_domain_not_verified_is_distinguished_from_auth_failure(respx_mock) -> None:
+    """EA-4 app-path verification (2026-12-13) found a real 403 from a
+    From-address/sending-domain mismatch previously reported identically
+    to a revoked API key (`"Resend authentication failed"`), which would
+    mislead an operator into rotating a perfectly good key. Resend's own
+    `name: "validation_error"` on the response body is what distinguishes
+    the two cases — this must surface in the error message, not just the
+    status code."""
+    respx_mock.post(RESEND_API_URL).mock(
+        return_value=httpx.Response(
+            403,
+            json={
+                "message": "The dentisflow.com domain is not verified.",
+                "name": "validation_error",
+                "statusCode": 403,
+            },
+        )
+    )
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.status == EmailStatus.FAILED
+    assert result.failure_classification == "permanent"
+    assert "not verified" in result.error_message
+    assert "authentication failed" not in result.error_message.lower()
+    assert result.provider_metadata["resend_error_name"] == "validation_error"
+
+
+@pytest.mark.asyncio
+async def test_send_403_without_validation_error_name_stays_an_auth_failure(respx_mock) -> None:
+    """A 403 with no `name` field (or a different one) at all is still
+    treated as a genuine auth failure — the distinction above only
+    applies to Resend's own documented `validation_error` case, not every
+    403."""
+    respx_mock.post(RESEND_API_URL).mock(
+        return_value=httpx.Response(403, json={"message": "forbidden"})
+    )
+    provider = _provider()
+    result = await provider.send(_message())
+    assert "authentication failed" in result.error_message.lower()
+
+
+@pytest.mark.asyncio
 async def test_send_500_is_classified_transient(respx_mock) -> None:
     respx_mock.post(RESEND_API_URL).mock(return_value=httpx.Response(500, json={"message": "oops"}))
     provider = _provider()

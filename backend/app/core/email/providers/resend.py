@@ -229,6 +229,43 @@ class ResendProvider(EmailProvider):
             )
 
         if response.status_code in _AUTH_FAILURE_STATUS_CODES:
+            # Resend returns 403 for two very different problems that must
+            # not be reported identically (EA-4 app-path verification,
+            # 2026-12-13, found this conflating a real misconfiguration
+            # with a key problem): `name: "validation_error"` means the
+            # request itself is rejected — most commonly the From
+            # address's domain isn't verified in this account — the key is
+            # fine. An actually revoked/wrong-scope key reports a
+            # different `name` (e.g. "authentication_error" /
+            # "restricted_api_key"). Both are non-retryable, but only the
+            # second should ever point someone at rotating the key.
+            try:
+                error_body = response.json()
+            except ValueError:
+                error_body = {}
+            error_name = error_body.get("name") if isinstance(error_body, dict) else None
+            error_detail = error_body.get("message") if isinstance(error_body, dict) else None
+
+            if error_name == "validation_error":
+                message = f"Resend rejected the request (status {response.status_code}): {error_detail or 'validation_error'}"
+                logger.error(message)
+                return EmailResult(
+                    status=EmailStatus.FAILED,
+                    provider=self.name,
+                    message_id=message_id,
+                    error_message=message,
+                    provider_metadata={
+                        "retryable": False,
+                        "status_code": response.status_code,
+                        "resend_error_name": error_name,
+                    },
+                    # Not an auth problem — don't let a caller interpret
+                    # this as "retry won't help because of the key"; it
+                    # needs a config fix (From address / sending domain),
+                    # not a key rotation.
+                    failure_classification="permanent",
+                )
+
             logger.error(f"Resend authentication failed (status {response.status_code})")
             return EmailResult(
                 status=EmailStatus.FAILED,

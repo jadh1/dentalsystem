@@ -555,6 +555,20 @@ class Settings(BaseSettings):
            and the literal .env.example/.env.prod.example placeholder
            string (copy-pasted without editing) both fail with distinct,
            actionable messages.
+        3. When EMAIL_PROVIDER=resend and RESEND_SENDING_DOMAIN is set,
+           EMAIL_FROM_ADDRESS's own domain must match it exactly. Found
+           live, EA-4 app-path verification (2026-12-13): the two can
+           silently drift (EMAIL_FROM_ADDRESS=noreply@dentisflow.com
+           while RESEND_SENDING_DOMAIN=mail.dentisflow.com, the domain
+           actually verified in Resend) — Resend then rejects every send
+           with a 403 "domain not verified" that this app's own
+           ResendProvider previously misreported as an API-key auth
+           failure (now distinguished — see
+           app/core/email/providers/resend.py). A raw MCP/API-level check
+           of the Resend account alone cannot catch this mismatch — only
+           calling through this app's own EmailService does, which is
+           why this is a boot-time check now instead of a first-send
+           surprise.
 
         Bare EMAIL_PROVIDER=console in production is deliberately NOT a
         boot failure here: that was tried and reverted (see git history
@@ -592,6 +606,20 @@ class Settings(BaseSettings):
                     ".env.example/.env.prod.example: refusing to start in "
                     "production with a copy-pasted, non-functional key."
                 )
+            sending_domain = self.RESEND_SENDING_DOMAIN.strip()
+            if sending_domain:
+                from_domain = self.EMAIL_FROM_ADDRESS.rsplit("@", 1)[-1].strip()
+                if from_domain.lower() != sending_domain.lower():
+                    raise ValueError(
+                        f"EMAIL_FROM_ADDRESS domain ({from_domain!r}) does not "
+                        f"match RESEND_SENDING_DOMAIN ({sending_domain!r}): "
+                        "Resend rejects every send with a 403 'domain not "
+                        "verified' error unless the From address's domain is "
+                        "exactly the domain verified in the Resend account. "
+                        f"Set EMAIL_FROM_ADDRESS to an address at {sending_domain}, "
+                        "or change RESEND_SENDING_DOMAIN to the domain "
+                        "EMAIL_FROM_ADDRESS actually uses."
+                    )
         return self
 
     #: Valid ENVIRONMENT values (#530). Anything else (a typo like
