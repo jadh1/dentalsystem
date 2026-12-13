@@ -8,6 +8,12 @@
  * any package outside this family fails the build; so does any family
  * member still showing up after the exception's own review date.
  *
+ * The expiration date is NOT hardcoded here — it's parsed from the ADR
+ * card's own "Review date: YYYY-MM-DD" line at run time (reviewDateFromAdr).
+ * A literal date duplicated in this file would drift silently from the ADR
+ * the moment one gets edited and not the other; the ADR stays the single
+ * source of truth, and editing its date is enough to change what's enforced.
+ *
  * Adding a package to this allowlist without a matching ADR exception card
  * is not permitted by policy (CLAUDE.md § Dependency vulnerability
  * management) — this script mirrors what the ADR already decided, it does
@@ -15,9 +21,21 @@
  */
 
 import { execSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 
-const EXPIRES = '2027-03-13'
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CARD = 'docs/adr/0054-nuxt-pin-vulnerability-exception.md'
+
+function reviewDateFromAdr(card) {
+  const text = readFileSync(join(REPO_ROOT, card), 'utf8')
+  const match = text.match(/Review date:\s*(\d{4}-\d{2}-\d{2})/)
+  if (!match) {
+    throw new Error(`${card}: no 'Review date: YYYY-MM-DD' line found`)
+  }
+  return match[1]
+}
 
 // Every package confirmed (SA-5 reconciliation, 2026-12-11) to trace to the
 // nuxt@4.4.2 pin's own @nuxt/kit version floor — not independently fixable.
@@ -77,15 +95,16 @@ function main() {
   }
 
   const today = new Date().toISOString().slice(0, 10)
+  const expires = reviewDateFromAdr(CARD)
   const accepted = []
   const blocking = []
 
   for (const name of names) {
     if (ACCEPTED_PACKAGES.has(name)) {
-      if (today <= EXPIRES) {
-        accepted.push(`${name} (accepted until ${EXPIRES}, ${CARD})`)
+      if (today <= expires) {
+        accepted.push(`${name} (accepted until ${expires}, ${CARD})`)
       } else {
-        blocking.push(`${name} — EXCEPTION EXPIRED ${EXPIRES}, re-review ${CARD}`)
+        blocking.push(`${name} — EXCEPTION EXPIRED ${expires}, re-review ${CARD}`)
       }
     } else {
       blocking.push(`${name} — no exception on record`)
