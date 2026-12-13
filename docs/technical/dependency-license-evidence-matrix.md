@@ -8,11 +8,11 @@ The "Engineering read" column states the ordinary, unmodified-library-use
 case; final acceptance for Dentisflow's closed-source commercial SaaS
 deployment is a separate decision for the product owner / legal counsel.
 
-Re-run live 2026-12-13 (`docker exec dentalpin-backend-1 python
-scripts/audit_licenses.py`; `docker compose run --rm --no-deps --entrypoint
-"" frontend sh -c "npx license-checker --production --json | node
-scripts/audit-licenses.mjs"`) — identical to every prior run this program
-(2026-12-05, 2026-12-11, 2026-12-12), confirming no drift.
+Re-run live 2026-12-13 against the backend container (`python
+scripts/audit_licenses.py`) and via `docker compose run --rm --no-deps
+--entrypoint "" frontend sh -c "npx license-checker --production --json |
+node scripts/audit-licenses.mjs"` — identical to every prior run this
+program (2026-12-05, 2026-12-11, 2026-12-12), confirming no drift.
 
 ## Backend (7 packages)
 
