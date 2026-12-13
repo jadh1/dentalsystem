@@ -675,6 +675,32 @@ jobs:
             sleep 2
           done
 
+      - name: Verify backend dependencies survived the restart above
+        # Regression guard (2026-12-13): `docker compose restart` does
+        # NOT rebuild — it's the exact operation class that silently
+        # reverted the Family 1/2 vulnerability fixes (Pillow,
+        # weasyprint) back to their pre-remediation versions in a long-
+        # lived local deployment, because nothing ever compared the
+        # running venv against the committed lockfile. The entrypoint's
+        # drift self-heal (docker-entrypoint.sh) is what's supposed to
+        # catch that now; this step proves it actually did, right after
+        # this job's own restart, instead of trusting the mechanism
+        # untested. Compares the live container's installed versions
+        # directly against uv.lock — not just the sync marker — so a
+        # bug in the marker logic itself can't mask a real mismatch.
+        run: |
+          LOCKED_PILLOW=$(grep -A1 '^name = "pillow"$' backend/uv.lock | grep '^version' | cut -d'"' -f2)
+          LOCKED_WEASYPRINT=$(grep -A1 '^name = "weasyprint"$' backend/uv.lock | grep '^version' | cut -d'"' -f2)
+          ACTUAL=$(docker compose exec -T backend python -c "import PIL, weasyprint; print(PIL.__version__); print(weasyprint.__version__)")
+          ACTUAL_PILLOW=$(echo "$ACTUAL" | sed -n '1p')
+          ACTUAL_WEASYPRINT=$(echo "$ACTUAL" | sed -n '2p')
+          echo "uv.lock: pillow=$LOCKED_PILLOW weasyprint=$LOCKED_WEASYPRINT"
+          echo "running container: pillow=$ACTUAL_PILLOW weasyprint=$ACTUAL_WEASYPRINT"
+          if [ "$LOCKED_PILLOW" != "$ACTUAL_PILLOW" ] || [ "$LOCKED_WEASYPRINT" != "$ACTUAL_WEASYPRINT" ]; then
+            echo "::error::Running backend's installed packages do not match backend/uv.lock after a restart — the dependency-drift self-heal in docker-entrypoint.sh did not do its job."
+            exit 1
+          fi
+
       - name: Run migrations
         run: docker compose exec -T backend python -m app.cli db upgrade
 

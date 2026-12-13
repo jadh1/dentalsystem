@@ -36,9 +36,14 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 # Copy application code, then install the project itself on top of the
-# already-cached dependency layer.
+# already-cached dependency layer. The hash marker records that this
+# sync already ran against exactly this image's own lockfile, so the
+# entrypoint's runtime drift check (docker-entrypoint.sh) finds a match
+# and skips on a fresh container's first start, instead of needlessly
+# re-syncing every time.
 COPY . .
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev \
+    && sha256sum pyproject.toml uv.lock | awk '{print $1}' | sha256sum | cut -d' ' -f1 > /opt/venv/.uv-sync-hash
 
 # Seed pip into the venv (#571). uv seeds no pip and ensurepip is absent
 # from the slim base, so without this any in-container `pip install`
@@ -47,11 +52,16 @@ RUN uv sync --frozen --no-dev
 # refresh deliberately. Must run before USER appuser (writes /opt/venv).
 RUN uv pip install --python /opt/venv/bin/python "pip==26.2.1"
 
-# Create non-root user and storage directory
+# Create non-root user and storage directory. /opt/venv is chowned too
+# (not just /app) so the entrypoint's dependency-drift self-heal — which
+# runs as appuser, after USER below — can actually `uv sync` into it;
+# uv ran as root during the two RUN steps above, so without this the
+# venv directory would stay root-owned and any later runtime re-sync
+# would fail with EACCES.
 RUN useradd -m -u 1000 appuser \
     && mkdir -p /app/storage \
     && chmod +x /app/docker-entrypoint.sh \
-    && chown -R appuser:appuser /app
+    && chown -R appuser:appuser /app /opt/venv
 USER appuser
 
 # Expose port

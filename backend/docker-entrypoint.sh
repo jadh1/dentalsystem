@@ -1,6 +1,31 @@
 #!/bin/sh
 set -e
 
+# Dependency-drift self-heal (2026-12-13). /opt/venv is baked into the
+# image, deliberately outside /app, so the dev bind-mount of ./backend
+# can't shadow it (#356) — but that only guards against the BIND MOUNT
+# hiding it. It does nothing about the orthogonal failure that actually
+# reverted the Family 1/2 vulnerability fixes (Pillow/weasyprint) back
+# to their pre-remediation versions: `docker compose up`/`restart`
+# WITHOUT `--build` reuses whatever image is already tagged, so a
+# container recreated after a `uv.lock` change (a version bump, a
+# security remediation) keeps running the OLD venv baked into the OLD
+# image — silently, with no error, because nothing ever compared the
+# two. Self-heals by re-syncing against whatever `pyproject.toml`/
+# `uv.lock` is actually live right now: the bind-mounted, host-current
+# files in dev (so a `git pull` that only touched `uv.lock` is caught
+# on the next container start, without needing a rebuild); the same
+# files baked into the image in prod, where they can never drift and
+# this is a fast no-op. `--no-dev` matches the image's own build-time
+# policy exactly — this does not change what gets installed, only when.
+LOCK_HASH="$(sha256sum /app/pyproject.toml /app/uv.lock 2>/dev/null | awk '{print $1}' | sha256sum | cut -d' ' -f1)"
+VENV_SYNC_MARKER=/opt/venv/.uv-sync-hash
+if [ -n "$LOCK_HASH" ] && [ "$LOCK_HASH" != "$(cat "$VENV_SYNC_MARKER" 2>/dev/null)" ]; then
+  echo "[entrypoint] pyproject.toml/uv.lock changed since /opt/venv was last synced — re-syncing..."
+  uv sync --frozen --no-dev
+  echo "$LOCK_HASH" > "$VENV_SYNC_MARKER"
+fi
+
 if [ "${RUN_MIGRATIONS:-1}" = "1" ]; then
   # One-time heal for the Fase C schedules-branch rewire (issue #56):
   # DBs bootstrapped while schedules lived on the main linear chain have
