@@ -21,9 +21,10 @@ from typing import Literal
 from urllib.parse import urlparse
 from uuid import UUID
 
+import jwt
 import qrcode
 from fastapi import HTTPException, status
-from jose import JWTError, jwt
+from jwt import PyJWTError as JWTError
 from qrcode.constants import ERROR_CORRECT_M
 
 from app.config import settings

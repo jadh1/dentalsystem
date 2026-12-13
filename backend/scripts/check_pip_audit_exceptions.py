@@ -51,17 +51,16 @@ def _review_date_from_adr(card: str) -> dt.date:
 
 
 # package name (pip-audit's own "name" field, lowercase) -> accepted finding IDs
-_SA2_CARD = "docs/adr/0053-ecdsa-python-jose-vulnerability-exception.md"
-ACCEPTED_EXCEPTIONS: dict[str, dict] = {
-    "ecdsa": {
-        "ids": {"PYSEC-2026-1325"},
-        "card": _SA2_CARD,
-    },
-    "python-jose": {
-        "ids": {"PYSEC-2026-4298", "CVE-2026-85394"},
-        "card": _SA2_CARD,
-    },
-}
+#
+# Intentionally empty, 2026-12-13: the only two entries this ever held
+# (ecdsa, python-jose, both under ADR 0053) were retired by migrating off
+# `python-jose` to `PyJWT` — the durable fix ADR 0053 itself scoped as a
+# follow-up rather than bundling into the exception. `ecdsa` was never a
+# direct dependency; it was pulled in solely by `python-jose[cryptography]`
+# and is gone from `uv.lock` now that package is. See ADR 0053's
+# "Resolved" update for the full closure record. Add a new entry here only
+# alongside a matching ADR exception card (policy, see module docstring).
+ACCEPTED_EXCEPTIONS: dict[str, dict] = {}
 
 
 def main() -> int:

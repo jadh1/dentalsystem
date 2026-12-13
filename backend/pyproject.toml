@@ -24,7 +24,17 @@ dependencies = [
     "asyncpg>=0.29.0",
     "pydantic[email]>=2.5.0",
     "pydantic-settings>=2.1.0",
-    "python-jose[cryptography]>=3.3.0",
+    # 2026-12-13: replaced python-jose (PYSEC-2026-4298 algorithm-confusion
+    # CVE, plus its own forced transitive dependency on the vulnerable
+    # `ecdsa` package — PYSEC-2026-1325 — pulled in even though this app
+    # only ever uses HS256 and never touches ECDSA). Neither had an
+    # upstream fix available (both already at their latest release). This
+    # app's entire JWT surface is exactly `jwt.encode`/`jwt.decode` with an
+    # explicit `algorithms=["HS256"]` allowlist at all 4 call sites —
+    # identical signatures in PyJWT, actively maintained, and drops the
+    # vulnerable `ecdsa` dependency entirely rather than just working
+    # around it.
+    "pyjwt>=2.10.0",
     "cryptography>=42.0.0",
     "bcrypt>=4.0.0",
     "python-multipart>=0.0.6",

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(security): `checkin.py`'s QR check-in token encode/decode moved from
+  `python-jose` to `PyJWT` — part of closing ADR 0053 (CVE-2026-85394/
+  PYSEC-2026-4298 + the transitive `ecdsa`/PYSEC-2026-1325 finding)
+  by removing the vulnerable dependency outright rather than carrying
+  the exception. Identical `jwt.encode`/`jwt.decode(algorithms=[...])`
+  call shape; no behavior change.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `AppointmentModal.vue`'s cabinet `USelect` was missing `class="w-full"` — the one genuinely-remaining site from the dropdown-width defect family (see root `CLAUDE.md`'s "Form dropdown width convention").

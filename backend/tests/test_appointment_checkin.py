@@ -160,7 +160,7 @@ async def test_checkin_token_helpers_unit() -> None:
 
 def test_checkin_source_round_trip() -> None:
     """ADR 0037: counter/reminder/kiosk survive; missing/garbage fail safe to reminder."""
-    from jose import jwt as _jwt
+    import jwt as _jwt
 
     aid, cid = uuid4(), uuid4()
     assert verify_checkin_token(mint_checkin_token(aid, cid, source="counter")[0])[2] == "counter"
