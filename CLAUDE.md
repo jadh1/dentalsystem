@@ -581,11 +581,29 @@ terminal) — harmless (same DB volume, migrations re-ran idempotently) except t
 reverted the backend container's installed packages to the Docker image's baked-in state,
 **losing Family 1/2's applied fixes** (Pillow/weasyprint back to their old, vulnerable versions)
 even though `backend/uv.lock` on disk was never affected. Re-synced via
-`uv sync --frozen --extra dev` as root; confirmed restored. **Standing risk, not yet fixed**: the
-backend Docker image itself has not been rebuilt with the updated `uv.lock` baked in, so any
-future container *recreation* (not just a restart) will silently lose Family 1/2 again until
-either the image is rebuilt or this re-sync step is repeated — tracked as a Phase 8 (recurrence
-prevention) action item.
+`uv sync --frozen --extra dev` as root; confirmed restored. **Standing risk, CLOSED 2026-12-13
+(SA-10 final closure, Part B).** Root cause confirmed by direct inspection, not assumption:
+`/opt/venv` already lived outside `/app` specifically so the dev bind-mount (`./backend:/app`)
+couldn't shadow it (#356) — that part was never broken. The actual gap was one level up: `docker
+compose up`/`restart` without `--build` reuses whatever image is already tagged, and nothing ever
+compared a running container's installed packages against the *current* `backend/uv.lock`, so a
+container recreated off a stale image silently kept serving the old, pre-remediation venv with no
+error of any kind. Fixed at the point where it actually matters — container start, not a one-off
+manual command — via a self-healing check at the top of `backend/docker-entrypoint.sh`: it hashes
+`pyproject.toml`+`uv.lock` (content-only, path-independent), compares against a marker written
+inside `/opt/venv` by the image's own build-time `uv sync` (`backend/Dockerfile`), and re-runs
+`uv sync --frozen --no-dev` automatically on any mismatch — covering both a stale image being
+reused *and* (in dev, where the lockfile is live via the bind mount) a `git pull` that only
+touched `uv.lock` without any rebuild at all. `/opt/venv` is now chowned to `appuser` alongside
+`/app` (it previously wasn't, which would have made the self-heal fail with `EACCES` since the
+entrypoint runs post-`USER appuser`). Verified: rebuilt the image clean, confirmed
+`pillow==13.0.0`/`weasyprint==70.0` (matching `uv.lock`) survive a `docker compose restart
+backend` with no `--build` and no manual intervention — the exact operation that caused the
+original regression. **CI regression guard**: `.github/workflows/ci.yml`'s `e2e` job already does
+a bare `docker compose restart backend` (to pick up `modules install-all`); a new step
+immediately after it now asserts the running container's `pillow`/`weasyprint` versions match
+`backend/uv.lock` exactly, failing the build if the self-heal above ever regresses. Full
+root-cause and verification evidence: this conversation's SA-10 final-closure pass, 2026-12-13.
 
 **Policy**: remediate via the safest available mechanism — a non-forced, semver-respecting
 upgrade first; a scoped `package.json` `overrides` entry when the vulnerable package is nested and
@@ -610,17 +628,23 @@ trusted):
   grepping this codebase for the one relevant Pillow-13 removal (`ExifTags.IFD.Makernote`) — zero
   usage found, confirming the bump is safe for this app's actual usage. Covered by the same
   targeted regression run above (PDF generation + media/image tests included).
-- **Remaining 2 — no upstream fix, exception cards pending your approval, NOT self-accepted**:
-  `ecdsa` (PYSEC-2026-1325, Minerva timing attack — affects ECDSA signing/ECDH only) and
-  `python-jose`'s own CVE-2026-85394/PYSEC-2026-4298 (algorithm-confusion via an unvalidated
-  asymmetric key used as an HMAC secret). Both confirmed **not reachable** in this app: `settings.
-  ALGORITHM = "HS256"` is hardcoded (`backend/app/config.py`), and all 4 `jwt.decode()` call sites
-  (`core/auth/service.py`, `modules/agenda/checkin.py`, `modules/calendar_sync/state.py`,
-  `modules/budget/public_router.py`) explicitly restrict `algorithms=["HS256"]` — confirmed via
-  direct code reading plus a live runtime check that `ecdsa` never enters `sys.modules` during a
-  real HS256 `jwt.encode()`. Formal exception cards still need to be written and presented to you
-  — per standing policy, this assistant does not self-accept a security exception on the product
-  owner's behalf.
+- **Remaining 2 — CLOSED 2026-12-13**: `ecdsa` (PYSEC-2026-1325, Minerva timing attack — affects
+  ECDSA signing/ECDH only) and `python-jose`'s own CVE-2026-85394/PYSEC-2026-4298
+  (algorithm-confusion via an unvalidated asymmetric key used as an HMAC secret). Both were
+  confirmed **not reachable** in this app (`settings.ALGORITHM = "HS256"` hardcoded, all 4
+  `jwt.decode()` call sites restrict `algorithms=["HS256"]`) and formally accepted as a
+  time-limited, conditionally-authorized exception — `docs/adr/0053-ecdsa-python-jose-
+  vulnerability-exception.md`. Resolved the same day by executing the durable fix that card
+  already scoped as a follow-up rather than bundling into the exception itself: migrated
+  `python-jose` → `PyJWT` across all 6 import sites (`core/auth/{dependencies,router,service}.py`,
+  `modules/agenda/checkin.py`, `modules/calendar_sync/state.py`, `modules/budget/
+  public_router.py`) — identical `jwt.encode`/`jwt.decode` call signatures at every site, confirmed
+  by direct read before editing, so the swap changed imports only, not call sites or exception
+  handling. `ecdsa` was never a direct dependency — it was pulled in solely by `python-jose
+  [cryptography]` and is gone from `uv.lock` now that package is, taking both findings with it.
+  `pip-audit` re-run clean (zero findings for either package); `scripts/check_pip_audit_
+  exceptions.py`'s `ACCEPTED_EXCEPTIONS` is now an empty dict. Full resolution record, including
+  why this didn't wait for the card's 90-day review window: ADR 0053's own "Resolution" section.
 
 **Frontend** (`npm audit`, fresh baseline 2026-12-07: 69 vulnerabilities — 4 low / 27 moderate / 30
 high / 8 critical by severity, not by reachability; superseding any older 69-count that lacked this
