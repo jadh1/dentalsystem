@@ -177,33 +177,68 @@ async def _set_clinic_currency(db_session, clinic_id, currency: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("template_key", "extra_context"),
+    [
+        pytest.param(
+            "budget_sent",
+            {
+                "treatments": [{"name": "Dental cleaning", "price": "150000", "tooth": None}],
+                "budget_number_field": "budget_number",
+            },
+            id="budget_sent",
+        ),
+        pytest.param(
+            "invoice_sent",
+            {
+                "items": [{"description": "Filling", "quantity": 1, "line_total": "150000"}],
+                "due_date": "2026-12-31",
+                "budget_number_field": "invoice_number",
+            },
+            id="invoice_sent",
+        ),
+        pytest.param(
+            "credit_note_issued",
+            {
+                "original_invoice_number": "INV-1",
+                "budget_number_field": "credit_note_number",
+            },
+            id="credit_note_issued",
+        ),
+    ],
+)
 async def test_financial_email_uses_the_clinics_own_currency_not_a_hardcoded_default(
-    db_session, test_patient, mailpit_api: AsyncClient
+    db_session, test_patient, mailpit_api: AsyncClient, template_key: str, extra_context: dict
 ) -> None:
-    """Stage 1 acceptance review: send_templated used to hardcode
-    currency="EUR" for every email regardless of what the clinic has
-    actually configured (Clinic.currency) -- confirmed live, budget_sent/
-    invoice_sent/credit_note_issued never pass their own currency, so a
-    clinic billing in LBP (or any non-EUR currency) got every financial
-    amount mislabeled. Proven against a real delivered email, not a unit
-    test of the filter in isolation."""
+    """Stage 1 acceptance review + final evidence reconciliation:
+    send_templated used to hardcode currency="EUR" for every email
+    regardless of what the clinic has actually configured
+    (Clinic.currency) -- confirmed live, none of these three financial
+    types ever pass their own currency, so a clinic billing in LBP (or
+    any non-EUR currency) got every one of them mislabeled. All three
+    originally-affected types are covered here, not just one, proven
+    against a real delivered email each time."""
     from app.modules.notifications.gateway import NotificationGateway
 
     await _set_clinic_locale(db_session, test_patient.clinic_id, "en")
     await _set_clinic_currency(db_session, test_patient.clinic_id, "LBP")
 
     tag = str(uuid.uuid4())
+    tag_field = extra_context.pop("budget_number_field")
+    context = {
+        "patient_name": "Jane Doe",
+        "clinic_name": "Test Clinic",
+        "total": "150000",
+        tag_field: tag,
+        **extra_context,
+    }
+
     await _dispatch_through_real_smtp(db_session, mailpit_api)
     msg = await NotificationGateway.enqueue(
         db_session,
         test_patient.clinic_id,
-        "budget_sent",
-        context={
-            "patient_name": "Jane Doe",
-            "budget_number": tag,
-            "treatments": [{"name": "Dental cleaning", "price": "150000", "tooth": None}],
-            "total": "150000",
-        },
+        template_key,
+        context=context,
         patient_id=test_patient.id,
         to_address=test_patient.email,
     )
@@ -211,7 +246,7 @@ async def test_financial_email_uses_the_clinics_own_currency_not_a_hardcoded_def
     await NotificationGateway.dispatch_outbox(db_session)
 
     found = await _find_by_body_text(mailpit_api, tag)
-    assert found is not None, f"expected the budget_sent email tagged {tag} to arrive"
+    assert found is not None, f"expected the {template_key} email tagged {tag} to arrive"
     detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
     assert tag in detail["HTML"]
     assert "LBP150,000" in detail["HTML"], detail["HTML"]
