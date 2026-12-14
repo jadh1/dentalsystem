@@ -749,31 +749,44 @@ class EmailService:
         # ``default('Dentisflow')``-style fallback — not a literal baked
         # into each template. A caller-supplied ``context`` never collides
         # with this key today, but caller values still win if it ever does.
-        # Default currency for the `| money` filter — financial templates
-        # apply it to every amount so a caller that doesn't yet pass an
-        # explicit currency (not every call site has been audited) still
-        # renders a real formatted amount instead of a bare float.
-        # Clinic.currency's own column default is EUR (app/core/auth/models.py).
         context = {
             "product_name": settings.DENTISFLOW_PRODUCT_NAME,
-            "currency": "EUR",
             **context,
         }
 
-        # SUB-F: clinic_logo/brand_color/email/phone/address injected here,
-        # once, instead of threading them through every one of
-        # handlers.py's ~13 call sites the way clinic_name is today — same
-        # "single authoritative source" reasoning as product_name above.
-        # Caller-supplied values still win (identical precedence rule).
-        # clinic_email/clinic_phone/clinic_address close the "patient
-        # communication template variables" gap (clinic location contact
-        # details weren't available to any template before this).
+        # SUB-F: clinic_logo/brand_color/email/phone/address/currency
+        # injected here, once, instead of threading them through every
+        # one of handlers.py's ~13 call sites the way clinic_name is
+        # today — same "single authoritative source" reasoning as
+        # product_name above. Caller-supplied values still win (identical
+        # precedence rule). clinic_email/clinic_phone/clinic_address
+        # close the "patient communication template variables" gap
+        # (clinic location contact details weren't available to any
+        # template before this).
+        #
+        # Stage 1 acceptance review, 2026-12-14: currency used to be a
+        # bare hardcoded "EUR" here, regardless of what the clinic
+        # actually has configured (``Clinic.currency``, e.g. a Lebanese
+        # clinic billing in LBP) -- confirmed live: invoice_sent/
+        # budget_sent/credit_note_issued never pass their own `currency`
+        # (only payment_recorded does, snapshotting Payment.currency),
+        # so every one of those three financial emails was silently
+        # mislabeling real money amounts in the wrong currency for any
+        # clinic that isn't on EUR. Neither Invoice nor Budget has its
+        # own currency column (confirmed, grepped both models) -- the
+        # clinic's own setting is the only real source of truth available
+        # for them, so it's fetched here exactly like the other branding
+        # fields, not reconstructed per call site. "USD" is only reached
+        # when no clinic context exists at all (e.g. a transactional/
+        # own-session call with no db/clinic_id), not a silent default
+        # that overrides a clinic's real setting.
         _branding_keys = (
             "clinic_logo",
             "brand_color",
             "clinic_email",
             "clinic_phone",
             "clinic_address",
+            "currency",
         )
         if (
             db is not None
@@ -792,18 +805,26 @@ class EmailService:
                         _Clinic.email,
                         _Clinic.phone,
                         _Clinic.address,
+                        _Clinic.currency,
                     ).where(_Clinic.id == clinic_id)
                 )
             ).first()
             if clinic_branding is not None:
-                logo_value, brand_color_value, email_value, phone_value, address_value = (
-                    clinic_branding
-                )
+                (
+                    logo_value,
+                    brand_color_value,
+                    email_value,
+                    phone_value,
+                    address_value,
+                    currency_value,
+                ) = clinic_branding
                 context.setdefault("clinic_logo", logo_value)
                 context.setdefault("brand_color", brand_color_value)
                 context.setdefault("clinic_email", email_value)
                 context.setdefault("clinic_phone", phone_value)
                 context.setdefault("clinic_address", address_value or {})
+                context.setdefault("currency", currency_value or "USD")
+        context.setdefault("currency", "USD")
 
         # Render HTML template
         body_html = self._render_template(

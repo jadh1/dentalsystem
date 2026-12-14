@@ -26,8 +26,29 @@ from decimal import Decimal
 
 from babel.dates import format_date as _babel_format_date
 from babel.dates import format_time as _babel_format_time
+from jinja2 import Undefined
 
 from app.core.utils.currency import format_currency
+
+
+#: Stage 1 acceptance review, 2026-12-14: confirmed live by actually
+#: rendering all 66 templates with representative payloads (not just
+#: introspecting them) -- invoice_sent/copilot_morning_digest iterate a
+#: list of line items and only ``required_variables()`` (which only sees
+#: the top-level ``items``/``budgets`` name, never the per-item fields
+#: each template reads off it, like ``item.line_total``) is ever checked.
+#: A caller whose per-item dict is missing one of those nested fields
+#: hands this module Jinja's ``Undefined`` sentinel, not ``None`` -- and
+#: every filter below already promised "never raise, degrade to showing
+#: nothing/unformatted" for a missing value, but only checked `is None`/
+#: `== ""`, not this. ``Undefined() == ""`` is `False` (confirmed), so
+#: the existing guards silently let it through to Babel, which raised
+#: (`TypeError`/`decimal.InvalidOperation`) instead of degrading. Fixed
+#: once here, not per-filter ad hoc, since every filter takes the exact
+#: same "missing value" argument shape.
+def _is_missing(value: object) -> bool:
+    return value is None or value == "" or isinstance(value, Undefined)
+
 
 #: Explicit day-before-month, full-weekday pattern — the literal format
 #: requested ("Friday, 18 December 2026"), applied consistently across
@@ -141,7 +162,7 @@ def human_date(value: dt.date | dt.datetime | str | None, locale: str = "en") ->
     formatting filter failing must never be the reason an email doesn't
     send.
     """
-    if value is None or value == "":
+    if _is_missing(value):
         return ""
     parsed = _coerce_date(value)
     if parsed is None:
@@ -151,7 +172,7 @@ def human_date(value: dt.date | dt.datetime | str | None, locale: str = "en") ->
 
 def human_time(value: dt.time | dt.datetime | str | None, locale: str = "en") -> str:
     """ "10:30" (or a time/datetime) -> "10:30 AM" (locale-appropriate marker)."""
-    if value is None or value == "":
+    if _is_missing(value):
         return ""
     parsed = _coerce_time(value)
     if parsed is None:
@@ -161,7 +182,7 @@ def human_time(value: dt.time | dt.datetime | str | None, locale: str = "en") ->
 
 def humanize_label(value: str | None, locale: str = "en") -> str:
     """ "credit_card" -> "Credit card" (or a reviewed per-locale label)."""
-    if not value:
+    if _is_missing(value):
         return ""
     known = _KNOWN_LABELS.get(locale, _KNOWN_LABELS["en"])
     if value in known:
@@ -171,7 +192,7 @@ def humanize_label(value: str | None, locale: str = "en") -> str:
 
 def money(
     amount: Decimal | float | int | str | None,
-    currency: str = "EUR",
+    currency: str = "USD",
     locale: str = "en",
 ) -> str:
     """Route every email amount through the same formatter PDFs/reports
@@ -183,9 +204,17 @@ def money(
     not every context-building call site has been migrated to pass a
     raw numeric amount yet; this filter degrades to "don't reformat"
     rather than breaking the send over a call site it doesn't recognize.
+    ``currency``/``locale`` themselves fall back to this filter's own
+    defaults when missing (e.g. a per-item dict in a list that doesn't
+    carry its own currency override) rather than being forwarded to
+    Babel as Undefined.
     """
-    if amount is None or amount == "":
+    if _is_missing(amount):
         return ""
+    if _is_missing(currency):
+        currency = "USD"
+    if _is_missing(locale):
+        locale = "en"
     if isinstance(amount, str):
         try:
             amount = Decimal(amount)

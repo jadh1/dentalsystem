@@ -36,6 +36,21 @@ async def _find_by_subject_tag(mailpit_api: AsyncClient, tag: str) -> dict | Non
     return None
 
 
+async def _find_by_body_text(mailpit_api: AsyncClient, tag: str) -> dict | None:
+    """Same polling shape as ``_find_by_subject_tag``, but a bare query
+    (Mailpit's search matches subject AND body text/html) -- for a tag
+    that's only in the rendered body, not the subject (e.g. budget_sent's
+    subject never varies, only its content does)."""
+    for _ in range(20):
+        resp = await mailpit_api.get("/api/v1/search", params={"query": tag})
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("messages"):
+            return data["messages"][0]
+        await asyncio.sleep(0.1)
+    return None
+
+
 async def _delete(mailpit_api: AsyncClient, message_id: str) -> None:
     """Always a well-formed body naming the specific id — a missing or
     malformed DELETE body wipes every message in the mailbox instead of
@@ -106,4 +121,204 @@ async def test_smtp_provider_html_and_text_parts_both_arrive(mailpit_api: AsyncC
     assert "HTML body" in detail["HTML"]
     assert "Plain text body" in detail["Text"]
 
+    await _delete(mailpit_api, found["ID"])
+
+
+# --------------------------------------------------------------------------- #
+# Stage 1 acceptance review: full gateway round-trip through real Mailpit
+# delivery, proving the resolver's single policy actually governs what's
+# sent -- not just what EmailService.render_default_subject/read_source
+# report in isolation (the closure report's own limitation, called out in
+# the Stage 1 acceptance review).
+# --------------------------------------------------------------------------- #
+
+
+async def _set_clinic_locale(db_session, clinic_id, locale: str) -> None:
+    """The test_clinic fixture sets no communication_language, so
+    resolve_clinic_communication_locale would default to "es" --
+    outside EMAIL_LOCALES, which would mask the exact en/fr/ar-scoped
+    behavior these tests exist to prove."""
+    import json
+
+    from sqlalchemy import text
+
+    await db_session.execute(
+        text("UPDATE clinics SET settings = CAST(:settings AS jsonb) WHERE id = :id"),
+        {"settings": json.dumps({"communication_language": locale}), "id": clinic_id},
+    )
+    await db_session.commit()
+
+
+async def _dispatch_through_real_smtp(db_session, mailpit_api: AsyncClient) -> None:
+    """Point the shared email_service singleton at the real Mailpit SMTP
+    port for the duration of one dispatch, instead of the ConsoleProvider
+    TESTING=true normally forces -- jinja env/filters still come from the
+    real _initialize(), only the transport is swapped."""
+    from app.core.email.service import email_service as _svc
+
+    _svc._initialize()
+    _svc._provider = SMTPProvider(
+        host=os.environ.get("MAILPIT_HOST", "localhost"),
+        port=int(os.environ.get("MAILPIT_SMTP_PORT", "1025")),
+        use_tls=False,
+        default_from_email="stage1-acceptance@dentisflow.invalid",
+        default_from_name="Stage 1 Acceptance",
+    )
+
+
+async def _set_clinic_currency(db_session, clinic_id, currency: str) -> None:
+    from sqlalchemy import text
+
+    await db_session.execute(
+        text("UPDATE clinics SET currency = :currency WHERE id = :id"),
+        {"currency": currency, "id": clinic_id},
+    )
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_financial_email_uses_the_clinics_own_currency_not_a_hardcoded_default(
+    db_session, test_patient, mailpit_api: AsyncClient
+) -> None:
+    """Stage 1 acceptance review: send_templated used to hardcode
+    currency="EUR" for every email regardless of what the clinic has
+    actually configured (Clinic.currency) -- confirmed live, budget_sent/
+    invoice_sent/credit_note_issued never pass their own currency, so a
+    clinic billing in LBP (or any non-EUR currency) got every financial
+    amount mislabeled. Proven against a real delivered email, not a unit
+    test of the filter in isolation."""
+    from app.modules.notifications.gateway import NotificationGateway
+
+    await _set_clinic_locale(db_session, test_patient.clinic_id, "en")
+    await _set_clinic_currency(db_session, test_patient.clinic_id, "LBP")
+
+    tag = str(uuid.uuid4())
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "budget_sent",
+        context={
+            "patient_name": "Jane Doe",
+            "budget_number": tag,
+            "treatments": [{"name": "Dental cleaning", "price": "150000", "tooth": None}],
+            "total": "150000",
+        },
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg is not None
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_body_text(mailpit_api, tag)
+    assert found is not None, f"expected the budget_sent email tagged {tag} to arrive"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    assert tag in detail["HTML"]
+    assert "LBP150,000" in detail["HTML"], detail["HTML"]
+    assert "€" not in detail["HTML"]
+    assert "$" not in detail["HTML"]
+    await _delete(mailpit_api, found["ID"])
+
+
+@pytest.mark.asyncio
+async def test_active_override_wins_over_file_default_at_real_send_time(
+    db_session, test_patient, mailpit_api: AsyncClient
+) -> None:
+    """An active clinic override's own body/subject must be what actually
+    leaves the system -- not the real file default, and not something
+    the listing endpoint resolves differently from what gets sent."""
+    from app.modules.notifications.gateway import NotificationGateway
+    from app.modules.notifications.models import NotificationTemplate
+    from app.modules.notifications.service import NotificationService
+
+    tag = str(uuid.uuid4())
+    override = NotificationTemplate(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        template_key="welcome",
+        locale="en",
+        subject=f"Custom welcome {tag}",
+        body_html=f"<p>{{{{ patient_name }}}}, custom override body {tag}</p>",
+        is_system=False,
+        is_active=True,
+    )
+    db_session.add(override)
+    await db_session.commit()
+    await _set_clinic_locale(db_session, test_patient.clinic_id, "en")
+
+    # list_templates must resolve to this exact row, not a virtual entry.
+    catalog, _total = await NotificationService.list_templates(
+        db_session, test_patient.clinic_id, locale="en", page_size=100
+    )
+    listed = next(e for e in catalog if e["template_key"] == "welcome")
+    assert listed["source"] == "override"
+    assert tag in listed["body_html"]
+
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "welcome",
+        context={"patient_name": "Jane Doe"},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg is not None
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_subject_tag(mailpit_api, tag)
+    assert found is not None, f"override-tagged message {tag} never arrived in Mailpit"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    assert tag in detail["HTML"]
+    assert "delighted to welcome you" not in detail["HTML"]
+    await _delete(mailpit_api, found["ID"])
+
+
+@pytest.mark.asyncio
+async def test_inactive_override_does_not_shadow_the_real_file_default_at_send_time(
+    db_session, test_patient, mailpit_api: AsyncClient
+) -> None:
+    """An override the clinic has disabled (is_active=False, kept rather
+    than deleted) must not be what actually sends -- the real file
+    default governs, exactly as NotificationService.get_template's own
+    active-only precedence says it should. The listing endpoint may
+    still show the disabled override for the clinic's own visibility
+    (confirmed separately); this test is about what a patient actually
+    receives."""
+    from app.modules.notifications.gateway import NotificationGateway
+    from app.modules.notifications.models import NotificationTemplate
+
+    tag = str(uuid.uuid4())
+    disabled_override = NotificationTemplate(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        template_key="welcome",
+        locale="en",
+        subject=f"Should never be sent {tag}",
+        body_html=f"<p>disabled override body {tag}</p>",
+        is_system=False,
+        is_active=False,
+    )
+    db_session.add(disabled_override)
+    await db_session.commit()
+    await _set_clinic_locale(db_session, test_patient.clinic_id, "en")
+
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "welcome",
+        context={"patient_name": "Jane Doe"},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg is not None
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_subject_tag(mailpit_api, "Welcome to Dentisflow")
+    assert found is not None, "expected the real file default subject to be sent"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    assert "delighted to welcome you" in detail["HTML"]
+    assert tag not in detail["HTML"]
+    assert tag not in detail["Subject"]
     await _delete(mailpit_api, found["ID"])
