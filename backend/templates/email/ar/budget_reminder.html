@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}عرض السعر بانتظار ردك - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,31 +10,20 @@
 
 <p>نود تذكيرك بأن عرض سعر خطتك العلاجية <strong>#{{ budget_number }}</strong> من <strong>{{ clinic_name | default(product_name) }}</strong> ما زال بانتظار ردك وموافقتك.</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">عرض السعر</div>
-            <div class="value">{{ budget_number }}</div>
-        </div>
-        {% if total %}
-        <div style="flex: 1; text-align: left;">
-            <div class="label">المجموع الإجمالي</div>
-            <div class="value">{{ total }}</div>
-        </div>
-        {% endif %}
-    </div>
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "عرض السعر", budget_number,
+    "المجموع الإجمالي", (total | money(currency, locale)) if total else "—"
+  )
+) }}
 
 {% if valid_until %}
-<div class="alert alert-warning">
-    <strong>الصلاحية:</strong> هذا العرض صالح حتى {{ valid_until }}.
-</div>
+{% set validity_text %}<strong>الصلاحية:</strong> هذا العرض صالح حتى {{ valid_until | human_date(locale) }}.{% endset %}
+{{ c.alert(validity_text, "warning") }}
 {% endif %}
 
 {% if public_url %}
-<div class="button-container">
-    <a href="{{ public_url }}" class="button">مراجعة عرض السعر</a>
-</div>
+{{ c.button(public_url, "مراجعة عرض السعر") }}
 {% endif %}
 
 <p>إذا اتخذت قرارك أو كانت لديك أي استفسارات، يرجى التواصل معنا — يسعدنا دائماً مساعدتك.</p>

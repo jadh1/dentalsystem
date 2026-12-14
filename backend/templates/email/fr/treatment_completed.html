@@ -7,7 +7,7 @@
 
 <p>Bonjour {{ patient_name }},</p>
 
-<p>{% if treatment_name %}Votre traitement <strong>{{ treatment_name }}</strong> a{% else %}Votre traitement a{% endif %} été réalisé chez <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
+<p>{% if treatment_name %}Votre traitement <strong>{{ treatment_name }}</strong> a été{% else %}Votre traitement a été{% endif %} terminé chez <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
 
-<p>Merci de nous faire confiance pour votre santé dentaire. Contactez-nous si vous avez des questions.</p>
+<p>Merci de votre confiance. N'hésitez pas à nous contacter pour toute question.</p>
 {% endblock %}

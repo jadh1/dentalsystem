@@ -1,40 +1,30 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}Votre devis attend votre réponse - {{ clinic_name }}{% endblock %}
+{% block title %}Votre devis est en attente de réponse - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>Bonjour {{ patient_name }},</h2>
+<h2>Un petit rappel</h2>
 
-<p>Votre devis <strong>#{{ budget_number }}</strong> de <strong>{{ clinic_name | default(product_name) }}</strong> attend toujours votre réponse.</p>
+<p>Bonjour {{ patient_name }},</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">N° Devis</div>
-            <div class="value">{{ budget_number }}</div>
-        </div>
-        {% if total %}
-        <div style="flex: 1; text-align: right;">
-            <div class="label">Total</div>
-            <div class="value">{{ total }} €</div>
-        </div>
-        {% endif %}
-    </div>
-</div>
+<p>Votre devis de traitement <strong>n° {{ budget_number }}</strong> de <strong>{{ clinic_name | default(product_name) }}</strong> est toujours en attente de votre réponse.</p>
+
+{{ c.info_box(
+  c.field_pair(
+    "Devis", budget_number,
+    "Total", (total | money(currency, locale)) if total else "—"
+  )
+) }}
 
 {% if valid_until %}
-<div class="alert alert-warning">
-    <strong>Validité :</strong> ce devis est valable jusqu'au {{ valid_until }}.
-</div>
+{% set validity_text %}<strong>Validité :</strong> ce devis est valable jusqu'au {{ valid_until | human_date(locale) }}.{% endset %}
+{{ c.alert(validity_text, "warning") }}
 {% endif %}
 
 {% if public_url %}
-<div class="button-container">
-    <a href="{{ public_url }}" class="button">Consulter mon devis</a>
-</div>
+{{ c.button(public_url, "Consulter mon devis") }}
 {% endif %}
 
-<p>Si vous avez déjà pris une décision ou si vous avez la moindre question, contactez-nous — nous serons ravis de vous aider.</p>
-
-<p>Nous restons à votre disposition.</p>
+<p>Si vous avez déjà pris une décision ou si vous avez des questions, contactez-nous — nous serons ravis de vous aider.</p>
 {% endblock %}

@@ -35,17 +35,25 @@ def test_header_falls_back_to_text_when_no_logo():
     )
     assert html is not None
     assert "<img" not in html
-    assert '<span class="logo">Clinica Dental</span>' in html
+    # The span now also carries an inline color style (2026-12-13
+    # redesign) — check the pieces, not one exact literal tag.
+    assert 'class="logo"' in html
+    assert ">Clinica Dental</span>" in html
 
 
 def test_header_applies_brand_color_as_inline_style():
+    """2026-12-13 email-design-system rebuild: the header is now a
+    refined accent strip (``border-top``), not a full decorative color
+    banner — a deliberate change (see base.html's header comment), not
+    a regression of the original SUB-F logo/brand_color feature. The
+    brand color still reaches the header, just styled differently."""
     html = _service()._render_template(
         "welcome",
         "es",
         {"clinic_name": "Clinica Dental", "brand_color": "#112233"},
     )
     assert html is not None
-    assert 'style="background: #112233;"' in html
+    assert "border-top: 3px solid #112233" in html
 
 
 def test_logo_src_is_escaped():
@@ -88,7 +96,9 @@ async def test_send_templated_injects_clinic_logo_from_db(db_session, test_clini
     )
 
     assert '<img src="https://cdn.example.com/clinic-logo.png"' in captured["html"]
-    assert 'style="background: #445566;"' in captured["html"]
+    # See test_header_applies_brand_color_as_inline_style's docstring —
+    # same deliberate header redesign, not a regression.
+    assert "border-top: 3px solid #445566" in captured["html"]
 
 
 @pytest.mark.asyncio

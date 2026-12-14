@@ -1,273 +1,126 @@
-<!DOCTYPE html>
-<html lang="{{ locale | default('es') }}" dir="{{ 'rtl' if locale == 'ar' else 'ltr' }}">
+{% import "_macros.html" as c %}<!DOCTYPE html>
+<html lang="{{ locale | default('en') }}" dir="{{ 'rtl' if rtl else 'ltr' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="x-apple-disable-message-reformatting">
     <title>{% block title %}{{ subject | default(product_name) }}{% endblock %}</title>
     <style>
         /* Reset styles */
-        body, table, td, p, a, li {
-            -webkit-text-size-adjust: 100%;
-            -ms-text-size-adjust: 100%;
-        }
-        table, td {
-            mso-table-lspace: 0pt;
-            mso-table-rspace: 0pt;
-        }
-        img {
-            -ms-interpolation-mode: bicubic;
-            border: 0;
-            height: auto;
-            line-height: 100%;
-            outline: none;
-            text-decoration: none;
-        }
+        body, table, td, p, a, li { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+        table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+        img { -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }
+        body { margin: 0; padding: 0; width: 100% !important; background-color: #f4f4f5; }
 
-        /* Base styles */
-        body {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            background-color: #f4f4f5;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            font-size: 16px;
-            line-height: 1.5;
-            color: #18181b;
-        }
+        /* Typography — plain color/margin/font rules on block text
+           elements, not layout. Outlook desktop (the client that fails
+           flexbox/grid entirely) renders these fine; only box-model
+           layout properties are unsafe there, which is why every
+           structural component is a real <table> with inline styles
+           instead (see _macros.html) rather than relying on this block
+           for anything alignment-critical. */
+        .email-body h2 { margin: 0 0 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 20px; font-weight: 600; color: #18181b; }
+        .email-body p { margin: 0 0 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #3f3f46; }
+        .email-body p:last-child { margin-bottom: 0; }
+        .email-body strong { color: #18181b; }
+        .email-body a { color: #2563eb; }
 
-        /* Container */
-        .email-container {
-            max-width: 600px;
-            margin: 0 auto;
-            padding: 20px;
-        }
+        /* Compatibility bridge, 2026-12-13: the 10 locales not yet
+           migrated to the table-based macros in _macros.html (en/fr/ar
+           are; see each locale's own templates) still contain raw
+           .info-row/.label/.value/.info-box/.button/.alert-* markup.
+           These rules keep rendering them exactly as before this pass
+           in clients that DO support flexbox (most webmail/mobile) —
+           not a regression, not a fix either. Converted templates don't
+           reference these classes at all, so this block has zero effect
+           on them. Remove a locale's block here only once every one of
+           its templates has been migrated to the macros. */
+        .info-box { background-color: #f4f4f5; border-radius: 6px; padding: 16px 20px; margin: 20px 0; }
+        .info-box .label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a; margin-bottom: 4px; }
+        .info-box .value { font-size: 16px; font-weight: 500; color: #18181b; }
+        .info-row { display: flex; margin-bottom: 12px; }
+        .info-row:last-child { margin-bottom: 0; }
+        .button-container { text-align: center; margin: 24px 0; }
+        .button { display: inline-block; background: #2563eb; color: #ffffff !important; text-decoration: none; font-weight: 600; font-size: 16px; padding: 12px 32px; border-radius: 6px; }
+        .button-secondary { background: #f4f4f5; color: #18181b !important; }
+        .alert { padding: 16px 20px; border-radius: 6px; margin: 20px 0; }
+        .alert-info { background-color: #eff6ff; border-left: 4px solid #3b82f6; }
+        .alert-success { background-color: #f0fdf4; border-left: 4px solid #22c55e; }
+        .alert-warning { background-color: #fffbeb; border-left: 4px solid #f59e0b; }
+        .alert-error { background-color: #fef2f2; border-left: 4px solid #ef4444; }
+        html[dir="rtl"] .alert-info, html[dir="rtl"] .alert-success, html[dir="rtl"] .alert-warning, html[dir="rtl"] .alert-error { border-left: none; border-right: 4px solid; }
+        html[dir="rtl"] .info-box .label, html[dir="rtl"] .info-box .value { text-align: right; }
 
-        /* Card */
-        .email-card {
-            background-color: #ffffff;
-            border-radius: 8px;
-            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-            overflow: hidden;
-        }
-
-        /* Header */
-        .email-header {
-            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-            padding: 24px 32px;
-            text-align: center;
-        }
-
-        .email-header h1 {
-            margin: 0;
-            color: #ffffff;
-            font-size: 24px;
-            font-weight: 600;
-        }
-
-        .email-header .logo {
-            font-size: 28px;
-            font-weight: 700;
-            color: #ffffff;
-            text-decoration: none;
-        }
-
-        /* Body */
-        .email-body {
-            padding: 32px;
-        }
-
-        .email-body h2 {
-            margin: 0 0 16px;
-            font-size: 20px;
-            font-weight: 600;
-            color: #18181b;
-        }
-
-        .email-body p {
-            margin: 0 0 16px;
-            color: #3f3f46;
-        }
-
-        .email-body p:last-child {
-            margin-bottom: 0;
-        }
-
-        /* Info box */
-        .info-box {
-            background-color: #f4f4f5;
-            border-radius: 6px;
-            padding: 16px 20px;
-            margin: 20px 0;
-        }
-
-        .info-box .label {
-            font-size: 12px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            color: #71717a;
-            margin-bottom: 4px;
-        }
-
-        .info-box .value {
-            font-size: 16px;
-            font-weight: 500;
-            color: #18181b;
-        }
-
-        .info-row {
-            display: flex;
-            margin-bottom: 12px;
-        }
-
-        .info-row:last-child {
-            margin-bottom: 0;
-        }
-
-        /* Button */
-        .button-container {
-            text-align: center;
-            margin: 24px 0;
-        }
-
-        .button {
-            display: inline-block;
-            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-            color: #ffffff !important;
-            text-decoration: none;
-            font-weight: 600;
-            font-size: 16px;
-            padding: 12px 32px;
-            border-radius: 6px;
-            transition: opacity 0.2s;
-        }
-
-        .button:hover {
-            opacity: 0.9;
-        }
-
-        .button-secondary {
-            background: #f4f4f5;
-            color: #18181b !important;
-        }
-
-        /* Alert boxes */
-        .alert {
-            padding: 16px 20px;
-            border-radius: 6px;
-            margin: 20px 0;
-        }
-
-        .alert-info {
-            background-color: #eff6ff;
-            border-left: 4px solid #3b82f6;
-        }
-
-        .alert-success {
-            background-color: #f0fdf4;
-            border-left: 4px solid #22c55e;
-        }
-
-        .alert-warning {
-            background-color: #fffbeb;
-            border-left: 4px solid #f59e0b;
-        }
-
-        .alert-error {
-            background-color: #fef2f2;
-            border-left: 4px solid #ef4444;
-        }
-
-        /* Footer */
-        .email-footer {
-            padding: 24px 32px;
-            text-align: center;
-            border-top: 1px solid #e4e4e7;
-        }
-
-        .email-footer p {
-            margin: 0 0 8px;
-            font-size: 14px;
-            color: #71717a;
-        }
-
-        .email-footer a {
-            color: #3b82f6;
-            text-decoration: none;
-        }
-
-        .email-footer .clinic-info {
-            margin-top: 16px;
-            font-size: 12px;
-            color: #a1a1aa;
-        }
-
-        /* RTL (ar) */
-        html[dir="rtl"] body {
-            direction: rtl;
-            text-align: right;
-        }
-        html[dir="rtl"] .alert-info { border-left: none; border-right: 4px solid #3b82f6; }
-        html[dir="rtl"] .alert-success { border-left: none; border-right: 4px solid #22c55e; }
-        html[dir="rtl"] .alert-warning { border-left: none; border-right: 4px solid #f59e0b; }
-        html[dir="rtl"] .alert-error { border-left: none; border-right: 4px solid #ef4444; }
-        html[dir="rtl"] .info-box .label,
-        html[dir="rtl"] .info-box .value { text-align: right; }
-
-        /* Responsive */
+        /* Responsive (progressive enhancement only — nothing essential
+           to alignment/spacing depends on this block; Outlook desktop
+           ignores @media entirely and the table layout above already
+           degrades correctly without it). */
         @media only screen and (max-width: 600px) {
-            .email-container {
-                padding: 10px;
-            }
-
-            .email-header {
-                padding: 20px;
-            }
-
-            .email-body {
-                padding: 24px 20px;
-            }
-
-            .email-footer {
-                padding: 20px;
-            }
+            .email-container { width: 100% !important; }
+            .email-body, .email-header, .email-footer { padding-left: 20px !important; padding-right: 20px !important; }
         }
     </style>
 </head>
-<body>
-    <div class="email-container">
-        <div class="email-card">
-            <!-- Header -->
-            <div class="email-header"{% if brand_color %} style="background: {{ brand_color }};"{% endif %}>
-                {% if clinic_logo %}
-                <img src="{{ clinic_logo }}" alt="{{ clinic_name | default(product_name) }}" style="max-height: 48px; max-width: 220px;">
-                {% else %}
-                <span class="logo">{{ clinic_name | default(product_name) }}</span>
-                {% endif %}
-            </div>
-
-            <!-- Body -->
-            <div class="email-body">
-                {% block content %}{% endblock %}
-            </div>
-
-            <!-- Footer -->
-            <div class="email-footer">
-                {% block footer %}
-                <p>{{ footer_sent_by | default('Este email fue enviado por ' ~ (clinic_name | default(product_name))) }}</p>
-                {% if clinic_phone %}
-                <p>Tel: <span dir="ltr">{{ clinic_phone }}</span></p>
-                {% endif %}
-                {% if clinic_address %}
-                <p class="clinic-info">{{ clinic_address }}</p>
-                {% endif %}
-                {% endblock %}
-            </div>
-        </div>
-
-        <p style="text-align: center; margin-top: 20px; font-size: 12px; color: #a1a1aa;">
-            Powered by <a href="https://dentisflow.com" style="color: #3b82f6; text-decoration: none;">Dentisflow</a>
-        </p>
-    </div>
+<body style="margin: 0; padding: 0; background-color: #f4f4f5;">
+    <!-- Outer wrapper, 100% width, centers the fixed-width card in every client -->
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #f4f4f5;">
+        <tr>
+            <td align="center" style="padding: 20px 10px;">
+                <!--[if mso]>
+                <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td>
+                <![endif]-->
+                <table role="presentation" class="email-container" width="600" cellpadding="0" cellspacing="0" border="0" style="width: 600px; max-width: 600px; margin: 0 auto;">
+                    <!-- Card -->
+                    <tr>
+                        <td style="background-color: #ffffff; border-radius: 8px;">
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                                <!-- Header: refined, compact — not a full decorative banner -->
+                                <tr>
+                                    <td class="email-header" style="padding: 20px 32px; border-bottom: 1px solid #e4e4e7; {% if brand_color %}border-top: 3px solid {{ brand_color }}; border-radius: 8px 8px 0 0;{% endif %}">
+                                        {% if clinic_logo %}
+                                        <img src="{{ clinic_logo }}" alt="{{ clinic_name | default(product_name) }}" style="max-height: 32px; max-width: 200px; display: block;" {% if rtl %}align="right"{% endif %}>
+                                        {% else %}
+                                        <span class="logo" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 18px; font-weight: 700; color: {{ brand_color or '#18181b' }};">{{ clinic_name | default(product_name) }}</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                <!-- Body -->
+                                <tr>
+                                    <td class="email-body" style="padding: 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 16px; line-height: 1.5; color: #18181b; text-align: {{ 'right' if rtl else 'left' }};">
+                                        {% block content %}{% endblock %}
+                                    </td>
+                                </tr>
+                                <!-- Footer -->
+                                <tr>
+                                    <td class="email-footer" style="padding: 20px 32px; text-align: center; border-top: 1px solid #e4e4e7;">
+                                        {% block footer %}
+                                        <p style="margin: 0 0 8px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">{{ footer_sent_by_text | default((clinic_name | default(product_name)) | footer_sent_by(locale | default('en'))) }}</p>
+                                        {% if clinic_phone %}
+                                        <p style="margin: 0 0 8px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">{{ clinic_phone }}</p>
+                                        {% endif %}
+                                        {% if clinic_address %}
+                                        <p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 12px; color: #a1a1aa;">{{ clinic_address }}</p>
+                                        {% endif %}
+                                        {% endblock %}
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                    <!-- Powered-by -->
+                    <tr>
+                        <td align="center" style="padding: 16px 0 0;">
+                            <p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 12px; color: #a1a1aa;" dir="ltr">
+                                {{ powered_by_text | default('Powered by') }} <a href="https://dentisflow.com" style="color: #a1a1aa; text-decoration: underline;">Dentisflow</a>
+                            </p>
+                        </td>
+                    </tr>
+                </table>
+                <!--[if mso]>
+                </td></tr></table>
+                <![endif]-->
+            </td>
+        </tr>
+    </table>
 </body>
 </html>

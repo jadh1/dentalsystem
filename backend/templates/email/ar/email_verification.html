@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}تأكيد بريدك الإلكتروني - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -10,14 +11,10 @@
 <p>يرجى تأكيد أن <strong>{{ email }}</strong> هو عنوان البريد الإلكتروني لحسابك في {{ product_name }}. اضغط على الزر أدناه للتحقق منه.</p>
 
 {% if verify_url %}
-<div class="button-container">
-    <a href="{{ verify_url }}" class="button">تأكيد بريدي الإلكتروني</a>
-</div>
+{{ c.button(verify_url, "تأكيد بريدي الإلكتروني") }}
 {% endif %}
 
-<div class="alert alert-info">
-    ينتهي صلاحية هذا الرابط بعد 48 ساعة.
-</div>
+{{ c.alert("ينتهي صلاحية هذا الرابط بعد 48 ساعة.") }}
 
 <p>إذا لم تطلب ذلك، يمكنك تجاهل هذا البريد الإلكتروني بأمان.</p>
 {% endblock %}

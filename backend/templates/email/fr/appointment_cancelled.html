@@ -1,46 +1,23 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}Rendez-vous annulé - {{ clinic_name }}{% endblock %}
+{% block title %}Rendez-vous annulé - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>Bonjour {{ patient_name }},</h2>
+<h2>Rendez-vous annulé</h2>
 
-<p>Nous vous informons que votre rendez-vous a été annulé.</p>
+<p>Bonjour {{ patient_name }},</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Heure</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div>
-            <div class="label">Professionnel</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+<p>Votre rendez-vous chez <strong>{{ clinic_name | default(product_name) }}</strong> a été annulé.</p>
 
-{% if cancellation_reason %}
-<div class="alert alert-warning">
-    <strong>Motif :</strong> {{ cancellation_reason }}
-</div>
-{% endif %}
+{{ c.info_box(
+  c.field_pair(
+    "Date du rendez-vous", appointment_date | human_date(locale),
+    "Heure du rendez-vous", appointment_time | human_time(locale)
+  ) ~
+  (c.field("Professionnel de santé", professional_name) if professional_name else "") ~
+  (c.field("Motif", cancellation_reason) if cancellation_reason else "")
+) }}
 
-<p>Si vous souhaitez reprogrammer votre rendez-vous, n'hésitez pas à nous contacter.</p>
-
-{% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">Prendre un nouveau rendez-vous</a>
-</div>
-{% endif %}
-
-<p>Nous nous excusons pour les désagréments occasionnés.</p>
+<p>Pour reprogrammer un rendez-vous, n'hésitez pas à nous contacter.</p>
 {% endblock %}

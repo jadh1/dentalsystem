@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Appointment cancelled - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,34 +10,14 @@
 
 <p>Your appointment at <strong>{{ clinic_name | default(product_name) }}</strong> has been cancelled.</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Time</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Professional</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-    {% if cancellation_reason %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Reason</div>
-            <div class="value">{{ cancellation_reason }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Appointment date", appointment_date | human_date(locale),
+    "Appointment time", appointment_time | human_time(locale)
+  ) ~
+  (c.field("Dental professional", professional_name) if professional_name else "") ~
+  (c.field("Reason", cancellation_reason) if cancellation_reason else "")
+) }}
 
 <p>To schedule a new appointment, please contact us.</p>
 {% endblock %}

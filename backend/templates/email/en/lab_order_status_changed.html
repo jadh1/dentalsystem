@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Lab order updated{% endblock %}
 
@@ -9,26 +10,15 @@
 
 <p>A lab order you sent has changed status:</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Status</div>
-            <div class="value">{{ status }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Work type</div>
-            <div class="value">{{ work_type or '—' }}</div>
-        </div>
-    </div>
-    {% if tooth_reference %}
-    <div class="info-row">
-        <div class="label">Tooth reference</div>
-        <div class="value">{{ tooth_reference }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Status", status | humanize_label(locale),
+    "Work type", work_type if work_type else "—"
+  ) ~
+  (c.field("Tooth reference", tooth_reference) if tooth_reference else "")
+) }}
 {% endblock %}
 
 {% block footer %}
-<p>This is an internal staff notification.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">This is an internal staff notification.</p>
 {% endblock %}

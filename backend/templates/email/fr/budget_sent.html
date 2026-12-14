@@ -1,84 +1,43 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}Devis - {{ clinic_name }}{% endblock %}
+{% block title %}Devis de traitement - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>Bonjour {{ patient_name }},</h2>
+<h2>Devis de traitement</h2>
 
-<p>Nous vous envoyons le devis détaillé pour votre traitement dentaire.</p>
+<p>Bonjour {{ patient_name }},</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">N° Devis</div>
-            <div class="value">{{ budget_number }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ budget_date }}</div>
-        </div>
-    </div>
-</div>
+<p>Veuillez trouver ci-dessous le devis de traitement <strong>n° {{ budget_number }}</strong> de <strong>{{ clinic_name | default(product_name) }}</strong> :</p>
 
 {% if treatments %}
-<table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
-    <thead>
-        <tr style="border-bottom: 2px solid #e4e4e7;">
-            <th style="text-align: left; padding: 12px 0; font-size: 12px; font-weight: 600; text-transform: uppercase; color: #71717a;">Traitement</th>
-            <th style="text-align: right; padding: 12px 0; font-size: 12px; font-weight: 600; text-transform: uppercase; color: #71717a;">Montant</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for treatment in treatments %}
-        <tr style="border-bottom: 1px solid #f4f4f5;">
-            <td style="padding: 12px 0;">
-                <div style="font-weight: 500;">{{ treatment.name }}</div>
-                {% if treatment.tooth %}
-                <div style="font-size: 14px; color: #71717a;">Dent : {{ treatment.tooth }}</div>
-                {% endif %}
-            </td>
-            <td style="text-align: right; padding: 12px 0;">{{ treatment.price }} €</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-    <tfoot>
-        {% if subtotal and total != subtotal %}
-        <tr>
-            <td style="padding: 12px 0; text-align: right; font-weight: 500;">Sous-total :</td>
-            <td style="padding: 12px 0; text-align: right;">{{ subtotal }} €</td>
-        </tr>
-        {% endif %}
-        {% if discount_amount %}
-        <tr>
-            <td style="padding: 12px 0; text-align: right; font-weight: 500; color: #22c55e;">Réduction :</td>
-            <td style="padding: 12px 0; text-align: right; color: #22c55e;">-{{ discount_amount }} €</td>
-        </tr>
-        {% endif %}
-        <tr style="border-top: 2px solid #18181b;">
-            <td style="padding: 16px 0; text-align: right; font-size: 18px; font-weight: 600;">Total :</td>
-            <td style="padding: 16px 0; text-align: right; font-size: 18px; font-weight: 600;">{{ total }} €</td>
-        </tr>
-    </tfoot>
-</table>
+{% set lines %}
+{% for t in treatments %}
+{{ c.line_item(t.name ~ (" — Dent " ~ t.tooth|string if t.tooth else ""), t.price | money(currency, locale)) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% endif %}
 
-{% if validity_days %}
-<div class="alert alert-info">
-    <strong>Validité :</strong> Ce devis est valide pendant {{ validity_days }} jours à compter de la date d'émission.
-</div>
+{% set totals %}
+{% if discount_amount %}
+{{ c.line_item("Sous-total", subtotal | money(currency, locale), muted=true) }}
+{{ c.line_item("Remise", "-" ~ (discount_amount | money(currency, locale)), muted=true) }}
 {% endif %}
+{{ c.total_row("Total", total | money(currency, locale)) }}
+{% if validity_days %}
+{{ c.line_item("Valable", validity_days ~ " jours", muted=true) }}
+{% endif %}
+{% endset %}
+{{ c.info_box(totals) }}
 
 {% if notes %}
-<p><strong>Observations :</strong> {{ notes }}</p>
+<p><strong>Remarques :</strong> {{ notes }}</p>
 {% endif %}
 
-<p>Si vous avez des questions sur le devis ou souhaitez programmer votre traitement, n'hésitez pas à nous contacter.</p>
-
-{% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">Nous contacter</a>
-</div>
+{% if custom_message %}
+{{ c.alert(custom_message) }}
 {% endif %}
 
-<p>Restant à votre disposition.</p>
+<p>N'hésitez pas à nous contacter pour toute question concernant ce devis.</p>
 {% endblock %}

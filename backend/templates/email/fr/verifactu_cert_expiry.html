@@ -1,37 +1,25 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}{% if is_expired %}Votre certificat Verifactu a expiré{% else %}Votre certificat Verifactu expire bientôt{% endif %}{% endblock %}
+{% block title %}Expiration du certificat Verifactu - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>Bonjour {{ admin_name }},</h2>
+<h2>Certificat Verifactu</h2>
+
+<p>Bonjour {{ admin_name }},</p>
 
 {% if is_expired %}
-<div class="alert alert-error">
-    Le certificat numérique de la clinique <strong>{{ clinic_name }}</strong> utilisé pour signer les envois à l'AEAT (Veri*Factu) <strong>a expiré</strong>. Tant que vous ne le renouvelez pas, les enregistrements resteront en file d'attente et l'AEAT rejettera tout envoi.
-</div>
+{% set expired_text %}<strong>Votre certificat Verifactu a expiré.</strong> Vous devez le renouveler dès que possible pour continuer à émettre des factures conformes à la réglementation fiscale espagnole.{% endset %}
+{{ c.alert(expired_text, "error") }}
 {% else %}
-<div class="alert alert-warning">
-    Le certificat numérique de la clinique <strong>{{ clinic_name }}</strong> utilisé pour signer les envois à l'AEAT (Veri*Factu) expire dans <strong>{{ days_left }} jour{% if days_left != 1 %}s{% endif %}</strong>. Nous vous recommandons de le renouveler avant la date limite pour éviter toute interruption de la facturation.
-</div>
+{% set expiring_text %}<strong>Votre certificat Verifactu expirera dans {{ days_left }} jours.</strong> Merci de le renouveler avant la date d'expiration pour éviter toute interruption.{% endset %}
+{{ c.alert(expiring_text, "warning") }}
 {% endif %}
 
-<div class="info-box">
-    <div class="label">Titulaire du certificat</div>
-    <div class="value">{{ subject_cn or '—' }}</div>
-</div>
+{{ c.info_box(
+  (c.field("Sujet du certificat", subject_cn) if subject_cn else "") ~
+  c.field("Date d'expiration", valid_until | human_date(locale))
+) }}
 
-<div class="info-box">
-    <div class="label">Date d'expiration</div>
-    <div class="value">{{ valid_until }}</div>
-</div>
-
-<h3 style="margin-top: 24px; margin-bottom: 12px; font-size: 16px; font-weight: 600;">Que devez-vous faire ?</h3>
-
-<ol style="padding-left: 20px; color: #3f3f46;">
-    <li style="margin-bottom: 8px;">Demandez un nouveau certificat auprès de la FNMT (Représentant de Personne Juridique, Personne Physique ou Sceau d'Entreprise).</li>
-    <li style="margin-bottom: 8px;">Connectez-vous à {{ product_name }} en tant qu'administrateur et accédez à <em>Paramètres → Verifactu → Certificat</em>.</li>
-    <li style="margin-bottom: 8px;">Téléversez le nouveau fichier <code>.pfx</code> et saisissez son mot de passe. L'ancien certificat est archivé pour audit.</li>
-</ol>
-
-<p>Si vous avez besoin d'aide, répondez à cet email et nous vous guiderons pas à pas.</p>
+<p>Vous pouvez gérer votre certificat dans les paramètres Verifactu de votre clinique.</p>
 {% endblock %}

@@ -1,32 +1,23 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}La livraison des e-mails échoue{% endblock %}
+{% block title %}La distribution des e-mails échoue{% endblock %}
 
 {% block content %}
-<h2>La livraison des e-mails échoue</h2>
+<h2>La distribution des e-mails échoue</h2>
 
 <p>Bonjour {{ admin_name }},</p>
 
-<p><strong>{{ clinic_name }}</strong> a connu des échecs répétés de livraison d'e-mails. Les patients et le personnel pourraient ne pas recevoir les notifications (rappels de rendez-vous, factures, réinitialisations de mot de passe, et autres messages similaires).</p>
+<p><strong>{{ clinic_name }}</strong> a connu des échecs répétés de distribution d'e-mails. Les patients et le personnel pourraient ne pas recevoir les notifications (rappels de rendez-vous, factures, réinitialisations de mot de passe et messages similaires).</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Type de notification</div>
-            <div class="value">{{ template_key or '—' }}</div>
-        </div>
-    </div>
-    {% if error_message %}
-    <div class="info-row">
-        <div class="label">Détail de l'erreur</div>
-        <div class="value">{{ error_message }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field("Type de notification", (template_key | humanize_label(locale)) if template_key else "—") ~
+  (c.field("Détail de l'erreur", error_message) if error_message else "")
+) }}
 
-<p>Vérifiez les paramètres e-mail de votre cabinet (expéditeur, configuration SMTP, ou statut du fournisseur) et renvoyez les messages critiques une fois le problème résolu. De nouveaux échecs ne déclencheront pas une nouvelle alerte avant 30 minutes.</p>
+<p>Vérifiez les paramètres e-mail de votre clinique (expéditeur, configuration SMTP ou état du fournisseur) et renvoyez les messages critiques une fois le problème résolu. Les échecs suivants ne déclencheront pas de nouvelle alerte pendant 30 minutes.</p>
 {% endblock %}
 
 {% block footer %}
-<p>Ceci est une notification interne aux administrateurs.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">Ceci est une notification interne destinée aux administrateurs.</p>
 {% endblock %}

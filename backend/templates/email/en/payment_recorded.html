@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Payment received - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,24 +10,13 @@
 
 <p>We have recorded your payment at <strong>{{ clinic_name | default(product_name) }}</strong>:</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Amount</div>
-            <div class="value">{{ amount }} {{ currency or '' }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ payment_date or '—' }}</div>
-        </div>
-    </div>
-    {% if method %}
-    <div class="info-row">
-        <div class="label">Method</div>
-        <div class="value">{{ method }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Amount", amount | money(currency, locale),
+    "Date", (payment_date | human_date(locale)) if payment_date else "—"
+  ) ~
+  (c.field("Method", method | humanize_label(locale)) if method else "")
+) }}
 
 <p>Thank you. Please contact us if you have any questions about this payment.</p>
 {% endblock %}

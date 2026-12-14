@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}تم قبول عرض السعر - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,20 +10,11 @@
 
 <p>تم قبول عرض السعر <strong>#{{ budget_number }}</strong> من <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div class="label">عرض السعر</div>
-        <div class="value">#{{ budget_number }}</div>
-    </div>
-    <div class="info-row">
-        <div class="label">تاريخ القبول</div>
-        <div class="value">{{ accepted_date }}</div>
-    </div>
-    <div class="info-row">
-        <div class="label">المجموع الإجمالي</div>
-        <div class="value" style="font-size: 18px; font-weight: 700;">{{ total }}</div>
-    </div>
-</div>
+{{ c.info_box(
+  c.field("عرض السعر", "#" ~ budget_number) ~
+  c.field("تاريخ القبول", accepted_date | human_date(locale)) ~
+  c.field("المجموع الإجمالي", total | money(currency, locale))
+) }}
 
 <p>سنتواصل معك قريباً لجدولة المواعيد الخاصة بخطتك العلاجية.</p>
 {% endblock %}

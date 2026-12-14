@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Verifactu certificate expiry - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -8,31 +9,17 @@
 <p>Hello {{ admin_name }},</p>
 
 {% if is_expired %}
-<div class="alert alert-error">
-    <strong>Your Verifactu certificate has expired.</strong> You must renew it as soon as possible to continue issuing invoices compliant with Spanish tax regulations.
-</div>
+{% set expired_text %}<strong>Your Verifactu certificate has expired.</strong> You must renew it as soon as possible to continue issuing invoices compliant with Spanish tax regulations.{% endset %}
+{{ c.alert(expired_text, "error") }}
 {% else %}
-<div class="alert alert-warning">
-    <strong>Your Verifactu certificate will expire in {{ days_left }} days.</strong> Please renew it before the expiry date to avoid interruptions.
-</div>
+{% set expiring_text %}<strong>Your Verifactu certificate will expire in {{ days_left }} days.</strong> Please renew it before the expiry date to avoid interruptions.{% endset %}
+{{ c.alert(expiring_text, "warning") }}
 {% endif %}
 
-<div class="info-box">
-    {% if subject_cn %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Certificate subject</div>
-            <div class="value">{{ subject_cn }}</div>
-        </div>
-    </div>
-    {% endif %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Expiry date</div>
-            <div class="value">{{ valid_until }}</div>
-        </div>
-    </div>
-</div>
+{{ c.info_box(
+  (c.field("Certificate subject", subject_cn) if subject_cn else "") ~
+  c.field("Expiry date", valid_until | human_date(locale))
+) }}
 
 <p>You can manage your certificate in the Verifactu settings of your clinic.</p>
 {% endblock %}

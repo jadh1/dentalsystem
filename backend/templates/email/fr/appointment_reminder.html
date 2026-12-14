@@ -1,70 +1,34 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}Rappel de rendez-vous - {{ clinic_name }}{% endblock %}
+{% block title %}Rappel de rendez-vous - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>Bonjour {{ patient_name }},</h2>
+<h2>Rappel de rendez-vous</h2>
 
-<p>Nous vous rappelons que vous avez un rendez-vous prévu :</p>
+<p>Bonjour {{ patient_name }},</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Heure</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div>
-            <div class="label">Professionnel</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-    {% if cabinet_name %}
-    <div class="info-row">
-        <div>
-            <div class="label">Cabinet</div>
-            <div class="value">{{ cabinet_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-    {% if treatment_type %}
-    <div class="info-row">
-        <div>
-            <div class="label">Traitement</div>
-            <div class="value">{{ treatment_type }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+<p>Ceci est un rappel amical de votre prochain rendez-vous chez <strong>{{ clinic_name | default(product_name) }}</strong> :</p>
 
-<div class="alert alert-info">
-    <strong>Rappel :</strong> Merci d'arriver 10 minutes avant votre rendez-vous.
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Date du rendez-vous", appointment_date | human_date(locale),
+    "Heure du rendez-vous", appointment_time | human_time(locale)
+  ) ~
+  (c.field("Professionnel de santé", professional_name) if professional_name else "")
+) }}
 
-{% if notes %}
-<p><strong>Notes :</strong> {{ notes }}</p>
-{% endif %}
+<p>Merci d'arriver quelques minutes à l'avance. Si vous devez reprogrammer, contactez-nous dès que possible.</p>
 
-<p>Si vous ne pouvez pas vous présenter, merci de nous en informer à l'avance afin que nous puissions réattribuer le créneau.</p>
-
-{% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">Confirmer ma présence</a>
-</div>
-{% endif %}
-
-<p>À bientôt !</p>
 {% if checkin_url %}
-<div class="button-container">
-    <a href="{{ checkin_url }}" class="button">M'enregistrer</a>
-</div>
+{{ c.button(checkin_url, "M'enregistrer pour mon rendez-vous") }}
 {% endif %}
 
+{% if add_to_calendar %}
+<p style="font-size: 13px; color: #71717a; margin-bottom: 8px;">Une invitation calendrier est jointe à cet e-mail, ou ajoutez-la en ligne :</p>
+{{ c.button_row([
+  (add_to_calendar.google_url, "Google Agenda"),
+  (add_to_calendar.outlook_url, "Outlook.com"),
+]) }}
+{% endif %}
 {% endblock %}

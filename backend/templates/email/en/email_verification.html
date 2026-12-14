@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Confirm your email - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -10,14 +11,10 @@
 <p>Please confirm that <strong>{{ email }}</strong> is your email address for your {{ product_name }} account. Click the button below to verify it.</p>
 
 {% if verify_url %}
-<div class="button-container">
-    <a href="{{ verify_url }}" class="button">Confirm my email</a>
-</div>
+{{ c.button(verify_url, "Confirm my email") }}
 {% endif %}
 
-<div class="alert alert-info">
-    This link expires in 48 hours.
-</div>
+{{ c.alert("This link expires in 48 hours.") }}
 
 <p>If you didn't request this, you can safely ignore this email.</p>
 {% endblock %}

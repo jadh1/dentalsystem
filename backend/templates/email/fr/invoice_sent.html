@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Facture - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -7,76 +8,43 @@
 
 <p>Bonjour {{ patient_name }},</p>
 
-<p>Veuillez trouver ci-dessous le détail de la facture <strong>#{{ invoice_number }}</strong> de <strong>{{ clinic_name | default(product_name) }}</strong> :</p>
+<p>Veuillez trouver les détails de la facture <strong>n° {{ invoice_number }}</strong> de <strong>{{ clinic_name | default(product_name) }}</strong> :</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">N° Facture</div>
-            <div class="value">#{{ invoice_number }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ invoice_date or '—' }}</div>
-        </div>
-    </div>
-    {% if due_date %}
-    <div class="info-row">
-        <div class="label">Date d'échéance</div>
-        <div class="value">{{ due_date }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Numéro de facture", "n° " ~ invoice_number,
+    "Date", (invoice_date | human_date(locale)) if invoice_date else "—"
+  ) ~
+  (c.field("Date d'échéance", due_date | human_date(locale)) if due_date else "")
+) }}
 
 {% if items %}
-<div class="info-box">
-    {% for item in items %}
-    <div class="info-row">
-        <div style="flex: 3;">
-            <div class="label">{{ item.description }}{% if item.quantity > 1 %} × {{ item.quantity }}{% endif %}</div>
-        </div>
-        <div style="flex: 1; text-align: right;">
-            <div class="value">{{ item.line_total }}</div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
+{% set lines %}
+{% for item in items %}
+{{ c.line_item(item.description ~ (" × " ~ item.quantity|string if item.quantity and item.quantity > 1 else ""), item.line_total | money(currency, locale)) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% endif %}
 
-<div class="info-box">
-    {% if total_discount %}
-    <div class="info-row">
-        <div class="label">Sous-total</div>
-        <div class="value">{{ subtotal }}</div>
-    </div>
-    <div class="info-row">
-        <div class="label">Réduction</div>
-        <div class="value">-{{ total_discount }}</div>
-    </div>
-    {% endif %}
-    {% if total_tax %}
-    <div class="info-row">
-        <div class="label">Taxes</div>
-        <div class="value">{{ total_tax }}</div>
-    </div>
-    {% endif %}
-    <div class="info-row">
-        <div class="label">Total</div>
-        <div class="value" style="font-size: 18px; font-weight: 700;">{{ total }}</div>
-    </div>
-    {% if balance_due and balance_due != total %}
-    <div class="info-row">
-        <div class="label">Montant dû</div>
-        <div class="value" style="color: #ef4444; font-weight: 700;">{{ balance_due }}</div>
-    </div>
-    {% endif %}
-</div>
+{% set totals %}
+{% if total_discount %}
+{{ c.line_item("Sous-total", subtotal | money(currency, locale), muted=true) }}
+{{ c.line_item("Remise", "-" ~ (total_discount | money(currency, locale)), muted=true) }}
+{% endif %}
+{% if total_tax %}
+{{ c.line_item("TVA", total_tax | money(currency, locale), muted=true) }}
+{% endif %}
+{{ c.total_row("Total", total | money(currency, locale)) }}
+{% if balance_due and balance_due != total %}
+{{ c.line_item("Solde dû", balance_due | money(currency, locale)) }}
+{% endif %}
+{% endset %}
+{{ c.info_box(totals) }}
 
 {% if custom_message %}
-<div class="alert alert-info">
-    {{ custom_message }}
-</div>
+{{ c.alert(custom_message) }}
 {% endif %}
 
-<p>Si vous avez des questions concernant cette facture, n'hésitez pas à nous contacter.</p>
+<p>N'hésitez pas à nous contacter pour toute question concernant cette facture.</p>
 {% endblock %}

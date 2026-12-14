@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}تذكير بالموعد - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,32 +10,25 @@
 
 <p>نود تذكيرك بموعدك القادم في <strong>{{ clinic_name | default(product_name) }}</strong>:</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">التاريخ</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">الوقت</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">الطبيب</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "تاريخ الموعد", appointment_date | human_date(locale),
+    "وقت الموعد", appointment_time | human_time(locale)
+  ) ~
+  (c.field("الطبيب", professional_name) if professional_name else "")
+) }}
 
 <p>يرجى الحضور قبل الموعد ببضع دقائق. إذا كنت بحاجة إلى تغيير الموعد، يرجى التواصل معنا في أقرب وقت ممكن.</p>
+
 {% if checkin_url %}
-<div class="button-container">
-    <a href="{{ checkin_url }}" class="button">Check in for my appointment</a>
-</div>
+{{ c.button(checkin_url, "تسجيل الوصول لموعدي") }}
 {% endif %}
 
+{% if add_to_calendar %}
+<p style="font-size: 13px; color: #71717a; margin-bottom: 8px;">تم إرفاق دعوة تقويم بهذه الرسالة، أو أضفها عبر الإنترنت:</p>
+{{ c.button_row([
+  (add_to_calendar.google_url, "تقويم Google"),
+  (add_to_calendar.outlook_url, "Outlook.com"),
+]) }}
+{% endif %}
 {% endblock %}

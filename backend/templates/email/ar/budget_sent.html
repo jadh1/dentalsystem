@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}عرض سعر الخطة العلاجية - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -10,51 +11,32 @@
 <p>تجد أدناه تفاصيل عرض سعر خطتك العلاجية <strong>#{{ budget_number }}</strong> من <strong>{{ clinic_name | default(product_name) }}</strong>:</p>
 
 {% if treatments %}
-<div class="info-box">
-    {% for t in treatments %}
-    <div class="info-row">
-        <div style="flex: 2;">
-            <div class="label">{{ t.name }}{% if t.tooth %} — السن {{ t.tooth }}{% endif %}</div>
-        </div>
-        <div style="flex: 1; text-align: left;">
-            <div class="value">{{ t.price }}</div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
+{% set lines %}
+{% for t in treatments %}
+{{ c.line_item(t.name ~ (" — السن " ~ t.tooth|string if t.tooth else ""), t.price | money(currency, locale)) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% endif %}
 
-<div class="info-box">
-    {% if discount_amount %}
-    <div class="info-row">
-        <div class="label">المجموع الفرعي</div>
-        <div class="value">{{ subtotal }}</div>
-    </div>
-    <div class="info-row">
-        <div class="label">الخصم</div>
-        <div class="value">-{{ discount_amount }}</div>
-    </div>
-    {% endif %}
-    <div class="info-row">
-        <div class="label">المجموع الإجمالي</div>
-        <div class="value" style="font-size: 18px; font-weight: 700;">{{ total }}</div>
-    </div>
-    {% if validity_days %}
-    <div class="info-row">
-        <div class="label">مدة الصلاحية</div>
-        <div class="value">{{ validity_days }} يوم</div>
-    </div>
-    {% endif %}
-</div>
+{% set totals %}
+{% if discount_amount %}
+{{ c.line_item("المجموع الفرعي", subtotal | money(currency, locale), muted=true) }}
+{{ c.line_item("الخصم", "-" ~ (discount_amount | money(currency, locale)), muted=true) }}
+{% endif %}
+{{ c.total_row("المجموع الإجمالي", total | money(currency, locale)) }}
+{% if validity_days %}
+{{ c.line_item("مدة الصلاحية", validity_days ~ " يوم", muted=true) }}
+{% endif %}
+{% endset %}
+{{ c.info_box(totals) }}
 
 {% if notes %}
 <p><strong>ملاحظات:</strong> {{ notes }}</p>
 {% endif %}
 
 {% if custom_message %}
-<div class="alert alert-info">
-    {{ custom_message }}
-</div>
+{{ c.alert(custom_message) }}
 {% endif %}
 
 <p>يرجى التواصل معنا إذا كانت لديك أي استفسارات حول هذا العرض.</p>

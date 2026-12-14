@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Estimate accepted - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,20 +10,11 @@
 
 <p>Your estimate <strong>#{{ budget_number }}</strong> from <strong>{{ clinic_name | default(product_name) }}</strong> has been accepted.</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div class="label">Estimate</div>
-        <div class="value">#{{ budget_number }}</div>
-    </div>
-    <div class="info-row">
-        <div class="label">Accepted on</div>
-        <div class="value">{{ accepted_date }}</div>
-    </div>
-    <div class="info-row">
-        <div class="label">Total</div>
-        <div class="value" style="font-size: 18px; font-weight: 700;">{{ total }}</div>
-    </div>
-</div>
+{{ c.info_box(
+  c.field("Estimate", "#" ~ budget_number) ~
+  c.field("Accepted on", accepted_date | human_date(locale)) ~
+  c.field("Total", total | money(currency, locale))
+) }}
 
 <p>We will contact you shortly to schedule the corresponding appointments.</p>
 {% endblock %}

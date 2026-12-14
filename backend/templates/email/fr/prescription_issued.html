@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Ordonnance - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -10,24 +11,18 @@
 <p>Votre ordonnance de <strong>{{ clinic_name | default(product_name) }}</strong>{% if prescriber_name %} (établie par {{ prescriber_name }}){% endif %} est prête :</p>
 
 {% if medications %}
-<div class="info-box">
-    {% for med in medications %}
-    <div class="info-row" style="display: block;">
-        <div class="label">{{ med.medication_name }}</div>
-        <div class="value">
-            {{ med.dosage or '' }}{% if med.frequency %} &middot; {{ med.frequency }}{% endif %}{% if med.duration %} &middot; {{ med.duration }}{% endif %}
-        </div>
-        {% if med.instructions %}
-        <div style="font-size: 14px; color: #71717a; margin-top: 4px;">{{ med.instructions }}</div>
-        {% endif %}
-    </div>
-    {% endfor %}
-</div>
+{% set lines %}
+{% for med in medications %}
+{% set details %}{{ med.dosage or '' }}{% if med.frequency %} &middot; {{ med.frequency }}{% endif %}{% if med.duration %} &middot; {{ med.duration }}{% endif %}{% if med.instructions %}<br><span style="font-size: 13px; color: #71717a;">{{ med.instructions }}</span>{% endif %}{% endset %}
+{{ c.field(med.medication_name, details) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% endif %}
 
 {% if issued_date %}
-<p>Délivrée le {{ issued_date }}.</p>
+<p>Émise le {{ issued_date | human_date(locale) }}.</p>
 {% endif %}
 
-<p>Veuillez suivre attentivement les instructions ci-dessus. Contactez-nous si vous avez des questions concernant cette ordonnance.</p>
+<p>Merci de suivre attentivement les instructions ci-dessus. Contactez-nous pour toute question concernant cette ordonnance.</p>
 {% endblock %}

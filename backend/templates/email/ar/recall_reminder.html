@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}موعد فحصك الدوري القادم في {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -7,14 +8,12 @@
 
 <p>مرحباً {{ patient_name }}،</p>
 
-<p>تمت جدولة موعد فحصك الدوري{% if due_month %} لشهر <strong>{{ due_month }}</strong>{% endif %}{% if reason %} ({{ reason }}){% endif %} في <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
+<p>تمت جدولة موعد فحصك الدوري{% if due_month %} لشهر <strong>{{ due_month }}</strong>{% endif %}{% if reason %} ({{ reason | humanize_label(locale) }}){% endif %} في <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
 
 <p>يرجى التواصل معنا لحجز الموعد المناسب لك.</p>
 
 {% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">حجز موعدي الآن</a>
-</div>
+{{ c.button("tel:" ~ clinic_phone, "حجز موعدي الآن") }}
 {% endif %}
 
 <p>إذا كانت لديك أي استفسارات، لا تتردد في التواصل معنا.</p>

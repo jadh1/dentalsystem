@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}تحديث طلب المختبر{% endblock %}
 
@@ -9,26 +10,15 @@
 
 <p>تغيرت حالة طلب مختبر قمتم بإرساله:</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">الحالة</div>
-            <div class="value">{{ status }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">نوع العمل</div>
-            <div class="value">{{ work_type or '—' }}</div>
-        </div>
-    </div>
-    {% if tooth_reference %}
-    <div class="info-row">
-        <div class="label">مرجع السن</div>
-        <div class="value">{{ tooth_reference }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "الحالة", status | humanize_label(locale),
+    "نوع العمل", work_type if work_type else "—"
+  ) ~
+  (c.field("مرجع السن", tooth_reference) if tooth_reference else "")
+) }}
 {% endblock %}
 
 {% block footer %}
-<p>هذا إشعار داخلي للموظفين.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">هذا إشعار داخلي للموظفين.</p>
 {% endblock %}

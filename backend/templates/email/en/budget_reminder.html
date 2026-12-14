@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Your estimate is awaiting your reply - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,31 +10,20 @@
 
 <p>Your treatment estimate <strong>#{{ budget_number }}</strong> from <strong>{{ clinic_name | default(product_name) }}</strong> is still awaiting your reply.</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Estimate</div>
-            <div class="value">{{ budget_number }}</div>
-        </div>
-        {% if total %}
-        <div style="flex: 1; text-align: right;">
-            <div class="label">Total</div>
-            <div class="value">{{ total }}</div>
-        </div>
-        {% endif %}
-    </div>
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Estimate", budget_number,
+    "Total", (total | money(currency, locale)) if total else "—"
+  )
+) }}
 
 {% if valid_until %}
-<div class="alert alert-warning">
-    <strong>Validity:</strong> this estimate is valid until {{ valid_until }}.
-</div>
+{% set validity_text %}<strong>Validity:</strong> this estimate is valid until {{ valid_until | human_date(locale) }}.{% endset %}
+{{ c.alert(validity_text, "warning") }}
 {% endif %}
 
 {% if public_url %}
-<div class="button-container">
-    <a href="{{ public_url }}" class="button">Review your estimate</a>
-</div>
+{{ c.button(public_url, "Review your estimate") }}
 {% endif %}
 
 <p>If you have already made a decision or have any questions, please contact us — we will be happy to help.</p>

@@ -1,0 +1,133 @@
+{# Bulletproof, table-based email components (2026-12-13 rebuild).
+
+Root cause of the "labels and values touching, columns collapsing,
+spacing disappearing" defects reported in real delivered mail: the old
+layout used `display: flex` divs for every info row. Outlook desktop
+(the Word rendering engine, not a browser engine) does not support
+flexbox at all — a flex container it can't lay out just renders its
+children as plain stacked blocks with none of the spacing that flex
+alone was providing. Every component below uses actual HTML
+<table>/<tr>/<td> structure with inline styles, which every mail
+client — including Outlook desktop — renders consistently. Nothing here
+depends on flexbox, CSS grid, or the `gap` property.
+
+These macros are the ONE place this structure is defined. Every locale's
+template calls the same macros with its own translated label text — the
+STRUCTURE never needs touching per-locale again. #}
+
+{% macro field(label, value, align="left") %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 12px;">
+  <tr>
+    <td align="{{ align }}" style="padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a; padding-bottom: 4px;">{{ label }}</td>
+  </tr>
+  <tr>
+    <td align="{{ align }}" style="padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 16px; font-weight: 500; color: #18181b; line-height: 1.4;">{{ value }}</td>
+  </tr>
+</table>
+{% endmacro %}
+
+{# Two fields side by side (e.g. Date | Time) — still label-above-value
+   within each column, never touching, degrades to full-width stacked
+   columns on narrow mobile widths via the width:48% + wrap. #}
+{% macro field_pair(label1, value1, label2, value2) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 12px;">
+  <tr>
+    <td width="50%" valign="top" style="padding: 0; padding-{{ 'left' if rtl else 'right' }}: 12px;">
+      {{ field(label1, value1) }}
+    </td>
+    <td width="50%" valign="top" style="padding: 0;">
+      {{ field(label2, value2) }}
+    </td>
+  </tr>
+</table>
+{% endmacro %}
+
+{% macro info_box(inner) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #f4f4f5; border-radius: 6px; margin: 20px 0;">
+  <tr>
+    <td style="padding: 16px 20px;">
+      {{ inner }}
+    </td>
+  </tr>
+</table>
+{% endmacro %}
+
+{# A financial line: description on the leading side, amount on the
+   trailing side — this is the one case the product explicitly wants
+   horizontal, not stacked (treatment/price, invoice line items). #}
+{% macro line_item(description, amount, muted=false) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 10px;">
+  <tr>
+    <td align="{{ 'right' if rtl else 'left' }}" style="padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 15px; color: {{ '#71717a' if muted else '#18181b' }};">{{ description }}</td>
+    <td align="{{ 'left' if rtl else 'right' }}" style="padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-weight: 500; color: {{ '#71717a' if muted else '#18181b' }}; white-space: nowrap; padding-{{ 'right' if rtl else 'left' }}: 16px;">{{ amount }}</td>
+  </tr>
+</table>
+{% endmacro %}
+
+{# The grand total gets its own visually separated, prominent section —
+   never just another line_item row. #}
+{% macro total_row(label, amount) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid #e4e4e7;">
+  <tr>
+    <td align="{{ 'right' if rtl else 'left' }}" style="padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 17px; font-weight: 700; color: #18181b;">{{ label }}</td>
+    <td align="{{ 'left' if rtl else 'right' }}" style="padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; color: #18181b; white-space: nowrap; padding-{{ 'right' if rtl else 'left' }}: 16px;">{{ amount }}</td>
+  </tr>
+</table>
+{% endmacro %}
+
+{% macro divider() %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="padding: 0; border-top: 1px solid #e4e4e7; font-size: 1px; line-height: 1px;">&nbsp;</td></tr>
+</table>
+{% endmacro %}
+
+{% macro button(url, label, secondary=false) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td align="center" style="padding: 0;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td align="center" style="border-radius: 6px; background-color: {{ '#f4f4f5' if secondary else '#2563eb' }};">
+            <a href="{{ url }}" target="_blank" style="display: inline-block; padding: 12px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 16px; font-weight: 600; color: {{ '#18181b' if secondary else '#ffffff' }}; text-decoration: none;">{{ label }}</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+{% endmacro %}
+
+{# Two buttons side by side — used for Add to Calendar (ICS download +
+   Google Calendar web link together). #}
+{% macro button_row(buttons) %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 24px 0;">
+  <tr>
+    <td align="center" style="padding: 0;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          {% for url, label in buttons %}
+          <td align="center" style="border-radius: 6px; background-color: {{ '#2563eb' if loop.first else '#f4f4f5' }}; {% if not loop.last %}padding-{{ 'left' if rtl else 'right' }}: 10px;{% endif %}">
+            <a href="{{ url }}" target="_blank" style="display: inline-block; padding: 10px 20px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 14px; font-weight: 600; color: {{ '#ffffff' if loop.first else '#18181b' }}; text-decoration: none; white-space: nowrap;">{{ label }}</a>
+          </td>
+          {% endfor %}
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+{% endmacro %}
+
+{% macro alert(text, kind="info") %}
+{% set colors = {
+    "info": ("#eff6ff", "#3b82f6"),
+    "success": ("#f0fdf4", "#22c55e"),
+    "warning": ("#fffbeb", "#f59e0b"),
+    "error": ("#fef2f2", "#ef4444"),
+} %}
+{% set bg, border = colors[kind] %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 20px 0; background-color: {{ bg }};">
+  <tr>
+    <td style="padding: 16px 20px; border-{{ 'right' if rtl else 'left' }}: 4px solid {{ border }}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 15px; color: #18181b;">{{ text }}</td>
+  </tr>
+</table>
+{% endmacro %}

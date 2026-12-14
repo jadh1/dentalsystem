@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}فشل في تسليم البريد الإلكتروني{% endblock %}
 
@@ -9,24 +10,14 @@
 
 <p>تعرضت <strong>{{ clinic_name }}</strong> لفشل متكرر في تسليم البريد الإلكتروني. قد لا يتلقى المرضى والموظفون الإشعارات (تذكيرات المواعيد، الفواتير، إعادة تعيين كلمة المرور، وغيرها من الرسائل المماثلة).</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">نوع الإشعار</div>
-            <div class="value">{{ template_key or '—' }}</div>
-        </div>
-    </div>
-    {% if error_message %}
-    <div class="info-row">
-        <div class="label">تفاصيل الخطأ</div>
-        <div class="value">{{ error_message }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field("نوع الإشعار", (template_key | humanize_label(locale)) if template_key else "—") ~
+  (c.field("تفاصيل الخطأ", error_message) if error_message else "")
+) }}
 
 <p>تحقق من إعدادات البريد الإلكتروني لعيادتك (المرسل، تهيئة SMTP، أو حالة المزود) وأعد إرسال الرسائل المهمة بعد حل المشكلة. لن تؤدي حالات الفشل الإضافية إلى تنبيه جديد قبل مرور 30 دقيقة.</p>
 {% endblock %}
 
 {% block footer %}
-<p>هذا إشعار داخلي للمسؤولين.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">هذا إشعار داخلي للمسؤولين.</p>
 {% endblock %}

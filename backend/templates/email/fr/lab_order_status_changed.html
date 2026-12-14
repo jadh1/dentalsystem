@@ -1,34 +1,24 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}Commande de laboratoire mise à jour{% endblock %}
+{% block title %}Commande laboratoire mise à jour{% endblock %}
 
 {% block content %}
-<h2>Commande de laboratoire mise à jour</h2>
+<h2>Commande laboratoire mise à jour</h2>
 
 <p>Bonjour {{ recipient_name }},</p>
 
 <p>Une commande de laboratoire que vous avez envoyée a changé de statut :</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Statut</div>
-            <div class="value">{{ status }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Type de travail</div>
-            <div class="value">{{ work_type or '—' }}</div>
-        </div>
-    </div>
-    {% if tooth_reference %}
-    <div class="info-row">
-        <div class="label">Référence dentaire</div>
-        <div class="value">{{ tooth_reference }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Statut", status | humanize_label(locale),
+    "Type de travail", work_type if work_type else "—"
+  ) ~
+  (c.field("Dent concernée", tooth_reference) if tooth_reference else "")
+) }}
 {% endblock %}
 
 {% block footer %}
-<p>Ceci est une notification interne au personnel.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">Ceci est une notification interne destinée au personnel.</p>
 {% endblock %}

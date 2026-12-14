@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}مهمة جديدة مُكلَّفة{% endblock %}
 
@@ -9,28 +10,16 @@
 
 <p>تم تكليفك بمهمة:</p>
 
-<div class="info-box">
-    <div class="info-row" style="display: block;">
-        <div class="label">{{ task_title }}</div>
-        {% if task_details %}
-        <div class="value" style="font-weight: 400; margin-top: 4px;">{{ task_details }}</div>
-        {% endif %}
-    </div>
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">الأولوية</div>
-            <div class="value">{{ priority or '—' }}</div>
-        </div>
-        {% if due_date %}
-        <div style="flex: 1;">
-            <div class="label">تاريخ الاستحقاق</div>
-            <div class="value">{{ due_date }}</div>
-        </div>
-        {% endif %}
-    </div>
-</div>
+{% set task_value %}{{ task_title }}{% if task_details %}<br><span style="font-size: 14px; font-weight: 400; color: #71717a;">{{ task_details }}</span>{% endif %}{% endset %}
+{{ c.info_box(
+  c.field("المهمة", task_value) ~
+  c.field_pair(
+    "الأولوية", priority | humanize_label(locale) if priority else "—",
+    "تاريخ الاستحقاق", (due_date | human_date(locale)) if due_date else "—"
+  )
+) }}
 {% endblock %}
 
 {% block footer %}
-<p>هذا إشعار داخلي للموظفين.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">هذا إشعار داخلي للموظفين.</p>
 {% endblock %}

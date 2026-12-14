@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Appointment rescheduled - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -10,40 +11,31 @@
 <p>Your appointment at <strong>{{ clinic_name | default(product_name) }}</strong> has a new date and time:</p>
 
 {% if old_appointment_date and old_appointment_time %}
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Previous date</div>
-            <div class="value">{{ old_appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Previous time</div>
-            <div class="value">{{ old_appointment_time }}</div>
-        </div>
-    </div>
-</div>
+<p style="font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a; margin-bottom: 8px;">Previous appointment</p>
+{{ c.info_box(
+  c.field_pair(
+    "Date", old_appointment_date | human_date(locale),
+    "Time", old_appointment_time | human_time(locale)
+  )
+) }}
 {% endif %}
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">New date</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">New time</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Professional</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+<p style="font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a; margin-bottom: 8px;">New appointment</p>
+{{ c.info_box(
+  c.field_pair(
+    "Date", appointment_date | human_date(locale),
+    "Time", appointment_time | human_time(locale)
+  ) ~
+  (c.field("Dental professional", professional_name) if professional_name else "")
+) }}
 
 <p>If this new time does not work for you, please contact us as soon as possible.</p>
+
+{% if add_to_calendar %}
+<p style="font-size: 13px; color: #71717a; margin-bottom: 8px;">An updated calendar invite is attached to this email, or add it online:</p>
+{{ c.button_row([
+  (add_to_calendar.google_url, "Google Calendar"),
+  (add_to_calendar.outlook_url, "Outlook.com"),
+]) }}
+{% endif %}
 {% endblock %}

@@ -1,71 +1,49 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}الملخص اليومي - {{ clinic_name }}{% endblock %}
 
 {% block content %}
-<h2>ملخص اليوم {{ today }}</h2>
+<h2>ملخص يوم {{ today }}</h2>
 
 {% if appointments is not none %}
-<h3>مواعيد اليوم ({{ appointments | length }})</h3>
+<h3 style="font-size: 15px; margin: 24px 0 8px;">مواعيد اليوم ({{ appointments | length }})</h3>
 {% if appointments %}
-<div class="info-box">
-    {% for a in appointments %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">{{ a.start_time[11:16] if a.start_time else '' }}</div>
-            <div class="value">{{ a.patient_name or '—' }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">الحالة</div>
-            <div class="value">{{ a.status }}</div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
+{% set lines %}
+{% for a in appointments %}
+{{ c.field_pair(a.start_time[11:16] if a.start_time else "", a.patient_name or "—", "الحالة", a.status | humanize_label(locale)) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% else %}
 <p>لا توجد مواعيد مجدولة لهذا اليوم.</p>
 {% endif %}
 {% endif %}
 
 {% if recalls is not none %}
-<h3>متابعات متأخرة ({{ recalls | length }})</h3>
+<h3 style="font-size: 15px; margin: 24px 0 8px;">متابعات متأخرة ({{ recalls | length }})</h3>
 {% if recalls %}
-<div class="info-box">
-    {% for r in recalls %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">{{ r.reason }}</div>
-            <div class="value">{{ r.patient_name or '—' }}{% if r.phone %} · {{ r.phone }}{% endif %}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">الأولوية</div>
-            <div class="value">{{ r.priority }}</div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
+{% set lines %}
+{% for r in recalls %}
+{% set patient_cell %}{{ r.patient_name or "—" }}{% if r.phone %} &middot; {{ r.phone }}{% endif %}{% endset %}
+{{ c.field_pair(r.reason, patient_cell, "الأولوية", r.priority | humanize_label(locale)) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% else %}
 <p>لا توجد متابعات متأخرة.</p>
 {% endif %}
 {% endif %}
 
 {% if budgets is not none %}
-<h3>عروض أسعار بانتظار الرد ({{ budgets | length }})</h3>
+<h3 style="font-size: 15px; margin: 24px 0 8px;">عروض أسعار بانتظار الرد ({{ budgets | length }})</h3>
 {% if budgets %}
-<div class="info-box">
-    {% for b in budgets %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">{{ b.number }}</div>
-            <div class="value">{{ b.patient_name or '—' }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">المبلغ</div>
-            <div class="value">{{ b.total }}</div>
-        </div>
-    </div>
-    {% endfor %}
-</div>
+{% set lines %}
+{% for b in budgets %}
+{{ c.field_pair(b.number, b.patient_name or "—", "المبلغ", b.total | money(currency, locale)) }}
+{% endfor %}
+{% endset %}
+{{ c.info_box(lines) }}
 {% else %}
 <p>لا توجد عروض أسعار بانتظار الرد.</p>
 {% endif %}

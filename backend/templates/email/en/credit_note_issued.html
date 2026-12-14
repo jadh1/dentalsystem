@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Credit note - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,18 +10,12 @@
 
 <p>A credit note has been issued by <strong>{{ clinic_name | default(product_name) }}</strong>{% if original_invoice_number %} for invoice <strong>#{{ original_invoice_number }}</strong>{% endif %}:</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Credit note number</div>
-            <div class="value">#{{ credit_note_number }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Amount</div>
-            <div class="value">{{ total }}</div>
-        </div>
-    </div>
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Credit note number", "#" ~ credit_note_number,
+    "Amount", total | money(currency, locale)
+  )
+) }}
 
 <p>Please contact us if you have any questions about this credit note.</p>
 {% endblock %}

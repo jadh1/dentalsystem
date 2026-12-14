@@ -1,62 +1,30 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
-{% block title %}Confirmation de rendez-vous - {{ clinic_name }}{% endblock %}
+{% block title %}Confirmation de rendez-vous - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>Bonjour {{ patient_name }},</h2>
+<h2>Confirmation de rendez-vous</h2>
 
-<p>Votre rendez-vous a été confirmé. Voici les détails :</p>
+<p>Bonjour {{ patient_name }},</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Heure</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div>
-            <div class="label">Professionnel</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-    {% if cabinet_name %}
-    <div class="info-row">
-        <div>
-            <div class="label">Cabinet</div>
-            <div class="value">{{ cabinet_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-    {% if treatment_type %}
-    <div class="info-row">
-        <div>
-            <div class="label">Traitement</div>
-            <div class="value">{{ treatment_type }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+<p>Nous confirmons votre rendez-vous chez <strong>{{ clinic_name | default(product_name) }}</strong> :</p>
 
-{% if notes %}
-<div class="alert alert-info">
-    <strong>Notes :</strong> {{ notes }}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Date du rendez-vous", appointment_date | human_date(locale),
+    "Heure du rendez-vous", appointment_time | human_time(locale)
+  ) ~
+  (c.field("Professionnel de santé", professional_name) if professional_name else "")
+) }}
+
+<p>Si vous devez annuler ou reprogrammer, merci de nous contacter dès que possible.</p>
+
+{% if add_to_calendar %}
+<p style="font-size: 13px; color: #71717a; margin-bottom: 8px;">Une invitation calendrier est jointe à cet e-mail (s'ouvre directement dans Apple Mail et Outlook), ou ajoutez-la en ligne :</p>
+{{ c.button_row([
+  (add_to_calendar.google_url, "Google Agenda"),
+  (add_to_calendar.outlook_url, "Outlook.com"),
+]) }}
 {% endif %}
-
-<p>Merci d'arriver 10 minutes avant votre rendez-vous. Si vous devez annuler ou reprogrammer, prévenez-nous au moins 24 heures à l'avance.</p>
-
-{% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">Appeler la clinique</a>
-</div>
-{% endif %}
-
-<p>À bientôt !</p>
 {% endblock %}

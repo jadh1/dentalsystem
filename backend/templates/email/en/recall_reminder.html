@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Your next check-up at {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -7,14 +8,12 @@
 
 <p>Hello {{ patient_name }},</p>
 
-<p>We've scheduled your next check-up{% if due_month %} for <strong>{{ due_month }}</strong>{% endif %}{% if reason %} ({{ reason }}){% endif %} at <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
+<p>We've scheduled your next check-up{% if due_month %} for <strong>{{ due_month }}</strong>{% endif %}{% if reason %} ({{ reason | humanize_label(locale) }}){% endif %} at <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
 
 <p>Get in touch with us to book a time that works for you.</p>
 
 {% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">Book my appointment</a>
-</div>
+{{ c.button("tel:" ~ clinic_phone, "Book my appointment") }}
 {% endif %}
 
 <p>If you have any questions, don't hesitate to contact us.</p>

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Appointment confirmation - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -9,26 +10,21 @@
 
 <p>We confirm your appointment at <strong>{{ clinic_name | default(product_name) }}</strong>:</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Date</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Time</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Professional</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Appointment date", appointment_date | human_date(locale),
+    "Appointment time", appointment_time | human_time(locale)
+  ) ~
+  (c.field("Dental professional", professional_name) if professional_name else "")
+) }}
 
 <p>If you need to reschedule or cancel, please contact us as soon as possible.</p>
+
+{% if add_to_calendar %}
+<p style="font-size: 13px; color: #71717a; margin-bottom: 8px;">A calendar invite is attached to this email (opens directly in Apple Mail and Outlook desktop), or add it online:</p>
+{{ c.button_row([
+  (add_to_calendar.google_url, "Google Calendar"),
+  (add_to_calendar.outlook_url, "Outlook.com"),
+]) }}
+{% endif %}
 {% endblock %}

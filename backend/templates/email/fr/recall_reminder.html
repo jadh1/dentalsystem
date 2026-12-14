@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Votre prochain contrôle chez {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -7,14 +8,12 @@
 
 <p>Bonjour {{ patient_name }},</p>
 
-<p>Nous avons programmé votre prochain contrôle{% if due_month %} pour <strong>{{ due_month }}</strong>{% endif %}{% if reason %} ({{ reason }}){% endif %} chez <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
+<p>Nous avons programmé votre prochain contrôle{% if due_month %} pour <strong>{{ due_month }}</strong>{% endif %}{% if reason %} ({{ reason | humanize_label(locale) }}){% endif %} chez <strong>{{ clinic_name | default(product_name) }}</strong>.</p>
 
 <p>Contactez-nous pour réserver un créneau qui vous convient.</p>
 
 {% if clinic_phone %}
-<div class="button-container">
-    <a href="tel:{{ clinic_phone }}" class="button">Prendre rendez-vous</a>
-</div>
+{{ c.button("tel:" ~ clinic_phone, "Prendre rendez-vous") }}
 {% endif %}
 
 <p>N'hésitez pas à nous contacter si vous avez des questions.</p>

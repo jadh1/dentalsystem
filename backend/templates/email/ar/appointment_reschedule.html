@@ -1,47 +1,41 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}إعادة جدولة الموعد - {{ clinic_name | default(product_name) }}{% endblock %}
 
 {% block content %}
-<h2>مرحباً {{ patient_name }}،</h2>
+<h2>تمت إعادة جدولة موعدك</h2>
 
-<p>نود إعلامك بأنه تمت إعادة جدولة موعدك.</p>
+<p>مرحباً {{ patient_name }}،</p>
+
+<p>تم تحديد موعد جديد لموعدك في <strong>{{ clinic_name | default(product_name) }}</strong>:</p>
 
 {% if old_appointment_date and old_appointment_time %}
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">التاريخ السابق</div>
-            <div class="value">{{ old_appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">الوقت السابق</div>
-            <div class="value">{{ old_appointment_time }}</div>
-        </div>
-    </div>
-</div>
+<p style="font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a; margin-bottom: 8px;">الموعد السابق</p>
+{{ c.info_box(
+  c.field_pair(
+    "التاريخ", old_appointment_date | human_date(locale),
+    "الوقت", old_appointment_time | human_time(locale)
+  )
+) }}
 {% endif %}
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">التاريخ الجديد</div>
-            <div class="value">{{ appointment_date }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">الوقت الجديد</div>
-            <div class="value">{{ appointment_time }}</div>
-        </div>
-    </div>
-    {% if professional_name %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">الطبيب</div>
-            <div class="value">{{ professional_name }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+<p style="font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a; margin-bottom: 8px;">الموعد الجديد</p>
+{{ c.info_box(
+  c.field_pair(
+    "التاريخ", appointment_date | human_date(locale),
+    "الوقت", appointment_time | human_time(locale)
+  ) ~
+  (c.field("الطبيب", professional_name) if professional_name else "")
+) }}
 
 <p>إذا لم يناسبك هذا الوقت الجديد، يرجى التواصل معنا في أقرب وقت ممكن.</p>
+
+{% if add_to_calendar %}
+<p style="font-size: 13px; color: #71717a; margin-bottom: 8px;">تم إرفاق دعوة تقويم محدّثة بهذه الرسالة، أو أضفها عبر الإنترنت:</p>
+{{ c.button_row([
+  (add_to_calendar.google_url, "تقويم Google"),
+  (add_to_calendar.outlook_url, "Outlook.com"),
+]) }}
+{% endif %}
 {% endblock %}

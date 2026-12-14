@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Avoir - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -7,20 +8,14 @@
 
 <p>Bonjour {{ patient_name }},</p>
 
-<p>Un avoir a été émis par <strong>{{ clinic_name | default(product_name) }}</strong>{% if original_invoice_number %} pour la facture <strong>#{{ original_invoice_number }}</strong>{% endif %} :</p>
+<p>Un avoir a été émis par <strong>{{ clinic_name | default(product_name) }}</strong>{% if original_invoice_number %} pour la facture <strong>n° {{ original_invoice_number }}</strong>{% endif %} :</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">N° d'avoir</div>
-            <div class="value">#{{ credit_note_number }}</div>
-        </div>
-        <div style="flex: 1;">
-            <div class="label">Montant</div>
-            <div class="value">{{ total }}</div>
-        </div>
-    </div>
-</div>
+{{ c.info_box(
+  c.field_pair(
+    "Numéro d'avoir", "n° " ~ credit_note_number,
+    "Montant", total | money(currency, locale)
+  )
+) }}
 
-<p>Contactez-nous si vous avez des questions concernant cet avoir.</p>
+<p>N'hésitez pas à nous contacter pour toute question concernant cet avoir.</p>
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Email delivery is failing{% endblock %}
 
@@ -9,24 +10,14 @@
 
 <p><strong>{{ clinic_name }}</strong> has had repeated email delivery failures. Patients and staff may not be receiving notifications (appointment reminders, invoices, password resets, and similar messages).</p>
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Notification type</div>
-            <div class="value">{{ template_key or '—' }}</div>
-        </div>
-    </div>
-    {% if error_message %}
-    <div class="info-row">
-        <div class="label">Error detail</div>
-        <div class="value">{{ error_message }}</div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field("Notification type", (template_key | humanize_label(locale)) if template_key else "—") ~
+  (c.field("Error detail", error_message) if error_message else "")
+) }}
 
 <p>Check your clinic's email settings (sender, SMTP configuration, or provider status) and resend any critical messages once resolved. Further failures will not trigger another alert for 30 minutes.</p>
 {% endblock %}
 
 {% block footer %}
-<p>This is an internal administrator notification.</p>
+<p style="margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 13px; color: #71717a;">This is an internal administrator notification.</p>
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as c %}
 
 {% block title %}Invoice rejected by AEAT - action required - {{ clinic_name | default(product_name) }}{% endblock %}
 
@@ -7,40 +8,15 @@
 
 <p>Hello {{ admin_name }},</p>
 
-<div class="alert alert-error">
-    <strong>Action required:</strong> An invoice has been rejected by the Spanish Tax Agency (AEAT).
-</div>
+{% set rejected_text %}<strong>Action required:</strong> An invoice has been rejected by the Spanish Tax Agency (AEAT).{% endset %}
+{{ c.alert(rejected_text, "error") }}
 
-<div class="info-box">
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Invoice</div>
-            <div class="value">{{ invoice_number }}</div>
-        </div>
-    </div>
-    {% if codigo_error %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Error code</div>
-            <div class="value">{{ codigo_error }}</div>
-        </div>
-    </div>
-    {% endif %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Description</div>
-            <div class="value">{{ friendly_message }}</div>
-        </div>
-    </div>
-    {% if field %}
-    <div class="info-row">
-        <div style="flex: 1;">
-            <div class="label">Affected field</div>
-            <div class="value">{{ field }}</div>
-        </div>
-    </div>
-    {% endif %}
-</div>
+{{ c.info_box(
+  c.field("Invoice", invoice_number) ~
+  (c.field("Error code", codigo_error) if codigo_error else "") ~
+  c.field("Description", friendly_message) ~
+  (c.field("Affected field", field) if field else "")
+) }}
 
 {% if suggested_cta %}
 <p><strong>Recommended action:</strong> {{ suggested_cta }}</p>
