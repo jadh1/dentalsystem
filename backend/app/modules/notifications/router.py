@@ -207,7 +207,7 @@ async def list_templates(
         include_system=include_system,
     )
     return PaginatedApiResponse(
-        data=[EmailTemplateResponse.model_validate(t) for t in templates],
+        data=[EmailTemplateResponse(**t) for t in templates],
         total=total,
         page=page,
         page_size=page_size,
@@ -253,7 +253,10 @@ async def create_template(
             detail=f"Template '{data.template_key}' for locale '{data.locale}' already exists",
         )
 
-    template = await NotificationService.create_template(db, ctx.clinic_id, data.model_dump())
+    try:
+        template = await NotificationService.create_template(db, ctx.clinic_id, data.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     return ApiResponse(data=EmailTemplateResponse.model_validate(template))
 
 

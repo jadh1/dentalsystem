@@ -21,6 +21,7 @@ from app.core.events import EventType, event_bus
 from app.core.utils.dates import clinic_day_bounds_for, clinic_zone_for
 
 from .channels import Channel, OutboundMessage, SendStatus, channel_registry
+from .email_template_catalog import EMAIL_LOCALES
 from .models import CommunicationMessage
 from .service import NotificationService, resolve_clinic_communication_locale
 
@@ -360,6 +361,22 @@ class NotificationGateway:
                 db, clinic_id, notification_type, locale, channel=channel.value
             )
             resolved_subject = template.subject if template else None
+            # Communications Repair Program, Stage 1: with zero DB template
+            # rows (today's reality for almost every email type), this used
+            # to fall straight through to None, and channels/email_adapter
+            # .py's own last-resort fallback is a hardcoded, unlocalized
+            # "Notificación: {key}" -- every patient-facing email without a
+            # DB override was getting a wrong-language, generic subject
+            # line. The real templates already carry a correct, localized
+            # subject in their own `{% block title %}`; read it from there
+            # instead of leaving this to a bare placeholder. Scoped to
+            # EMAIL_LOCALES (en/fr/ar) -- the other 10 locale directories
+            # under templates/email/ are a separate, out-of-scope gap (see
+            # the ledger's Stage 1 closure report).
+            if resolved_subject is None and channel == Channel.EMAIL and locale in EMAIL_LOCALES:
+                from app.core.email import email_service
+
+                resolved_subject = email_service.render_default_subject(notification_type, locale)
 
         # Quiet hours: a message due now, during the clinic's configured
         # window, is deferred (next_attempt_at pushed to when the window

@@ -11,7 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
 
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader, meta, select_autoescape
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email.providers.base import (
@@ -28,6 +28,26 @@ logger = logging.getLogger(__name__)
 
 # Template directory path
 TEMPLATES_DIR = Path(__file__).parent.parent.parent.parent / "templates" / "email"
+
+#: Context keys ``send_templated`` (and ``_render_template``'s own render
+#: call) always injects before a template ever sees its context — never a
+#: "required variable" a caller must supply, so the Communications Repair
+#: Program's required-variable introspection (``EmailService
+#: .required_variables``) subtracts exactly this set rather than a
+#: hand-maintained duplicate of it.
+_ALWAYS_PROVIDED_CONTEXT_KEYS = frozenset(
+    {
+        "product_name",
+        "currency",
+        "clinic_logo",
+        "brand_color",
+        "clinic_email",
+        "clinic_phone",
+        "clinic_address",
+        "locale",
+        "rtl",
+    }
+)
 
 
 _MAX_DOMAIN_STALENESS = timedelta(hours=48)
@@ -908,6 +928,119 @@ class EmailService:
 
         logger.warning(f"Template not found: {template_key}.{extension} for locale {locale}")
         return None
+
+    def render_default_subject(self, template_key: str, locale: str) -> str | None:
+        """Render a template's own ``{% block title %}`` as its default
+        subject line — the Communications Repair Program's Stage 1 fix for
+        a real bug: the gateway's subject fallback (``gateway.py``'s
+        ``enqueue``) was ``None`` for every notification type with no
+        ``NotificationTemplate`` DB row (today, nearly all of them), which
+        ``channels/email_adapter.py`` then papered over with a hardcoded,
+        unlocalized ``"Notificación: {template_key}"``.
+
+        Every one of the 22 real templates already carries a well-written,
+        per-locale subject in its own ``title`` block — this reads THAT,
+        through the one Jinja environment every other render goes through,
+        instead of adding a second, hand-maintained subject registry that
+        could drift from the template content. ``clinic_name`` is left
+        unset so the template's own ``| default(product_name)`` fallback
+        applies, exactly as it does for a real send missing that key.
+        """
+        self._initialize()
+        if not self._jinja_env:
+            return None
+        try:
+            template = self._jinja_env.get_template(f"{locale}/{template_key}.html")
+        except Exception:
+            return None
+        if "title" not in template.blocks:
+            return None
+        from app.config import settings
+
+        context = {
+            "product_name": settings.DENTISFLOW_PRODUCT_NAME,
+            "locale": locale,
+            "rtl": locale == "ar",
+        }
+        try:
+            ctx = template.new_context(context)
+            return "".join(template.blocks["title"](ctx)).strip() or None
+        except Exception:
+            logger.warning(f"Failed to render title block for {template_key}/{locale}")
+            return None
+
+    def read_source(self, template_key: str, locale: str, extension: str = "html") -> str | None:
+        """The literal, unrendered file content for ``{locale}/{template_key}
+        .{extension}`` -- used to seed a clinic's override with the real
+        current default instead of a blank form (Communications Repair
+        Program, Stage 1: "editing a system template must create the
+        appropriate scoped override... seeded from the real file-based
+        content"). Safe to store verbatim as a ``NotificationTemplate
+        .body_html``/``body_text`` override: both are later rendered via
+        ``self._jinja_env.from_string(...)`` (see ``_render_template``'s
+        ``custom_template`` branch), the same environment and loader this
+        method reads from, so a literal ``{% extends "base.html" %}`` or
+        macro import in the source resolves identically either way.
+        """
+        self._initialize()
+        if not self._jinja_env or not self._jinja_env.loader:
+            return None
+        try:
+            source, _, _ = self._jinja_env.loader.get_source(
+                self._jinja_env, f"{locale}/{template_key}.{extension}"
+            )
+        except Exception:
+            return None
+        return source
+
+    def required_variables(self, template_key: str, locale: str) -> set[str] | None:
+        """The context keys ``{locale}/{template_key}.html`` actually
+        references, derived from the template's own source via Jinja's
+        static analyzer (``meta.find_undeclared_variables``) rather than a
+        second, hand-written manifest that could silently drift from the
+        real file. Returns ``None`` when the file doesn't exist (so a
+        caller can distinguish "no variables needed" from "no such
+        template") rather than an empty set for both.
+
+        ``find_undeclared_variables`` is a conservative heuristic, not a
+        real scope analyzer (the Jinja docs say as much) -- confirmed
+        live: every one of this project's templates does
+        ``{% import "_macros.html" as c %}`` plus
+        ``{% set lines %}...{% endset %}``-style capture blocks, and both
+        the import alias and the capture-block target came back flagged
+        as "undeclared" even though they're plainly assigned within the
+        template itself. Walked the AST directly for
+        ``Assign``/``AssignBlock``/``Import`` targets and subtract those
+        too, rather than accept the false positives.
+        """
+        self._initialize()
+        if not self._jinja_env or not self._jinja_env.loader:
+            return None
+        try:
+            source, _, _ = self._jinja_env.loader.get_source(
+                self._jinja_env, f"{locale}/{template_key}.html"
+            )
+        except Exception:
+            return None
+        try:
+            ast = self._jinja_env.parse(source)
+        except Exception:
+            logger.warning(f"Failed to parse {template_key}/{locale} for variable introspection")
+            return None
+
+        from jinja2 import nodes
+
+        declared: set[str] = set()
+        for node in ast.find_all((nodes.Assign, nodes.AssignBlock)):
+            if isinstance(node.target, nodes.Name):
+                declared.add(node.target.name)
+        for node in ast.find_all(nodes.Import):
+            # Jinja's own `Import.target` is a plain `str` (the alias),
+            # not a `Name` node -- unlike Assign/AssignBlock above.
+            if isinstance(node.target, str):
+                declared.add(node.target)
+
+        return meta.find_undeclared_variables(ast) - _ALWAYS_PROVIDED_CONTEXT_KEYS - declared
 
     async def health_check(self) -> bool:
         """Check if the email service is healthy.

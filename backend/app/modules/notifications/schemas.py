@@ -47,13 +47,23 @@ class EmailTemplateUpdate(BaseModel):
 
 
 class EmailTemplateResponse(EmailTemplateBase):
-    """Schema for email template response."""
+    """Schema for email template response.
 
-    id: UUID
+    ``id``/``created_at``/``updated_at`` are nullable because the
+    Communications Repair Program's Stage 1 catalog (``list_templates``)
+    returns a resolved entry for every one of the 22 known template keys
+    even when no ``notification_templates`` DB row exists for it yet --
+    ``source="file"`` in that case, with no row to carry an id or
+    timestamps. ``source="db_system"``/``"override"`` always carry a real
+    id and timestamps, unchanged from before.
+    """
+
+    id: UUID | None = None
     clinic_id: UUID | None
     is_system: bool
-    created_at: datetime
-    updated_at: datetime
+    source: Literal["file", "db_system", "override"] = "db_system"
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 

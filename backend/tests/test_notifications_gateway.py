@@ -166,6 +166,43 @@ async def test_enqueue_then_dispatch_sends_email(db_session, test_patient):
 
 
 @pytest.mark.asyncio
+async def test_enqueue_with_no_db_template_uses_the_real_localized_subject(
+    db_session, test_patient
+):
+    """Communications Repair Program, Stage 1 regression guard.
+
+    Before this fix, a notification type with no ``notification_templates``
+    DB row (true for every email type in a fresh deployment -- no clinic
+    has ever created an override) enqueued with ``subject=None``, and
+    ``channels/email_adapter.py``'s own last-resort fallback papered over
+    it with a hardcoded, unlocalized "Notificación: {key}" -- wrong
+    language for anything but Spanish, and generic even then. No
+    ``_email_template`` call here on purpose: this is exactly the
+    "zero DB rows" state the real system is in today.
+    """
+    from sqlalchemy import text
+
+    await db_session.execute(
+        text('UPDATE clinics SET settings = \'{"communication_language": "fr"}\' WHERE id = :id'),
+        {"id": test_patient.clinic_id},
+    )
+    await db_session.commit()
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "welcome",
+        context={},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg is not None
+    assert msg.subject == email_service.render_default_subject("welcome", "fr")
+    assert msg.subject is not None
+    assert "Notificación" not in msg.subject
+
+
+@pytest.mark.asyncio
 async def test_skipped_send_is_recorded_not_retried(monkeypatch, db_session, test_patient):
     """A skipped send (EMAIL_ENABLED=false) is not a failure (#614)."""
     from app.config import settings as app_settings

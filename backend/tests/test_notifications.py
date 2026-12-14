@@ -489,6 +489,58 @@ async def test_create_custom_template(client: AsyncClient, auth_headers: dict, t
 
 
 @pytest.mark.asyncio
+async def test_list_templates_shows_all_22_email_keys_with_zero_db_rows(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """Communications Repair Program, Stage 1 regression guard.
+
+    Before this fix, ``GET /templates`` only ever queried
+    ``notification_templates`` -- with zero email rows (true for every
+    fresh clinic, including this test's own), the admin UI showed
+    nothing at all for the 22 real, file-based system templates. No
+    override is created anywhere in this test; the catalog must still
+    be complete.
+    """
+    response = await client.get(
+        "/api/v1/notifications/templates",
+        params={"locale": "en", "page_size": 100},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 22
+    for entry in body["data"]:
+        assert entry["source"] == "file"
+        assert entry["id"] is None
+        assert entry["is_system"] is True
+        assert entry["subject"], f"{entry['template_key']} has no resolved subject"
+        assert entry["body_html"], f"{entry['template_key']} has no resolved body"
+
+
+@pytest.mark.asyncio
+async def test_activating_an_override_missing_a_required_variable_is_rejected(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """``welcome``/en genuinely needs ``patient_name`` and ``clinic_name``
+    (confirmed via EmailService.required_variables) -- an override that
+    drops both must not be allowed to go active."""
+    response = await client.post(
+        "/api/v1/notifications/templates",
+        json={
+            "template_key": "welcome",
+            "locale": "en",
+            "subject": "Welcome!",
+            "body_html": "<p>Hi there, welcome aboard.</p>",
+            "is_active": True,
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert "patient_name" in response.json()["message"]
+    assert "clinic_name" in response.json()["message"]
+
+
+@pytest.mark.asyncio
 async def test_cannot_delete_system_template(
     client: AsyncClient, auth_headers: dict, db_session: AsyncSession, test_clinic
 ):

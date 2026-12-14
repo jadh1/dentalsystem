@@ -1140,41 +1140,12 @@ export interface BudgetVersionList {
 // Notification Types
 // ============================================================================
 
-export interface EmailTemplate {
-  id: string
-  clinic_id?: string
-  template_key: string
-  locale: string
-  subject: string
-  body_html: string
-  body_text?: string
-  variables?: Record<string, unknown>
-  description?: string
-  is_system: boolean
-  is_active: boolean
-  created_at: string
-  updated_at: string
-}
-
-export interface EmailTemplateCreate {
-  template_key: string
-  locale?: string
-  subject: string
-  body_html: string
-  body_text?: string
-  variables?: Record<string, unknown>
-  description?: string
-  is_active?: boolean
-}
-
-export interface EmailTemplateUpdate {
-  subject?: string
-  body_html?: string
-  body_text?: string
-  variables?: Record<string, unknown>
-  description?: string
-  is_active?: boolean
-}
+// EmailTemplate/EmailTemplateCreate/EmailTemplateUpdate used to be
+// declared here too, duplicating (and drifting from) the real contract
+// in notifications/frontend/composables/useEmailTemplates.ts -- that
+// file's own types are the only ones actually imported anywhere
+// (confirmed by grep, Communications Repair Program Stage 1). Removed
+// rather than kept in sync by hand.
 
 export interface NotificationPreference {
   id: string

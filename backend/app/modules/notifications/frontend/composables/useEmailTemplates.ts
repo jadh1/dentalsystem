@@ -8,7 +8,7 @@ import { errorMessage } from '~~/app/utils/error'
 import type { ApiResponse, PaginatedResponse } from '~~/app/types'
 
 export interface EmailTemplate {
-  id: string
+  id: string | null
   clinic_id: string | null
   template_key: string
   channel: string
@@ -21,8 +21,12 @@ export interface EmailTemplate {
   description: string | null
   is_active: boolean
   is_system: boolean
-  created_at: string
-  updated_at: string
+  /** "file" = a real template with no DB row yet (Communications Repair
+   *  Program Stage 1 catalog); "db_system" = a legacy system DB row (none
+   *  exist today); "override" = this clinic's own customization. */
+  source: 'file' | 'db_system' | 'override'
+  created_at: string | null
+  updated_at: string | null
 }
 
 export interface EmailTemplateUpdate {

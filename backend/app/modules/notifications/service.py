@@ -13,6 +13,7 @@ from app.core.email import EmailResult, email_service
 from app.core.i18n_names import catalog_name
 
 from .channels import channel_registry
+from .email_template_catalog import EMAIL_LOCALES, EMAIL_TEMPLATE_KEYS
 from .models import (
     ClinicNotificationSettings,
     ClinicSmtpSettings,
@@ -63,6 +64,56 @@ class NotificationService:
     # ========================================================================
 
     @staticmethod
+    def _row_to_dict(row: NotificationTemplate) -> dict:
+        return {
+            "id": row.id,
+            "clinic_id": row.clinic_id,
+            "channel": row.channel,
+            "template_key": row.template_key,
+            "locale": row.locale,
+            "subject": row.subject,
+            "body_html": row.body_html,
+            "body_text": row.body_text,
+            "provider_template_name": row.provider_template_name,
+            "variables": row.variables,
+            "description": row.description,
+            "is_active": row.is_active,
+            "is_system": row.is_system,
+            "source": "override" if row.clinic_id is not None else "db_system",
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }
+
+    @staticmethod
+    def _virtual_email_entry(template_key: str, locale: str) -> dict:
+        """A catalog entry for an (email) template key/locale with no DB
+        row at all -- the Communications Repair Program Stage 1 fix for
+        the admin UI showing nothing for email (it only ever queried
+        ``notification_templates``, which has zero email rows today).
+        ``body_html``/``body_text`` carry the real file's literal source
+        (not a rendered preview) so editing one seeds the override with
+        actual content instead of a blank form.
+        """
+        return {
+            "id": None,
+            "clinic_id": None,
+            "channel": "email",
+            "template_key": template_key,
+            "locale": locale,
+            "subject": email_service.render_default_subject(template_key, locale),
+            "body_html": email_service.read_source(template_key, locale, "html"),
+            "body_text": email_service.read_source(template_key, locale, "txt"),
+            "provider_template_name": None,
+            "variables": None,
+            "description": None,
+            "is_active": True,
+            "is_system": True,
+            "source": "file",
+            "created_at": None,
+            "updated_at": None,
+        }
+
+    @staticmethod
     async def list_templates(
         db: AsyncSession,
         clinic_id: UUID,
@@ -70,45 +121,72 @@ class NotificationService:
         page_size: int = 20,
         locale: str | None = None,
         include_system: bool = True,
-    ) -> tuple[list[NotificationTemplate], int]:
-        """List email templates for a clinic.
+        channel: str = "email",
+    ) -> tuple[list[dict], int]:
+        """List templates for a clinic.
 
-        Returns clinic-specific templates and optionally system templates.
+        For ``channel="email"`` (the admin Email Templates page -- its
+        only caller) this is the Stage 1 authoritative catalog: every one
+        of the 22 known template keys, for each of the 3 supported
+        locales (``email_template_catalog.EMAIL_LOCALES``), always
+        appears -- backed by a clinic override or a system DB row when
+        one exists, and by the real file content otherwise. A caller
+        asking for a locale outside that set still sees any real DB rows
+        that happen to exist for it (there are none today), just no
+        virtual entries synthesized for it.
+
+        Any other channel (today: none use this function -- WhatsApp's
+        own provider-template rows are managed through
+        ``upsert_provider_template``/the whatsapp_kapso module's own
+        router, never this one) falls back to the original plain-DB-query
+        behavior, unchanged, so a future caller for a different channel
+        is not silently handed email-shaped virtual rows.
         """
-        # Build base query
-        conditions = []
-
+        conditions = [NotificationTemplate.channel == channel]
         if include_system:
-            # Include system templates and clinic templates
             conditions.append(
                 (NotificationTemplate.clinic_id == clinic_id)
                 | (NotificationTemplate.clinic_id.is_(None))
             )
         else:
             conditions.append(NotificationTemplate.clinic_id == clinic_id)
-
         if locale:
             conditions.append(NotificationTemplate.locale == locale)
 
-        # Count total
-        count_query = select(func.count()).select_from(NotificationTemplate)
-        for condition in conditions:
-            count_query = count_query.where(condition)
-        total_result = await db.execute(count_query)
-        total = total_result.scalar() or 0
-
-        # Get items
-        query = select(NotificationTemplate).order_by(
-            NotificationTemplate.template_key, NotificationTemplate.locale, NotificationTemplate.id
-        )
+        query = select(NotificationTemplate)
         for condition in conditions:
             query = query.where(condition)
+        rows = list((await db.execute(query)).scalars().all())
 
-        query = query.offset((page - 1) * page_size).limit(page_size)
-        result = await db.execute(query)
-        items = list(result.scalars().all())
+        if channel != "email":
+            total = len(rows)
+            paged = rows[(page - 1) * page_size : (page - 1) * page_size + page_size]
+            return [NotificationService._row_to_dict(t) for t in paged], total
 
-        return items, total
+        by_key_locale: dict[tuple[str, str], NotificationTemplate] = {}
+        for row in rows:
+            existing = by_key_locale.get((row.template_key, row.locale))
+            # A clinic-owned override always wins over a system row for
+            # the same (key, locale) -- matches get_template's own
+            # clinic-specific-before-system precedence.
+            if existing is None or (existing.clinic_id is None and row.clinic_id is not None):
+                by_key_locale[(row.template_key, row.locale)] = row
+
+        catalog: dict[tuple[str, str], dict] = {
+            key_locale: NotificationService._row_to_dict(row)
+            for key_locale, row in by_key_locale.items()
+        }
+        for key in EMAIL_TEMPLATE_KEYS:
+            for loc in EMAIL_LOCALES:
+                if locale and loc != locale:
+                    continue
+                if (key, loc) not in catalog:
+                    catalog[(key, loc)] = NotificationService._virtual_email_entry(key, loc)
+
+        items = sorted(catalog.values(), key=lambda d: (d["template_key"], d["locale"]))
+        total = len(items)
+        paged = items[(page - 1) * page_size : (page - 1) * page_size + page_size]
+        return paged, total
 
     @staticmethod
     async def get_template(
@@ -165,12 +243,54 @@ class NotificationService:
         return result.scalar_one_or_none()
 
     @staticmethod
+    def validate_required_variables(
+        template_key: str, locale: str, body_html: str | None, subject: str | None
+    ) -> list[str]:
+        """Missing required-variable names, or ``[]`` if none are missing.
+
+        Only meaningful for an (email) key/locale this program's catalog
+        actually covers (``EMAIL_LOCALES``) -- ``required_variables``
+        introspects the real file template, so there is nothing to check
+        a customization against outside that set, and this returns ``[]``
+        (not an error) rather than block a locale Stage 1 was never
+        scoped to validate.
+
+        A substring check against the rendered ``{{ name }}``/
+        ``{{name}}`` spelling is a deliberately simple proxy for "this
+        override actually uses the variable" -- exact re-parsing of the
+        clinic's own edited Jinja would duplicate ``required_variables``
+        itself; this just needs to catch the real failure mode (an admin
+        deletes a line referencing ``{{ patient_name }}`` and the
+        rendered email quietly addresses no one).
+        """
+        if locale not in EMAIL_LOCALES:
+            return []
+        required = email_service.required_variables(template_key, locale)
+        if not required:
+            return []
+        haystack = (body_html or "") + (subject or "")
+        return sorted(
+            name
+            for name in required
+            if f"{{{{ {name}" not in haystack and f"{{{{{name}" not in haystack
+        )
+
+    @staticmethod
     async def create_template(
         db: AsyncSession,
         clinic_id: UUID,
         data: dict,
     ) -> NotificationTemplate:
         """Create a new email template for a clinic."""
+        if data.get("is_active", True) and data.get("channel", "email") == "email":
+            missing = NotificationService.validate_required_variables(
+                data["template_key"], data["locale"], data.get("body_html"), data.get("subject")
+            )
+            if missing:
+                raise ValueError(
+                    f"Cannot activate template: missing required variable(s): {', '.join(missing)}"
+                )
+
         template = NotificationTemplate(
             clinic_id=clinic_id,
             is_system=False,
@@ -190,6 +310,21 @@ class NotificationService:
         """Update an email template."""
         if template.is_system:
             raise ValueError("Cannot modify system templates")
+
+        merged = {
+            "body_html": template.body_html,
+            "subject": template.subject,
+            "is_active": template.is_active,
+            **{k: v for k, v in data.items() if v is not None},
+        }
+        if merged["is_active"] and template.channel == "email":
+            missing = NotificationService.validate_required_variables(
+                template.template_key, template.locale, merged["body_html"], merged["subject"]
+            )
+            if missing:
+                raise ValueError(
+                    f"Cannot activate template: missing required variable(s): {', '.join(missing)}"
+                )
 
         for key, value in data.items():
             if value is not None:

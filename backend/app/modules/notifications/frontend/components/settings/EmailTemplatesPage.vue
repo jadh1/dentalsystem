@@ -24,14 +24,19 @@ const { templates, isLoading, isSaving, fetchTemplates, createTemplate, updateTe
 const { timezone } = useAuth()
 const { formatTime } = useOrgDateTime()
 
-const localeFilter = ref<string>('es')
+// Communications Repair Program, Stage 1: the catalog this page reads
+// from (list_templates' virtual-entry merge) only covers the three
+// locales the program is actually scoped to -- EMAIL_LOCALES on the
+// backend (notifications/email_template_catalog.py). The repository
+// has 10 further locale directories under templates/email/, each
+// missing the same 9 newer template files; widening this list to them
+// is a separate, explicitly out-of-scope decision (see the ledger's
+// Stage 1 closure report), not an oversight.
+const localeFilter = ref<string>('en')
 const localeOptions = [
-  { value: 'es', label: 'Español' },
   { value: 'en', label: 'English' },
   { value: 'fr', label: 'Français' },
-  { value: 'pt', label: 'Português' },
-  { value: 'de', label: 'Deutsch' },
-  { value: 'it', label: 'Italiano' }
+  { value: 'ar', label: 'العربية' }
 ]
 
 async function load() {
@@ -136,7 +141,7 @@ async function removeOverride(template: EmailTemplate) {
     >
       <div
         v-for="template in sorted"
-        :key="template.id"
+        :key="`${template.template_key}-${template.locale}`"
         class="py-3 flex items-center justify-between gap-3 flex-wrap"
       >
         <div class="min-w-0">
@@ -170,7 +175,10 @@ async function removeOverride(template: EmailTemplate) {
           <p class="text-caption text-subtle truncate">
             {{ template.subject || template.description || '—' }}
           </p>
-          <p class="text-caption text-subtle">
+          <p
+            v-if="template.updated_at"
+            class="text-caption text-subtle"
+          >
             {{ t('notifications.templatesPage.updatedAt') }}: {{ formatDate(template.updated_at) }}
           </p>
         </div>
