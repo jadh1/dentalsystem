@@ -637,6 +637,122 @@ async def test_template_override_is_isolated_across_clinics(
 
 
 @pytest.mark.asyncio
+async def test_override_survives_a_system_default_change_then_delete_restores_the_current_default(
+    client: AsyncClient, auth_headers: dict, test_clinic, db_session: AsyncSession, tmp_path
+):
+    """Stage 1 final evidence reconciliation. The original acceptance
+    review verified "overrides survive a system-default change" only by
+    construction (separate storage, no shared mutable state) -- this
+    proves it end to end with a real file change, and separately proves
+    deletion + restoration-to-the-current-default directly (not merely
+    inferred from "cannot delete a system template", a different
+    guarantee). The file change happens in an isolated tmp_path root
+    that shadows only en/welcome.html for the duration of this test --
+    base.html/_macros.html still resolve from the real templates/email/
+    via the second loader in the chain, and nothing under the real
+    directory is ever written to.
+    """
+    from jinja2 import ChoiceLoader, FileSystemLoader
+
+    from app.core.email.service import TEMPLATES_DIR, email_service
+    from app.modules.notifications.models import NotificationTemplate
+    from app.modules.notifications.service import NotificationService
+
+    email_service._initialize()
+    original_loader = email_service._jinja_env.loader
+
+    locale_dir = tmp_path / "en"
+    locale_dir.mkdir()
+    welcome_path = locale_dir / "welcome.html"
+    welcome_path.write_text(
+        '{% extends "base.html" %}\n'
+        "{% block title %}System V1{% endblock %}\n"
+        "{% block content %}<p>SYSTEM_DEFAULT_V1 {{ patient_name }}</p>{% endblock %}\n"
+    )
+    email_service._jinja_env.loader = ChoiceLoader(
+        [FileSystemLoader(str(tmp_path)), FileSystemLoader(str(TEMPLATES_DIR))]
+    )
+    try:
+        no_override_clinic = Clinic(
+            id=uuid4(), name="No Override Clinic", tax_id="B88888888", address={}, settings={}
+        )
+        db_session.add(no_override_clinic)
+        await db_session.commit()
+
+        override = NotificationTemplate(
+            clinic_id=test_clinic.id,
+            channel="email",
+            template_key="welcome",
+            locale="en",
+            subject="Clinic override subject",
+            body_html="<p>CLINIC_OVERRIDE {{ patient_name }}</p>",
+            is_system=False,
+            is_active=True,
+        )
+        db_session.add(override)
+        await db_session.commit()
+        await db_session.refresh(override)
+
+        async def _welcome_entry_for(clinic_id):
+            catalog, _total = await NotificationService.list_templates(
+                db_session, clinic_id, locale="en", page_size=100
+            )
+            return next(e for e in catalog if e["template_key"] == "welcome")
+
+        # Before any system change: the overriding clinic sees its own
+        # content; the other clinic (no override) sees system V1.
+        before_with = await _welcome_entry_for(test_clinic.id)
+        assert before_with["source"] == "override"
+        assert "CLINIC_OVERRIDE" in before_with["body_html"]
+
+        before_without = await _welcome_entry_for(no_override_clinic.id)
+        assert before_without["source"] == "file"
+        assert "SYSTEM_DEFAULT_V1" in before_without["body_html"]
+
+        # "Change the system default" -- rewrite the isolated file only.
+        welcome_path.write_text(
+            '{% extends "base.html" %}\n'
+            "{% block title %}System V2{% endblock %}\n"
+            "{% block content %}<p>SYSTEM_DEFAULT_V2 {{ patient_name }}</p>{% endblock %}\n"
+        )
+
+        # The override is completely unaffected by the system change.
+        after_with = await _welcome_entry_for(test_clinic.id)
+        assert after_with["source"] == "override"
+        assert "CLINIC_OVERRIDE" in after_with["body_html"]
+
+        # The clinic without an override now gets V2, not a stale V1 --
+        # and crucially never gets the other clinic's override either
+        # (the cross-tenant leakage check this section also requires).
+        after_without = await _welcome_entry_for(no_override_clinic.id)
+        assert after_without["source"] == "file"
+        assert "SYSTEM_DEFAULT_V2" in after_without["body_html"]
+        assert "SYSTEM_DEFAULT_V1" not in after_without["body_html"]
+        assert "CLINIC_OVERRIDE" not in after_without["body_html"]
+
+        # Delete the override through the real endpoint and confirm
+        # restoration to the CURRENT default (V2), not the original (V1)
+        # -- the exact "deletion + restoration" requirement, proven
+        # directly rather than inferred from a different guarantee.
+        delete_resp = await client.delete(
+            f"/api/v1/notifications/templates/{override.id}", headers=auth_headers
+        )
+        assert delete_resp.status_code == 204
+
+        after_delete = await _welcome_entry_for(test_clinic.id)
+        assert after_delete["source"] == "file"
+        assert "SYSTEM_DEFAULT_V2" in after_delete["body_html"]
+        assert "CLINIC_OVERRIDE" not in after_delete["body_html"]
+
+        get_resp = await client.get(
+            f"/api/v1/notifications/templates/{override.id}", headers=auth_headers
+        )
+        assert get_resp.status_code == 404
+    finally:
+        email_service._jinja_env.loader = original_loader
+
+
+@pytest.mark.asyncio
 async def test_activating_an_override_missing_a_required_variable_is_rejected(
     client: AsyncClient, auth_headers: dict, test_clinic
 ):
