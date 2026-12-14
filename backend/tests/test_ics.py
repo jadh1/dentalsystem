@@ -9,7 +9,10 @@ import base64
 import datetime as dt
 from uuid import uuid4
 
+import pytest
+
 from app.core.email.ics import (
+    _escape,
     appointment_calendar_context,
     appointment_uid,
     build_ics,
@@ -168,3 +171,42 @@ def test_long_summary_is_folded_at_75_octets():
         if line.startswith(" "):
             continue  # a folded continuation line
         assert len(line.encode("utf-8")) <= 75, f"unfolded line too long: {line!r}"
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        pytest.param(
+            "موعد أسنان في عيادة الابتسامة الجميلة لصيانة الأسنان الدورية "
+            "والعناية الوقائية الشاملة لكل المرضى" * 2,
+            id="arabic",
+        ),
+        pytest.param(
+            "Rendez-vous dentaire à la clinique pour un détartrage complet "
+            "et une évaluation générale" * 2,
+            id="french_accented",
+        ),
+    ],
+)
+def test_multibyte_summary_folds_within_the_real_byte_limit(summary):
+    """Stage 1 final evidence reconciliation, 2026-12-14: confirmed live
+    that folding by character count (not byte count) produced SUMMARY
+    lines up to ~133 octets for Arabic content -- nearly double the real
+    RFC 5545 75-octet limit, because a 75-*character* slice of
+    multi-byte text is not a 75-*octet* slice. Every non-continuation
+    line must stay within the real byte limit for any locale, not just
+    ASCII-heavy English."""
+    raw = build_ics(appointment_id=uuid4(), start=START, end=END, summary=summary)
+    text = raw.decode("utf-8")
+    for line in text.split("\r\n"):
+        if line.startswith(" "):
+            continue
+        assert len(line.encode("utf-8")) <= 75, f"unfolded line too long: {line!r}"
+
+    # The fold must also be reversible: unfolding (dropping each CRLF +
+    # its one leading space) must reproduce exactly the escaped summary
+    # that went in -- folding correctly is worthless if it silently
+    # drops or duplicates a character at the seam.
+    unfolded = text.replace("\r\n ", "")
+    summary_line = next(line for line in unfolded.split("\r\n") if line.startswith("SUMMARY:"))
+    assert summary_line[len("SUMMARY:") :] == _escape(summary)

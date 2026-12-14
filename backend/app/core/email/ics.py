@@ -51,13 +51,37 @@ def _fold(line: str) -> str:
         return line
     out = []
     while line:
-        # Conservative: fold on character count, not byte count — avoids
-        # ever splitting a multi-byte UTF-8 sequence across the fold.
-        out.append(line[:_FOLD_LIMIT])
-        line = line[_FOLD_LIMIT:]
+        chunk, line = _take_up_to_fold_limit(line)
+        out.append(chunk)
         if line:
             line = " " + line
     return _CRLF.join(out)
+
+
+def _take_up_to_fold_limit(line: str) -> tuple[str, str]:
+    """The longest prefix of ``line`` whose UTF-8 encoding is at most
+    ``_FOLD_LIMIT`` octets, built one *character* at a time rather than
+    sliced by character count.
+
+    Stage 1 final evidence reconciliation, 2026-12-14: confirmed live
+    that slicing by character count (the previous approach, kept
+    deliberately to "avoid splitting a multi-byte sequence") produced
+    continuation lines up to ~133 octets for an Arabic appointment
+    summary -- nearly double the real RFC 5545 75-octet limit -- because
+    avoiding a split mid-character is not the same guarantee as staying
+    under the byte limit once each character can itself be 2-4 bytes.
+    Accumulating real byte counts one whole character at a time gets
+    both guarantees at once: the cut always falls on a character
+    boundary (so no split sequence) *and* the resulting chunk is
+    genuinely <= 75 octets.
+    """
+    size = 0
+    for i, ch in enumerate(line):
+        ch_size = len(ch.encode("utf-8"))
+        if size + ch_size > _FOLD_LIMIT:
+            return line[:i], line[i:]
+        size += ch_size
+    return line, ""
 
 
 def _escape(value: str) -> str:
