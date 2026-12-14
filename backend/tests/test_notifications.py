@@ -518,6 +518,125 @@ async def test_list_templates_shows_all_22_email_keys_with_zero_db_rows(
 
 
 @pytest.mark.asyncio
+async def test_editing_an_override_persists_and_is_reflected_in_the_catalog(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """Stage 1 acceptance review: no existing test exercised PUT on a
+    real override end to end (create -> edit -> confirm both the direct
+    GET and the list/catalog resolve the edited content, not the
+    original)."""
+    create_resp = await client.post(
+        "/api/v1/notifications/templates",
+        json={
+            "template_key": "staff_task_created",
+            "locale": "en",
+            "subject": "Original subject",
+            "body_html": (
+                "<p>Original body {{ task_title }} {{ task_details }} "
+                "{{ assignee_name }} {{ due_date }} {{ priority }}</p>"
+            ),
+        },
+        headers=auth_headers,
+    )
+    assert create_resp.status_code == 201
+    template_id = create_resp.json()["data"]["id"]
+
+    update_resp = await client.put(
+        f"/api/v1/notifications/templates/{template_id}",
+        json={
+            "subject": "Edited subject",
+            "body_html": (
+                "<p>Edited body {{ task_title }} {{ task_details }} "
+                "{{ assignee_name }} {{ due_date }} {{ priority }}</p>"
+            ),
+        },
+        headers=auth_headers,
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["data"]["subject"] == "Edited subject"
+
+    get_resp = await client.get(
+        f"/api/v1/notifications/templates/{template_id}", headers=auth_headers
+    )
+    assert "Edited body" in get_resp.json()["data"]["body_html"]
+
+    list_resp = await client.get(
+        "/api/v1/notifications/templates",
+        params={"locale": "en", "page_size": 100},
+        headers=auth_headers,
+    )
+    listed = next(e for e in list_resp.json()["data"] if e["template_key"] == "staff_task_created")
+    assert listed["source"] == "override"
+    assert listed["subject"] == "Edited subject"
+
+
+@pytest.mark.asyncio
+async def test_template_override_is_isolated_across_clinics(
+    client: AsyncClient, auth_headers: dict, test_clinic, db_session: AsyncSession
+):
+    """Stage 1 acceptance review: no existing test exercised cross-tenant
+    isolation for email template overrides specifically. Clinic B's own
+    override must never be visible, editable, or deletable through
+    clinic A's session, and clinic A's own list must never include it."""
+    from uuid import uuid4
+
+    from app.core.auth.models import Clinic
+
+    other_clinic = Clinic(
+        id=uuid4(),
+        name="Other Clinic",
+        tax_id="B99999999",
+        address={"street": "x", "city": "y"},
+        settings={},
+    )
+    db_session.add(other_clinic)
+    await db_session.commit()
+
+    from app.modules.notifications.models import NotificationTemplate
+
+    other_override = NotificationTemplate(
+        clinic_id=other_clinic.id,
+        channel="email",
+        template_key="staff_task_created",
+        locale="en",
+        subject="Other clinic's own subject",
+        body_html="<p>Other clinic's own body</p>",
+        is_system=False,
+        is_active=True,
+    )
+    db_session.add(other_override)
+    await db_session.commit()
+    await db_session.refresh(other_override)
+
+    # Not visible through the authenticated clinic's own list.
+    list_resp = await client.get(
+        "/api/v1/notifications/templates",
+        params={"locale": "en", "page_size": 100},
+        headers=auth_headers,
+    )
+    listed = next(e for e in list_resp.json()["data"] if e["template_key"] == "staff_task_created")
+    assert listed["source"] == "file"  # the real file default, not the other clinic's override
+
+    # Not directly readable, editable, or deletable by id either.
+    get_resp = await client.get(
+        f"/api/v1/notifications/templates/{other_override.id}", headers=auth_headers
+    )
+    assert get_resp.status_code == 404
+
+    put_resp = await client.put(
+        f"/api/v1/notifications/templates/{other_override.id}",
+        json={"subject": "Hijacked"},
+        headers=auth_headers,
+    )
+    assert put_resp.status_code == 404
+
+    delete_resp = await client.delete(
+        f"/api/v1/notifications/templates/{other_override.id}", headers=auth_headers
+    )
+    assert delete_resp.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_activating_an_override_missing_a_required_variable_is_rejected(
     client: AsyncClient, auth_headers: dict, test_clinic
 ):
