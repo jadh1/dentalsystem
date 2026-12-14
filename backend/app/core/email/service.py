@@ -230,6 +230,9 @@ class EmailService:
                 trim_blocks=True,
                 lstrip_blocks=True,
             )
+            from app.core.email.formatting import register_filters
+
+            register_filters(self._jinja_env)
             logger.info(f"Email templates loaded from {TEMPLATES_DIR}")
         else:
             logger.warning(f"Email templates directory not found: {TEMPLATES_DIR}")
@@ -682,6 +685,7 @@ class EmailService:
         bcc: list[str] | None = None,
         template_html: str | None = None,
         template_text: str | None = None,
+        attachments: list[dict] | None = None,
         db: AsyncSession | None = None,
         clinic_id: UUID | None = None,
         idempotency_key: str | None = None,
@@ -725,7 +729,16 @@ class EmailService:
         # ``default('Dentisflow')``-style fallback — not a literal baked
         # into each template. A caller-supplied ``context`` never collides
         # with this key today, but caller values still win if it ever does.
-        context = {"product_name": settings.DENTISFLOW_PRODUCT_NAME, **context}
+        # Default currency for the `| money` filter — financial templates
+        # apply it to every amount so a caller that doesn't yet pass an
+        # explicit currency (not every call site has been audited) still
+        # renders a real formatted amount instead of a bare float.
+        # Clinic.currency's own column default is EUR (app/core/auth/models.py).
+        context = {
+            "product_name": settings.DENTISFLOW_PRODUCT_NAME,
+            "currency": "EUR",
+            **context,
+        }
 
         # SUB-F: clinic_logo/brand_color/email/phone/address injected here,
         # once, instead of threading them through every one of
@@ -824,6 +837,7 @@ class EmailService:
             reply_to=reply_to,
             cc=cc or [],
             bcc=bcc or [],
+            attachments=attachments or [],
         )
 
         return await self.send(
@@ -884,8 +898,11 @@ class EmailService:
         for template_path in template_paths:
             try:
                 template = self._jinja_env.get_template(template_path)
-                # base.html reads ``locale`` for ``lang``/``dir``.
-                return template.render({"locale": locale, **context})
+                # base.html reads ``locale`` for ``lang``/``dir``; the
+                # table-based macros (``_macros.html``) read ``rtl``
+                # directly rather than re-deriving it from ``locale`` in
+                # every macro — one source, computed once, here.
+                return template.render({"locale": locale, "rtl": locale == "ar", **context})
             except Exception:
                 continue
 

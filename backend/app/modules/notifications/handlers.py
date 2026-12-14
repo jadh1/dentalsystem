@@ -131,15 +131,31 @@ class NotificationHandlers:
                         professional_name = f"{professional.first_name} {professional.last_name}"
 
                 # Build context
+                clinic_display_name = clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
-                    "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
-                    "appointment_time": appointment.start_time.strftime("%H:%M"),
+                    "appointment_date": appointment.start_time.isoformat(),
+                    "appointment_time": appointment.start_time.isoformat(),
                     "professional_name": professional_name,
-                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                    "clinic_name": clinic_display_name,
                     "clinic_phone": clinic.phone if clinic else None,
                     "clinic_address": clinic.address if clinic else None,
                 }
+                # Patient-facing "Add to calendar" (independent of the
+                # professional's own calendar_sync engine — see
+                # app/core/email/ics.py's module docstring). No patient
+                # name/treatment detail in the calendar entry itself.
+                from app.core.email.ics import appointment_calendar_context
+
+                context.update(
+                    appointment_calendar_context(
+                        appointment_id=appointment.id,
+                        start=appointment.start_time,
+                        end=appointment.end_time,
+                        summary=f"Dental appointment — {clinic_display_name}",
+                        location=clinic_display_name,
+                    )
+                )
 
                 # Queue it — the outbox tick does the sending. No
                 # to_address / channels: the gateway resolves the clinic's
@@ -228,8 +244,8 @@ class NotificationHandlers:
                 # Build context
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
-                    "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
-                    "appointment_time": appointment.start_time.strftime("%H:%M"),
+                    "appointment_date": appointment.start_time.isoformat(),
+                    "appointment_time": appointment.start_time.isoformat(),
                     "professional_name": professional_name,
                     "cancellation_reason": cancellation_reason,
                     "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
@@ -332,14 +348,15 @@ class NotificationHandlers:
                         result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
                         clinic = result.scalar_one_or_none()
 
+                        clinic_display_name = (
+                            clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME
+                        )
                         context = {
                             "patient_name": f"{patient.first_name} {patient.last_name}",
-                            "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
-                            "appointment_time": appointment.start_time.strftime("%H:%M"),
+                            "appointment_date": appointment.start_time.isoformat(),
+                            "appointment_time": appointment.start_time.isoformat(),
                             "professional_name": professional_name,
-                            "clinic_name": clinic.name
-                            if clinic
-                            else settings.DENTISFLOW_PRODUCT_NAME,
+                            "clinic_name": clinic_display_name,
                             "clinic_phone": clinic.phone if clinic else None,
                             "clinic_address": clinic.address if clinic else None,
                         }
@@ -348,8 +365,27 @@ class NotificationHandlers:
                             from datetime import datetime as _dt
 
                             old_dt = _dt.fromisoformat(old_start_time)
-                            context["old_appointment_date"] = old_dt.strftime("%d/%m/%Y")
-                            context["old_appointment_time"] = old_dt.strftime("%H:%M")
+                            context["old_appointment_date"] = old_dt.isoformat()
+                            context["old_appointment_time"] = old_dt.isoformat()
+
+                        # Same stable UID as the original confirmation
+                        # (appointment_calendar_context keys it off
+                        # appointment.id) — a calendar app updates the
+                        # existing event instead of creating a duplicate.
+                        # sequence=1 marks this as a change to a
+                        # previously-sent invite (RFC 5545 §3.8.7.4).
+                        from app.core.email.ics import appointment_calendar_context
+
+                        context.update(
+                            appointment_calendar_context(
+                                appointment_id=appointment.id,
+                                start=appointment.start_time,
+                                end=appointment.end_time,
+                                summary=f"Dental appointment — {clinic_display_name}",
+                                location=clinic_display_name,
+                                sequence=1,
+                            )
+                        )
 
                         await NotificationGateway.enqueue(
                             db=db,
@@ -546,7 +582,7 @@ class NotificationHandlers:
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
                     "budget_number": budget.budget_number,
-                    "budget_date": budget.valid_from.strftime("%d/%m/%Y"),
+                    "budget_date": budget.valid_from.isoformat(),
                     "treatments": treatments,
                     "subtotal": float(budget.subtotal),
                     "discount_amount": float(budget.total_discount)
@@ -659,10 +695,8 @@ class NotificationHandlers:
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
                     "invoice_number": invoice.invoice_number,
-                    "invoice_date": invoice.issue_date.strftime("%d/%m/%Y")
-                    if invoice.issue_date
-                    else None,
-                    "due_date": invoice.due_date.strftime("%d/%m/%Y") if invoice.due_date else None,
+                    "invoice_date": invoice.issue_date.isoformat() if invoice.issue_date else None,
+                    "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
                     "items": invoice_items,
                     "subtotal": float(invoice.subtotal),
                     "total_discount": float(invoice.total_discount)
@@ -742,7 +776,7 @@ class NotificationHandlers:
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
                     "budget_number": budget.budget_number,
-                    "accepted_date": budget.updated_at.strftime("%d/%m/%Y"),
+                    "accepted_date": budget.updated_at.isoformat(),
                     "total": float(budget.total),
                     "notes": budget.patient_notes,
                     "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
@@ -818,9 +852,7 @@ class NotificationHandlers:
                     "budget_number": budget.budget_number,
                     "milestone_days": milestone_days,
                     "total": float(budget.total) if budget.total is not None else None,
-                    "valid_until": budget.valid_until.strftime("%d/%m/%Y")
-                    if budget.valid_until
-                    else None,
+                    "valid_until": budget.valid_until.isoformat() if budget.valid_until else None,
                     "public_url": _public_budget_url(budget.public_token),
                     "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
                     "clinic_phone": clinic.phone if clinic else None,
@@ -961,7 +993,7 @@ class NotificationHandlers:
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
                     "prescriber_name": prescription.prescriber_name,
-                    "issued_date": prescription.issued_at.strftime("%d/%m/%Y")
+                    "issued_date": prescription.issued_at.isoformat()
                     if prescription.issued_at
                     else None,
                     "medications": medications,

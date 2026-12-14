@@ -52,6 +52,18 @@ class EmailAdapter:
         # so a retry of this exact row reuses the same idempotency key
         # every attempt — never a fresh one.
         idempotency_key = str(msg.id) if msg.id is not None else None
+        # Convention, not a first-class OutboundMessage field: a context
+        # builder that wants an attachment (today: the ICS calendar
+        # invite on appointment emails — see
+        # app/core/email/ics.py's appointment_calendar_context) sets
+        # `_ics_attachment` in the context dict it already builds.
+        # Scoped to this one adapter deliberately — SMS/WhatsApp have no
+        # concept of an email attachment, so this never needs to be a
+        # cross-channel OutboundMessage field.
+        attachments = None
+        ics_attachment = msg.context.get("_ics_attachment") if msg.context else None
+        if ics_attachment:
+            attachments = [ics_attachment]
         result = await email_service.send_templated(
             to_email=msg.to_address,
             template_key=msg.template_key,
@@ -61,6 +73,7 @@ class EmailAdapter:
             to_name=msg.to_name,
             template_html=msg.body_html,
             template_text=msg.body_text,
+            attachments=attachments,
             db=db,
             clinic_id=msg.clinic_id,
             idempotency_key=idempotency_key,

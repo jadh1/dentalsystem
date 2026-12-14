@@ -263,19 +263,31 @@ async def process_appointment_reminders() -> None:
                             )
 
                     # Build context
+                    clinic_display_name = (
+                        clinic.name if clinic else app_settings.DENTISFLOW_PRODUCT_NAME
+                    )
                     context = {
                         "patient_name": f"{patient.first_name} {patient.last_name}",
-                        "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
-                        "appointment_time": appointment.start_time.strftime("%H:%M"),
+                        "appointment_date": appointment.start_time.isoformat(),
+                        "appointment_time": appointment.start_time.isoformat(),
                         "professional_name": professional_name,
-                        "clinic_name": (
-                            clinic.name if clinic else app_settings.DENTISFLOW_PRODUCT_NAME
-                        ),
+                        "clinic_name": clinic_display_name,
                         "clinic_phone": clinic.phone if clinic else None,
                         "clinic_address": clinic.address if clinic else None,
                         "appointment_id": str(appointment.id),  # For duplicate check
                         "checkin_url": _reminder_checkin_url(appointment, clinic),
                     }
+                    from app.core.email.ics import appointment_calendar_context
+
+                    context.update(
+                        appointment_calendar_context(
+                            appointment_id=appointment.id,
+                            start=appointment.start_time,
+                            end=appointment.end_time,
+                            summary=f"Dental appointment — {clinic_display_name}",
+                            location=clinic_display_name,
+                        )
+                    )
 
                     # Enqueue reminder — dedup_key keeps the 5-min re-runs idempotent
                     # (replaces the old context_data["appointment_id"] log scan).
@@ -383,17 +395,29 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
                     professional_name = f"{professional.first_name} {professional.last_name}"
 
             # Build context
+            clinic_display_name = clinic.name if clinic else app_settings.DENTISFLOW_PRODUCT_NAME
             context = {
                 "patient_name": f"{patient.first_name} {patient.last_name}",
-                "appointment_date": appointment.start_time.strftime("%d/%m/%Y"),
-                "appointment_time": appointment.start_time.strftime("%H:%M"),
+                "appointment_date": appointment.start_time.isoformat(),
+                "appointment_time": appointment.start_time.isoformat(),
                 "professional_name": professional_name,
-                "clinic_name": clinic.name if clinic else app_settings.DENTISFLOW_PRODUCT_NAME,
+                "clinic_name": clinic_display_name,
                 "clinic_phone": clinic.phone if clinic else None,
                 "clinic_address": clinic.address if clinic else None,
                 "appointment_id": str(appointment.id),
                 "checkin_url": _reminder_checkin_url(appointment, clinic),
             }
+            from app.core.email.ics import appointment_calendar_context
+
+            context.update(
+                appointment_calendar_context(
+                    appointment_id=appointment.id,
+                    start=appointment.start_time,
+                    end=appointment.end_time,
+                    summary=f"Dental appointment — {clinic_display_name}",
+                    location=clinic_display_name,
+                )
+            )
 
             # Enqueue reminder (force_send to bypass auto_send check). The
             # gateway resolves the address from the clinic's preferred
