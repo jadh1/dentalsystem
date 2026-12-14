@@ -121,6 +121,25 @@ def _make_settings(**overrides):
         # sender address, so the production-boot tests below exercise the
         # email-provider logic under test, not this unrelated guard.
         "EMAIL_FROM_ADDRESS": "ci@dentisflow.test",
+        # Stage 1 acceptance review, 2026-12-14: explicit kwargs to
+        # Settings() take priority over the real OS environment, but a
+        # field this function never mentions does NOT -- pydantic-settings
+        # still falls through to whatever this dev container's own .env
+        # actually has set for it. Confirmed live:
+        # test_resend_provider_missing_api_key_in_production_refuses_to_boot
+        # failed in this exact environment (not in a clean one) because a
+        # real-looking RESEND_API_KEY is genuinely exported here for
+        # unrelated manual testing. Every Resend secret this file's own
+        # "missing credential" tests depend on being empty is pinned here,
+        # once, the same way SECRET_KEY/EMAIL_FROM_ADDRESS above already
+        # are -- a test that needs a real-looking value for one of these
+        # still wins by passing it as its own override (kwargs.update
+        # below applies after this dict), so nothing that already set its
+        # own value changes behavior.
+        "RESEND_API_KEY": "",
+        "RESEND_DOMAINS_API_KEY": "",
+        "RESEND_WEBHOOK_SECRET": "",
+        "RESEND_SENDING_DOMAIN": "",
     }
     kwargs.update(overrides)
     return Settings(**kwargs)
