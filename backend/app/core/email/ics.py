@@ -30,7 +30,23 @@ _FOLD_LIMIT = 75
 def _fold(line: str) -> str:
     """RFC 5545 §3.1: lines longer than 75 octets must be folded with a
     CRLF followed by a single leading space. Naive but correct for the
-    ASCII-heavy, already-escaped content this module ever produces."""
+    ASCII-heavy, already-escaped content this module ever produces.
+
+    Stage 1 acceptance review, 2026-12-14: confirmed live (reproduced
+    directly, not assumed) that the previous version never terminated
+    for any input needing more than one fold. Once the remaining tail
+    was short enough to fit in one more line, it still unconditionally
+    did ``line = " " + line[_FOLD_LIMIT:]`` *before* checking for more
+    content -- with an empty tail, that produces the single string
+    ``" "``, which is truthy, so ``while line:`` never saw an empty
+    string and looped forever, appending ``" "`` forever. Any appointment
+    summary long enough to need two folds (as little as ~150 characters
+    -- a clinic name plus ordinary appointment text reaches this
+    easily) would hang the sending worker indefinitely and exhaust its
+    memory, every time. Fixed by checking for a non-empty tail *before*
+    prepending the continuation space, so the loop can actually end on
+    an empty string.
+    """
     if len(line.encode("utf-8")) <= _FOLD_LIMIT:
         return line
     out = []
@@ -38,7 +54,9 @@ def _fold(line: str) -> str:
         # Conservative: fold on character count, not byte count — avoids
         # ever splitting a multi-byte UTF-8 sequence across the fold.
         out.append(line[:_FOLD_LIMIT])
-        line = " " + line[_FOLD_LIMIT:]
+        line = line[_FOLD_LIMIT:]
+        if line:
+            line = " " + line
     return _CRLF.join(out)
 
 
