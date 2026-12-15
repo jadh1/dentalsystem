@@ -394,6 +394,12 @@ class CommunicationMessage(Base, TimestampMixin):
     template_key: Mapped[str] = mapped_column(String(100))
     message_kind: Mapped[str] = mapped_column(String(20), default="template")  # template | session
     subject: Mapped[str | None] = mapped_column(String(255), default=None)
+    # Communications Repair Program Stage 2 (migration notif_0021): set
+    # exclusively by ``NotificationGateway.enqueue_test_send`` -- never a
+    # client-writable request field. Lets a template test-send reuse the
+    # real outbox/dispatch/retry machinery while being excluded from
+    # clinic/org email quota and from operational delivery statistics.
+    is_test_send: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     # Literal text for inbound messages and free-form (session) outbound sends.
     # Template outbound renders from the template, so this stays NULL there.
     body_text: Mapped[str | None] = mapped_column(Text, default=None)
