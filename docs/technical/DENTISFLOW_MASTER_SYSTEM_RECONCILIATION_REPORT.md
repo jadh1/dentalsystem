@@ -5710,3 +5710,52 @@ closed); SA-7 Closed for the 12 confirmed real gaps, with the caveat above about
 odontogram-chart call sites. No Stage C/E item was started. No commit, push, or merge was made —
 this entry and the underlying code changes are local, uncommitted, awaiting the same explicit
 sign-off this ledger's standing convention requires before anything merges to `main`.
+
+## Q.80 — Local Docker memory configuration recorded for Stage B infrastructure-phase review, 2026-12-15
+
+Purely informational entry, not an implementation item — recorded on explicit instruction while
+committing the Communications Repair Program Stage 2 work (`feat(notifications)`: email template
+preview/test-send, `is_test_send` flag, migration `notif_0021`, §Q context above).
+
+**What exists**: a `docker-compose.override.yml` at the repo root, machine-specific, created
+2026-12-14 on this development machine (not part of Stage 2, not part of any committed work).
+Docker Compose auto-merges any file by this exact name on top of `docker-compose.yml` with no
+`-f` flag required. Content — four services, resource caps plus one Node heap override:
+
+```yaml
+services:
+  frontend:
+    mem_limit: 3g
+    memswap_limit: 3g
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=2048"
+  backend:
+    mem_limit: 2g
+    memswap_limit: 2g
+  db:
+    mem_limit: 1g
+    memswap_limit: 1g
+  db_test:
+    mem_limit: 768m
+    memswap_limit: 768m
+```
+
+Notably, this *lowers* the frontend Node heap ceiling from the 4096MB the shared
+`docker-compose.yml` already sets (line ~246) to 2048MB, in addition to the four `mem_limit`/
+`memswap_limit` container caps that have no equivalent in the shared compose files at all.
+
+**Disposition — kept local, not committed, per explicit instruction (2026-12-15)**: this is
+machine-specific configuration, not shared project config. Added `/docker-compose.override.yml`
+to this repo's local `.git/info/exclude` (not the shared `.gitignore`) so it stays untracked and
+out of `git status`/staging on this machine without affecting any other clone. File content was
+not modified; no shared `docker-compose*.yml` file was touched; no container was restarted; no
+`docker compose` command beyond a non-mutating `config` dry-run (to confirm the merge still
+resolves) was run.
+
+**For the Stage B production-infrastructure phase to review, not act on now**: whether these
+caps (and the halved Node heap limit) reflect a real resource constraint worth codifying as
+documented guidance for contributors on constrained machines, or whether they're purely this
+one machine's tuning and should stay local indefinitely. Not evaluated here — correctness of the
+values themselves is explicitly out of scope for this entry, which only records that the file
+exists, what it contains, and that it has been excluded from version control rather than
+committed or deleted.
