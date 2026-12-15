@@ -3,7 +3,7 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import (
@@ -16,6 +16,7 @@ from app.core.auth.dependencies import (
     require_platform_permission,
 )
 from app.core.auth.models import Organization
+from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.core.utils.dates import usage_period_start_utc
 from app.database import get_db
@@ -31,7 +32,11 @@ from .schemas import (
     ConversationReplyRequest,
     EmailLogResponse,
     EmailTemplateCreate,
+    EmailTemplatePreviewRequest,
+    EmailTemplatePreviewResponse,
     EmailTemplateResponse,
+    EmailTemplateTestSendRequest,
+    EmailTemplateTestSendResponse,
     EmailTemplateUpdate,
     EmailUsageResponse,
     ManualSendRequest,
@@ -325,6 +330,152 @@ async def delete_template(
         await NotificationService.delete_template(db, template)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post(
+    "/templates/preview",
+    response_model=ApiResponse[EmailTemplatePreviewResponse],
+)
+async def preview_template(
+    data: EmailTemplatePreviewRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailTemplatePreviewResponse]:
+    """Render a template's real content without sending it.
+
+    Communications Repair Program Stage 2. Resolves exactly like a real
+    send (active clinic override, else the file-backed default) through
+    ``EmailService.render_templated`` -- the one rendering seam
+    ``send_templated``/test-send also use. ``unsaved_subject``/
+    ``unsaved_html``/``unsaved_text`` preview an in-progress edit
+    directly, field by field (any field left unset still resolves to
+    the template's current real content) -- nothing is written,
+    activated, or enqueued.
+    """
+    from app.core.email import email_service
+
+    from .email_sample_data import get_sample_context
+    from .email_template_catalog import EMAIL_TEMPLATE_KEYS
+
+    db_template = await NotificationService.get_template(
+        db, ctx.clinic_id, data.template_key, data.locale, channel="email"
+    )
+    resolved_subject = (db_template.subject if db_template else None) or (
+        email_service.render_default_subject(data.template_key, data.locale)
+    )
+    template_html = (
+        data.unsaved_html
+        if data.unsaved_html is not None
+        else (db_template.body_html if db_template else None)
+    )
+    template_text = (
+        data.unsaved_text
+        if data.unsaved_text is not None
+        else (db_template.body_text if db_template else None)
+    )
+    subject = data.unsaved_subject if data.unsaved_subject is not None else resolved_subject
+    if subject is None:
+        subject = data.template_key
+
+    context = (
+        dict(data.context)
+        if data.context is not None
+        else (
+            get_sample_context(data.template_key, data.locale)
+            if data.template_key in EMAIL_TEMPLATE_KEYS
+            else {}
+        )
+    )
+
+    rendered = await email_service.render_templated(
+        template_key=data.template_key,
+        context=context,
+        subject=subject,
+        locale=data.locale,
+        template_html=template_html,
+        template_text=template_text,
+        db=db,
+        clinic_id=ctx.clinic_id,
+    )
+    if rendered is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found")
+
+    required = email_service.required_variables(data.template_key, data.locale) or set()
+    missing = sorted(required - set(context.keys()))
+
+    return ApiResponse(
+        data=EmailTemplatePreviewResponse(
+            template_key=data.template_key,
+            locale=data.locale,
+            subject=rendered.subject,
+            html=rendered.body_html,
+            text=rendered.body_text,
+            missing_variables=missing,
+        )
+    )
+
+
+@router.post(
+    "/templates/test-send",
+    response_model=ApiResponse[EmailTemplateTestSendResponse],
+)
+@limiter.limit("10/hour")
+async def test_send_template(
+    request: Request,
+    data: EmailTemplateTestSendRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailTemplateTestSendResponse]:
+    """Queue a real test copy of a template's rendered content.
+
+    Communications Repair Program Stage 2. Goes through the real
+    ``NotificationGateway.enqueue_test_send`` -> ``dispatch_outbox`` ->
+    ``EmailService.send_templated`` path -- the same resolver/renderer
+    preview uses and the same path every operational email takes -- so
+    this module's own standing rule ("no outbound network calls during
+    a request") still holds: the response reports that the send was
+    *queued*, not that the provider has accepted or delivered it yet.
+    Real provider acceptance/delivery status appears in the normal
+    delivery log once the scheduler's next sweep dispatches it (within
+    ~45s), exactly like any other outbox row. Rate-limited separately
+    from clinic/org email quota (which this flag-marked row bypasses
+    entirely) -- test-sends still consume real provider resources.
+    """
+    from .email_sample_data import get_sample_context
+    from .email_template_catalog import EMAIL_TEMPLATE_KEYS
+
+    context = (
+        dict(data.context)
+        if data.context is not None
+        else (
+            get_sample_context(data.template_key, data.locale)
+            if data.template_key in EMAIL_TEMPLATE_KEYS
+            else {}
+        )
+    )
+
+    msg = await NotificationGateway.enqueue_test_send(
+        db,
+        ctx.clinic_id,
+        data.template_key,
+        data.locale,
+        str(data.to_email),
+        context,
+        triggered_by_user_id=current_user.id,
+    )
+    await db.commit()
+
+    return ApiResponse(
+        data=EmailTemplateTestSendResponse(
+            success=True,
+            message="Test email queued for delivery",
+            provider="queued",
+            message_id=msg.id,
+        )
+    )
 
 
 # ============================================================================

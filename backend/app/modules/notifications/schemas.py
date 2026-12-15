@@ -253,6 +253,10 @@ class EmailLogResponse(BaseModel):
     sent_at: datetime | None
     delivered_at: datetime | None
     triggered_by_event: str | None
+    #: Communications Repair Program Stage 2 -- lets the delivery log UI
+    #: badge a template test-send distinctly from real patient/staff
+    #: traffic.
+    is_test_send: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -368,6 +372,58 @@ class TestEmailResponse(BaseModel):
     success: bool
     message: str
     provider: str
+
+
+class EmailTemplatePreviewRequest(BaseModel):
+    """Communications Repair Program Stage 2: render a template without
+    sending it. ``unsaved_subject``/``unsaved_html``/``unsaved_text``
+    render an in-progress edit directly -- never written anywhere -- so
+    previewing a draft cannot persist, activate, or modify the real
+    template. ``context`` is optional: omitted, the sample-data catalog
+    (``email_sample_data.get_sample_context``) drives the preview.
+    """
+
+    template_key: str = Field(..., max_length=100)
+    locale: str = Field(default="en", max_length=5)
+    context: dict[str, object] | None = None
+    unsaved_subject: str | None = None
+    unsaved_html: str | None = None
+    unsaved_text: str | None = None
+
+
+class EmailTemplatePreviewResponse(BaseModel):
+    """Rendered preview content -- never enqueued, never sent."""
+
+    template_key: str
+    locale: str
+    subject: str
+    html: str
+    text: str | None
+    missing_variables: list[str] = Field(default_factory=list)
+
+
+class EmailTemplateTestSendRequest(BaseModel):
+    """Communications Repair Program Stage 2: send a real test copy of a
+    template's rendered content to an explicitly authorized recipient.
+    ``context`` is optional: omitted, the sample-data catalog drives the
+    send, same as preview -- so a test-send with no context renders
+    identically to its own preview."""
+
+    template_key: str = Field(..., max_length=100)
+    locale: str = Field(default="en", max_length=5)
+    to_email: EmailStr
+    context: dict[str, object] | None = None
+
+
+class EmailTemplateTestSendResponse(BaseModel):
+    """Provider-acceptance result, not a delivery confirmation -- real
+    delivery status arrives later via the normal delivery log /
+    provider webhook, same as any other outbox message."""
+
+    success: bool
+    message: str
+    provider: str
+    message_id: UUID
 
 
 class ResolveManualReviewRequest(BaseModel):
