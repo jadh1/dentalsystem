@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix: `RecallRow.vue`'s "book appointment" button now gates on `canWrite` (`recalls.write`),
+  same as its sibling no-answer/log-attempt/snooze/mark-done/cancel actions already did (SA-7
+  pattern — enforced in the component itself, not trusted to the parent). The "zero RBAC gating"
+  audit finding that prompted this turned out to already be fixed for 3 of 4 named buttons; only
+  this one was genuinely ungated.
+
+- fix: `RecallService.find_pending_for`'s duplicate guard now matches `OPEN_STATUSES`
+  (adds `needs_review`) instead of the narrower `ACTIVE_STATUSES`, so a second recall
+  attempt for a `(patient, reason)` already sitting in `needs_review` — e.g. a repeat
+  enquiry from an opted-out patient — refreshes that row instead of stacking a
+  duplicate. `OPEN_STATUSES` already existed for this but was unused. Closes the gap
+  `leads/CLAUDE.md` documented against this module.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `LogAttemptForm.vue`'s channel + outcome `USelectMenu`s were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.

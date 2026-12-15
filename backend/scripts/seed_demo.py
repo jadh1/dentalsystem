@@ -226,6 +226,61 @@ async def seed_clinic(db: AsyncSession) -> Clinic:
     return clinic
 
 
+async def seed_email_settings(db: AsyncSession, clinic_id) -> str | None:
+    """Give the demo clinic a `ClinicSmtpSettings` row matching this
+    deployment's own global email provider.
+
+    Without this, `GET /api/v1/integrations/health`'s `email` row reports
+    `not_configured` for the demo clinic regardless of a perfectly working
+    global `EMAIL_PROVIDER` — `email_integration_health` only looks at the
+    clinic-level override, and `EmailService._resolve_provider` falling
+    through to the global default (no override row) is actually the normal,
+    correct state, not a gap. This mirrors the global default explicitly so
+    the demo clinic's own integration-health view — and the Stage 2
+    preview/test-send manual-acceptance checklist, which depends on a real
+    Mailpit delivery — isn't blocked by that display gap.
+
+    ``resend`` has no per-clinic override shape in `ClinicSmtpSettings`
+    (only smtp/console/disabled) — seeding an unrecognized value would read
+    as `INVALID_CONFIG`, strictly worse than leaving no row at all, so this
+    is a deliberate no-op for a resend-default deployment.
+    """
+    from app.config import settings as app_settings
+    from app.modules.notifications.models import ClinicSmtpSettings
+
+    provider = app_settings.EMAIL_PROVIDER
+    if provider not in ("smtp", "console"):
+        return None
+
+    existing = await db.scalar(
+        select(ClinicSmtpSettings).where(ClinicSmtpSettings.clinic_id == clinic_id)
+    )
+    if existing:
+        return None
+
+    row = ClinicSmtpSettings(
+        clinic_id=clinic_id,
+        provider=provider,
+        is_active=True,
+        is_verified=True,
+        from_email=app_settings.EMAIL_FROM_ADDRESS,
+        from_name=app_settings.EMAIL_FROM_NAME,
+    )
+    if provider == "smtp":
+        from app.core.email.encryption import encrypt_password
+
+        row.host = app_settings.EMAIL_SMTP_HOST
+        row.port = app_settings.EMAIL_SMTP_PORT
+        row.use_tls = app_settings.EMAIL_SMTP_TLS
+        row.username = app_settings.EMAIL_SMTP_USER.get_secret_value() or None
+        smtp_password = app_settings.EMAIL_SMTP_PASSWORD.get_secret_value()
+        row.password_encrypted = encrypt_password(smtp_password) if smtp_password else None
+    db.add(row)
+    await db.flush()
+    print(f"  Email settings: provider={provider} (mirrors this deployment's global default)")
+    return provider
+
+
 async def seed_users(db: AsyncSession, password_hash: str) -> list[User]:
     """Create demo users with their clinic memberships."""
     from app.core.auth.seed_rbac import seed_rbac
@@ -810,6 +865,7 @@ async def main(lang: str = "en", country: str = "generic") -> None:
         try:
             print("[1/10] Creating clinic...")
             await seed_clinic(db)
+            await seed_email_settings(db, CLINIC_ID)
 
             print("\n[2/10] Creating users...")
             await seed_users(db, password_hash)

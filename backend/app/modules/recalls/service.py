@@ -270,12 +270,20 @@ class RecallService:
     async def find_pending_for(
         db: AsyncSession, clinic_id: UUID, patient_id: UUID, reason: str
     ) -> Recall | None:
+        """The duplicate guard `RecallService.create` checks before inserting.
+
+        Uses `OPEN_STATUSES` (not the narrower `ACTIVE_STATUSES`) so a
+        `needs_review` row — e.g. an opted-out patient's recall — is still
+        found and refreshed instead of silently stacking a second row for
+        the same (patient, reason). See `leads/CLAUDE.md`'s "Known gap"
+        note, which this closes.
+        """
         result = await db.execute(
             select(Recall).where(
                 Recall.clinic_id == clinic_id,
                 Recall.patient_id == patient_id,
                 Recall.reason == reason,
-                Recall.status.in_(ACTIVE_STATUSES),
+                Recall.status.in_(OPEN_STATUSES),
             )
         )
         return result.scalars().first()

@@ -181,12 +181,12 @@ Two surfaces, and the cap is not in the environment:
   opted-out patients out, so a `pending` recall for one would be invisible and
   the enquiry would vanish. Outbound contact stays blocked independently by the
   notifications gateway, even with `force_send`.
-- **Known gap: a repeat enquiry from an opted-out patient stacks.** The dedupe
-  looks for an *active* recall (`find_pending_for`), and `needs_review` is not one, so
-  a second enquiry from the same `do_not_contact` patient inserts a second
-  `needs_review` row instead of refreshing the first. Every other match dedupes
-  normally. Fixing it means widening the dedupe inside `recalls` (`ACTIVE_STATUSES`), a
-  change to that module, not a workaround here.
+- **Closed: a repeat enquiry from an opted-out patient no longer stacks.** The dedupe
+  (`RecallService.find_pending_for`, in `recalls`) now matches `OPEN_STATUSES`
+  (`ACTIVE_STATUSES` + `needs_review`), so a second enquiry from the same
+  `do_not_contact` patient refreshes the existing `needs_review` row instead of
+  inserting a second one. See `recalls/CLAUDE.md` and
+  `test_repeat_enquiry_from_opted_out_patient_refreshes_not_stacks`.
 - **`recall_reminders` side effect (accepted — do not bypass).** With
   `recall_reminders` installed the recall also queues the patient-facing
   `recall_reminder` message. Do not route around `RecallService.create` to

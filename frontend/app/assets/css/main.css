@@ -287,6 +287,16 @@ body {
     background-color: var(--color-info-soft);
     color: var(--color-info-text);
     border-inline-start: 3px solid var(--color-info-accent);
+    /* a11y fix (2026-12-15): --color-text-subtle measured 3.84:1 against
+       --color-info-soft (dark theme, blended over --color-surface-muted) —
+       fails WCAG AA's 4.5:1 floor. DemoCredentialsHint.vue nests
+       .text-subtle labels/icons directly inside this surface. Re-point the
+       custom property locally to --color-info-text (already ≥6.59:1 light /
+       ≥9.47:1 dark against this exact background) rather than touching the
+       global token, which other surfaces already pass against. Covers both
+       the .text-subtle utility and Nuxt UI's --ui-text-dimmed (defined as
+       var(--color-text-subtle)) for any component rendered in this scope. */
+    --color-text-subtle: var(--color-info-text);
   }
   .alert-surface-success {
     background-color: var(--color-success-soft);

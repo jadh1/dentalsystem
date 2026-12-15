@@ -1406,6 +1406,33 @@
         "deleting": "Removing...",
         "stuck": "Needs reverification"
       }
+    },
+    "organizationEmail": {
+      "title": "Email sender identity",
+      "description": "Configure how outgoing email from your organization appears, and optionally override the SMTP connection used to send it.",
+      "accessDenied": "You don't have organization-admin access here.",
+      "identityTitle": "Sender identity",
+      "senderName": "Sender name",
+      "senderNamePlaceholder": "Your Clinic",
+      "senderEmail": "Sender email",
+      "senderEmailHelp": "Must use a verified sending domain — see Sending domains.",
+      "replyTo": "Reply-to email",
+      "smtpTitle": "Custom SMTP connection (optional)",
+      "smtpDescription": "Leave blank to use the platform's default email delivery.",
+      "smtpHost": "SMTP host",
+      "smtpPort": "SMTP port",
+      "smtpUsername": "SMTP username",
+      "smtpPassword": "SMTP password",
+      "smtpPasswordStored": "A password is already saved — leave blank to keep it.",
+      "smtpUseTls": "Use TLS",
+      "smtpUseSsl": "Use SSL",
+      "allowClinicOverride": "Allow individual clinics to keep their own SMTP override",
+      "allowClinicOverrideHelp": "When off, every clinic in this organization uses this organization's sender identity and SMTP connection instead of its own.",
+      "saved": "Email settings saved",
+      "errors": {
+        "fetchFailed": "Could not load email settings",
+        "saveFailed": "Could not save email settings"
+      }
     }
   },
   "selector": {

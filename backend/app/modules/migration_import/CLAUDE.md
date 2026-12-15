@@ -71,8 +71,8 @@ mappers. Used to bump `ImportJob.processed_entities`.
   calls `PatientService.create_patient(..., suppress_triggered_notifications=True)`, so a
   full-practice migration never triggers mass `notifications`/`integrations` sends/webhooks for
   patients who have been with the clinic for years, regardless of a clinic's `auto_send: true`
-  setting. `patients/csv_import.py`'s own call site is a separate module and still does not pass
-  this flag — see that module's own gaps note. See
+  setting. **Also closed in `patients/csv_import.py`** — that call site passes the same flag
+  (`csv_import.py:580`), so a bulk CSV/Excel import carries the identical guarantee. See
   `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.56.
 - **Duplicate match during import — CLOSED.** Since `PatientService.create_patient` can now raise
   `DuplicatePatientError` for two *different* legacy records (distinct `canonical_uuid`) that

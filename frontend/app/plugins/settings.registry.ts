@@ -111,6 +111,24 @@ export default defineNuxtPlugin(() => {
     order: 41
   })
 
+  // Tier 2 item 12 (master ledger backlog): sender-identity + SMTP-override
+  // settings — the frontend half of
+  // `/api/v1/notifications/organizations/email-settings`, which shipped
+  // backend-complete with no UI (same backend-first precedent as B19/roles
+  // and Phase 4 Batch 4/departments). Same self-gating shape as
+  // OrganizationDomainsPage.vue just above — no `permission:` gate here
+  // either, for the identical reason.
+  registerSettingsPage({
+    path: 'organization-email',
+    category: 'people',
+    labelKey: 'settings.organizationEmail.title',
+    descriptionKey: 'settings.organizationEmail.description',
+    icon: 'i-lucide-mail',
+    component: () => import('~/components/settings/pages/OrganizationEmailPage.vue'),
+    searchKeywords: ['email', 'correo', 'sender', 'remitente', 'smtp', 'from address', 'reply-to'],
+    order: 42
+  })
+
   // B12 — frontend for the existing core/agents approval queue
   // (agents.supervise). Grouped with copilot's own settings entry
   // (category 'integrations') since it's the human-review side of the

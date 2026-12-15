@@ -118,9 +118,13 @@ monthly call list. Mobile-first layout via `useBreakpoint`.
   `RecallFilters` dataclass + `RecallService.list` always join
   `Patient` to apply the do-not-contact + archived exclusion.
 - **Duplicate guard.** Creating a recall for `(patient, reason)`
-  that already has an `active` row updates the existing row instead
-  of inserting. The endpoint returns 201 either way; `recall.created`
-  is published only when a new row was actually inserted.
+  that already has an open row (`OPEN_STATUSES` — `pending`,
+  `contacted_no_answer`, `contacted_scheduled`, or `needs_review`)
+  updates the existing row instead of inserting. The endpoint returns
+  201 either way; `recall.created` is published only when a new row
+  was actually inserted. Widened from `ACTIVE_STATUSES` to
+  `OPEN_STATUSES` (2026-12-15) — see `leads/CLAUDE.md`'s former
+  "Known gap" note, now closed.
 - **Patient exclusions.** Active call list excludes
   `Patient.status="archived"` AND `Patient.do_not_contact=True`.
   Affected recalls go to the `needs_review` bucket (separate filter,

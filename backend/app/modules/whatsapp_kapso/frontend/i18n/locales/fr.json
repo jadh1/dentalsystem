@@ -65,6 +65,18 @@
       "unavailable": "Les informations de quota ne sont pas encore disponibles.",
       "remaining": "{remaining} messages restants sur {allowance} pour cette période",
       "resets": "Renouvellement le {date}"
+    },
+    "selfManaged": {
+      "title": "Utiliser votre propre compte Kapso",
+      "description": "Vous avez déjà votre propre compte Kapso ? Connectez-le directement au lieu d'utiliser la connexion gérée de Dentisflow.",
+      "configure": "Configurer",
+      "apiKey": "Clé API",
+      "webhookSecret": "Secret du webhook",
+      "phoneNumberId": "ID du numéro de téléphone",
+      "businessAccountId": "ID du compte professionnel",
+      "displayPhoneNumber": "Numéro WhatsApp",
+      "isActive": "Actif",
+      "saved": "Connexion autogérée enregistrée"
     }
   }
 }

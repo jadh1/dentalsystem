@@ -219,6 +219,28 @@ async def test_do_not_contact_match_lands_in_needs_review(
 
 
 @pytest.mark.asyncio
+async def test_repeat_enquiry_from_opted_out_patient_refreshes_not_stacks(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Regression for the gap `leads/CLAUDE.md` used to document: a second
+    enquiry from the same `do_not_contact` patient must refresh the existing
+    `needs_review` recall, not insert a duplicate. Closed by widening
+    `RecallService.find_pending_for`'s dedupe to `OPEN_STATUSES`."""
+    patient = await make_patient(db_session, test_clinic.id, phone="600111222", do_not_contact=True)
+
+    await _route(db_session, test_clinic.id)
+    recalls = await _recalls(db_session, patient.id)
+    assert len(recalls) == 1
+    assert recalls[0].status == "needs_review"
+
+    await _route(db_session, test_clinic.id, description="Second message, same patient.")
+    recalls = await _recalls(db_session, patient.id)
+    assert len(recalls) == 1
+    assert recalls[0].status == "needs_review"
+    assert "Second message, same patient." in (recalls[0].reason_note or "")
+
+
+@pytest.mark.asyncio
 async def test_archived_patient_is_not_a_match(db_session: AsyncSession, test_clinic: Clinic):
     """An archived chart calling back is a reactivation decision, so the
     enquiry takes the normal lead path."""

@@ -124,6 +124,7 @@
                 v-model="createForm.supplier_id"
                 :items="supplierOptions"
                 class="w-full"
+                @change="onSupplierSelected"
               />
             </UFormField>
             <UFormField :label="t('procurement.orders.expectedDate')">
@@ -148,6 +149,7 @@
                 :items="itemOptions"
                 :placeholder="t('procurement.orders.item')"
                 class="col-span-6"
+                @change="onItemSelected(line)"
               />
               <UInput
                 v-model="line.quantity_ordered"
@@ -320,7 +322,8 @@ const {
   receivePurchaseOrder,
   downloadPurchaseOrderPdf,
   listSuppliers,
-  listInventoryItems
+  listInventoryItems,
+  listSupplierItems
 } = useProcurement()
 
 const orders = ref<PurchaseOrder[]>([])
@@ -338,6 +341,11 @@ const detail = ref<PurchaseOrder | null>(null)
 const receiving = ref<PurchaseOrder | null>(null)
 const supplierOptions = ref<{ label: string, value: string }[]>([])
 const itemOptions = ref<{ label: string, value: string }[]>([])
+// Tier 2 item 14 (master ledger backlog): per-vendor price autofill,
+// keyed by inventory_item_id, for the currently selected supplier. A
+// convenience default only — unit_price stays a manually-editable
+// snapshot (purchase_orders/CLAUDE.md), never locked to this value.
+const supplierItemPrices = ref<Record<string, string>>({})
 const createForm = ref({
   supplier_id: '',
   expected_date: '',
@@ -401,6 +409,28 @@ async function fetchOrders() {
   }
 }
 
+async function onSupplierSelected() {
+  supplierItemPrices.value = {}
+  if (!createForm.value.supplier_id) return
+  try {
+    const response = await listSupplierItems({ supplier_id: createForm.value.supplier_id, page: 1, page_size: 100 })
+    supplierItemPrices.value = Object.fromEntries(
+      response.data.filter(link => link.price != null).map(link => [link.inventory_item_id, link.price as string])
+    )
+  } catch {
+    // Non-fatal: the price autofill is a convenience, not a requirement —
+    // staff can still type unit_price by hand if this lookup fails.
+  }
+}
+
+function onItemSelected(line: { inventory_item_id: string, unit_price: string }) {
+  // Never overwrite a price the user already typed — autofill only
+  // applies to a line whose price is still blank.
+  if (line.unit_price) return
+  const known = supplierItemPrices.value[line.inventory_item_id]
+  if (known != null) line.unit_price = known
+}
+
 async function loadOptions() {
   try {
     const [suppliers, items] = await Promise.all([
@@ -440,6 +470,7 @@ async function saveOrder() {
       notes: '',
       lines: [{ inventory_item_id: '', quantity_ordered: '1', unit_price: '' }]
     }
+    supplierItemPrices.value = {}
     await fetchOrders()
   } catch (e) {
     toast.add({ title: t('procurement.common.loadError'), description: errorMessage(e, ''), color: 'error' })

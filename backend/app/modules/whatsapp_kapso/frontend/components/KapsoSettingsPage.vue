@@ -11,6 +11,7 @@
  * notifications' own settings page (linked, not duplicated).
  */
 import { useKapsoConnection } from '../composables/useKapsoConnection'
+import { useKapso } from '../composables/useKapso'
 import { errorDetail } from '~~/app/utils/error'
 
 const { t, d } = useI18n()
@@ -19,6 +20,62 @@ const {
   connection, loading, connecting, disconnecting, requestingAssisted,
   fetchConnection, connect, disconnect, requestAssistedOnboarding, shouldPoll
 } = useKapsoConnection()
+
+// Self-managed (bring-your-own-Kapso-account) credential form. Removed
+// from this page in Phase 7's rewrite with no replacement surface — see
+// the module CLAUDE.md's "Deliberately not built" note. Restored here
+// against the same, untouched `/settings` endpoint (never `/connection`,
+// which has no credential_mode field at all — this form is deliberately
+// independent of the doctor-facing status above it, since a clinic that
+// is already self-managed-and-connected needs to be able to rotate its
+// key regardless of what `/connection` currently reports).
+const kapso = useKapso()
+const showSelfManagedForm = ref(false)
+const selfManagedSaving = ref(false)
+const selfManagedForm = reactive({
+  api_key: '',
+  webhook_secret: '',
+  phone_number_id: '',
+  business_account_id: '',
+  display_phone_number: '',
+  is_active: true
+})
+
+async function openSelfManagedForm() {
+  showSelfManagedForm.value = true
+  if (!kapso.settings.value) await kapso.fetchSettings()
+  const s = kapso.settings.value
+  selfManagedForm.display_phone_number = s?.display_phone_number ?? ''
+  selfManagedForm.is_active = s?.is_active ?? true
+  // phone_number_id/business_account_id/api_key/webhook_secret are
+  // write-only (the backend never returns their stored value) — left
+  // blank means "unchanged" on save.
+  selfManagedForm.api_key = ''
+  selfManagedForm.webhook_secret = ''
+  selfManagedForm.phone_number_id = ''
+  selfManagedForm.business_account_id = ''
+}
+
+async function saveSelfManaged() {
+  selfManagedSaving.value = true
+  try {
+    await kapso.saveSettings({
+      api_key: selfManagedForm.api_key || undefined,
+      webhook_secret: selfManagedForm.webhook_secret || undefined,
+      phone_number_id: selfManagedForm.phone_number_id || undefined,
+      business_account_id: selfManagedForm.business_account_id || undefined,
+      display_phone_number: selfManagedForm.display_phone_number || undefined,
+      is_active: selfManagedForm.is_active
+    })
+    selfManagedForm.api_key = ''
+    selfManagedForm.webhook_secret = ''
+    toast.add({ title: t('whatsapp_kapso.selfManaged.saved'), color: 'success' })
+  } catch (e) {
+    toast.add({ title: t('whatsapp_kapso.connectError'), description: errorDetail(e), color: 'error' })
+  } finally {
+    selfManagedSaving.value = false
+  }
+}
 
 const showConnectModal = ref(false)
 const showDisconnectConfirm = ref(false)
@@ -294,6 +351,96 @@ async function onRequestAssisted() {
         </UCard>
       </template>
     </template>
+
+    <!-- Self-managed (bring-your-own-Kapso-account) credential form.
+         Independent of the doctor-facing status above — a self-managed
+         clinic that is already connected still needs to rotate its key,
+         and a clinic with no centralized account yet can configure its
+         own instead of using "Connect". -->
+    <UCard v-if="connection">
+      <template #header>
+        <span class="font-medium text-default">{{ t('whatsapp_kapso.selfManaged.title') }}</span>
+      </template>
+
+      <div
+        v-if="!showSelfManagedForm"
+        class="space-y-2"
+      >
+        <p class="text-sm text-muted">
+          {{ t('whatsapp_kapso.selfManaged.description') }}
+        </p>
+        <UButton
+          variant="outline"
+          color="neutral"
+          size="sm"
+          @click="openSelfManagedForm"
+        >
+          {{ t('whatsapp_kapso.selfManaged.configure') }}
+        </UButton>
+      </div>
+
+      <div
+        v-else
+        class="space-y-4"
+      >
+        <UFormField :label="t('whatsapp_kapso.selfManaged.apiKey')">
+          <UInput
+            v-model="selfManagedForm.api_key"
+            type="password"
+            class="w-full"
+            autocomplete="new-password"
+            :placeholder="kapso.settings.value?.has_api_key ? '••••••••' : ''"
+          />
+        </UFormField>
+        <UFormField :label="t('whatsapp_kapso.selfManaged.webhookSecret')">
+          <UInput
+            v-model="selfManagedForm.webhook_secret"
+            type="password"
+            class="w-full"
+            autocomplete="new-password"
+            :placeholder="kapso.settings.value?.has_webhook_secret ? '••••••••' : ''"
+          />
+        </UFormField>
+        <UFormField :label="t('whatsapp_kapso.selfManaged.phoneNumberId')">
+          <UInput
+            v-model="selfManagedForm.phone_number_id"
+            class="w-full"
+            :placeholder="kapso.settings.value?.has_phone_number ? '••••••••' : ''"
+          />
+        </UFormField>
+        <UFormField :label="t('whatsapp_kapso.selfManaged.businessAccountId')">
+          <UInput
+            v-model="selfManagedForm.business_account_id"
+            class="w-full"
+            :placeholder="kapso.settings.value?.has_business_account ? '••••••••' : ''"
+          />
+        </UFormField>
+        <UFormField :label="t('whatsapp_kapso.selfManaged.displayPhoneNumber')">
+          <UInput
+            v-model="selfManagedForm.display_phone_number"
+            class="w-full"
+          />
+        </UFormField>
+        <div class="flex items-center gap-3">
+          <USwitch v-model="selfManagedForm.is_active" />
+          <span class="text-body text-default">{{ t('whatsapp_kapso.selfManaged.isActive') }}</span>
+        </div>
+        <div class="flex justify-end gap-2">
+          <UButton
+            variant="ghost"
+            @click="showSelfManagedForm = false"
+          >
+            {{ t('common.cancel') }}
+          </UButton>
+          <UButton
+            :loading="selfManagedSaving"
+            @click="saveSelfManaged"
+          >
+            {{ t('common.save') }}
+          </UButton>
+        </div>
+      </div>
+    </UCard>
 
     <!-- Connect: choose coexistence vs. a new dedicated number -->
     <UModal v-model:open="showConnectModal">

@@ -189,7 +189,7 @@ The first pass's report repeatedly said "five events." **Corrected: B34 covers s
 
 See Section F.2 and the ledger for the full methodology. Headline corrected counts:
 - **Event handlers: 131 total (not 87), across 21 modules with ≥1 handler + 5 modules with explicit, deliberate zero handlers = 26 modules total.** 71 transactional, 60 own-session. `patient_timeline` = 41 of 41 own-session (vs. historical "42 of 54") — the *concentration* finding is reconfirmed almost exactly; the *total* count is a material upward correction, driven mainly by `activity_journal`'s previously-unbroken-out 31-event wildcard subscription.
-- **Scheduled jobs: 16 total (not 14), across 9 modules (module count matches exactly).** Row-claim safety re-verified directly against current source for all 9: `notifications`/`whatsapp_kapso`/`calendar_sync`/`integrations` safe (`skip_locked=True`, confirmed); `verifactu` correctness-safe-not-optimal (plain `with_for_update()`, confirmed, unchanged); `treatment_plan` safe-by-idempotency (unchanged); **`budget`'s 3 jobs and `copilot`'s digest confirmed still completely unprotected** (zero `with_for_update`/`skip_locked` hits anywhere in either module) — exactly as historically documented, neither regressed nor silently fixed.
+- **Scheduled jobs: 16 total (not 14), across 9 modules (module count matches exactly).** Row-claim safety re-verified directly against current source for all 9: `notifications`/`whatsapp_kapso`/`calendar_sync`/`integrations` safe (`skip_locked=True`, confirmed); `verifactu` correctness-safe-not-optimal (plain `with_for_update()`, confirmed, unchanged); `treatment_plan` safe-by-idempotency (unchanged). **Correction (2026-12-15): `budget` is NOT unprotected — re-verified directly against current source, both claim-based jobs already carry `with_for_update(skip_locked=True)`** (`expire_budgets` → `workflow.py:526`, commit `08779780`; `send_budget_reminders` → `tasks.py:116`, same commit); the third, `purge_budget_access_logs`, is a single idempotent bulk `DELETE` with no claim-race to protect against, so it needs none. The prior "budget's 3 jobs... completely unprotected" line in this entry was itself stale, not a live gap. **`copilot`'s digest remains genuinely unprotected** (zero `with_for_update`/`skip_locked` hits in that module) — that half of the original finding still stands, see A2-dep.copilot below.
 - **A2-dep.copilot, severity raised further this pass**: not only is the digest's `AgentSession` dedup check-then-act (already known), but **the budget-enforcement path itself (`CopilotSettingsService`'s `monthly_token_limit` check in `copilot/service.py`) is the same unsafe shape** — a plain read-then-increment with no atomic claim, confirmed by direct source read. **Formally registered this pass as `A2-dep.copilot-budget`** (Policy Class C, Revised Phase 3 — see Section 34 for the full closure-criteria mapping) — same remediation shape as the digest fix, not yet implemented.
 
 ### D.4 — Newly discovered this pass, not in any prior document
@@ -5759,3 +5759,183 @@ one machine's tuning and should stay local indefinitely. Not evaluated here — 
 values themselves is explicitly out of scope for this entry, which only records that the file
 exists, what it contains, and that it has been excluded from version control rather than
 committed or deleted.
+
+## Q.81 — Communications Repair Program Stage 2: git reconciliation, acceptance status NEEDS
+## TESTING, outstanding-findings register, 2026-12-15
+
+**Status: NEEDS TESTING, not FULLY DONE, not production-ready.** Implementation and automated
+verification are complete; manual acceptance against the real running app (the checklist this
+entry links to) has not yet been performed by a human. Stage 3 has not been started. Nothing has
+been pushed, deployed, or had a container restarted as part of this entry.
+
+### Git reconciliation
+
+A prior status statement in this same work session (made before these commits existed) said
+Stage 2 was entirely uncommitted. That statement was accurate at the instant it was written, but
+is now stale: between that statement and this entry, 7 commits landed on `main`,
+`f12813f7`..`2c55d36c`, containing exactly the Stage 2 implementation (verified by diffing
+`36e629c9..2c55d36c` against the session's own file list — 20 files, matching one-for-one). All 7
+are local and unpushed (`main` is 22 commits ahead of `origin/main` — the prior 15 plus these 7),
+same branch (`main`), same worktree (no other worktree or branch holds this work). The working
+tree was confirmed clean against `2c55d36c` except one further uncommitted change: the Q.80 doc
+entry above, which has now been committed separately as `01fb367f`, per instruction. No commit
+was duplicated — the working tree had nothing left to commit for Stage 2 itself once this was
+confirmed.
+
+Commit list (`f12813f7`..`2c55d36c`, each `feat`/`test`/`docs` scoped to one logical unit):
+
+| Commit | Scope |
+|---|---|
+| `f12813f7` | `is_test_send` flag (migration `notif_0021`) + per-template sample-data catalog |
+| `b1abc079` | `EmailService.render_templated` extracted as the one shared rendering seam |
+| `2d483a55` | `NotificationGateway.enqueue_test_send`, excluded from clinic/org quota and operational stats |
+| `1f61dcca` | `POST /templates/preview` and `POST /templates/test-send` |
+| `9b962e83` | Preview/send-test UI on `EmailTemplatesPage.vue` |
+| `00ca8c16` | Backend test coverage (sample-data rendering, preview, test-send, Mailpit extension) |
+| `2c55d36c` | `notifications/CHANGELOG.md` entry |
+| `01fb367f` | Q.80 doc entry (this file), committed separately per instruction |
+
+`docker-compose.override.yml` confirmed unchanged and still locally excluded via
+`.git/info/exclude` (not `.gitignore`, not committed) — `git status` continues to show it
+untracked, not staged, not modified by this entry.
+
+### Stage 2 requirement register
+
+| # | Requirement (Stage 2 brief) | Implemented | Automatically tested | Manually accepted |
+|---|---|---|---|---|
+| 1 | Preserve Stage 1 resolver/Jinja engine; one rendering seam for preview/test-send/operational | Yes — `render_templated` | Yes — `test_render_templated_is_the_same_seam_send_templated_uses` | Pending |
+| 2 | Preview: resolved subject/HTML/plaintext, branding, currency, locale formatting, required variables, active override vs. default | Yes | Yes — `test_email_template_preview.py` (9 tests) | Pending |
+| 3 | EN/FR/AR support, Arabic RTL | Yes | Yes — locale-parametrized sample-data + preview RTL test | Pending |
+| 4 | Unsaved-preview never persists/activates/modifies the real template, never sends | Yes | Yes — `test_preview_never_enqueues_or_persists`, `test_preview_renders_unsaved_draft_without_touching_real_override` | Pending |
+| 5 | Sample data from required-variable manifests, incl. nested/collections, synthetic only | Yes — `email_sample_data.py` | Yes — 136+ rendering tests across 22 keys × 3 locales | Pending |
+| 6 | Test-send: same resolver/renderer, real recipient, provider-acceptance vs. delivery distinction, attachments/plaintext | Yes | Yes — `test_email_template_test_send.py` + 4 real-Mailpit tests (plain, LBP currency, real `.ics`, Arabic RTL) | Pending |
+| 7 | Prevent unauthorized recipients, cross-tenant access, abuse | Yes — `EmailStr` validation, clinic-scoped, rate limiter | Yes — malformed-recipient, isolation, rate-limit tests | Pending |
+| 8 | Preserve generic connectivity tests, distinct from test-send | Yes — untouched | Yes — `test_connectivity_test_endpoints_still_work_unmodified` + full existing suite unchanged | Pending |
+| 9 | Quota/stats exclusion, test-send flagged, never client-settable | Yes — `is_test_send`, server-set only | Yes — org-quota-bypass test, stats-exclusion test, client-flag-ignored test | Pending |
+| 10 | Frontend: existing design system, EN/FR/AR, simple/professional/responsive | Yes | Lint/typecheck clean (see below) | Pending |
+| 11 | Real Mailpit evidence, not mocks/status-codes alone | Yes | Yes — 4 dedicated real-SMTP-to-Mailpit tests | Pending |
+
+"Automatically tested" above means a named test exists and was run with evidence recorded in this
+session's own transcript, per the standing instruction not to mark something complete on source
+inspection alone. "Manually accepted" is explicitly **Pending** for every row — none of this is to
+be read as closing those rows. See the linked checklist,
+`docs/checklists/stage2-email-preview-test-send-manual-acceptance.md`, for the scenario-by-scenario
+sign-off this needs before the column above can move.
+
+### Outstanding engineering findings register
+
+Each item below was independently reproduced in this session, not inferred from a cache or a
+prior claim alone. None is being fixed in this entry ("do not repair unrelated defects... without
+approval") — each is recorded for its own responsible phase.
+
+#### Finding 1 — Full regression suite terminates via OOM-kill in this dev environment
+
+- **Location**: `docker compose exec -T backend python -m pytest -q`, run against this
+  session's `dentalpin-backend-1` container.
+- **Reproduction evidence**: reproduced twice, independently, stopping at the same point both
+  times (test-execution position 3132 of 3909 selected tests, ≈81–82%). `docker inspect
+  dentalpin-backend-1 --format '{{.State.OOMKilled}}'` → `true` after the second run;
+  `dmesg` on the host shows the kernel cgroup OOM killer firing against this exact container's
+  cgroup (`task_memcg=.../docker/<this container's id>`), killing `pid=6334 (python)` at
+  `anon-rss:1804660kB` (~1.8GiB) — consistent with the **locally-scoped**
+  `docker-compose.override.yml`'s `backend: mem_limit: 2g` cap (Q.80 above), not a code defect.
+  Backend container auto-restarted (`RestartCount: 1`) and returned healthy afterward.
+- **Root cause**: the full ~3900-test suite's peak memory footprint exceeds this one machine's
+  locally-configured 2GiB backend container cap. Not reproducible as stated against a
+  deployment without that override file (default compose has no `mem_limit` on `backend` at
+  all).
+- **Current status**: **BLOCKED** on this machine, by a local, machine-specific memory cap —
+  not a code regression. Every *targeted* test run in this session (the full notifications/email
+  suite plus all new Stage 2 tests, 400+ tests combined, run in several smaller batches)
+  completed cleanly with zero failures.
+- **Responsible phase**: Stage B (production infrastructure / CI resource sizing) — whether CI's
+  own runner has a comparable cap, and what the full-suite's actual peak RSS is, is unevaluated
+  here.
+- **Required future verification**: run the full suite on a host/CI runner without this local
+  override (or with a raised cap) to get one complete, uninterrupted full-suite result; profile
+  peak RSS to size any future container memory limit correctly instead of guessing.
+
+#### Finding 2 — `test_notifications.py::test_test_email_endpoint` is execution-order-dependent
+
+- **Location**: `backend/tests/test_notifications.py:399` (the assertion
+  `assert data["provider"] == "console"`); root cause in
+  `backend/tests/test_email_smtp_mailpit_integration.py`'s `_dispatch_through_real_smtp` helper,
+  which repoints the module-level `app.core.email.service.email_service` singleton's
+  `_provider` to a real `SMTPProvider` for the duration of its own tests and never resets it.
+- **Reproduction evidence**: identified as the exact test at the full-suite's OOM-stop point
+  (collection position 3132, confirmed by diffing `--collect-only -q`'s ordered list against the
+  failing line's position in the `-q` dot output). Reproduced deterministically in isolation:
+  running `test_email_smtp_mailpit_integration.py` then `test_notifications.py` in the same
+  session fails this exact assertion (`'smtp' == 'console'`); running `test_notifications.py`
+  alone, or the two files in the other order, passes. **Confirmed pre-existing** — reproduces
+  identically on a clean checkout of `36e629c9` (pre-Stage-2) with the same two files, so Stage 2
+  did not introduce it, though Stage 2's own 4 new Mailpit tests (which also call
+  `_dispatch_through_real_smtp`) add further exposure to the same root cause.
+- **Current status**: **OPEN, pre-existing, not fixed** (out of this stage's authorized scope).
+- **Responsible phase**: Stage A (test-infrastructure hygiene) — the fix is a `finally`/fixture
+  teardown in `test_email_smtp_mailpit_integration.py` restoring `email_service._provider` (and
+  `_initialized`), not a production-code change.
+- **Required future verification**: add that teardown, then re-run the two files together and
+  confirm `test_test_email_endpoint` passes regardless of order.
+
+#### Finding 3/4/5 — three test names in a separately-reported finding set could not be verified
+
+A separate report referenced three further unstable tests by name: a slot-contract test in
+`test_slot_contracts_broken_check.py`, `test_rbac_privilege_escalation.py
+::test_role_manager_without_wildcard_cannot_grant_itself_full_admin`, and
+`test_db_session_teardown_order.py::test_b_dispose_happened_before_drop_all`. Direct verification
+in this session, against the current working tree and full git history, found:
+
+- `backend/tests/test_slot_contracts_broken_check.py` **does not exist** on disk and has **no
+  commit under that name anywhere in `git log --all`**. The real file is
+  `backend/tests/test_slot_contracts.py`, whose `test_every_registered_slot_is_rendered_somewhere`
+  (line 121) does exist and passed when run directly.
+- `test_rbac_privilege_escalation.py` has never, in its committed history, contained a test
+  named `..._cannot_grant_itself_full_admin` — the real (and only ever committed) name is
+  `test_role_manager_without_wildcard_cannot_grant_a_colleague_full_admin` (line 88), which
+  passed when run directly.
+- `test_db_session_teardown_order.py`'s only test is
+  `test_dispose_happens_before_the_next_cycles_destructive_op` (line 97) — no
+  `test_b_dispose_happened_before_drop_all` exists or has ever existed in this file.
+- The apparent source: this session's local `.pytest_cache/v/cache/lastfailed` happened to
+  contain these three exact (non-existent) names plus two `test_copilot_provider_usage.py`
+  entries. Pytest's `--lf` only overwrites this cache on a session that reaches
+  `pytest_sessionfinish`; both of this session's full-suite attempts were OOM-killed mid-run
+  (Finding 1) and therefore never reached that point, so the cache held over **stale state from
+  an earlier, unidentified run** rather than reflecting either of this session's own attempts.
+  Running `--lf` against that stale cache reported "23 passed" with no error, because pytest
+  silently drops an unresolvable cached node-id rather than failing the session over it — which
+  is what made the stale entries look superficially confirmed at first.
+- **Current status**: **Not classified as resolved** (per instruction) **and not classified as a
+  real, currently-reproducible defect either** — the named identifiers do not correspond to
+  anything presently in this codebase. This is recorded as a finding about the *evidence*, not a
+  claim that the underlying concern (if any) is closed.
+- **Required future verification**: if the original report has independent evidence (a transcript,
+  a different cache file, a different run) naming these three specifically, re-run them directly
+  by their real, current names and report actual pass/fail; absent that, Finding 2 above is this
+  session's own directly-reproduced substitute for "a test that is sensitive to full-suite
+  execution order."
+
+#### Finding 6/7 — two pre-existing TypeScript errors in `EmailTemplatesPage.vue`
+
+- **Location**: `backend/app/modules/notifications/frontend/components/settings
+  /EmailTemplatesPage.vue:100` (`updateTemplate(target.id, editForm.value)`) and `:109`
+  (`deleteTemplate(template.id)`).
+- **Reproduction evidence**: `cd frontend && npm run typecheck:layers` →
+  `error TS2345: Argument of type 'string | null' is not assignable to parameter of type
+  'string'` at both lines. `EmailTemplate.id` is typed `string | null` in
+  `useEmailTemplates.ts` (Stage 1's file-backed catalog entries have no DB row, hence no id);
+  `updateTemplate`/`deleteTemplate` both require a non-null `string`. **Confirmed pre-existing**:
+  reproduced at lines 88/97 on a clean checkout of `36e629c9` (pre-Stage-2) with the identical
+  two call sites — Stage 2's own additions only shifted the line numbers down by inserting code
+  above them, they did not introduce the defect.
+- **Why it has never been a runtime bug**: both call sites are only reachable when
+  `!template.is_system` (the edit path) or on a row whose delete button is conditionally rendered
+  the same way (`v-if="!template.is_system"`) — and every non-system `EmailTemplate` carries a
+  real DB id by construction (only `source: "file"` virtual catalog entries, which are always
+  `is_system: true`, have a null id). TypeScript cannot see that `is_system === false` implies
+  `id !== null` across this boundary; this is a type-narrowing gap, not a correctness gap.
+- **Current status**: **OPEN, pre-existing, not fixed** (out of this stage's authorized scope).
+- **Responsible phase**: Stage A (frontend type hygiene).
+- **Required future verification**: a type guard or a non-null assertion with a comment
+  explaining the invariant above, then confirm `typecheck:layers` is clean for this file.

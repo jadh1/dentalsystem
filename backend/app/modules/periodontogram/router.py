@@ -2,10 +2,10 @@
 
 Mounted at ``/api/v1/periodontogram/`` by the module loader.
 
-PR-2 wires the full snapshot lifecycle (list, timeline, draft create/get,
-per-tooth and per-site patch, close, discard) plus snapshot detail. The
-``/snapshots/{id}/indices`` endpoint and the
-``periodontogram.snapshot.closed`` event publication land in PR-3.
+Full snapshot lifecycle (list, timeline, draft create/get, per-tooth and
+per-site patch, close, discard) plus snapshot detail and
+``/snapshots/{id}/indices``. Closing a snapshot also publishes the
+``periodontogram.snapshot.closed`` event.
 """
 
 from __future__ import annotations

@@ -1491,6 +1491,33 @@
         "deleting": "Eliminando...",
         "stuck": "Necesita reverificación"
       }
+    },
+    "organizationEmail": {
+      "title": "Identidad del remitente de correo",
+      "description": "Configura cómo aparece el correo saliente de tu organización y, opcionalmente, anula la conexión SMTP usada para enviarlo.",
+      "accessDenied": "No tienes acceso de administrador de organización aquí.",
+      "identityTitle": "Identidad del remitente",
+      "senderName": "Nombre del remitente",
+      "senderNamePlaceholder": "Tu Clínica",
+      "senderEmail": "Correo del remitente",
+      "senderEmailHelp": "Debe usar un dominio de envío verificado — consulta Dominios de envío.",
+      "replyTo": "Correo de respuesta",
+      "smtpTitle": "Conexión SMTP personalizada (opcional)",
+      "smtpDescription": "Déjalo en blanco para usar el envío de correo predeterminado de la plataforma.",
+      "smtpHost": "Servidor SMTP",
+      "smtpPort": "Puerto SMTP",
+      "smtpUsername": "Usuario SMTP",
+      "smtpPassword": "Contraseña SMTP",
+      "smtpPasswordStored": "Ya hay una contraseña guardada — déjalo en blanco para conservarla.",
+      "smtpUseTls": "Usar TLS",
+      "smtpUseSsl": "Usar SSL",
+      "allowClinicOverride": "Permitir que cada clínica mantenga su propia anulación SMTP",
+      "allowClinicOverrideHelp": "Si está desactivado, todas las clínicas de esta organización usan la identidad de remitente y la conexión SMTP de la organización en lugar de la suya propia.",
+      "saved": "Configuración de correo guardada",
+      "errors": {
+        "fetchFailed": "No se pudo cargar la configuración de correo",
+        "saveFailed": "No se pudo guardar la configuración de correo"
+      }
     }
   },
   "selector": {

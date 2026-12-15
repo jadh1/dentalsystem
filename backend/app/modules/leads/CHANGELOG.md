@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix: the documented gap where a repeat enquiry from the same `do_not_contact` patient
+  stacked a second `needs_review` recall is closed — the fix lives in `recalls`
+  (`RecallService.find_pending_for` now matches `OPEN_STATUSES`), see that module's
+  CHANGELOG. New regression test:
+  `test_repeat_enquiry_from_opted_out_patient_refreshes_not_stacks`.
+
 - feat: `POST /leads/{id}/convert` now surfaces `PatientService.create_patient`'s
   duplicate check (Task 2) at the HTTP layer, inheriting the exact same
   contract Task 4 wired for manual patient creation (`patients/router.py`):

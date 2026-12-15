@@ -1,8 +1,12 @@
 import type { ApiResponse } from '~~/app/types'
 
 export interface KapsoSettings {
-  phone_number_id: string | null
-  business_account_id: string | null
+  // Phase 7 final-acceptance audit (2026-12-10) reduced these two raw
+  // provider-internal identifiers to booleans ("has a value, never the
+  // value itself", the same convention has_api_key/has_webhook_secret
+  // already used) — see backend router.py's _settings_response.
+  has_phone_number: boolean
+  has_business_account: boolean
   display_phone_number: string | null
   has_api_key: boolean
   has_webhook_secret: boolean
@@ -13,6 +17,7 @@ export interface KapsoSettings {
   // Central-credential architecture (2026-12-07).
   credential_mode: 'self_managed' | 'centrally_managed' | 'unconfigured'
   connection_status: 'unconfigured' | 'pending' | 'connected' | 'error' | 'disconnected'
+  connection_type: string | null
   has_kapso_customer: boolean
   central_onboarding_available: boolean
 }

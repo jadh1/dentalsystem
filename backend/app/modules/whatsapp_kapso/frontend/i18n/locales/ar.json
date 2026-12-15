@@ -65,6 +65,18 @@
       "unavailable": "معلومات الرصيد غير متاحة بعد.",
       "remaining": "تبقّى {remaining} من {allowance} رسالة لهذه الفترة",
       "resets": "يتجدد في {date}"
+    },
+    "selfManaged": {
+      "title": "استخدام حساب Kapso الخاص بك",
+      "description": "هل لديك حساب Kapso خاص بك بالفعل؟ اتصل به مباشرة بدلاً من استخدام الاتصال المُدار من Dentisflow.",
+      "configure": "إعداد",
+      "apiKey": "مفتاح API",
+      "webhookSecret": "سر الـ webhook",
+      "phoneNumberId": "معرّف رقم الهاتف",
+      "businessAccountId": "معرّف حساب الأعمال",
+      "displayPhoneNumber": "رقم واتساب",
+      "isActive": "نشط",
+      "saved": "تم حفظ الاتصال ذاتي الإدارة"
     }
   }
 }

@@ -224,6 +224,7 @@ async function onAttemptLogged() {
         @click="logOpen = true"
       />
       <UButton
+        v-if="canWrite"
         icon="i-lucide-calendar-plus"
         :aria-label="t('recalls.actions.book')"
         size="sm"

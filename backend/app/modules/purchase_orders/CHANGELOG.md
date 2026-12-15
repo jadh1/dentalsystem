@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat: the new-order form (`procurement/orders/index.vue`) now auto-fills a
+  line's `unit_price` from `supplier_items`' per-vendor price when a supplier
+  and item are both selected, via the existing (previously unused)
+  `listSupplierItems` composable call — `supplier_items` was already in this
+  module's `manifest.depends`. Convenience only: `unit_price` stays a
+  manually-editable snapshot, never overwritten once the user has typed a
+  value, and the lookup failing is non-fatal (staff can still type it by
+  hand).
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - feat: render `clinic.logo` in the PO PDF header (Phase 7

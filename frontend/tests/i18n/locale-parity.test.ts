@@ -512,7 +512,21 @@ const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
     'whatsapp_kapso.quota.title',
     'whatsapp_kapso.quota.unavailable',
     'whatsapp_kapso.quota.remaining',
-    'whatsapp_kapso.quota.resets'
+    'whatsapp_kapso.quota.resets',
+    // Tier 2 item 13 (master ledger backlog, 2026-12-15): restored the
+    // self-managed (bring-your-own-Kapso-account) credential form Phase 7
+    // removed with no replacement surface — shipped en/fr/ar only, same
+    // mechanism as the rest of this Set.
+    'whatsapp_kapso.selfManaged.title',
+    'whatsapp_kapso.selfManaged.description',
+    'whatsapp_kapso.selfManaged.configure',
+    'whatsapp_kapso.selfManaged.apiKey',
+    'whatsapp_kapso.selfManaged.webhookSecret',
+    'whatsapp_kapso.selfManaged.phoneNumberId',
+    'whatsapp_kapso.selfManaged.businessAccountId',
+    'whatsapp_kapso.selfManaged.displayPhoneNumber',
+    'whatsapp_kapso.selfManaged.isActive',
+    'whatsapp_kapso.selfManaged.saved'
   ]),
   telephony: new Set([
     'telephony.calls.agentExtension',

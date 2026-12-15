@@ -5,9 +5,7 @@ tooth, computed BoP/PI/CAL indices. **Optional, removable**.
 
 ## Public API
 
-- Routes mounted at `/api/v1/periodontogram/`.
-- PR-1 ships an empty router; endpoints land in PR-2.
-- Planned (see `docs/technical/periodontogram-plan.md` §7):
+- Routes mounted at `/api/v1/periodontogram/`. All 10 endpoints below are shipped.
   - `GET    /patients/{id}/snapshots`                        — `periodontogram.read`
   - `GET    /patients/{id}/timeline`                          — `periodontogram.read`
   - `GET    /patients/{id}/draft`                             — `periodontogram.read`
@@ -33,14 +31,14 @@ at draft creation to pre-fill `is_present` / `is_implant` per tooth.
 
 | Event | When | Payload keys |
 |---|---|---|
-| `periodontogram.snapshot.closed` | snapshot transitions draft → closed (PR-3) | `snapshot_id`, `patient_id`, `clinic_id`, `indices`, `closed_at`, `closed_by` |
+| `periodontogram.snapshot.closed` | snapshot transitions draft → closed | `snapshot_id`, `patient_id`, `clinic_id`, `indices`, `closed_at`, `closed_by` |
 
 ## Events consumed
 
 | Event | Handler | Effect |
 |---|---|---|
-| `odontogram.treatment.performed` | `on_odontogram_treatment_performed` | PR-1: log only. PR-3: refresh active draft flags when treatment changes physical state. |
-| `patient.archived` | `on_patient_archived` | PR-1: log only. PR-3: discard active draft. |
+| `odontogram.treatment.performed` | `on_odontogram_treatment_performed` | Still log only — real draft-flag refresh is not yet built (see `events.py`). |
+| `patient.archived` | `on_patient_archived` | Still log only — real draft discard is not yet built; the partial unique index prevents misuse in the meantime. |
 
 ## Lifecycle
 

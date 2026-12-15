@@ -283,9 +283,56 @@ investigation, 2026-12-07 pass).
 message-webhook secret gap this section originally left open above is closed —
 `_on_phone_number_created` now generates and registers a fresh secret per clinic instead
 of the single shared `KAPSO_WEBHOOK_SECRET`. See this module's `CHANGELOG.md` and ADR 0051
-for the full record; the sibling platform-RBAC/organization-quota work the same
-authorization covers lives in `app/core/auth/`, not here — this module has no platform or
-quota logic of its own (see `organization_quota_provider_registry` below).
+for the full record.
+
+## Platform administration foundation (Stages 2–5, 2026-12-10)
+
+**Correction:** the Stage 1 note above used to say "this module has no platform or quota
+logic of its own" — true when it was written, no longer true once Stages 3–4 landed the
+same day. Documented here since it never got its own section.
+
+- **Stage 2 — RBAC foundation itself.** Lives entirely in `app/core/auth/` (ADR 0051), not
+  in this module: a new `platform` role scope orthogonal to `clinic`/`organization`,
+  `platform_memberships`/`platform_audit_logs`/`platform_settings` tables, seeded
+  `platform_owner` (`*`)/`platform_admin` roles, `PlatformContext`/
+  `require_platform_permission`, and a break-glass CLI bootstrap
+  (`python -m app.cli platform grant-owner <email>`). This module is simply the first (and,
+  as of this writing, only) consumer of `require_platform_permission` — see Stage 4.
+- **Stage 3 — organization-level WhatsApp quota, the data model and clinic-facing read.**
+  New `WhatsappOrganizationQuota` model (`whatsapp_kapso_organization_quotas`, migration
+  `wak_0010`) — one row per organization, lazily created on first send, never per clinic.
+  New `OrganizationWhatsappQuotaGuard` (`service.py`) — row-locked (`SELECT ... FOR UPDATE`),
+  mirrors `copilot.service.ClinicBudgetGuard`'s exact shape: a `self_managed`/`unconfigured`
+  connection is tracked but never gated; a `centrally_managed` one is checked against the
+  effective limit (`monthly_allowance_override` if set, else the platform default, plus
+  `bonus_allowance_this_period`) and only increments on an accepted send (reserve-on-success).
+  New clinic-facing `GET /whatsapp_kapso/quota` — a clinic's own organization's current
+  allowance/usage, no platform permission needed (design §9.4: a clinic can always see its
+  own numbers).
+- **Stage 4 — platform-admin quota management + closing Phase 2's dormant seam.** New
+  platform-gated endpoints on this module's own router: `GET/PUT
+  /whatsapp_kapso/platform/quota/default` and `GET /whatsapp_kapso/platform/quota/organizations`
+  / `PUT .../organizations/{id}` (`platform.whatsapp_quota.read`/`.write`), `GET
+  /whatsapp_kapso/platform/usage` (`platform.whatsapp_usage.read`) — Dentisflow's own
+  authoritative counts only, not Kapso's project-level billing figures (confirmed not
+  reliably available, same finding as Phase 2). Every mutation writes a `PlatformAuditLog`
+  row in the same transaction. New `RealOrganizationQuotaProvider`, registered into
+  `readiness.organization_quota_provider_registry` from this module's own `on_activate()` —
+  this is what closes the seam Phase 2 built and left inert: the `organization_quota`
+  readiness dimension now reports real state instead of `not_applicable` for every clinic.
+  Deliberately read-only/no-lock/no-lazy-create, so a readiness poll can never contend with
+  or race ahead of a real send's own guard.
+- **Stage 5 — verification pass.** Found and fixed a stale `KAPSO_TABLES` set in
+  `__init__.py` (missing `whatsapp_kapso_platform_events` and
+  `whatsapp_kapso_organization_quotas`, both added by later migrations) used by the
+  round-trip uninstall test — would have left those two tables behind on an uninstall
+  without the test catching it.
+
+35 new tests across Stages 1/3/4 in this module's own test directory:
+`test_platform_admin_stage1_webhook_secrets.py` (13),
+`test_platform_admin_stage3_organization_quota.py` (15),
+`test_platform_admin_stage4_quota_readiness_integration.py` (7). Stage 2's own RBAC tests
+live under `app/core/auth/`'s test suite, not this module's.
 
 ## Connection readiness (`readiness.py`, Phase 2 — "fully managed WhatsApp" mandate, 2026-12-09)
 

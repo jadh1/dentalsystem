@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- feat: **Platform administration foundation, Stages 2–5** — organization-level WhatsApp
+  quota administration, built on Stage 1's RBAC authorization (same day). Stage 2 (the
+  `platform` role-scope/RBAC foundation itself) lives entirely in `app/core/auth/` — see
+  ADR 0051, not this changelog. In this module: Stage 3 adds `WhatsappOrganizationQuota`
+  (`wak_0010`, one row per organization, lazily created) and `OrganizationWhatsappQuotaGuard`
+  (row-locked, mirrors `copilot.service.ClinicBudgetGuard`) plus a clinic-facing `GET
+  /whatsapp_kapso/quota`. Stage 4 adds platform-admin endpoints (`GET/PUT
+  /platform/quota/default`, `GET/PUT /platform/quota/organizations[/{id}]`, `GET
+  /platform/usage`, each audit-logged) and `RealOrganizationQuotaProvider`, registered from
+  `on_activate()` into `readiness.organization_quota_provider_registry` — closes the seam
+  Phase 2 left inert, so the `organization_quota` readiness dimension now reports real
+  state instead of `not_applicable`. Stage 5 is a verification pass that found and fixed a
+  stale `KAPSO_TABLES` set in `__init__.py` (missing two tables added by later migrations)
+  used by the round-trip uninstall test. 35 new tests. See module `CLAUDE.md`'s "Platform
+  administration foundation (Stages 2–5)" section for the full write-up.
+
 - feat: **Platform administration foundation, Stage 1** — per-clinic webhook secret
   isolation. `_on_phone_number_created` now generates a fresh random secret per clinic
   at registration time instead of reusing the single shared `KAPSO_WEBHOOK_SECRET` for

@@ -65,6 +65,18 @@
       "unavailable": "Allowance information isn't available yet.",
       "remaining": "{remaining} of {allowance} messages remaining this period",
       "resets": "Resets {date}"
+    },
+    "selfManaged": {
+      "title": "Use your own Kapso account",
+      "description": "Already have your own Kapso account? Connect it directly instead of using Dentisflow's managed connection.",
+      "configure": "Configure",
+      "apiKey": "API key",
+      "webhookSecret": "Webhook secret",
+      "phoneNumberId": "Phone number ID",
+      "businessAccountId": "Business account ID",
+      "displayPhoneNumber": "WhatsApp number",
+      "isActive": "Active",
+      "saved": "Self-managed connection saved"
     }
   }
 }

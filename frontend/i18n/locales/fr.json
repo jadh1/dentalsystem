@@ -1630,6 +1630,33 @@
         "deleting": "Suppression...",
         "stuck": "Revérification nécessaire"
       }
+    },
+    "organizationEmail": {
+      "title": "Identité de l'expéditeur des e-mails",
+      "description": "Configurez l'apparence des e-mails sortants de votre organisation et, éventuellement, remplacez la connexion SMTP utilisée pour les envoyer.",
+      "accessDenied": "Vous n'avez pas d'accès administrateur d'organisation ici.",
+      "identityTitle": "Identité de l'expéditeur",
+      "senderName": "Nom de l'expéditeur",
+      "senderNamePlaceholder": "Votre Clinique",
+      "senderEmail": "E-mail de l'expéditeur",
+      "senderEmailHelp": "Doit utiliser un domaine d'envoi vérifié — voir Domaines d'envoi.",
+      "replyTo": "E-mail de réponse",
+      "smtpTitle": "Connexion SMTP personnalisée (facultatif)",
+      "smtpDescription": "Laissez vide pour utiliser l'envoi d'e-mails par défaut de la plateforme.",
+      "smtpHost": "Serveur SMTP",
+      "smtpPort": "Port SMTP",
+      "smtpUsername": "Nom d'utilisateur SMTP",
+      "smtpPassword": "Mot de passe SMTP",
+      "smtpPasswordStored": "Un mot de passe est déjà enregistré — laissez vide pour le conserver.",
+      "smtpUseTls": "Utiliser TLS",
+      "smtpUseSsl": "Utiliser SSL",
+      "allowClinicOverride": "Autoriser chaque clinique à conserver sa propre configuration SMTP",
+      "allowClinicOverrideHelp": "Si désactivé, toutes les cliniques de cette organisation utilisent l'identité d'expéditeur et la connexion SMTP de l'organisation au lieu de la leur.",
+      "saved": "Paramètres d'e-mail enregistrés",
+      "errors": {
+        "fetchFailed": "Impossible de charger les paramètres d'e-mail",
+        "saveFailed": "Impossible d'enregistrer les paramètres d'e-mail"
+      }
     }
   },
   "selector": {
