@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- feat: Communications Repair Program Stage 2 — email template preview and
+  test-send. New `POST /templates/preview` renders a template's real content
+  (override, file default, or an unsaved draft's own in-progress subject/
+  html/text) through a new shared `EmailService.render_templated` rendering
+  seam — nothing written, activated, or enqueued — and reports which
+  required variables the context doesn't cover. New
+  `POST /templates/test-send` queues a real copy via a new
+  `NotificationGateway.enqueue_test_send`, through the real outbox/dispatch
+  path, rate-limited at 10/hour; the new `communication_messages
+  .is_test_send` flag (migration `notif_0021`) excludes these rows from
+  clinic/org email quota and from `NotificationService`'s delivery-health
+  stats. Both endpoints default to a new per-template sample-data catalog
+  (`email_sample_data.py`, en/fr/ar, all 22 `EMAIL_TEMPLATE_KEYS`) when no
+  explicit context is supplied. Frontend: Preview and Send test actions on
+  `EmailTemplatesPage.vue`.
 - fix: `NotificationGateway.record_delivery_status`'s `failed` branch had no
   protection against regressing a message that already reached `delivered`/
   `read` — unlike the `delivered` branch, which already refuses to undo
