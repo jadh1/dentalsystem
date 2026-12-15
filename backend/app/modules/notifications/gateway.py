@@ -421,6 +421,65 @@ class NotificationGateway:
         await NotificationGateway._publish(msg, EventType.NOTIFICATION_QUEUED)
         return msg
 
+    # ------------------------------------------------------------- test-send
+    @staticmethod
+    async def enqueue_test_send(
+        db: AsyncSession,
+        clinic_id: UUID,
+        template_key: str,
+        locale: str,
+        to_address: str,
+        context: dict[str, Any],
+        *,
+        triggered_by_user_id: UUID | None = None,
+    ) -> CommunicationMessage:
+        """Communications Repair Program Stage 2: queue a template
+        test-send through the real outbox/dispatch path.
+
+        Deliberately not ``enqueue()`` — that method resolves a
+        ``notification_type`` to a default template/channel via patient
+        consent and clinic channel preferences, none of which apply here:
+        a test-send explicitly names its own ``template_key``/``locale``
+        and an administrator-supplied recipient, not a patient. This is
+        why ``is_test_send=True`` can only ever be set from here, never
+        from a request body — the only way to reach this code path is
+        through the test-send endpoint's own permission check.
+
+        No consent gate, no channel resolution, no quiet-hours deferral
+        (an explicit "send a test now" action should not silently wait
+        until morning) — but the *content* still resolves through the
+        exact same ``dispatch_outbox`` -> ``_dispatch_one`` ->
+        ``EmailChannelAdapter`` -> ``EmailService.send_templated`` path
+        every real email takes, so a test-send gets real retry/idempotency
+        and shows up in the real delivery log.
+        """
+        resolved_subject = None
+        if locale in EMAIL_LOCALES:
+            from app.core.email import email_service
+
+            resolved_subject = email_service.render_default_subject(template_key, locale)
+
+        msg = CommunicationMessage(
+            clinic_id=clinic_id,
+            channel=Channel.EMAIL.value,
+            to_address=to_address,
+            patient_id=None,
+            recipient_user_id=None,
+            template_key=template_key,
+            message_kind="template",
+            subject=resolved_subject,
+            status="queued",
+            is_test_send=True,
+            context_data=_sanitize({**context, "locale": locale}),
+            triggered_by_event="template_test_send",
+            triggered_by_user_id=triggered_by_user_id,
+            next_attempt_at=datetime.now(UTC),
+        )
+        db.add(msg)
+        await db.flush()
+        await NotificationGateway._publish(msg, EventType.NOTIFICATION_QUEUED)
+        return msg
+
     # ------------------------------------------------------------------ retraction
     @staticmethod
     async def retract_appointment_reminders(
@@ -643,6 +702,12 @@ class NotificationGateway:
                     CommunicationMessage.direction == "outbound",
                     CommunicationMessage.status.not_in(("skipped", "simulated")),
                     CommunicationMessage.created_at >= day_start,
+                    # Communications Repair Program Stage 2: a template
+                    # test-send never reaches this check (it's enqueued
+                    # via the dedicated enqueue_test_send, not this
+                    # method's channel resolution) and must not consume
+                    # the clinic's real daily allowance either.
+                    CommunicationMessage.is_test_send.is_(False),
                 )
             )
         ).scalar_one()
@@ -700,6 +765,7 @@ class NotificationGateway:
             subject=template.subject if template else msg.subject,
             body_html=template.body_html if template else None,
             body_text=(template.body_text if template else None) or msg.body_text,
+            is_test_send=msg.is_test_send,
         )
 
         result = await adapter.send(db, outbound)

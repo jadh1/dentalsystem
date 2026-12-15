@@ -838,6 +838,11 @@ class NotificationService:
                     CommunicationMessage.clinic_id == clinic_id,
                     CommunicationMessage.channel == channel,
                     CommunicationMessage.created_at >= since,
+                    # Communications Repair Program Stage 2: a template
+                    # test-send is real provider traffic, but it must
+                    # never inflate this clinic's operational delivery
+                    # health picture.
+                    CommunicationMessage.is_test_send.is_(False),
                 )
                 .group_by(CommunicationMessage.status)
             )
@@ -852,6 +857,7 @@ class NotificationService:
             select(func.max(CommunicationMessage.created_at)).where(
                 CommunicationMessage.clinic_id == clinic_id,
                 CommunicationMessage.channel == channel,
+                CommunicationMessage.is_test_send.is_(False),
             )
         )
 
