@@ -2710,10 +2710,26 @@
       "created": "تم إنشاء القالب",
       "saved": "تم حفظ القالب",
       "deleted": "تمت الاستعادة إلى قالب النظام",
+      "preview": "معاينة",
+      "previewTitle": "معاينة: {key}",
+      "previewSubject": "الموضوع",
+      "previewHtmlTab": "HTML",
+      "previewTextTab": "نص عادي",
+      "previewMissingVariables": "بيانات العيّنة لا تغطي هذه المتغيّرات: {vars}",
+      "sendTest": "إرسال تجريبي",
+      "sendTestTitle": "إرسال بريد إلكتروني تجريبي",
+      "sendTestHint": "يرسل المحتوى الفعلي لهذا القالب إلى العنوان أدناه. يستخدم بيانات عيّنة لأي متغيّر لم تخصّصه بعد.",
+      "recipient": "البريد الإلكتروني للمستلم",
+      "recipientPlaceholder": "you@example.com",
+      "send": "إرسال",
+      "testSendSuccess": "تم وضع البريد التجريبي في طابور الإرسال",
+      "testSendRateLimited": "عدد كبير جدًا من الإرسالات التجريبية — يرجى الانتظار قليلًا قبل المحاولة مجددًا.",
       "errors": {
         "fetchFailed": "تعذّر تحميل القوالب",
         "saveFailed": "تعذّر حفظ القالب",
-        "deleteFailed": "تعذّرت استعادة القالب"
+        "deleteFailed": "تعذّرت استعادة القالب",
+        "previewFailed": "تعذّرت معاينة القالب",
+        "testSendFailed": "تعذّر إرسال البريد التجريبي"
       }
     },
     "logsPage": {

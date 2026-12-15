@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { EmailTemplate } from '../../composables/useEmailTemplates'
+import type { EmailTemplate, EmailTemplatePreviewResult } from '../../composables/useEmailTemplates'
 
 // String fields as non-nullable here (unlike the API's EmailTemplateUpdate,
 // which allows null to clear a field) — UInput/UTextarea's v-model wants
@@ -20,7 +20,19 @@ interface TemplateEditForm {
  */
 
 const { t, locale: uiLocale } = useI18n()
-const { templates, isLoading, isSaving, fetchTemplates, createTemplate, updateTemplate, deleteTemplate } = useEmailTemplates()
+const {
+  templates,
+  isLoading,
+  isSaving,
+  isPreviewing,
+  isTestSending,
+  fetchTemplates,
+  createTemplate,
+  updateTemplate,
+  deleteTemplate,
+  previewTemplate,
+  sendTestEmail
+} = useEmailTemplates()
 const { timezone } = useAuth()
 const { formatTime } = useOrgDateTime()
 
@@ -96,6 +108,62 @@ async function saveEdit() {
 async function removeOverride(template: EmailTemplate) {
   if (await deleteTemplate(template.id)) {
     await load()
+  }
+}
+
+// ---- Preview modal ----------------------------------------------------
+// Communications Repair Program, Stage 2.
+const showPreview = ref(false)
+const previewTarget = ref<EmailTemplate | null>(null)
+const previewResult = ref<EmailTemplatePreviewResult | null>(null)
+const previewTab = ref<'html' | 'text'>('html')
+const previewIsRtl = computed(() => previewTarget.value?.locale === 'ar')
+
+/**
+ * @param template the row (or edit target) previewed
+ * @param draft when previewing from inside the edit modal, the
+ *   in-progress form values -- rendered directly without being saved
+ *   anywhere, per the backend's `unsaved_*` contract.
+ */
+async function openPreview(template: EmailTemplate, draft?: TemplateEditForm) {
+  previewTarget.value = template
+  previewResult.value = null
+  previewTab.value = 'html'
+  showPreview.value = true
+  const result = await previewTemplate({
+    template_key: template.template_key,
+    locale: template.locale,
+    ...(draft
+      ? {
+          unsaved_subject: draft.subject,
+          unsaved_html: draft.body_html,
+          unsaved_text: draft.body_text
+        }
+      : {})
+  })
+  previewResult.value = result
+}
+
+// ---- Send-test modal ----------------------------------------------------
+const showSendTest = ref(false)
+const sendTestTarget = ref<EmailTemplate | null>(null)
+const sendTestEmailAddress = ref('')
+
+function openSendTest(template: EmailTemplate) {
+  sendTestTarget.value = template
+  sendTestEmailAddress.value = ''
+  showSendTest.value = true
+}
+
+async function confirmSendTest() {
+  if (!sendTestTarget.value || !sendTestEmailAddress.value) return
+  const result = await sendTestEmail({
+    template_key: sendTestTarget.value.template_key,
+    locale: sendTestTarget.value.locale,
+    to_email: sendTestEmailAddress.value
+  })
+  if (result) {
+    showSendTest.value = false
   }
 }
 </script>
@@ -185,6 +253,24 @@ async function removeOverride(template: EmailTemplate) {
         <div class="flex gap-2 shrink-0">
           <UButton
             size="sm"
+            variant="ghost"
+            color="neutral"
+            icon="i-lucide-eye"
+            @click="openPreview(template)"
+          >
+            {{ t('notifications.templatesPage.preview') }}
+          </UButton>
+          <UButton
+            size="sm"
+            variant="ghost"
+            color="neutral"
+            icon="i-lucide-send"
+            @click="openSendTest(template)"
+          >
+            {{ t('notifications.templatesPage.sendTest') }}
+          </UButton>
+          <UButton
+            size="sm"
             variant="soft"
             icon="i-lucide-pencil"
             @click="openEdit(template)"
@@ -264,19 +350,152 @@ async function removeOverride(template: EmailTemplate) {
               <span class="text-sm text-muted">{{ t('notifications.templatesPage.active') }}</span>
             </div>
 
+            <div class="flex justify-between gap-2 pt-2">
+              <UButton
+                variant="ghost"
+                color="neutral"
+                icon="i-lucide-eye"
+                @click="editTarget && openPreview(editTarget, editForm)"
+              >
+                {{ t('notifications.templatesPage.preview') }}
+              </UButton>
+              <div class="flex gap-2">
+                <UButton
+                  variant="ghost"
+                  :disabled="isSaving"
+                  @click="showEdit = false"
+                >
+                  {{ t('common.cancel') }}
+                </UButton>
+                <UButton
+                  type="submit"
+                  :loading="isSaving"
+                >
+                  {{ t('common.save') }}
+                </UButton>
+              </div>
+            </div>
+          </form>
+        </UCard>
+      </template>
+    </UModal>
+
+    <!-- Preview modal -->
+    <UModal
+      v-model:open="showPreview"
+      :ui="{ content: 'max-w-3xl' }"
+    >
+      <template #content>
+        <UCard v-if="previewTarget">
+          <template #header>
+            <h3 class="font-semibold text-default">
+              {{ t('notifications.templatesPage.previewTitle', { key: previewTarget.template_key }) }}
+            </h3>
+          </template>
+
+          <div
+            v-if="isPreviewing"
+            class="space-y-3"
+          >
+            <USkeleton class="h-6 w-1/2" />
+            <USkeleton class="h-64 w-full" />
+          </div>
+
+          <div
+            v-else-if="previewResult"
+            class="space-y-4"
+          >
+            <UAlert
+              v-if="previewResult.missing_variables.length > 0"
+              color="warning"
+              variant="subtle"
+              icon="i-lucide-triangle-alert"
+              :title="t('notifications.templatesPage.previewMissingVariables', { vars: previewResult.missing_variables.join(', ') })"
+            />
+
+            <UFormField :label="t('notifications.templatesPage.previewSubject')">
+              <p class="text-sm font-medium text-default">
+                {{ previewResult.subject }}
+              </p>
+            </UFormField>
+
+            <UTabs
+              v-model="previewTab"
+              :items="[
+                { label: t('notifications.templatesPage.previewHtmlTab'), value: 'html' },
+                { label: t('notifications.templatesPage.previewTextTab'), value: 'text' }
+              ]"
+            />
+
+            <iframe
+              v-if="previewTab === 'html'"
+              :srcdoc="previewResult.html"
+              :dir="previewIsRtl ? 'rtl' : 'ltr'"
+              sandbox=""
+              class="w-full h-96 border border-[var(--color-border-subtle)] rounded-md bg-white"
+            />
+            <pre
+              v-else
+              :dir="previewIsRtl ? 'rtl' : 'ltr'"
+              class="w-full h-96 overflow-auto border border-[var(--color-border-subtle)] rounded-md p-3 text-xs whitespace-pre-wrap"
+            >{{ previewResult.text || '—' }}</pre>
+          </div>
+
+          <template #footer>
+            <div class="flex justify-end">
+              <UButton
+                variant="ghost"
+                @click="showPreview = false"
+              >
+                {{ t('common.close') }}
+              </UButton>
+            </div>
+          </template>
+        </UCard>
+      </template>
+    </UModal>
+
+    <!-- Send-test modal -->
+    <UModal v-model:open="showSendTest">
+      <template #content>
+        <UCard v-if="sendTestTarget">
+          <template #header>
+            <h3 class="font-semibold text-default">
+              {{ t('notifications.templatesPage.sendTestTitle') }}
+            </h3>
+          </template>
+
+          <form
+            class="space-y-4"
+            @submit.prevent="confirmSendTest"
+          >
+            <p class="text-caption text-subtle">
+              {{ t('notifications.templatesPage.sendTestHint') }}
+            </p>
+            <UFormField :label="t('notifications.templatesPage.recipient')">
+              <UInput
+                v-model="sendTestEmailAddress"
+                type="email"
+                required
+                :placeholder="t('notifications.templatesPage.recipientPlaceholder')"
+                class="w-full"
+              />
+            </UFormField>
             <div class="flex justify-end gap-2 pt-2">
               <UButton
                 variant="ghost"
-                :disabled="isSaving"
-                @click="showEdit = false"
+                :disabled="isTestSending"
+                @click="showSendTest = false"
               >
                 {{ t('common.cancel') }}
               </UButton>
               <UButton
                 type="submit"
-                :loading="isSaving"
+                icon="i-lucide-send"
+                :loading="isTestSending"
+                :disabled="!sendTestEmailAddress"
               >
-                {{ t('common.save') }}
+                {{ t('notifications.templatesPage.send') }}
               </UButton>
             </div>
           </form>

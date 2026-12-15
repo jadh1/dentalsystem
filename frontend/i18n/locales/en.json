@@ -2727,10 +2727,26 @@
       "created": "Template created",
       "saved": "Template saved",
       "deleted": "Reverted to the system template",
+      "preview": "Preview",
+      "previewTitle": "Preview: {key}",
+      "previewSubject": "Subject",
+      "previewHtmlTab": "HTML",
+      "previewTextTab": "Plain text",
+      "previewMissingVariables": "This preview's sample data is missing: {vars}",
+      "sendTest": "Send test",
+      "sendTestTitle": "Send a test email",
+      "sendTestHint": "Sends the real rendered content of this template to the address below. Uses sample data for any variable you haven't customized.",
+      "recipient": "Recipient email",
+      "recipientPlaceholder": "you@example.com",
+      "send": "Send",
+      "testSendSuccess": "Test email queued for delivery",
+      "testSendRateLimited": "Too many test sends — please wait a bit before trying again.",
       "errors": {
         "fetchFailed": "Could not load templates",
         "saveFailed": "Could not save the template",
-        "deleteFailed": "Could not revert the template"
+        "deleteFailed": "Could not revert the template",
+        "previewFailed": "Could not render the preview",
+        "testSendFailed": "Could not send the test email"
       }
     },
     "logsPage": {

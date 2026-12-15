@@ -2710,10 +2710,26 @@
       "created": "Modèle créé",
       "saved": "Modèle enregistré",
       "deleted": "Retour au modèle système",
+      "preview": "Aperçu",
+      "previewTitle": "Aperçu : {key}",
+      "previewSubject": "Objet",
+      "previewHtmlTab": "HTML",
+      "previewTextTab": "Texte brut",
+      "previewMissingVariables": "Il manque ces variables dans les données d'exemple : {vars}",
+      "sendTest": "Envoyer un test",
+      "sendTestTitle": "Envoyer un e-mail de test",
+      "sendTestHint": "Envoie le contenu réel de ce modèle à l'adresse ci-dessous. Utilise des données d'exemple pour toute variable non personnalisée.",
+      "recipient": "E-mail du destinataire",
+      "recipientPlaceholder": "vous@exemple.com",
+      "send": "Envoyer",
+      "testSendSuccess": "E-mail de test mis en file d'attente",
+      "testSendRateLimited": "Trop d'envois de test — veuillez patienter avant de réessayer.",
       "errors": {
         "fetchFailed": "Impossible de charger les modèles",
         "saveFailed": "Impossible d'enregistrer le modèle",
-        "deleteFailed": "Impossible de revenir au modèle système"
+        "deleteFailed": "Impossible de revenir au modèle système",
+        "previewFailed": "Impossible d'afficher l'aperçu",
+        "testSendFailed": "Impossible d'envoyer l'e-mail de test"
       }
     },
     "logsPage": {

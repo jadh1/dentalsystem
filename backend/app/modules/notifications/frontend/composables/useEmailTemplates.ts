@@ -4,7 +4,7 @@
  * them 1:1, same shape as `useNotificationSettings.ts`.
  */
 
-import { errorMessage } from '~~/app/utils/error'
+import { errorMessage, errorStatus } from '~~/app/utils/error'
 import type { ApiResponse, PaginatedResponse } from '~~/app/types'
 
 export interface EmailTemplate {
@@ -46,6 +46,39 @@ export interface EmailTemplateCreate {
   body_text?: string | null
   description?: string | null
   is_active?: boolean
+}
+
+/** Communications Repair Program Stage 2. */
+export interface EmailTemplatePreviewRequest {
+  template_key: string
+  locale: string
+  context?: Record<string, unknown> | null
+  unsaved_subject?: string | null
+  unsaved_html?: string | null
+  unsaved_text?: string | null
+}
+
+export interface EmailTemplatePreviewResult {
+  template_key: string
+  locale: string
+  subject: string
+  html: string
+  text: string | null
+  missing_variables: string[]
+}
+
+export interface EmailTemplateTestSendRequest {
+  template_key: string
+  locale: string
+  to_email: string
+  context?: Record<string, unknown> | null
+}
+
+export interface EmailTemplateTestSendResult {
+  success: boolean
+  message: string
+  provider: string
+  message_id: string
 }
 
 export function useEmailTemplates() {
@@ -145,14 +178,72 @@ export function useEmailTemplates() {
     }
   }
 
+  const isPreviewing = useState<boolean>('notifications:templates:previewing', () => false)
+  const isTestSending = useState<boolean>('notifications:templates:testSending', () => false)
+
+  async function previewTemplate(
+    data: EmailTemplatePreviewRequest
+  ): Promise<EmailTemplatePreviewResult | null> {
+    isPreviewing.value = true
+    try {
+      const response = await api.post<ApiResponse<EmailTemplatePreviewResult>>(
+        '/api/v1/notifications/templates/preview',
+        data,
+        { errorToast: false }
+      )
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.previewFailed')),
+        color: 'error'
+      })
+      return null
+    } finally {
+      isPreviewing.value = false
+    }
+  }
+
+  async function sendTestEmail(
+    data: EmailTemplateTestSendRequest
+  ): Promise<EmailTemplateTestSendResult | null> {
+    isTestSending.value = true
+    try {
+      const response = await api.post<ApiResponse<EmailTemplateTestSendResult>>(
+        '/api/v1/notifications/templates/test-send',
+        data,
+        { errorToast: false }
+      )
+      toast.add({ title: t('notifications.templatesPage.testSendSuccess'), color: 'success' })
+      return response.data
+    } catch (e) {
+      if (errorStatus(e) === 429) {
+        toast.add({ title: t('notifications.templatesPage.testSendRateLimited'), color: 'warning' })
+        return null
+      }
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.testSendFailed')),
+        color: 'error'
+      })
+      return null
+    } finally {
+      isTestSending.value = false
+    }
+  }
+
   return {
     templates: readonly(templates),
     total: readonly(total),
     isLoading: readonly(isLoading),
     isSaving: readonly(isSaving),
+    isPreviewing: readonly(isPreviewing),
+    isTestSending: readonly(isTestSending),
     fetchTemplates,
     createTemplate,
     updateTemplate,
-    deleteTemplate
+    deleteTemplate,
+    previewTemplate,
+    sendTestEmail
   }
 }
