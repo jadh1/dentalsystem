@@ -357,3 +357,123 @@ async def test_inactive_override_does_not_shadow_the_real_file_default_at_send_t
     assert tag not in detail["HTML"]
     assert tag not in detail["Subject"]
     await _delete(mailpit_api, found["ID"])
+
+
+# --------------------------------------------------------------------------- #
+# Communications Repair Program Stage 2: template test-send, proven against
+# real Mailpit delivery across a representative subset -- plain, financial
+# (currency correctness carries over from Stage 1), appointment (real ICS
+# attachment), and Arabic RTL -- rather than all 66 against live Mailpit.
+# The full 66-combination smoke-render already lives in
+# test_email_sample_data_rendering.py; this file is what proves ONE
+# representative of each shape actually arrives, with real content, through
+# the real NotificationGateway.enqueue_test_send -> dispatch_outbox path.
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_test_send_plain_template_arrives_with_real_content(
+    db_session, test_clinic, mailpit_api: AsyncClient
+) -> None:
+    from app.modules.notifications.email_sample_data import get_sample_context
+    from app.modules.notifications.gateway import NotificationGateway
+
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+    tag = str(uuid.uuid4())
+    context = {**get_sample_context("welcome", "en"), "patient_name": tag}
+    msg = await NotificationGateway.enqueue_test_send(
+        db_session, test_clinic.id, "welcome", "en", "recipient@dentisflow.invalid", context
+    )
+    await db_session.commit()
+    assert msg.is_test_send is True
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_body_text(mailpit_api, tag)
+    assert found is not None, f"test-send tagged {tag} never arrived in Mailpit"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    assert tag in detail["HTML"]
+    await _delete(mailpit_api, found["ID"])
+
+
+@pytest.mark.asyncio
+async def test_test_send_financial_template_uses_real_clinic_currency(
+    db_session, test_clinic, mailpit_api: AsyncClient
+) -> None:
+    """Stage 1's currency fix must carry through the test-send path
+    identically to a real operational send -- same resolver, same
+    renderer, same clinic-currency injection."""
+    from app.modules.notifications.email_sample_data import get_sample_context
+    from app.modules.notifications.gateway import NotificationGateway
+
+    await _set_clinic_currency(db_session, test_clinic.id, "LBP")
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+
+    tag = str(uuid.uuid4())
+    context = {**get_sample_context("invoice_sent", "en"), "invoice_number": tag}
+    _ = await NotificationGateway.enqueue_test_send(
+        db_session, test_clinic.id, "invoice_sent", "en", "recipient@dentisflow.invalid", context
+    )
+    await db_session.commit()
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_body_text(mailpit_api, tag)
+    assert found is not None, f"test-send tagged {tag} never arrived in Mailpit"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    assert "LBP" in detail["HTML"]
+    assert "€" not in detail["HTML"]
+    assert "$" not in detail["HTML"]
+    await _delete(mailpit_api, found["ID"])
+
+
+@pytest.mark.asyncio
+async def test_test_send_appointment_template_carries_real_ics_attachment(
+    db_session, test_clinic, mailpit_api: AsyncClient
+) -> None:
+    from app.modules.notifications.email_sample_data import get_sample_context
+    from app.modules.notifications.gateway import NotificationGateway
+
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+    tag = str(uuid.uuid4())
+    context = {**get_sample_context("appointment_confirmation", "en"), "patient_name": tag}
+    _ = await NotificationGateway.enqueue_test_send(
+        db_session,
+        test_clinic.id,
+        "appointment_confirmation",
+        "en",
+        "recipient@dentisflow.invalid",
+        context,
+    )
+    await db_session.commit()
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_body_text(mailpit_api, tag)
+    assert found is not None, f"test-send tagged {tag} never arrived in Mailpit"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    attachments = detail.get("Attachments", [])
+    assert any(a.get("FileName", "").endswith(".ics") for a in attachments), (
+        f"expected a .ics attachment, got {attachments}"
+    )
+    await _delete(mailpit_api, found["ID"])
+
+
+@pytest.mark.asyncio
+async def test_test_send_arabic_locale_arrives_rtl(
+    db_session, test_clinic, mailpit_api: AsyncClient
+) -> None:
+    from app.modules.notifications.email_sample_data import get_sample_context
+    from app.modules.notifications.gateway import NotificationGateway
+
+    await _dispatch_through_real_smtp(db_session, mailpit_api)
+    tag = str(uuid.uuid4())
+    context = {**get_sample_context("welcome", "ar"), "patient_name": tag}
+    _ = await NotificationGateway.enqueue_test_send(
+        db_session, test_clinic.id, "welcome", "ar", "recipient@dentisflow.invalid", context
+    )
+    await db_session.commit()
+    await NotificationGateway.dispatch_outbox(db_session)
+
+    found = await _find_by_body_text(mailpit_api, tag)
+    assert found is not None, f"Arabic test-send tagged {tag} never arrived in Mailpit"
+    detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
+    assert 'dir="rtl"' in detail["HTML"]
+    await _delete(mailpit_api, found["ID"])
