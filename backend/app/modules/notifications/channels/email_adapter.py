@@ -77,6 +77,7 @@ class EmailAdapter:
             db=db,
             clinic_id=msg.clinic_id,
             idempotency_key=idempotency_key,
+            is_test_send=msg.is_test_send,
         )
         retry_after_seconds = None
         if result.provider_metadata:

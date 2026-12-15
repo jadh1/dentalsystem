@@ -91,6 +91,11 @@ class OutboundMessage:
     body_html: str | None = None
     body_text: str | None = None
     metadata: dict = field(default_factory=dict)
+    # Communications Repair Program Stage 2: set from
+    # ``CommunicationMessage.is_test_send`` by ``_dispatch_one`` — lets
+    # ``EmailChannelAdapter`` skip organization quota reservation for a
+    # template test-send while still going through the real send path.
+    is_test_send: bool = False
 
 
 @dataclass

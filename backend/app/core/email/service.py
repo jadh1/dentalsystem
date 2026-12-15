@@ -6,6 +6,7 @@ selection.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -113,6 +114,25 @@ async def is_allowed_sender_domain(
         )
         return False
     return True
+
+
+@dataclass
+class RenderedEmail:
+    """A template rendered to its final subject/HTML/plaintext, without
+    being sent. Returned by ``EmailService.render_templated`` -- the one
+    rendering seam shared by ``send_templated`` (operational delivery),
+    the Communications Repair Program Stage 2 preview endpoint, and
+    test-send, so none of the three can drift from the others.
+    """
+
+    subject: str
+    body_html: str
+    body_text: str | None
+    #: The fully-built context actually handed to the template (after
+    #: product_name/branding/currency injection) -- Stage 2's preview
+    #: endpoint diffs this against ``required_variables()`` to report
+    #: which required variables the caller's context didn't cover.
+    context: dict
 
 
 class EmailAvailability(StrEnum):
@@ -513,6 +533,7 @@ class EmailService:
         clinic_id: UUID | None = None,
         idempotency_key: str | None = None,
         template_key: str | None = None,
+        is_test_send: bool = False,
     ) -> EmailResult:
         """Send an email message.
 
@@ -534,6 +555,14 @@ class EmailService:
                 every caller that isn't ``send_templated``) keeps the old
                 single-address fallback — this only changes behavior for
                 templated sends.
+            is_test_send: Communications Repair Program Stage 2 — set only
+                by ``NotificationGateway.enqueue_test_send``'s dispatch
+                path, never accepted from a request body. Skips the
+                organization monthly quota reservation below: a test
+                send still goes through the real outbox/idempotency-key
+                machinery (so retries behave identically to a real send),
+                it just must not consume an organization's real email
+                allowance or count toward operational stats.
 
         Returns:
             EmailResult with the status of the operation.
@@ -639,9 +668,12 @@ class EmailService:
             # connection-test send) has no message to key an idempotent
             # reservation on, so it is not quota-checked — the real
             # notification volume always flows through the outbox and
-            # always carries one.
+            # always carries one. Stage 2: a template test-send *does*
+            # flow through the outbox (so it still carries one) but must
+            # not consume the organization's real allowance -- excluded
+            # via ``is_test_send`` instead of by lacking an idempotency_key.
             organization_id = await self._clinic_organization_id(db, clinic_id)
-            if organization_id is not None and idempotency_key:
+            if organization_id is not None and idempotency_key and not is_test_send:
                 try:
                     reservation_id = UUID(idempotency_key)
                 except (ValueError, AttributeError, TypeError):
@@ -690,60 +722,38 @@ class EmailService:
 
         return await provider.send(message, idempotency_key=idempotency_key)
 
-    async def send_templated(
+    async def render_templated(
         self,
-        to_email: str,
         template_key: str,
         context: dict,
         subject: str,
         locale: str = "es",
-        to_name: str | None = None,
-        from_email: str | None = None,
-        from_name: str | None = None,
-        reply_to: str | None = None,
-        cc: list[str] | None = None,
-        bcc: list[str] | None = None,
         template_html: str | None = None,
         template_text: str | None = None,
-        attachments: list[dict] | None = None,
         db: AsyncSession | None = None,
         clinic_id: UUID | None = None,
-        idempotency_key: str | None = None,
-    ) -> EmailResult:
-        """Send an email using a template.
+    ) -> RenderedEmail | None:
+        """Render a template's subject/HTML/plaintext body -- never sends.
 
-        This method renders a Jinja2 template with the provided context
-        and sends the resulting email.
+        This is the one rendering seam ``send_templated`` (below),
+        Stage 2's preview endpoint, and test-send all call -- so there is
+        exactly one place that builds the branding/currency context and
+        resolves override-vs-file-default content. ``template_html``/
+        ``template_text`` already double as the "render an unsaved draft"
+        mechanism (via ``_render_template``'s ``custom_template`` param):
+        passing a draft's own in-progress HTML/text here renders it
+        without writing it anywhere.
 
-        Args:
-            to_email: Recipient email address.
-            template_key: Template identifier (e.g., 'appointment_confirmation').
-            context: Template context variables.
-            subject: Email subject (can include template variables).
-            locale: Language code for template selection (default 'es').
-            to_name: Recipient name (optional).
-            from_email: Sender email (optional, uses default).
-            from_name: Sender name (optional, uses default).
-            reply_to: Reply-to address (optional).
-            cc: CC recipients (optional).
-            bcc: BCC recipients (optional).
-            template_html: Custom HTML template content (overrides file template).
-            template_text: Custom text template content (overrides file template).
-            db: Database session (required for clinic-specific config).
-            clinic_id: Clinic UUID for per-clinic SMTP settings.
-            idempotency_key: forwarded verbatim to ``send()`` — see its own docstring.
+        Deliberately does not check ``settings.EMAIL_ENABLED`` -- a
+        disabled deployment can still preview what a template would look
+        like; ``send_templated`` keeps that guard on its own send path.
 
-        Returns:
-            EmailResult with the status of the operation.
+        Returns ``None`` if neither a custom template nor any file-backed
+        default exists for ``template_key``/``locale``.
         """
         self._initialize()
 
         from app.config import settings
-
-        if not settings.EMAIL_ENABLED:
-            # Guarded here too: a disabled instance must not render (and then
-            # fail on) a template it is never going to deliver.
-            return self._disabled_result()
 
         # Single authoritative branding source for every template's
         # ``default('Dentisflow')``-style fallback — not a literal baked
@@ -837,11 +847,7 @@ class EmailService:
 
         if not body_html:
             logger.error(f"Failed to render HTML template: {template_key}")
-            return EmailResult(
-                status=EmailStatus.FAILED,
-                provider=self.provider.name,
-                error_message=f"Template not found: {template_key}",
-            )
+            return None
 
         # Render text template (optional)
         body_text = self._render_template(
@@ -867,12 +873,91 @@ class EmailService:
             except Exception as e:
                 logger.warning(f"Failed to render subject template: {e}")
 
+        return RenderedEmail(
+            subject=rendered_subject, body_html=body_html, body_text=body_text, context=context
+        )
+
+    async def send_templated(
+        self,
+        to_email: str,
+        template_key: str,
+        context: dict,
+        subject: str,
+        locale: str = "es",
+        to_name: str | None = None,
+        from_email: str | None = None,
+        from_name: str | None = None,
+        reply_to: str | None = None,
+        cc: list[str] | None = None,
+        bcc: list[str] | None = None,
+        template_html: str | None = None,
+        template_text: str | None = None,
+        attachments: list[dict] | None = None,
+        db: AsyncSession | None = None,
+        clinic_id: UUID | None = None,
+        idempotency_key: str | None = None,
+        is_test_send: bool = False,
+    ) -> EmailResult:
+        """Send an email using a template.
+
+        Renders via ``render_templated`` (the shared rendering seam) and
+        hands the result to ``send()``.
+
+        Args:
+            to_email: Recipient email address.
+            template_key: Template identifier (e.g., 'appointment_confirmation').
+            context: Template context variables.
+            subject: Email subject (can include template variables).
+            locale: Language code for template selection (default 'es').
+            to_name: Recipient name (optional).
+            from_email: Sender email (optional, uses default).
+            from_name: Sender name (optional, uses default).
+            reply_to: Reply-to address (optional).
+            cc: CC recipients (optional).
+            bcc: BCC recipients (optional).
+            template_html: Custom HTML template content (overrides file template).
+            template_text: Custom text template content (overrides file template).
+            db: Database session (required for clinic-specific config).
+            clinic_id: Clinic UUID for per-clinic SMTP settings.
+            idempotency_key: forwarded verbatim to ``send()`` — see its own docstring.
+            is_test_send: forwarded verbatim to ``send()`` — Stage 2's template
+                test-send skips organization quota reservation when set.
+
+        Returns:
+            EmailResult with the status of the operation.
+        """
+        self._initialize()
+
+        from app.config import settings
+
+        if not settings.EMAIL_ENABLED:
+            # Guarded here too: a disabled instance must not render (and then
+            # fail on) a template it is never going to deliver.
+            return self._disabled_result()
+
+        rendered = await self.render_templated(
+            template_key=template_key,
+            context=context,
+            subject=subject,
+            locale=locale,
+            template_html=template_html,
+            template_text=template_text,
+            db=db,
+            clinic_id=clinic_id,
+        )
+        if rendered is None:
+            return EmailResult(
+                status=EmailStatus.FAILED,
+                provider=self.provider.name,
+                error_message=f"Template not found: {template_key}",
+            )
+
         message = EmailMessage(
             to_email=to_email,
             to_name=to_name,
-            subject=rendered_subject,
-            body_html=body_html,
-            body_text=body_text,
+            subject=rendered.subject,
+            body_html=rendered.body_html,
+            body_text=rendered.body_text,
             from_email=from_email,
             from_name=from_name,
             reply_to=reply_to,
@@ -887,6 +972,7 @@ class EmailService:
             clinic_id=clinic_id,
             idempotency_key=idempotency_key,
             template_key=template_key,
+            is_test_send=is_test_send,
         )
 
     def _render_template(
