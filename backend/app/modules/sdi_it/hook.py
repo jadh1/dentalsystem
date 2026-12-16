@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.core.utils.currency import effective_clinic_currency
 from app.modules.billing.hooks import BillingComplianceHook
 from app.modules.billing.models import Invoice
 
@@ -177,7 +178,7 @@ class SdiItHook(BillingComplianceHook):
                 False,
                 "Imposta la partita IVA della clinica (11 cifre) per la fatturazione elettronica.",
             )
-        if (clinic.currency or "EUR") != "EUR":
+        if await effective_clinic_currency(db, invoice.clinic_id) != "EUR":
             return False, "La fatturazione elettronica SDI richiede fatture in EUR."
         return True, None
 

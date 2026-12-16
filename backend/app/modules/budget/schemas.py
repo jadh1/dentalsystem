@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .pricing import allocate_global_discount, net_line_total
+from .pricing import EffectiveRateView, allocate_global_discount, net_line_total
 
 # ============================================================================
 # Budget Status Types (Simplified)
@@ -75,7 +75,7 @@ class VatTypeBrief(BaseModel):
 
     id: UUID
     names: dict[str, str]
-    rate: float
+    rate: Decimal
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -157,7 +157,7 @@ class BudgetItemResponse(BaseModel):
 
     # VAT
     vat_type_id: UUID | None
-    vat_rate: float
+    vat_rate: Decimal
 
     # Calculated totals
     line_subtotal: Decimal
@@ -409,12 +409,25 @@ class BudgetDetailResponse(BudgetResponse):
 
     @model_validator(mode="after")
     def _fill_global_discount_shares(self) -> "BudgetDetailResponse":
+        """Recomputes ``global_discount_share``/``net_line_total`` for
+        display — a derived figure, not the authoritative stored total
+        (``budget.total``, already correct). Uses each item's *effective*
+        rate, derived from what ``line_tax`` already shows was actually
+        charged (``_calculate_line_totals``/``_recalculate_totals``'s own
+        taxation_enabled-aware output, financial architecture program F2
+        §10) rather than re-resolving the organization's current flag —
+        this response has no DB access at validation time, and deriving
+        it from the item's own already-correct figures can never drift
+        out of sync with them the way a second, independently-resolved
+        flag could if a future call site forgot to pass it.
+        """
+        effective_items = [EffectiveRateView(item) for item in self.items]
         shares = allocate_global_discount(
-            self.global_discount_type, self.global_discount_value, self.items
+            self.global_discount_type, self.global_discount_value, effective_items
         )
-        for item, share in zip(self.items, shares, strict=True):
+        for item, effective_item, share in zip(self.items, effective_items, shares, strict=True):
             item.global_discount_share = share
-            item.net_line_total = net_line_total(item, share)
+            item.net_line_total = net_line_total(effective_item, share)
         return self
 
 

@@ -9,7 +9,6 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Float,
     ForeignKey,
     Index,
     Integer,
@@ -260,7 +259,8 @@ class InvoiceItem(Base, TimestampMixin):
     vat_type_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("vat_types.id"), index=True, default=None
     )
-    vat_rate: Mapped[float] = mapped_column(Float, default=0.0)  # Snapshotted
+    # Numeric, not Float (FIN-14) — same reasoning as VatType.rate in catalog.
+    vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))  # Snapshotted
     vat_exempt_reason: Mapped[str | None] = mapped_column(
         String(200), default=None
     )  # For exemptions

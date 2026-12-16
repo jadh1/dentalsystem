@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(FIN-14, financial architecture program F1): `VatType.rate` was a Float
+  column — a double-precision round-trip through binary floating-point before
+  every downstream VAT computation, with a real, demonstrated drift at the
+  3rd decimal (confirmed via a regression test that genuinely fails against
+  the old column: `test_vat_rate_precise_at_three_decimals`). Now
+  `Numeric(5, 3)` (migration `cat_0006_vat_rate_numeric.py`); the
+  `VatTypeCreate`/`Update`/`Response`/`Brief` schemas are `Decimal` too, so
+  the fix covers the API boundary, not just storage. The matching snapshot
+  field (`billing.InvoiceItem.vat_rate`) was fixed in the same pass — see
+  that module's CHANGELOG.
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: the catalog settings page's category-filter `USelect` was missing `class="w-full"`, so it never actually filled its own `w-full sm:w-64` wrapper div — dropdown-width defect family, see root `CLAUDE.md`.

@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.pdf_locales import PDF_LOCALE_PATTERN
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.currency import effective_currency
 from app.core.utils.dates import clinic_today, effective_timezone
 from app.database import get_db
 from app.modules.budget.service import lookup_linked_plan
@@ -962,7 +963,7 @@ async def apply_payment_to_invoice(
         payment = await record_payment(
             db,
             clinic_id=ctx.clinic_id,
-            currency=ctx.clinic.currency,
+            currency=effective_currency(ctx.clinic),
             patient_id=invoice.patient_id,
             amount=payload.amount,
             method=payload.method,

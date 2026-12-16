@@ -80,6 +80,19 @@ None.
 - **Categories are mandatory on items** (`category_id` NOT NULL). Anything
   that can leave a clinic with zero categories blocks treatment creation —
   keep the seed endpoint and the categories UI working.
+- **`VatType.rate` is `Numeric(5, 3)`, not Float (FIN-14, closed
+  2026-12-16).** A double-precision column round-trips rates like
+  7.7%/5.5% through binary floating-point before every downstream
+  computation — a real, demonstrated drift, not theoretical: see
+  `tests/test_catalog.py::test_vat_rate_precise_at_three_decimals`,
+  confirmed to fail against the old `Float` column (`19.123` read back
+  as the raw IEEE-754 double, not the clean decimal). The Pydantic
+  schemas (`VatTypeCreate`/`Update`/`Response`/`Brief`) are `Decimal`
+  too — a `float`-typed request schema would reintroduce the exact same
+  drift one layer earlier, before the value ever reaches the DB.
+  Migration `cat_0006_vat_rate_numeric.py`. The matching snapshot field
+  (`InvoiceItem.vat_rate` in billing) was fixed in the same pass —
+  keep both in sync if either ever changes precision.
 
 ## Related ADRs
 

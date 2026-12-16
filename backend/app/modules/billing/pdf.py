@@ -14,6 +14,7 @@ from app.config import settings
 from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.utils.currency import effective_currency
 from app.core.utils.currency import format_currency as _fmt_currency
 from app.core.utils.dates import clinic_zone, effective_timezone
 
@@ -143,8 +144,10 @@ class InvoicePDFService:
         # Format currency from clinic.currency, locale derived from language.
         money_locale = _LOCALE_BY_LANG.get(locale, "es_ES")
 
+        clinic_currency = effective_currency(clinic)
+
         def format_currency(amount: Decimal) -> str:
-            return _fmt_currency(amount, clinic.currency, locale=money_locale)
+            return _fmt_currency(amount, clinic_currency, locale=money_locale)
 
         def format_vat_rate(rate: float) -> str:
             # Same locale-aware separators as the amounts — "0.0%" next to

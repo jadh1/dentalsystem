@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- feat: financial architecture program F2 §10 — `taxation_enabled`
+  (`OrganizationFinancialSettings`) is now enforced at calculation
+  time in `create_item`/`update_item`/`_recalculate_totals`
+  (`pricing._effective_vat_rate`): when disabled, `line_tax` is
+  overridden to 0 but `vat_rate`/`vat_type_id` are never mutated, so
+  re-enabling taxation reproduces the original charge on any *new*
+  line without touching history. Display/post-hoc consumers (PDF, API
+  response global-discount shares, `budget.accepted` event snapshot,
+  from-budget invoicing, credit-note reversal) derive "was this line
+  actually taxed" from its own already-computed fields via the new
+  `pricing.effective_rate_from_line_tax`/`EffectiveRateView`, so they
+  stay correct even if the org's flag changes after the fact. Tests:
+  `tests/test_taxation_enforcement.py`.
+- fix: FIN-14 follow-up — `BudgetItem.vat_rate` was still `Float`
+  (missed by the original FIN-14 audit, which only covered
+  `VatType.rate`/`InvoiceItem.vat_rate`); same silent
+  binary-floating-point drift risk on a tax-relevant figure. Now
+  `Numeric(5, 3)` (`bud_0004_vat_rate_numeric.py`).
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `budgets/[id].vue`'s edit-mode discount-type select (a 4th recurrence of the Discount Type dropdown-width bug) and the signature-relationship select were both missing `class="w-full"` — see root `CLAUDE.md`'s "Form dropdown width convention".

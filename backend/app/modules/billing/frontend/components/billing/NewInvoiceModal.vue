@@ -58,7 +58,7 @@ function removeItem(index: number) {
 function getItemTotal(item: InvoiceItemCreate): number {
   const subtotal = item.unit_price * (item.quantity || 1)
   const vatType = vatTypes.value.find(v => v.id === item.vat_type_id)
-  const vatRate = vatType?.rate || 0
+  const vatRate = Number(vatType?.rate || 0)
   const tax = subtotal * (vatRate / 100)
   return subtotal + tax
 }
@@ -69,7 +69,7 @@ const totals = computed(() => {
   items.value.forEach((item) => {
     const itemSubtotal = item.unit_price * (item.quantity || 1)
     const vatType = vatTypes.value.find(v => v.id === item.vat_type_id)
-    const vatRate = vatType?.rate || 0
+    const vatRate = Number(vatType?.rate || 0)
     const tax = itemSubtotal * (vatRate / 100)
     subtotal += itemSubtotal
     totalTax += tax

@@ -12,6 +12,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.core.i18n_names import catalog_name
 from app.core.list_query import parse_sort
 from app.core.utils.dates import clinic_today_for
+from app.core.utils.taxation import taxation_enabled_for_clinic
 from app.modules.payments.models import Payment as PaymentModel
 from app.modules.payments.models import Refund as RefundModel
 
@@ -485,7 +486,7 @@ class InvoiceHistoryService:
         return list(result.scalars().all())
 
 
-async def _clinic_vat_rate(db: AsyncSession, clinic_id: UUID, vat_type_id: UUID) -> float:
+async def _clinic_vat_rate(db: AsyncSession, clinic_id: UUID, vat_type_id: UUID) -> Decimal:
     """The rate of one of this clinic's VAT types.
 
     An id that isn't the clinic's used to be stored with a silent 0 % rate
@@ -524,8 +525,11 @@ class InvoiceItemService:
         data: dict,
     ) -> InvoiceItem:
         """Create an invoice item."""
-        # Get VAT rate from VAT type if provided
-        vat_rate = 0.0
+        # Get VAT rate from VAT type if provided. This is the item's
+        # stored classification, snapshotted as-is regardless of the
+        # org's taxation_enabled flag (§10) — only calculate_item_totals
+        # below respects that flag, never this snapshot.
+        vat_rate = Decimal("0")
         if data.get("vat_type_id"):
             vat_rate = await _clinic_vat_rate(db, clinic_id, data["vat_type_id"])
         if data.get("catalog_item_id"):
@@ -553,7 +557,8 @@ class InvoiceItemService:
         db.add(item)
 
         # Calculate line totals
-        await InvoiceService.calculate_item_totals(item)
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        await InvoiceService.calculate_item_totals(item, taxation_enabled=taxation_enabled)
 
         await db.flush()
 
@@ -588,7 +593,7 @@ class InvoiceItemService:
             if data["vat_type_id"]:
                 item.vat_rate = await _clinic_vat_rate(db, clinic_id, data["vat_type_id"])
             else:
-                item.vat_rate = 0.0
+                item.vat_rate = Decimal("0")
             item.vat_type_id = data["vat_type_id"]
         if "vat_exempt_reason" in data:
             item.vat_exempt_reason = data["vat_exempt_reason"]
@@ -596,7 +601,8 @@ class InvoiceItemService:
             item.display_order = data["display_order"]
 
         # Recalculate line totals
-        await InvoiceService.calculate_item_totals(item)
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        await InvoiceService.calculate_item_totals(item, taxation_enabled=taxation_enabled)
 
         await db.flush()
 
@@ -628,8 +634,13 @@ class InvoiceService:
     """Service for invoice operations."""
 
     @staticmethod
-    async def calculate_item_totals(item: InvoiceItem) -> None:
-        """Calculate line totals for an item."""
+    async def calculate_item_totals(item: InvoiceItem, *, taxation_enabled: bool = True) -> None:
+        """Calculate line totals for an item.
+
+        ``taxation_enabled=False`` (§10): the rate used for ``line_tax``
+        is forced to 0 for this calculation only — ``item.vat_rate``
+        itself (the stored classification) is never touched here.
+        """
         # Line subtotal = unit_price * quantity
         item.line_subtotal = item.unit_price * item.quantity
 
@@ -645,7 +656,8 @@ class InvoiceService:
         taxable_amount = item.line_subtotal - item.line_discount
 
         # Calculate tax
-        item.line_tax = taxable_amount * Decimal(str(item.vat_rate)) / Decimal("100")
+        effective_rate = item.vat_rate if taxation_enabled else Decimal("0")
+        item.line_tax = taxable_amount * Decimal(str(effective_rate)) / Decimal("100")
 
         # Line total
         item.line_total = taxable_amount + item.line_tax
@@ -1088,7 +1100,11 @@ class InvoiceService:
             Created invoice (draft, billing data from patient)
         """
         from app.modules.budget.models import Budget, BudgetItem
-        from app.modules.budget.pricing import allocate_global_discount
+        from app.modules.budget.pricing import (
+            EffectiveRateView,
+            allocate_global_discount,
+            effective_rate_from_line_tax,
+        )
 
         from .payment_bridge import lock_budget
 
@@ -1139,7 +1155,9 @@ class InvoiceService:
             zip(
                 (str(bi.id) for bi in budget.items),
                 allocate_global_discount(
-                    budget.global_discount_type, budget.global_discount_value, budget.items
+                    budget.global_discount_type,
+                    budget.global_discount_value,
+                    [EffectiveRateView(bi) for bi in budget.items],
                 ),
                 strict=True,
             )
@@ -1208,8 +1226,15 @@ class InvoiceService:
             )
             db.add(invoice_item)
 
-            # Calculate line totals
-            await InvoiceService.calculate_item_totals(invoice_item)
+            # Calculate line totals — reflecting exactly what the patient
+            # agreed to pay on the accepted quote (§10), derived from the
+            # budget item's own already-computed line_tax rather than
+            # the organization's *current* taxation_enabled, which may
+            # have changed since acceptance.
+            budget_item_taxed = effective_rate_from_line_tax(budget_item) != 0
+            await InvoiceService.calculate_item_totals(
+                invoice_item, taxation_enabled=budget_item_taxed
+            )
 
         await db.flush()
 

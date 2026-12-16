@@ -27,7 +27,7 @@ class VatSummaryItem(BaseModel):
     """VAT breakdown item."""
 
     vat_type_id: UUID | None
-    vat_rate: float
+    vat_rate: Decimal
     vat_name: str
     base_amount: Decimal
     tax_amount: Decimal

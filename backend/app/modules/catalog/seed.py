@@ -3063,17 +3063,19 @@ async def seed_clinic_defaults(db: AsyncSession, clinic_id: UUID) -> dict:
     """
     from app.core.auth.country_presets import get_preset
     from app.core.auth.models import Clinic
+    from app.core.utils.currency import effective_clinic_currency
 
     clinic = await db.get(Clinic, clinic_id)
     if clinic is None:
         raise ValueError(f"Clinic {clinic_id} not found")
     country = (clinic.settings or {}).get("country")
     # Reference prices are Spanish EUR figures — meaningless in other currencies.
+    currency = await effective_clinic_currency(db, clinic_id)
     return await seed_catalog(
         db,
         clinic_id,
         vat_preset=get_preset(country).vat_preset,
-        with_prices=clinic.currency == "EUR",
+        with_prices=currency == "EUR",
     )
 
 

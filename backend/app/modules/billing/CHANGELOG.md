@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- feat: financial architecture program F2 §10 — `taxation_enabled`
+  (`OrganizationFinancialSettings`, resolved via
+  `core.utils.taxation.taxation_enabled_for_clinic`) is now enforced
+  at calculation time in `InvoiceItemService.create_item`/
+  `update_item`/`InvoiceService.calculate_item_totals`: when disabled,
+  `line_tax` is overridden to 0 but the stored `vat_rate`/`vat_type_id`
+  classification is never mutated. `create_from_budget` and both
+  credit-note-creation branches (`workflow.py`) derive
+  `taxation_enabled` from the *original* budget/invoice line's own
+  `effective_rate_from_line_tax(item) != 0` rather than today's org
+  flag — a credit note must reverse the historical charge, and a
+  from-budget invoice must preserve the accepted quote's tax state,
+  neither of which may drift if the org toggles the flag in between.
+  Tests: `tests/test_taxation_enforcement.py`.
+- fix(FIN-14, financial architecture program F1): `InvoiceItem.vat_rate`
+  (the `catalog.VatType.rate` snapshot) was a Float column, same precision
+  risk as the source column — fixed together, same pass. Now
+  `Numeric(5, 3)` (migration `bil_0007_vat_rate_numeric.py`); schemas
+  (`VatTypeBrief`, `InvoiceItemResponse`, budget's matching line schema)
+  are `Decimal` too. Literal assignments updated (`item.vat_rate = 0.0` →
+  `Decimal("0")`); `_clinic_vat_rate`'s return type corrected. Frontend:
+  `VatType.rate`/`*.vat_rate` TS fields are now `string` (the JSON-wire
+  shape of a `Decimal`, same convention as `price_snapshot`) — fixed every
+  real arithmetic call site that divided/compared the old `number` (3
+  invoice-item modals computing tax inline, the from-budget wizard, the
+  catalog settings badge-color threshold); display-only interpolations
+  needed no change. See catalog's CHANGELOG for the full writeup.
 - fix(a11y, SA-10 final closure): the invoice detail page's "Invoice details"
   and "Notes" cards rendered `<dt>`/`<dd>` pairs without a `<dl>` ancestor
   (axe `dlitem`) — both now use `<dl>` as the group wrapper instead of a

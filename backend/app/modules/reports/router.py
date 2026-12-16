@@ -19,6 +19,7 @@ from app.core.auth.dependencies import (
 )
 from app.core.csv_safety import csv_row
 from app.core.schemas import ApiResponse
+from app.core.utils.currency import effective_currency
 from app.database import get_db
 
 from .schemas import (
@@ -218,7 +219,7 @@ async def get_aging_buckets(
         )
     return ApiResponse(
         data=AgingReport(
-            currency=ctx.clinic.currency,
+            currency=effective_currency(ctx.clinic),
             buckets=[AgingBucket(**b) for b in buckets],
         )
     )
@@ -246,7 +247,7 @@ async def get_issued_trend(
         )
     return ApiResponse(
         data=IssuedTrend(
-            currency=ctx.clinic.currency,
+            currency=effective_currency(ctx.clinic),
             points=[TrendPoint(**p) for p in points],
         )
     )

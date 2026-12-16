@@ -161,7 +161,7 @@ function lineDiscountFor(item: BudgetItem, quantity: number): number {
 function calculateItemTotal(item: BudgetItem, quantity: number): number {
   const subtotal = item.unit_price * quantity
   const taxableAmount = subtotal - lineDiscountFor(item, quantity)
-  const tax = taxableAmount * (item.vat_rate / 100)
+  const tax = taxableAmount * (Number(item.vat_rate) / 100)
   return taxableAmount + tax
 }
 
@@ -178,7 +178,7 @@ const totals = computed(() => {
     const lineSubtotal = item.unit_price * quantity
     const lineDiscount = lineDiscountFor(item, quantity)
     const lineTaxable = lineSubtotal - lineDiscount
-    const lineTax = lineTaxable * (item.vat_rate / 100)
+    const lineTax = lineTaxable * (Number(item.vat_rate) / 100)
 
     subtotal += lineSubtotal
     totalDiscount += lineDiscount

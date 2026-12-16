@@ -13,6 +13,7 @@ from app.config import settings
 from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.utils.currency import effective_currency
 from app.core.utils.currency import format_currency as _fmt_currency
 from app.core.utils.dates import clinic_zone, effective_timezone
 
@@ -331,7 +332,7 @@ class PurchaseOrderPDFService:
         # The footer is a printed "generated at": the clinic's zone, not
         # the server's (#204).
         clinic_tz = clinic_zone(effective_timezone(clinic)) if clinic else UTC
-        currency = clinic.currency if clinic else "EUR"
+        currency = effective_currency(clinic) if clinic else "USD"
         # One map for every PDF (#441): a German order printed 1,234.56
         # while its invoice printed 1.234,56 (#485).
         money_locale = _LOCALE_BY_LANG.get(locale, "es_ES")

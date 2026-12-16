@@ -8,7 +8,6 @@ from uuid import uuid4
 from sqlalchemy import (
     Boolean,
     DateTime,
-    Float,
     ForeignKey,
     Index,
     Integer,
@@ -45,8 +44,12 @@ class VatType(Base, TimestampMixin):
     # Localized names (JSONB for multi-language support)
     names: Mapped[dict] = mapped_column(JSONB, default=dict)  # {"es": "Exento", "en": "Exempt"}
 
-    # VAT rate percentage (0-100)
-    rate: Mapped[float] = mapped_column(Float, default=0.0)
+    # VAT rate percentage (0-100). Numeric, not Float (FIN-14): a double
+    # column round-trips VAT rates like 7.7%/5.5% through binary
+    # floating-point before every computation downstream, which can drift
+    # at the 3rd decimal under repeated arithmetic — Numeric(5, 3) stores
+    # the exact decimal value instead.
+    rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))
 
     # Statutory clause invoices must print when a line uses this VAT type
     # (e.g. the Spanish exemption "art. 20.Uno.5º LIVA" for dental care).

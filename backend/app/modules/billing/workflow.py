@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
+from app.modules.budget.pricing import effective_rate_from_line_tax
 
 from .hooks import BillingHookRegistry
 from .models import Invoice, InvoiceItem
@@ -663,7 +664,17 @@ class InvoiceWorkflowService:
                     display_order=original_item.display_order,
                 )
                 db.add(credit_item)
-                await InvoiceService.calculate_item_totals(credit_item)
+                # Reverse exactly what was actually charged (§10): derive
+                # whether tax applied from the *original* item's own
+                # already-computed line_tax, never the organization's
+                # *current* taxation_enabled — a credit note must reverse
+                # the historical charge, not re-price it under today's
+                # policy, which could disagree with what was charged if
+                # the flag changed in between.
+                original_taxed = effective_rate_from_line_tax(original_item) != 0
+                await InvoiceService.calculate_item_totals(
+                    credit_item, taxation_enabled=original_taxed
+                )
         else:
             # Full credit note: all items
             for idx, original_item in enumerate(original_invoice.items):
@@ -686,7 +697,12 @@ class InvoiceWorkflowService:
                     display_order=idx,
                 )
                 db.add(credit_item)
-                await InvoiceService.calculate_item_totals(credit_item)
+                # Same reasoning as the partial-credit-note branch above —
+                # reverse what was actually charged, not today's policy.
+                original_taxed = effective_rate_from_line_tax(original_item) != 0
+                await InvoiceService.calculate_item_totals(
+                    credit_item, taxation_enabled=original_taxed
+                )
 
         await db.flush()
 

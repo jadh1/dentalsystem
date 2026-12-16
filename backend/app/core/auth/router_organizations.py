@@ -13,17 +13,23 @@ to at all (the switcher's data source), the organization-scoped
 equivalent of ``/me``'s own clinic list.
 """
 
+from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.events import EventType, event_bus
-from app.core.schemas import ApiResponse
+from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.currency import (
+    lock_organization_currency_change,
+    organization_has_financial_activity,
+)
 from app.database import get_db
 
 from .dependencies import (
@@ -32,7 +38,13 @@ from .dependencies import (
     get_organization_context,
     require_org_permission,
 )
-from .models import OrganizationMembership, Role, User
+from .models import (
+    OrganizationExchangeRateHistory,
+    OrganizationFinancialSettings,
+    OrganizationMembership,
+    Role,
+    User,
+)
 from .rbac import invalidate_rbac_cache
 from .schemas import _validate_iana_timezone
 
@@ -254,6 +266,262 @@ async def update_organization_regional_settings(
             time_format=org.time_format,
         )
     )
+
+
+# ---------------------------------------------------------------------------
+# Financial settings (financial architecture program F2, CUR-01/§7/§10)
+# ---------------------------------------------------------------------------
+
+
+class OrganizationFinancialSettingsResponse(BaseModel):
+    organization_id: UUID
+    base_currency: str
+    secondary_currency: str | None
+    taxation_enabled: bool
+
+
+class OrganizationFinancialSettingsUpdate(BaseModel):
+    """All-optional + explicit clear flags (same convention as
+    ``ClinicMetadataUpdate``'s ``""``-clears fields) — a client sends
+    only what it changed.
+
+    ``base_currency`` has no clearing concept (every organization must
+    have one, same as its timezone); changing it is blocked outright
+    once the organization has any real financial history (§7) — see
+    the handler below for the specific check.
+    """
+
+    base_currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    secondary_currency: str | None = Field(default=None, pattern="^([A-Z]{3})?$")
+    taxation_enabled: bool | None = None
+
+    @field_validator("secondary_currency")
+    @classmethod
+    def _reject_same_as_base_placeholder(cls, value: str | None) -> str | None:
+        # Real base-vs-secondary equality check happens in the handler,
+        # where the organization's current/incoming base_currency is
+        # known — this validator only normalizes "" to None (clear).
+        return value or None
+
+
+async def _get_or_create_financial_settings(
+    db: AsyncSession, organization_id: UUID
+) -> OrganizationFinancialSettings:
+    settings = await db.get(OrganizationFinancialSettings, organization_id)
+    if settings is None:
+        settings = OrganizationFinancialSettings(organization_id=organization_id)
+        db.add(settings)
+        await db.flush()
+    return settings
+
+
+@router.get(
+    "/financial-settings", response_model=ApiResponse[OrganizationFinancialSettingsResponse]
+)
+async def get_organization_financial_settings(
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("admin.organizations.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationFinancialSettingsResponse]:
+    """The organization's base/secondary currency (``Organization``
+    itself, financial architecture program F2) and taxation policy
+    (``OrganizationFinancialSettings``, lazily created on first read —
+    no row is the "taxation enabled" default state)."""
+    org = ctx.organization
+    settings = await _get_or_create_financial_settings(db, ctx.organization_id)
+    await db.commit()
+    return ApiResponse(
+        data=OrganizationFinancialSettingsResponse(
+            organization_id=org.id,
+            base_currency=org.base_currency,
+            secondary_currency=org.secondary_currency,
+            taxation_enabled=settings.taxation_enabled,
+        )
+    )
+
+
+@router.put(
+    "/financial-settings", response_model=ApiResponse[OrganizationFinancialSettingsResponse]
+)
+async def update_organization_financial_settings(
+    data: OrganizationFinancialSettingsUpdate,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("admin.organizations.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationFinancialSettingsResponse]:
+    """Update the organization's currency/taxation policy.
+
+    ``base_currency`` changes are blocked outright (§7) once the
+    organization has any real financial history — a protection, not a
+    migration feature. The check-then-change sequence is wrapped in a
+    per-organization advisory lock so a currency change can never race a
+    concurrent earned-entry/payment/invoice/budget/expense/treasury
+    write for the same organization (the lock is acquired *before* the
+    check, so no such write can land between the check and the change).
+    ``secondary_currency``/``taxation_enabled`` have no such
+    restriction — they carry no historical-currency-integrity risk.
+    """
+    org = ctx.organization
+    settings = await _get_or_create_financial_settings(db, ctx.organization_id)
+
+    if data.base_currency is not None and data.base_currency != org.base_currency:
+        await lock_organization_currency_change(db, ctx.organization_id)
+        if await organization_has_financial_activity(db, ctx.organization_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "This organization already has recorded financial activity "
+                    "(earned entries, payments, issued invoices, accepted "
+                    "budgets, expenses, or treasury movements) — its base "
+                    "currency can never be changed."
+                ),
+            )
+        org.base_currency = data.base_currency
+
+    secondary = data.secondary_currency
+    # "clear" is represented as the validator normalizing "" to None, but
+    # OrganizationFinancialSettingsUpdate has no way to distinguish
+    # "field omitted" from "field explicitly cleared" once both are
+    # None — model_dump(exclude_unset=True) below resolves that.
+    update_fields = data.model_dump(exclude_unset=True)
+    if "secondary_currency" in update_fields:
+        effective_base = data.base_currency or org.base_currency
+        if secondary is not None and secondary == effective_base:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="secondary_currency cannot equal base_currency",
+            )
+        org.secondary_currency = secondary
+
+    if data.taxation_enabled is not None:
+        settings.taxation_enabled = data.taxation_enabled
+
+    await event_bus.publish(
+        EventType.ORGANIZATION_SETTINGS_UPDATED,
+        {
+            "organization_id": str(ctx.organization_id),
+            "changes": {
+                k: v
+                for k, v in update_fields.items()
+                if k in ("base_currency", "secondary_currency", "taxation_enabled")
+            },
+            "changed_by": str(ctx.user_id),
+        },
+        db=db,
+    )
+    await db.commit()
+    await db.refresh(org)
+    await db.refresh(settings)
+    return ApiResponse(
+        data=OrganizationFinancialSettingsResponse(
+            organization_id=org.id,
+            base_currency=org.base_currency,
+            secondary_currency=org.secondary_currency,
+            taxation_enabled=settings.taxation_enabled,
+        )
+    )
+
+
+class OrganizationExchangeRateHistoryResponse(BaseModel):
+    id: UUID
+    organization_id: UUID
+    base_currency: str
+    secondary_currency: str
+    rate: Decimal
+    effective_from: datetime
+    set_by_user_id: UUID | None
+
+    model_config = {"from_attributes": True}
+
+
+class OrganizationExchangeRateHistoryCreate(BaseModel):
+    """A new rate row — append-only (CUR-06): there is no update/delete
+    endpoint. A correction is a new row with a later ``effective_from``."""
+
+    base_currency: str = Field(pattern="^[A-Z]{3}$")
+    secondary_currency: str = Field(pattern="^[A-Z]{3}$")
+    rate: Decimal = Field(gt=0)
+    effective_from: datetime | None = None
+
+    @field_validator("secondary_currency")
+    @classmethod
+    def _reject_equal_currencies(cls, value: str, info) -> str:
+        base = info.data.get("base_currency")
+        if base is not None and value == base:
+            raise ValueError("secondary_currency cannot equal base_currency")
+        return value
+
+
+@router.get(
+    "/exchange-rates",
+    response_model=PaginatedApiResponse[OrganizationExchangeRateHistoryResponse],
+)
+async def list_organization_exchange_rates(
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("admin.organizations.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = 1,
+    page_size: int = 50,
+) -> PaginatedApiResponse[OrganizationExchangeRateHistoryResponse]:
+    """Newest-first — the current rate is whichever row has the latest
+    ``effective_from`` at or before "now"; older rows are the immutable
+    history CUR-06 requires."""
+    from sqlalchemy import func as _func
+
+    filter_clause = OrganizationExchangeRateHistory.organization_id == ctx.organization_id
+    total = await db.scalar(
+        select(_func.count()).select_from(OrganizationExchangeRateHistory).where(filter_clause)
+    )
+    rows = (
+        (
+            await db.execute(
+                select(OrganizationExchangeRateHistory)
+                .where(filter_clause)
+                .order_by(OrganizationExchangeRateHistory.effective_from.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return PaginatedApiResponse(
+        data=[OrganizationExchangeRateHistoryResponse.model_validate(r) for r in rows],
+        total=total or 0,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post(
+    "/exchange-rates",
+    response_model=ApiResponse[OrganizationExchangeRateHistoryResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_organization_exchange_rate(
+    data: OrganizationExchangeRateHistoryCreate,
+    ctx: Annotated[OrganizationContext, Depends(get_organization_context)],
+    _: Annotated[None, Depends(require_org_permission("admin.organizations.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[OrganizationExchangeRateHistoryResponse]:
+    """Record a new exchange rate between the organization's base and
+    secondary currency. Append-only — there is no PUT/DELETE; a
+    correction is a new row with a later ``effective_from``."""
+    from datetime import UTC
+
+    row = OrganizationExchangeRateHistory(
+        id=uuid4(),
+        organization_id=ctx.organization_id,
+        base_currency=data.base_currency,
+        secondary_currency=data.secondary_currency,
+        rate=data.rate,
+        effective_from=data.effective_from or datetime.now(UTC),
+        set_by_user_id=ctx.user_id,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return ApiResponse(data=OrganizationExchangeRateHistoryResponse.model_validate(row))
 
 
 @router.get("/members", response_model=ApiResponse[list[OrganizationMemberResponse]])

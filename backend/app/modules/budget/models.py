@@ -9,7 +9,6 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Float,
     ForeignKey,
     Index,
     Integer,
@@ -209,7 +208,12 @@ class BudgetItem(Base, TimestampMixin):
     vat_type_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("vat_types.id"), index=True, default=None
     )
-    vat_rate: Mapped[float] = mapped_column(Float, default=0.0)
+    # Numeric, not Float (FIN-14, gap closed F2) — this is the catalog
+    # VatType.rate snapshot at the moment this line was priced, same
+    # precision reasoning as catalog's own column and billing's
+    # InvoiceItem.vat_rate; missed by FIN-14's original audit, found
+    # while wiring §10's taxation enforcement.
+    vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))
 
     # Calculated line totals
     line_subtotal: Mapped[Decimal] = mapped_column(

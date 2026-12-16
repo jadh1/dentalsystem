@@ -483,10 +483,9 @@ class PaymentMapper:
     async def _currency_for_clinic(self, ctx: MapperContext) -> str:
         if ctx.clinic_id in self._currency_cache:
             return self._currency_cache[ctx.clinic_id]
-        from app.core.auth.models import Clinic
+        from app.core.utils.currency import effective_clinic_currency
 
-        result = await ctx.db.execute(select(Clinic.currency).where(Clinic.id == ctx.clinic_id))
-        currency = result.scalar_one_or_none() or "EUR"
+        currency = await effective_clinic_currency(ctx.db, ctx.clinic_id)
         self._currency_cache[ctx.clinic_id] = currency
         return currency
 

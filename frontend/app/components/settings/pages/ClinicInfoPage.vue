@@ -37,7 +37,7 @@ const form = ref({
   logo: '',
   brand_color: '',
   timezone: 'Europe/Madrid',
-  currency: 'EUR'
+  currency: 'USD'
 })
 
 function loadForm() {
@@ -55,7 +55,7 @@ function loadForm() {
     logo: c?.logo || '',
     brand_color: c?.brand_color || '',
     timezone: c?.timezone || 'Europe/Madrid',
-    currency: c?.currency || 'EUR'
+    currency: c?.currency || 'USD'
   }
 }
 

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.currency import effective_currency
 from app.database import get_db
 
 from .schemas import (
@@ -259,7 +260,7 @@ async def monthly_report(
     data = await ReportService.monthly_report(db, ctx.clinic_id, month)
     if not data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Period not found")
-    return ApiResponse(data=PeriodReport(currency=ctx.clinic.currency, **data))
+    return ApiResponse(data=PeriodReport(currency=effective_currency(ctx.clinic), **data))
 
 
 @router.get("/reports/annual", response_model=ApiResponse[AnnualReport])
@@ -270,4 +271,4 @@ async def annual_report(
     year: str = Query(pattern=r"^\d{4}$"),
 ) -> ApiResponse[AnnualReport]:
     data = await ReportService.annual_report(db, ctx.clinic_id, year)
-    return ApiResponse(data=AnnualReport(currency=ctx.clinic.currency, **data))
+    return ApiResponse(data=AnnualReport(currency=effective_currency(ctx.clinic), **data))

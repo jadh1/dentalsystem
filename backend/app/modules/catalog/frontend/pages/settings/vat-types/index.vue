@@ -85,7 +85,7 @@ function openEditModal(vatType: VatType) {
   editingVatType.value = vatType
   editData.value = {
     name: getVatTypeName(vatType),
-    rate: vatType.rate,
+    rate: Number(vatType.rate),
     is_default: vatType.is_default,
     is_active: vatType.is_active
   }

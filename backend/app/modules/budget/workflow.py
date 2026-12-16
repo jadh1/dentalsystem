@@ -14,7 +14,7 @@ from app.core.events import EventType, event_bus
 from app.core.utils.dates import clinic_today_for
 
 from .models import Budget, BudgetAccessLog, BudgetSignature
-from .pricing import allocate_global_discount, net_line_amount
+from .pricing import EffectiveRateView, allocate_global_discount, net_line_amount
 from .service import BudgetHistoryService
 
 logger = logging.getLogger(__name__)
@@ -327,7 +327,9 @@ class BudgetWorkflowService:
         # rows: net_amount is ex-tax, after line discount + prorated
         # global discount (see pricing.allocate_global_discount).
         shares = allocate_global_discount(
-            budget.global_discount_type, budget.global_discount_value, budget.items
+            budget.global_discount_type,
+            budget.global_discount_value,
+            [EffectiveRateView(item) for item in budget.items],
         )
         items_snapshot = [
             {

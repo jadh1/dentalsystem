@@ -85,7 +85,7 @@ class VatTypeBrief(BaseModel):
 
     id: UUID
     names: dict[str, str]
-    rate: float
+    rate: Decimal
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -233,7 +233,7 @@ class InvoiceItemResponse(BaseModel):
 
     # VAT
     vat_type_id: UUID | None
-    vat_rate: float
+    vat_rate: Decimal
     vat_exempt_reason: str | None
 
     # Calculated totals

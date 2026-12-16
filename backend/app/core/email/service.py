@@ -803,9 +803,11 @@ class EmailService:
             and clinic_id is not None
             and any(k not in context for k in _branding_keys)
         ):
+            from sqlalchemy import func as _func
             from sqlalchemy import select as _select
 
             from app.core.auth.models import Clinic as _Clinic
+            from app.core.auth.models import Organization as _Organization
 
             clinic_branding = (
                 await db.execute(
@@ -815,8 +817,15 @@ class EmailService:
                         _Clinic.email,
                         _Clinic.phone,
                         _Clinic.address,
-                        _Clinic.currency,
-                    ).where(_Clinic.id == clinic_id)
+                        # Effective currency (Clinic.currency is an optional
+                        # override of Organization.base_currency, financial
+                        # architecture program F2) — same COALESCE shape as
+                        # effective_clinic_currency(), inlined so this stays
+                        # one query alongside the other branding fields.
+                        _func.coalesce(_Clinic.currency, _Organization.base_currency, "USD"),
+                    )
+                    .outerjoin(_Organization, _Organization.id == _Clinic.organization_id)
+                    .where(_Clinic.id == clinic_id)
                 )
             ).first()
             if clinic_branding is not None:

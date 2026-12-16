@@ -32,17 +32,66 @@ def test_format_currency_locale_dash_normalized() -> None:
     assert out == "$100.00"
 
 
+def test_format_currency_lbp_has_no_decimals() -> None:
+    """LBP has no meaningful fractional unit — babel already renders zero
+    decimals for it by default (confirmed directly; this guards that
+    default doesn't regress, not a fix of its own)."""
+    out = format_currency(Decimal("9000000"), "LBP", locale="en_US")
+    assert "." not in out
+
+
+def test_format_currency_lbp_en_locales_separate_code_from_digits() -> None:
+    """CUR-03: babel's en/en_IN/hi_IN patterns glue a letter-code currency
+    with no dedicated glyph (LBP, AED, ...) directly onto the digits —
+    ``"LBP9,000,000"`` instead of ``"LBP 9,000,000"``. Every other server
+    locale and the frontend's own Intl.NumberFormat already separate them;
+    this is a babel/CLDR en-family quirk, confirmed directly against the
+    installed babel version before writing the fix."""
+    assert format_currency(Decimal("9000000"), "LBP", locale="en_US") == "LBP 9,000,000"
+    assert format_currency(Decimal("-9000000"), "LBP", locale="en_US") == "-LBP 9,000,000"
+    assert format_currency(Decimal("0"), "LBP", locale="en_US") == "LBP 0"
+    assert format_currency(Decimal("9000000"), "LBP", locale="hi_IN") == "LBP 90,00,000"
+    assert format_currency(Decimal("9000000"), "AED", locale="en_US") == "AED 9,000,000.00"
+
+
+def test_format_currency_real_symbol_currencies_unaffected() -> None:
+    """The CUR-03 fix must never touch currencies babel already renders
+    with a real glyph (€, $) glued to the digits — that spacing is the
+    correct, existing locale convention, not a bug."""
+    assert format_currency(Decimal("9000000.50"), "USD", locale="en_US") == "$9,000,000.50"
+    assert format_currency(Decimal("9000000"), "EUR", locale="en_US") == "€9,000,000.00"
+
+
+def test_format_currency_lbp_already_spaced_locales_unaffected() -> None:
+    """Locales that already separate the code from the digits (every
+    server locale except the en-family above) must not be double-spaced
+    or otherwise altered."""
+    out = format_currency(Decimal("9000000"), "LBP", locale="es_ES")
+    assert out.count("LBP") == 1
+    assert "LBP" in out and "9.000.000" in out
+
+
 # ---------------------------------------------------------------------------
 # Clinic currency PUT
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_clinic_currency_default_is_eur(
+async def test_clinic_currency_defaults_to_the_ultimate_fallback_when_unset(
     db_session: AsyncSession, test_clinic: Clinic
 ) -> None:
+    """Financial architecture program F2: ``Clinic.currency`` lost its own
+    "EUR" server default — it's now an optional override of
+    ``Organization.base_currency`` (same shape as ``Clinic.timezone``).
+    ``test_clinic`` builds no ``Organization`` at all, so the raw column
+    is genuinely NULL and the *effective* currency falls all the way to
+    the resolver's ultimate fallback (USD, not EUR — see
+    ``core/utils/currency.py``)."""
+    from app.core.utils.currency import effective_clinic_currency
+
     await db_session.refresh(test_clinic)
-    assert test_clinic.currency == "EUR"
+    assert test_clinic.currency is None
+    assert await effective_clinic_currency(db_session, test_clinic.id) == "USD"
 
 
 @pytest.mark.asyncio
@@ -63,6 +112,35 @@ async def test_update_clinic_currency_persists(
     db_session.expire_all()
     await db_session.refresh(test_clinic)
     assert test_clinic.currency == "USD"
+
+
+@pytest.mark.asyncio
+async def test_update_clinic_currency_empty_string_clears_the_override(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_clinic: Clinic,
+    db_session: AsyncSession,
+) -> None:
+    """Financial architecture program F2: ``Clinic.currency`` is an
+    optional override now (same shape as ``Clinic.timezone``) — an
+    admin must be able to clear it back to "inherit the organization's
+    base_currency," same clear-the-field convention as timezone."""
+    await client.put("/api/v1/auth/clinics", json={"currency": "USD"}, headers=auth_headers)
+    db_session.expire_all()
+    await db_session.refresh(test_clinic)
+    assert test_clinic.currency == "USD"
+
+    response = await client.put(
+        "/api/v1/auth/clinics",
+        json={"currency": ""},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["currency_inherited"] is True
+
+    db_session.expire_all()
+    await db_session.refresh(test_clinic)
+    assert test_clinic.currency is None
 
 
 @pytest.mark.asyncio

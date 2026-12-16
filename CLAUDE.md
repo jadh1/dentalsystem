@@ -417,6 +417,14 @@ docker-compose exec backend python -m app.cli db upgrade   # core + installed mo
 docker-compose exec backend alembic upgrade heads          # every branch, dev only
 ```
 
+**Default currency is USD, never EUR.** This product's primary market is Lebanon —
+`country_presets.py` already defaults `"LB"` to USD (not the locally unstable LBP) for exactly
+this reason. Caught twice writing a new currency-related column/fallback during the financial
+architecture program's F2 phase (2026-12-16): `Organization.base_currency`'s `server_default` and
+`core/utils/currency.py`'s `_ULTIMATE_FALLBACK` were both drafted as `"EUR"` before being corrected
+to `"USD"`. Before adding any new currency default/fallback anywhere in the codebase, use `"USD"`
+— never reach for `"EUR"` out of habit.
+
 ---
 
 ## API conventions

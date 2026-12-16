@@ -115,7 +115,10 @@ class ClinicMetadataUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=20)
     email: EmailStr | None = None
     timezone: str | None = Field(default=None, max_length=64)
-    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    # ISO 4217, or "" to clear the override (reverting to inheriting
+    # Organization.base_currency — financial architecture program F2,
+    # same clear-the-field convention as timezone below).
+    currency: str | None = Field(default=None, pattern="^([A-Z]{3})?$")
     # Base64 data URL, or "" to clear. Same convention as the documents
     # module's per-document letterhead `logo` field.
     logo: str | None = None
@@ -174,6 +177,12 @@ class ClinicMetadataResponse(BaseModel):
     timezone_override: str | None = None
     timezone_inherited: bool = True
     currency: str
+    # Financial architecture program F2 (2026-12-16): ``Clinic.currency``
+    # is an optional override too now (NULL means "inherit the
+    # organization's base_currency"), same shape as timezone above —
+    # `currency` always carries the *effective* resolved value.
+    currency_override: str | None = None
+    currency_inherited: bool = True
     settings: dict
     cabinets: list[_ClinicCabinetBrief]
 
@@ -181,26 +190,36 @@ class ClinicMetadataResponse(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _resolve_effective_timezone(cls, data: Any) -> Any:
-        """``Clinic.timezone`` is an optional override since 2026-12-08
+    def _resolve_effective_timezone_and_currency(cls, data: Any) -> Any:
+        """``Clinic.timezone``/``Clinic.currency`` are optional overrides
         (NULL means "inherit the organization's setting") — but this API
-        response always returns a real, usable timezone string, same
-        contract as before. Runs before Pydantic's own ``from_attributes``
-        extraction, so it must build the dict itself rather than mutate
-        the ORM instance; a dict input (already resolved by the caller,
-        or a second validation pass) passes through untouched.
+        response always returns real, usable values, same contract as
+        before either became optional. Runs before Pydantic's own
+        ``from_attributes`` extraction, so it must build the dict itself
+        rather than mutate the ORM instance; a dict input (already
+        resolved by the caller, or a second validation pass) passes
+        through untouched.
         """
         if isinstance(data, dict):
             return data
+        from app.core.utils.currency import effective_currency
         from app.core.utils.dates import effective_timezone
 
-        derived = {"timezone_override", "timezone_inherited"}
+        derived = {
+            "timezone_override",
+            "timezone_inherited",
+            "currency_override",
+            "currency_inherited",
+        }
         return {
             field: getattr(data, field) for field in cls.model_fields if field not in derived
         } | {
             "timezone": effective_timezone(data),
             "timezone_override": data.timezone,
             "timezone_inherited": data.timezone is None,
+            "currency": effective_currency(data),
+            "currency_override": data.currency,
+            "currency_inherited": data.currency is None,
         }
 
 

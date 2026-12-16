@@ -125,6 +125,13 @@ that event was never published.
   subtracted proportionally there; any other surface (reports' patient
   summary, lists) must reuse it / `compute_paid_summaries_for_invoices`
   instead of summing `invoice_payments.amount` raw.
+- **`InvoiceItem.vat_rate` is `Numeric(5, 3)`, not Float (FIN-14, closed
+  2026-12-16)** — the snapshot of `catalog.VatType.rate` at the moment
+  this line was priced, same precision reasoning as that column (see
+  catalog's CLAUDE.md). Migration `bil_0007_vat_rate_numeric.py`. The
+  `VatTypeBrief`/`InvoiceItemResponse` schemas are `Decimal` too; don't
+  reintroduce a `float` annotation anywhere on this field — that would
+  put the drift back one layer earlier, before the DB write.
 
 ## Related ADRs
 

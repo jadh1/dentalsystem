@@ -12,6 +12,7 @@ from app.config import settings
 from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.utils.currency import effective_currency
 from app.core.utils.currency import format_currency as _fmt_currency
 from app.core.utils.dates import clinic_zone, effective_timezone
 
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from app.core.auth.models import Clinic
 
 from .models import Budget, BudgetSignature
-from .pricing import allocate_global_discount, net_line_total
+from .pricing import EffectiveRateView, allocate_global_discount, net_line_total
 
 # Every UI locale renders (#441): labels are es/en with English as the
 # fallback, but amounts and dates follow the viewer's own locale.
@@ -189,18 +190,26 @@ class BudgetPDFService:
         # Format currency from clinic.currency, locale derived from language.
         money_locale = _LOCALE_BY_LANG.get(locale, "es_ES")
 
+        clinic_currency = effective_currency(clinic)
+
         def format_currency(amount: Decimal) -> str:
-            return _fmt_currency(amount, clinic.currency, locale=money_locale)
+            return _fmt_currency(amount, clinic_currency, locale=money_locale)
 
         # Build items table rows. Discount column = line + prorated global
         # share; total column = what the patient pays (issue #181).
+        # EffectiveRateView (financial architecture program F2, §10):
+        # uses each item's already-computed line_tax to derive the rate
+        # actually charged, never the raw vat_rate snapshot directly.
+        effective_items = [EffectiveRateView(item) for item in budget.items]
         shares = allocate_global_discount(
-            budget.global_discount_type, budget.global_discount_value, budget.items
+            budget.global_discount_type, budget.global_discount_value, effective_items
         )
         items_html = ""
-        for i, (item, share) in enumerate(zip(budget.items, shares, strict=True), 1):
+        for i, (item, effective_item, share) in enumerate(
+            zip(budget.items, effective_items, shares, strict=True), 1
+        ):
             line_discount = (Decimal(str(item.line_discount)) + share).quantize(Decimal("0.01"))
-            net_total = net_line_total(item, share)
+            net_total = net_line_total(effective_item, share)
             # Get item name from catalog
             item_name = ""
             if item.catalog_item:

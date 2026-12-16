@@ -32,7 +32,7 @@ class PayrollProfile(Base, TimestampMixin):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True, nullable=False)
     payment_type: Mapped[str] = mapped_column(String(20), default="monthly")
     base_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
-    currency: Mapped[str] = mapped_column(String(3), default="EUR")
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
     bank_account_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     tax_id_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(default=True, server_default="true")

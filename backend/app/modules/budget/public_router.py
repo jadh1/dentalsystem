@@ -202,7 +202,14 @@ async def get_public_budget_meta(
     clinic_row = (
         await db.execute(
             _text(
-                "SELECT name, phone, email, address, settings, currency FROM clinics WHERE id = :id"
+                "SELECT c.name, c.phone, c.email, c.address, c.settings, "
+                # Effective currency (Clinic.currency is an optional override
+                # of Organization.base_currency, financial architecture
+                # program F2) — same COALESCE shape as effective_clinic_
+                # currency(), inlined since this stays raw SQL for one row.
+                "COALESCE(c.currency, o.base_currency, 'USD') AS currency "
+                "FROM clinics c LEFT JOIN organizations o ON o.id = c.organization_id "
+                "WHERE c.id = :id"
             ),
             {"id": budget.clinic_id},
         )

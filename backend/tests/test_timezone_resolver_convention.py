@@ -71,8 +71,8 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     #    column next to the resolved value --
     (
         "core/auth/schemas.py",
-        "_resolve_effective_timezone",
-    ): "computes timezone_override/timezone_inherited from the raw column — needs both the raw and resolved value by design",
+        "_resolve_effective_timezone_and_currency",
+    ): "computes timezone_override/timezone_inherited from the raw column — needs both the raw and resolved value by design (renamed 2026-12-16 when the sibling currency_override/currency_inherited resolution was added to the same validator)",
     # -- a brand-new clinic's own initial value at onboarding, before any
     #    organization/inheritance exists to resolve --
     (

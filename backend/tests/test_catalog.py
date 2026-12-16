@@ -1,5 +1,6 @@
 """Tests for the catalog module."""
 
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -264,7 +265,7 @@ async def test_create_catalog_item(
     assert data["internal_code"] == "TEST-001"
     assert data["names"]["es"] == "Tratamiento de Prueba"
     assert float(data["default_price"]) == 100.00
-    assert data["vat_type"]["rate"] == 0.0  # Check rate from VatType object
+    assert Decimal(data["vat_type"]["rate"]) == Decimal("0")  # Check rate from VatType object
     assert data["vat_type_id"] == catalog_clinic_setup["vat_exempt_id"]
     assert data["is_system"] is False
 
@@ -976,7 +977,7 @@ async def test_catalog_item_vat_types(
     assert response.status_code == 201
     data = response.json()["data"]
     assert data["vat_type_id"] == catalog_clinic_setup["vat_exempt_id"]
-    assert data["vat_type"]["rate"] == 0.0
+    assert Decimal(data["vat_type"]["rate"]) == Decimal("0")
     assert data["vat_type"]["names"]["en"] == "Exempt"
 
     # Create reduced VAT item
@@ -994,7 +995,7 @@ async def test_catalog_item_vat_types(
     assert response.status_code == 201
     data = response.json()["data"]
     assert data["vat_type_id"] == catalog_clinic_setup["vat_reduced_id"]
-    assert data["vat_type"]["rate"] == 10.0
+    assert Decimal(data["vat_type"]["rate"]) == Decimal("10")
 
     # Create standard VAT item (cosmetic)
     response = await client.post(
@@ -1011,7 +1012,7 @@ async def test_catalog_item_vat_types(
     assert response.status_code == 201
     data = response.json()["data"]
     assert data["vat_type_id"] == catalog_clinic_setup["vat_standard_id"]
-    assert data["vat_type"]["rate"] == 21.0
+    assert Decimal(data["vat_type"]["rate"]) == Decimal("21")
 
 
 @pytest.mark.asyncio
@@ -1097,7 +1098,7 @@ async def test_get_default_vat_type(
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["is_default"] is True
-    assert data["rate"] == 0.0  # Exempt is the default
+    assert Decimal(data["rate"]) == Decimal("0")  # Exempt is the default
 
 
 @pytest.mark.asyncio
@@ -1113,7 +1114,7 @@ async def test_get_vat_type_by_id(
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["id"] == vat_type_id
-    assert data["rate"] == 0.0
+    assert Decimal(data["rate"]) == Decimal("0")
 
 
 @pytest.mark.asyncio
@@ -1131,7 +1132,7 @@ async def test_create_vat_type(client: AsyncClient, auth_headers: dict, catalog_
     assert response.status_code == 201
     data = response.json()["data"]
     assert data["names"]["es"] == "Super Reducido"
-    assert data["rate"] == 4.0
+    assert Decimal(data["rate"]) == Decimal("4")
     assert data["is_default"] is False
     assert data["is_system"] is False
 
@@ -1162,7 +1163,31 @@ async def test_update_vat_type(client: AsyncClient, auth_headers: dict, catalog_
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["names"]["es"] == "Editado"
-    assert data["rate"] == 7.0
+    assert Decimal(data["rate"]) == Decimal("7")
+
+
+@pytest.mark.asyncio
+async def test_vat_rate_precise_at_three_decimals(
+    client: AsyncClient, auth_headers: dict, catalog_clinic_setup: dict, db_session: AsyncSession
+):
+    """FIN-14: ``VatType.rate`` is Numeric(5, 3), not Float — a rate with
+    3 decimal digits must round-trip exactly, through the API and
+    straight off the DB row, with no binary-floating-point drift.
+    """
+    response = await client.post(
+        "/api/v1/catalog/vat-types",
+        json={
+            "names": {"es": "Fraccionario", "en": "Fractional"},
+            "rate": "19.123",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()["data"]
+    assert Decimal(data["rate"]) == Decimal("19.123")
+
+    row = await db_session.get(VatType, data["id"])
+    assert row.rate == Decimal("19.123")
 
 
 @pytest.mark.asyncio

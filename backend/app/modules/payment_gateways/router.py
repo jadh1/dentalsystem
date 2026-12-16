@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse
+from app.core.utils.currency import effective_currency
 from app.database import get_db
 from app.modules.payments.service import PaymentService
 
@@ -56,7 +57,7 @@ async def create_request(
             patient_id=payload.patient_id,
             provider_key=payload.provider_key,
             amount=payload.amount,
-            currency=ctx.clinic.currency,
+            currency=effective_currency(ctx.clinic),
             method=payload.method,
             # mode="json" so Decimal amounts serialize as strings — this
             # dict is stored verbatim in the JSONB allocation_input

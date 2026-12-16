@@ -13,10 +13,10 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, Organization
 from app.core.utils.dates import clinic_today_for
 from app.modules.billing.hooks import BillingComplianceHook
 
@@ -39,12 +39,23 @@ async def _supplier(
     row = (
         await db.execute(
             select(
-                Clinic.tax_id, Clinic.legal_name, Clinic.name, Clinic.address, Clinic.currency
-            ).where(Clinic.id == clinic_id)
+                Clinic.tax_id,
+                Clinic.legal_name,
+                Clinic.name,
+                Clinic.address,
+                # Effective currency (Clinic.currency is an optional
+                # override of Organization.base_currency, financial
+                # architecture program F2) — same COALESCE shape as
+                # effective_clinic_currency(), inlined so this stays one
+                # query alongside the supplier fields.
+                func.coalesce(Clinic.currency, Organization.base_currency, "USD"),
+            )
+            .outerjoin(Organization, Organization.id == Clinic.organization_id)
+            .where(Clinic.id == clinic_id)
         )
     ).first()
     if row is None:
-        return None, "", None, "EUR"
+        return None, "", None, "USD"
     tax_id, legal_name, name, address, currency = row
     return HungarianTaxNumber.parse(tax_id), (legal_name or name or "").strip(), address, currency
 

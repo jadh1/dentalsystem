@@ -643,7 +643,7 @@ export interface VatType {
   id: string
   clinic_id: string
   names: Record<string, string>
-  rate: number
+  rate: string
   is_default: boolean
   is_active: boolean
   is_system: boolean
@@ -667,7 +667,7 @@ export interface VatTypeUpdate {
 export interface VatTypeBrief {
   id: string
   names: Record<string, string>
-  rate: number
+  rate: string
   is_default: boolean
   is_active: boolean
   is_system: boolean
@@ -920,7 +920,7 @@ export interface BudgetItem {
   discount_value?: number
   // VAT
   vat_type_id?: string
-  vat_rate: number
+  vat_rate: string
   // Calculated totals
   line_subtotal: number
   line_discount: number
@@ -1566,7 +1566,7 @@ export interface InvoiceItem {
   discount_value?: number
   // VAT
   vat_type_id?: string
-  vat_rate: number
+  vat_rate: string
   vat_exempt_reason?: string
   // Calculated totals
   line_subtotal: number
@@ -1786,7 +1786,7 @@ export interface CreditNoteCreate {
 // Report Types
 export interface VatSummaryItem {
   vat_type_id?: string
-  vat_rate: number
+  vat_rate: string
   vat_name: string
   base_amount: number
   tax_amount: number

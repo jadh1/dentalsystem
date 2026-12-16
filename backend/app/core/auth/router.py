@@ -1462,7 +1462,10 @@ async def update_clinic_metadata(
         # clear-the-field convention as legal_name/brand_color/logo above.
         clinic.timezone = data.timezone or None
     if data.currency is not None:
-        clinic.currency = data.currency
+        # Empty string clears the override, reverting this clinic to
+        # inheriting Organization.base_currency (financial architecture
+        # program F2) — same clear-the-field convention as timezone above.
+        clinic.currency = data.currency or None
 
     await db.commit()
     # Re-query with cabinets + organization eagerly loaded so

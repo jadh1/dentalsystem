@@ -217,8 +217,9 @@ function getVatTypeLabel(vatType: VatTypeBrief | undefined): string {
 function getVatTypeBadgeColor(vatType: VatTypeBrief | undefined): UiColor {
   if (!vatType) return 'neutral'
   // Color based on rate: 0% = success, < 10% = warning, >= 10% = error
-  if (vatType.rate === 0) return 'success'
-  if (vatType.rate < 10) return 'warning'
+  const rate = Number(vatType.rate)
+  if (rate === 0) return 'success'
+  if (rate < 10) return 'warning'
   return 'error'
 }
 

@@ -1,6 +1,7 @@
 """Core authentication and authorization models."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -69,8 +71,86 @@ class Organization(Base, TimestampMixin):
     )
     # "12h" | "24h".
     time_format: Mapped[str] = mapped_column(String(3), nullable=False, server_default="12h")
+    # ISO 4217. Authoritative — Clinic.currency (below) is the optional
+    # override, never a competing authoritative value, mirroring the
+    # timezone precedent above (2026-12-08 program, migration 0018).
+    # Default is USD, not EUR — this product's actual default market is
+    # Lebanon (country_presets.py defaults "LB" to USD, not the locally
+    # unstable LBP); never assume EUR as the generic fallback. The
+    # migration's backfill still preserves every *existing* clinic's
+    # actual resolved currency exactly — this default only applies to a
+    # brand-new organization or one whose clinics never agreed on a
+    # currency to begin with.
+    base_currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="USD")
+    # Optional (financial architecture program F2, CUR-01). NULL means
+    # single-currency organization — the overwhelming common case.
+    # Populated only when the organization actually operates in two
+    # currencies (e.g. Lebanon: USD base, LBP secondary for patient
+    # cash handling) — see OrganizationExchangeRateHistory for the rate
+    # between the two.
+    secondary_currency: Mapped[str | None] = mapped_column(String(3), default=None)
 
     locations: Mapped[list["Clinic"]] = relationship(back_populates="organization")
+
+
+class OrganizationFinancialSettings(Base, TimestampMixin):
+    """Organization-level financial policy (financial architecture
+    program F2, §10's ``taxation_enabled`` flag).
+
+    ``organization_id`` is the primary key — one row per organization,
+    lazily created on first write (no row is the default/unconfigured
+    state), same convention as ``OrganizationEmailSettings``
+    (notifications module) and ``WhatsappOrganizationQuota``.
+
+    ``taxation_enabled`` defaults ``True``: an organization that never
+    touches this setting changes nothing about any existing
+    calculation. When ``False``, the *effective* VAT rate used in every
+    tax calculation is forced to zero, unconditionally — see
+    ``catalog/pricing.py``/``billing/service.py`` for the enforcement.
+    The stored classification (``vat_type_id``, ``VatType.rate``) is
+    never mutated by this flag; only the calculation's output is
+    overridden for as long as it is ``False``.
+    """
+
+    __tablename__ = "organization_financial_settings"
+
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    taxation_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+
+class OrganizationExchangeRateHistory(Base, TimestampMixin):
+    """Append-only exchange-rate history between an organization's base
+    and secondary currency (financial architecture program F2, CUR-06).
+
+    Every row is self-contained — it records which currency pair the
+    rate applied to, not just the number, so a later change to the
+    organization's configured pair never makes an old history row
+    ambiguous. Rows are never updated or deleted once created (append-
+    only by convention, enforced at the service layer, not the schema)
+    — a correction is a new row with a later ``effective_from``, same
+    as every other immutable-history table in this codebase.
+    """
+
+    __tablename__ = "organization_exchange_rate_history"
+    __table_args__ = (
+        CheckConstraint("rate > 0", name="ck_exchange_rate_history_rate_positive"),
+        CheckConstraint(
+            "base_currency <> secondary_currency",
+            name="ck_exchange_rate_history_distinct_currencies",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        ForeignKey("organizations.id"), index=True, nullable=False
+    )
+    base_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    secondary_currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Numeric(18, 6), nullable=False)
+    effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    set_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
 
 
 class Department(Base, TimestampMixin):
@@ -152,9 +232,16 @@ class Clinic(Base, TimestampMixin):
     # ``effective_clinic_timezone`` resolver, which falls back to the
     # organization's value when this is NULL.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
-    # ISO 4217 currency code. Single source of truth for any module
-    # that renders money — budgets, invoices, catalog, reports.
-    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="EUR")
+    # ISO 4217 currency code. Financial architecture program F2: now an
+    # OPTIONAL override of the organization's authoritative
+    # ``Organization.base_currency`` (same shape as ``timezone`` above)
+    # — NULL means "inherit the organization's setting," not "unset."
+    # Never read directly by a new consumer; go through
+    # ``core/utils/currency.py``'s ``effective_currency``/
+    # ``effective_clinic_currency`` resolver. Existing direct readers
+    # are unaffected by this migration — the backfill guarantees every
+    # one of them still resolves to the exact same value it did before.
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True, default=None)
     settings: Mapped[dict] = mapped_column(JSONB, default=dict)
 
     # Relationships

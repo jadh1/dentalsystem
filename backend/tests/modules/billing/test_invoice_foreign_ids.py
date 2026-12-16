@@ -7,6 +7,7 @@ and its series left a draft that failed at issue ("Series not found").
 
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -97,7 +98,7 @@ async def test_line_edit_rejects_another_clinics_vat_type_and_keeps_the_rate(
         headers=auth_headers,
     )
     assert created.status_code == 201, created.text
-    assert created.json()["data"]["vat_rate"] == 21.0
+    assert Decimal(created.json()["data"]["vat_rate"]) == Decimal("21")
     item_url = f"{BASE}/{invoice_id}/items/{created.json()['data']['id']}"
 
     r = await client.put(item_url, json={"vat_type_id": foreign["vat"]}, headers=auth_headers)
@@ -106,4 +107,4 @@ async def test_line_edit_rejects_another_clinics_vat_type_and_keeps_the_rate(
     invoice = await client.get(f"{BASE}/{invoice_id}", headers=auth_headers)
     line = invoice.json()["data"]["items"][0]
     assert line["vat_type_id"] == own_vat
-    assert line["vat_rate"] == 21.0
+    assert Decimal(line["vat_rate"]) == Decimal("21")

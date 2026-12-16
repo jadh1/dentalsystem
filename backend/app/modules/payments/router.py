@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse, PaginatedApiResponse
+from app.core.utils.currency import effective_currency
 from app.database import get_db
 
 from .schemas import (
@@ -114,7 +115,7 @@ async def create_payment(
         payment = await record_payment(
             db,
             clinic_id=ctx.clinic_id,
-            currency=ctx.clinic.currency,
+            currency=effective_currency(ctx.clinic),
             patient_id=payload.patient_id,
             amount=payload.amount,
             method=payload.method,
@@ -227,7 +228,7 @@ async def patient_ledger(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[PatientLedger]:
     ledger = await LedgerService.get_patient_ledger(
-        db, ctx.clinic_id, patient_id, currency=ctx.clinic.currency
+        db, ctx.clinic_id, patient_id, currency=effective_currency(ctx.clinic)
     )
     return ApiResponse(data=ledger)
 
@@ -369,7 +370,7 @@ async def reports_summary(
     date_to: date = Query(...),
 ) -> ApiResponse[PaymentsSummary]:
     data = await PaymentReportsService.summary(
-        db, ctx.clinic_id, ctx.clinic.currency, date_from, date_to
+        db, ctx.clinic_id, effective_currency(ctx.clinic), date_from, date_to
     )
     return ApiResponse(data=data)
 
@@ -404,7 +405,7 @@ async def reports_aging(
     _: Annotated[None, Depends(require_permission("payments.reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[AgingBuckets]:
-    data = await PaymentReportsService.aging_receivables(db, ctx.clinic_id, ctx.clinic.currency)
+    data = await PaymentReportsService.aging_receivables(db, ctx.clinic_id, effective_currency(ctx.clinic))
     return ApiResponse(data=data)
 
 
@@ -417,7 +418,7 @@ async def reports_refunds(
     date_to: date = Query(...),
 ) -> ApiResponse[RefundsReport]:
     data = await PaymentReportsService.refunds_report(
-        db, ctx.clinic_id, ctx.clinic.currency, date_from, date_to
+        db, ctx.clinic_id, effective_currency(ctx.clinic), date_from, date_to
     )
     return ApiResponse(data=data)
 
@@ -432,6 +433,6 @@ async def reports_trends(
     granularity: Literal["day", "week", "month", "year"] = "month",
 ) -> ApiResponse[PaymentsTrends]:
     data = await PaymentReportsService.trends(
-        db, ctx.clinic_id, ctx.clinic.currency, date_from, date_to, granularity
+        db, ctx.clinic_id, effective_currency(ctx.clinic), date_from, date_to, granularity
     )
     return ApiResponse(data=data)

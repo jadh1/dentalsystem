@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 from app.core.auth.models import ClinicMembership
 from app.core.list_query import parse_sort
 from app.core.utils.dates import clinic_today_for
+from app.core.utils.taxation import taxation_enabled_for_clinic
 from app.modules.catalog.models import TreatmentCatalogItem, VatType
 
 from .models import Budget, BudgetHistory, BudgetItem
@@ -158,9 +159,12 @@ class BudgetItemService:
         if unit_price is None:
             unit_price = catalog_item.default_price or Decimal("0.00")
 
-        # Get VAT info from catalog item
+        # Get VAT info from catalog item. This is the item's stored
+        # classification, snapshotted as-is regardless of the org's
+        # taxation_enabled flag (§10) — only the line_tax/line_total
+        # calculation below respects that flag, never this snapshot.
         vat_type_id = None
-        vat_rate = 0.0
+        vat_rate = Decimal("0")
         if catalog_item.vat_type_id:
             vat_type = await db.get(VatType, catalog_item.vat_type_id)
             if vat_type:
@@ -186,7 +190,8 @@ class BudgetItemService:
         )
 
         # Calculate line totals
-        BudgetItemService._calculate_line_totals(item)
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
 
         db.add(item)
         await db.flush()
@@ -217,7 +222,8 @@ class BudgetItemService:
             setattr(item, key, value)
 
         # Recalculate line totals
-        BudgetItemService._calculate_line_totals(item)
+        taxation_enabled = await taxation_enabled_for_clinic(db, item.clinic_id)
+        BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
 
         await db.flush()
 
@@ -236,8 +242,13 @@ class BudgetItemService:
         await db.flush()
 
     @staticmethod
-    def _calculate_line_totals(item: BudgetItem) -> None:
-        """Calculate line totals for an item."""
+    def _calculate_line_totals(item: BudgetItem, *, taxation_enabled: bool = True) -> None:
+        """Calculate line totals for an item.
+
+        ``taxation_enabled=False`` (§10): the rate used for ``line_tax``
+        is forced to 0 for this calculation only — ``item.vat_rate``
+        itself (the stored classification) is never touched here.
+        """
         # Line subtotal = unit_price * quantity
         item.line_subtotal = item.unit_price * item.quantity
 
@@ -253,7 +264,8 @@ class BudgetItemService:
         taxable = item.line_subtotal - item.line_discount
 
         # Calculate tax
-        item.line_tax = taxable * Decimal(str(item.vat_rate / 100))
+        effective_rate = item.vat_rate if taxation_enabled else Decimal("0")
+        item.line_tax = taxable * Decimal(str(effective_rate)) / Decimal("100")
 
         # Line total
         item.line_total = taxable + item.line_tax
@@ -952,15 +964,22 @@ class BudgetService:
         # consumer uses) and VAT is charged on the discounted base, so the
         # quote's discount/VAT split matches the invoice built from it and
         # Σ net_line_total == total (issue #181).
+        taxation_enabled = await taxation_enabled_for_clinic(db, budget.clinic_id)
         shares = allocate_global_discount(
-            budget.global_discount_type, budget.global_discount_value, items
+            budget.global_discount_type,
+            budget.global_discount_value,
+            items,
+            taxation_enabled=taxation_enabled,
         )
         subtotal = sum((item.line_subtotal for item in items), Decimal("0.00"))
         total_discount = sum((item.line_discount for item in items), Decimal("0.00")) + sum(
             shares, Decimal("0.00")
         )
         total = sum(
-            (net_line_total(item, share) for item, share in zip(items, shares, strict=True)),
+            (
+                net_line_total(item, share, taxation_enabled=taxation_enabled)
+                for item, share in zip(items, shares, strict=True)
+            ),
             Decimal("0.00"),
         )
 

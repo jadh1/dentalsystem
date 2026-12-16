@@ -108,7 +108,7 @@ const previewTotal = computed(() => {
 
   // Add VAT
   const vatType = vatTypes.value.find(v => v.id === form.vat_type_id)
-  const vatRate = vatType?.rate || 0
+  const vatRate = Number(vatType?.rate || 0)
   const tax = discountedSubtotal * (vatRate / 100)
 
   return discountedSubtotal + tax
