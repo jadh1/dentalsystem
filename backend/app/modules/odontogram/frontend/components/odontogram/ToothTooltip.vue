@@ -7,6 +7,7 @@ import { parseDateOnly } from '~~/app/utils/wallClock'
 const props = defineProps<{
   toothNumber: number
   treatments: ToothTreatmentView[]
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -72,9 +73,13 @@ function formatDate(dateString: string): string {
   return formatOrgDate(parseDateOnly(dateString))
 }
 
+// Same contract as OdontogramChart's own `isReadonly` (SA-7): enforced
+// here, not trusted to the caller, since this popover is a distinct
+// interaction surface from the tooth cells readonly already guards.
 function handleEditClick(event: Event, treatment: ToothTreatmentView) {
   event.stopPropagation()
   event.preventDefault()
+  if (props.readonly) return
   emit('editTreatment', treatment)
 }
 
@@ -125,6 +130,7 @@ function toggleNoteExpanded(event: Event, treatmentId: string) {
           v-for="treatment in groupedTreatments.planned"
           :key="treatment.id"
           class="treatment-item"
+          :class="{ 'treatment-item-readonly': readonly }"
           @click="handleEditClick($event, treatment)"
         >
           <div class="treatment-main">
@@ -176,6 +182,7 @@ function toggleNoteExpanded(event: Event, treatmentId: string) {
           v-for="treatment in groupedTreatments.existing"
           :key="treatment.id"
           class="treatment-item"
+          :class="{ 'treatment-item-readonly': readonly }"
           @click="handleEditClick($event, treatment)"
         >
           <div class="treatment-main">
@@ -330,6 +337,14 @@ function toggleNoteExpanded(event: Event, treatmentId: string) {
 
 :root.dark .treatment-item:hover {
   background-color: #374151;
+}
+
+.treatment-item-readonly {
+  cursor: default;
+}
+
+.treatment-item-readonly:hover {
+  background-color: transparent;
 }
 
 .treatment-main {

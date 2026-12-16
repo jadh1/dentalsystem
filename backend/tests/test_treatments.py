@@ -658,6 +658,74 @@ async def test_perform_books_the_earned_entry(
 
 
 @pytest.mark.asyncio
+async def test_perform_multi_tooth_per_tooth_pricing_does_not_double_multiply(
+    client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
+) -> None:
+    """FIN-02 regression: ``compute_price_snapshot`` already multiplies a
+    per_tooth item's price by tooth count once (confirmed by
+    ``price_snapshot`` itself, asserted below). ``perform()`` used to
+    multiply by tooth count *again* when booking the earned entry —
+    €500/tooth × 4 teeth snapshotted correctly as €2000, but booked as
+    €8000. The fix is to book exactly ``price_snapshot``.
+    """
+    create = await client.post(
+        f"/api/v1/odontogram/patients/{setup['patient_id']}/treatments",
+        headers=auth_headers,
+        json={
+            "catalog_item_id": setup["crown_id"],
+            "scope": "multi_tooth",
+            "tooth_numbers": [12, 11, 21, 22],
+            "status": "planned",
+        },
+    )
+    assert create.json()["data"]["price_snapshot"] == "2000.00"  # 500 * 4, correct snapshot
+    tid = create.json()["data"]["id"]
+
+    r = await client.patch(
+        f"/api/v1/odontogram/treatments/{tid}/perform", headers=auth_headers, json={}
+    )
+    assert r.status_code == 200
+
+    rows = await _earned_rows(db_session, UUID(tid))
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("2000.00"), (
+        "booked amount must equal price_snapshot exactly, not price_snapshot * tooth_count again"
+    )
+
+
+@pytest.mark.asyncio
+async def test_perform_multi_tooth_flat_pricing_does_not_multiply_at_all(
+    client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
+) -> None:
+    """FIN-02 regression, flat strategy: flat pricing ignores tooth count
+    entirely in the snapshot (confirmed below), so the old bug's extra
+    multiplication inflated a flat-priced multi-tooth treatment by the
+    tooth count even though the snapshot itself was already correct.
+    """
+    create = await client.post(
+        f"/api/v1/odontogram/patients/{setup['patient_id']}/treatments",
+        headers=auth_headers,
+        json={
+            "catalog_item_id": setup["filling_id"],
+            "scope": "multi_tooth",
+            "tooth_numbers": [16, 26, 36],
+            "status": "planned",
+        },
+    )
+    assert create.json()["data"]["price_snapshot"] == "80.00"  # flat, ignores tooth count
+    tid = create.json()["data"]["id"]
+
+    r = await client.patch(
+        f"/api/v1/odontogram/treatments/{tid}/perform", headers=auth_headers, json={}
+    )
+    assert r.status_code == 200
+
+    rows = await _earned_rows(db_session, UUID(tid))
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("80.00"), "flat price must not be multiplied by tooth count"
+
+
+@pytest.mark.asyncio
 async def test_earned_entry_rolls_back_with_the_treatment(
     client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
 ) -> None:

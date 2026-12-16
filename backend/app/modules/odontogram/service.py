@@ -1,7 +1,6 @@
 """Business logic service for odontogram module."""
 
 from datetime import UTC, date, datetime
-from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -856,14 +855,19 @@ class TreatmentService:
                 # Snapshot price so subscribers (e.g. payments earned
                 # ledger) can attribute revenue without importing
                 # odontogram models. `Treatment.price_snapshot` is the
-                # frozen catalog price captured at treatment creation;
-                # multiply by tooth count for multi-tooth headers.
-                # ``None`` means "revenue already attributed elsewhere"
-                # (``publish_price=False``): treatment_plan finalizes a
-                # sessioned item whose amounts were booked per-session.
-                "unit_price": str(
-                    (treatment.price_snapshot or Decimal("0")) * (len(treatment.teeth) or 1)
-                )
+                # frozen catalog price captured at treatment creation —
+                # `compute_price_snapshot()` already applies the pricing
+                # strategy in full (flat ignores tooth count; per_tooth
+                # multiplies by tooth count once; per_surface/per_role
+                # sum/tier correctly), so this is already the total.
+                # Multiplying by tooth count again here double-counted
+                # (FIN-02): a flat €100 treatment on 3 teeth booked €300,
+                # a €50/tooth treatment on 3 teeth booked €450 instead of
+                # €150. ``None`` means "revenue already attributed
+                # elsewhere" (``publish_price=False``): treatment_plan
+                # finalizes a sessioned item whose amounts were booked
+                # per-session.
+                "unit_price": str(treatment.price_snapshot)
                 if publish_price and treatment.price_snapshot is not None
                 else None,
             },

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(FIN-02, financial architecture program F1): `perform()`'s event payload multiplied the
+  already-final `price_snapshot` by tooth count a second time, double-booking revenue for every
+  multi-tooth treatment completed directly (not via a treatment plan). Flat €100 on 3 teeth
+  booked €300; €50/tooth on 3 teeth booked €450 instead of €150. Fixed by using `price_snapshot`
+  as-is. `publish_price` itself is untouched — this is not the "default it to False" fix that was
+  considered and rejected (see the financial architecture program's FIN-02 writeup for why that
+  would have silently zeroed revenue on the plan-linked-direct-completion path instead).
+
+- fix(RBAC): `ToothTooltip.vue`'s edit affordance ignored `isReadonly` entirely — every other
+  tooth interaction surface in `OdontogramChart.vue` already gated on it. A user without
+  `odontogram.treatments.write` could open `TreatmentEditModal` from any tooth's tooltip.
+  `readonly` now threads through `ToothQuadrant.vue` into `ToothTooltip.vue`. `TreatmentBar.vue`
+  audited and confirmed already correctly gated (unmounted entirely by its parent's
+  `v-if="!isReadonly"`, not self-gated).
+
 - fix(a11y, SA-10 final closure): `ToothQuadrant`'s tooth cell was a bare
   `<div>` wrapped as the Reka Popover's trigger — Reka forwards
   `aria-haspopup`/`aria-expanded`/`aria-controls` onto it regardless of

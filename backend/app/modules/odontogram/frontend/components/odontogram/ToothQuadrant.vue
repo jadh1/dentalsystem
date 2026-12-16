@@ -143,6 +143,7 @@ function isUpperTooth(toothNumber: number): boolean {
           <ToothTooltip
             :tooth-number="toothNum"
             :treatments="getTreatments(toothNum)"
+            :readonly="readonly"
             @edit-treatment="(t: ToothTreatmentView) => emit('editTreatment', t)"
           />
         </template>
