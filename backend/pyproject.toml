@@ -99,6 +99,11 @@ dependencies = [
     # pattern boto3 uses above; a small dedicated sync connection pool
     # is the correct tool here, not a workaround.
     "psycopg[binary,pool]>=3.1",
+    # Monitoring stack (Stage B production infra): Prometheus exposition
+    # for FastAPI. Opt-in — /metrics is always mounted, but nothing
+    # scrapes it unless the separate docker-compose.monitoring.yml
+    # overlay is also started (docs/technical/monitoring.md).
+    "prometheus-fastapi-instrumentator>=7.0.0",
 ]
 
 [project.optional-dependencies]

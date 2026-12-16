@@ -90,6 +90,12 @@ services:
       # Swarm/k8s (10.0.0.0/8) or a PaaS edge must set their own value.
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16}
       ENVIRONMENT: ${ENVIRONMENT:-development}
+      # Monitoring stack (docs/technical/monitoring.md). Forwarded
+      # explicitly — same EMAIL_*/KAPSO_*/COPILOT_* gotcha this file has
+      # fixed before: an unforwarded var means .env silently has zero
+      # effect, and the app always falls back to config.py's own class
+      # default regardless of what an operator sets.
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
       # Explicit test opt-out for rate limiting and friends (#530).
       # Must default to "false": pydantic rejects an empty string as a
       # bool, so `${TESTING:-}` would crash the backend at boot.

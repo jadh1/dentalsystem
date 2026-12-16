@@ -1,0 +1,14 @@
+# Points Grafana at the dashboard JSON files to auto-load on start —
+# no manual import needed. See docs/technical/monitoring.md.
+apiVersion: 1
+
+providers:
+  - name: Dentisflow
+    orgId: 1
+    folder: Dentisflow
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards/json

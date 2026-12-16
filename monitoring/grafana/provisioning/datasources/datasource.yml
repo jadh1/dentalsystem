@@ -1,0 +1,11 @@
+# Auto-provisioned on Grafana container start — no manual "Add data
+# source" click-through needed. See docs/technical/monitoring.md.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true

@@ -1,0 +1,33 @@
+# Prometheus scrape config for the Dentisflow monitoring overlay
+# (docker-compose.monitoring.yml, docs/technical/monitoring.md).
+#
+# Service names below (backend, db-exporter, grafana) resolve on the
+# default Compose network only when this overlay is started ALONGSIDE
+# the main docker-compose.yml — see the overlay file's own header
+# comment for the exact command.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Prometheus scraping itself — standard, lets its own /metrics show up
+  # in Grafana (scrape duration, TSDB size) without a second target.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # FastAPI backend (prometheus-fastapi-instrumentator, app/main.py).
+  # HTTP request count/latency/status-code histograms, labeled by
+  # method/handler/status.
+  - job_name: dentisflow-backend
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["backend:8000"]
+
+  # Postgres metrics (connections, locks, transaction rate, table/index
+  # sizes) via prometheuscommunity/postgres-exporter, pointed at the same
+  # `db` service docker-compose.yml already runs.
+  - job_name: postgres
+    static_configs:
+      - targets: ["db-exporter:9187"]

@@ -48,6 +48,10 @@ services:
       # Docker's default address pools (the proxy container's network).
       # Swarm/k8s (10.0.0.0/8) or a PaaS edge must set their own value.
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16}
+      # Monitoring stack (docs/technical/monitoring.md) — same
+      # forward-it-explicitly requirement as every other *_ENABLED flag
+      # in this file.
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
       # Resend is the production default (EA-4, 2026-12-12) — `console`
       # never delivers: in production it logs metadata only, reports the
       # send failed and logs an ERROR naming this remedy (#614). An

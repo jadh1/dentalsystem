@@ -171,6 +171,21 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Monitoring stack (Stage B production infra, docs/technical/monitoring.md):
+# standard HTTP request-count/latency/status-code metrics at GET /metrics,
+# Prometheus text exposition format. Mounted the same way /health is —
+# always present, opt-in to actually scrape (nothing does by default; the
+# separate docker-compose.monitoring.yml overlay adds the scraper).
+# excluded_handlers keeps /health*/metrics themselves out of the metrics
+# they'd otherwise spam (a scraper polling every few seconds would
+# otherwise dominate the request-count series for its own endpoint).
+if settings.METRICS_ENABLED:
+    from prometheus_fastapi_instrumentator import Instrumentator
+
+    Instrumentator(
+        excluded_handlers=["/health", "/health/ready", "/health/detailed", "/metrics"]
+    ).instrument(app).expose(app, include_in_schema=False)
+
 
 @app.middleware("http")
 async def request_id_middleware(request: Request, call_next):

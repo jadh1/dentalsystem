@@ -1,0 +1,80 @@
+# Opt-in monitoring stack (Stage B production infra) — Prometheus +
+# Grafana + a Postgres exporter. Not merged into docker-compose.yml on
+# purpose: this dev environment is already memory-constrained (root
+# CLAUDE.md's documented Docker memory override), so three more
+# containers should never start just because someone ran a bare
+# `docker-compose up`.
+#
+# Start alongside the main stack:
+#   docker-compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#
+# Grafana: http://localhost:3300 (admin / ${GRAFANA_ADMIN_PASSWORD:-admin},
+# change it in .env for anything beyond local use). Prometheus itself:
+# http://localhost:9090. Both the "Prometheus" datasource and the starter
+# "Dentisflow — Backend Overview" dashboard are auto-provisioned — no
+# manual setup. See docs/technical/monitoring.md.
+services:
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      # 15 days is enough to spot a slow regression without the TSDB
+      # growing unbounded on a box nobody is actively tuning retention
+      # for — raise it in a real production deployment's own override.
+      - "--storage.tsdb.retention.time=15d"
+    ports:
+      - "9090:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/healthy || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  # Postgres metrics (connections, transaction rate, database size) for
+  # the same `db` service docker-compose.yml already runs. Defaults to
+  # the app's own POSTGRES_USER/PASSWORD for zero-friction local dev —
+  # this container only ever runs read-only SELECTs against
+  # pg_stat_*/pg_database, so that's not a new write-access grant, but
+  # it IS the same credential, not a separate one. Set
+  # POSTGRES_EXPORTER_USER/PASSWORD to a dedicated least-privilege role
+  # for anything beyond local dev (this file can't create that role
+  # itself — Postgres only runs init scripts against a brand-new, empty
+  # data volume, and `db`'s volume already exists).
+  db-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_EXPORTER_USER:-dental}:${POSTGRES_EXPORTER_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}}@db:5432/${POSTGRES_DB:-dental_clinic}?sslmode=disable
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Local/dev convenience only — a real production deployment should
+      # set this to false and configure its own signup/auth policy.
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3300:3000"
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  grafana_data:

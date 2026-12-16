@@ -23,6 +23,9 @@ FOREIGN_ENV_PREFIXES = (
     # db_test service credentials (docker-compose.yml) — never read via
     # Settings, only substituted into that service's own environment.
     "TEST_POSTGRES_",
+    # Grafana container credentials (docker-compose.monitoring.yml) — never
+    # read via Settings, only substituted into that service's environment.
+    "GRAFANA_",
 )
 # FORWARDED_ALLOW_IPS is uvicorn's, not ours (#623): uvicorn reads it
 # directly when --forwarded-allow-ips is absent, so it belongs in the
@@ -177,6 +180,14 @@ class Settings(BaseSettings):
     # submission is explicitly authorized for a real deployment — the
     # mechanism existing in code is not itself that authorization.
     WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES: bool = False
+
+    # Monitoring stack (Stage B production infra). `/metrics` always
+    # mounts the same way `/health` does — nothing scrapes it unless the
+    # separate docker-compose.monitoring.yml overlay is also started
+    # (docs/technical/monitoring.md) — but an operator who genuinely
+    # wants it unmounted (e.g. a security policy forbidding any
+    # unauthenticated introspection endpoint) can still flip this off.
+    METRICS_ENABLED: bool = True
 
     # Testing
     TESTING: bool = False
