@@ -544,6 +544,139 @@ proposed architecture as not yet built.
 
 ---
 
+## Engineering-completion backlog closure (Stage A, 2026-12-15/16)
+
+A punch-list of findings from the ongoing system reconciliation was worked through in two
+passes. Every item was independently re-verified against current source before being touched —
+several turned out to be stale findings (already fixed, or never actually broken) rather than
+live gaps, and are reported as such below rather than "fixed" a second time. Full root-cause
+writeups live in each touched module's own CHANGELOG.md/CLAUDE.md.
+
+**Done — documentation corrections** (all confirmed stale against current code, not just
+rewritten on request): `periodontogram` CLAUDE.md/router.py still described PR-1/PR-2/PR-3 staged
+work when all 10 endpoints and the `periodontogram.snapshot.closed` event are already shipped
+(only the two event *handlers* are genuinely still log-only stubs — corrected to say so
+precisely); `migration_import` CLAUDE.md's claim that `patients/csv_import.py` doesn't pass
+`suppress_triggered_notifications` was wrong (it does, `csv_import.py:580`); the master
+reconciliation report's "budget's 3 scheduled jobs are completely unprotected" line was wrong —
+two of three already carry `with_for_update(skip_locked=True)` since commit `08779780`, and the
+third is a bulk DELETE with no claim-race to protect against (copilot's digest, the other half of
+that same line, is still genuinely unprotected — that part was correct); `whatsapp_kapso`
+CLAUDE.md/CHANGELOG.md were missing the entire "Platform administration foundation, Stages 2–5"
+writeup (organization-level WhatsApp quota) despite it being shipped; `docs/technical/whatsapp_kapso/permissions.md`
+had a placeholder `last_verified_commit` and was missing every `platform.whatsapp_quota.*`/
+`platform.whatsapp_usage.*` row.
+
+**Done — code fixes:**
+- `recalls`: `RecallService.find_pending_for`'s duplicate guard now matches `OPEN_STATUSES`
+  instead of `ACTIVE_STATUSES` — closes the gap where a repeat enquiry from an opted-out patient
+  stacked a second `needs_review` recall instead of refreshing the first.
+- Frontend a11y: `.alert-surface-info`'s reported 3.84:1 contrast failure was real, but on
+  `--color-text-subtle` nested inside the surface (`DemoCredentialsHint.vue`), not the surface's
+  own base color (which was already ≥6.6:1) — fixed with a scoped token override, confirmed via
+  direct contrast calculation.
+- Demo environment: the seeded clinic's `clinic_smtp_settings` row defaulted to
+  `provider='disabled'` from a lazy-create path, not a deliberate choice — fixed live (verified via
+  a real Mailpit delivery) and in `seed_demo.py` so a fresh reset/reseed lands working.
+- `RecallRow.vue`: of the "zero RBAC gating" finding's 4 named buttons, 3 were already gated
+  (SA-7 pattern) — added the one real gap ("book appointment").
+- **False positive, left untouched**: odontogram's "3 events never published" — they already
+  publish via a legacy shadow class using identical topic strings to the canonical `EventType`
+  enum (confirmed via `git blame`, present since the initial commit). Implementing the suggested
+  fix would have double-fired every event.
+
+**Done — small additions:** Email Sender Identity settings page (`OrganizationEmailPage.vue` +
+`useOrganizationEmailSettings.ts`, mirroring `OrganizationDomainsPage.vue`'s shape) against the
+existing, previously UI-less `GET/PUT /organizations/email-settings` endpoints; restored the
+self-managed (bring-your-own-Kapso-account) credential form Phase 7 removed with no replacement
+surface, as an independent card against the untouched `/settings` endpoint; purchase-order
+new-order form now auto-fills `unit_price` from `supplier_items`' per-vendor price via the
+existing-but-unused `listSupplierItems` composable call, non-destructively.
+
+**Done — larger items:**
+- `toLocaleDateString`/`toLocaleTimeString` migration (SA-1 continuation): audited all ~65 call
+  sites rather than blindly scripting a replace. Most are legitimate (weekday/month-name display,
+  which `useOrgDateTime.ts`'s own docs explicitly carve out) or compact-card displays needing
+  visual QA this environment can't do (no headless browser). Migrated the 5 unambiguous cases —
+  pages that already used `useOrgDateTime().formatTime()` for the time half but had left the date
+  half on the old UI-locale-driven pattern.
+- Inventory recurring lock bug, root-cause pass: found a real, previously-unfixed instance of the
+  same #153/#768 race class — `adjust_stock`'s `was_low` flag was captured from an unlocked read
+  *before* the lock, so concurrent adjustments could fire a duplicate low-stock alert. Fixed by
+  deriving it from `apply_movement`'s post-lock return values instead (the pattern
+  `apply_consumption` already used correctly). The first regression test written for this passed
+  even on the buggy code (identity-map weak-reference gotcha) — caught, fixed, then confirmed it
+  genuinely fails on old code and passes on the fix.
+- Monitoring stack: real, working Prometheus + Grafana + postgres-exporter, as an opt-in
+  `docker-compose.monitoring.yml` overlay (`docs/technical/monitoring.md`) — kept separate from
+  the default dev stack given its documented memory constraints. Backend exposes `/metrics` via
+  `prometheus-fastapi-instrumentator`, gated by `METRICS_ENABLED` (forwarded in all three compose
+  files, with a regression test — the same "env var not forwarded" gap this file's own Dependency
+  section documents for EMAIL_*/KAPSO_*). Verified fully live: all scrape targets up, every
+  dashboard metric name confirmed against real `/metrics` output (two wrong guesses caught and
+  corrected), Grafana's datasource/dashboard auto-provisioned and queried end-to-end through its
+  own proxy.
+
+**Explicitly held, not started** (per direct product-owner instruction, 2026-12-15): any SC-1
+(AI-budget governance) or SC-3 (calendar: Lebanese holidays, calendar-native reminders) work —
+these remain gated behind the standing "not concurrent with the Easy Items Closure Program, and
+after the Dec-8 financial-architecture program + full clinical-module acceptance" sequencing rule
+above, and that gate's status could not be verified from anything tracked in this repo. A larger
+Tier 3 list (org-slug unique sender addresses, periodontogram's remaining PR-3 handlers, several
+calendar items, the WhatsApp platform-admin frontend, `TreatmentMultiSelector`, and others) was
+identified by the parallel reconciliation pass but — per that pass's own status at the time —
+had not yet been authorized for work to begin.
+
+### Ownership — who closes what (2026-12-16)
+
+The product owner asked explicitly who is responsible for each remaining item on the backlog
+above (and its matching 43-item parallel-reconciliation list). Recorded here so it doesn't need
+re-deriving each session:
+
+| Item(s) | Owner | Why |
+|---|---|---|
+| Tier 3 code items (org-slug sender address, periodontogram PR-3 handlers, calendar items 18-21, OdontogramChart/TreatmentBar RBAC audit, WhatsApp platform-admin frontend, `TreatmentMultiSelector`) | Engineering (this agent) | Ordinary Stage A code work, no gate, no decision needed — just needs scheduling time. |
+| SC-1/SC-3 (AI-budget governance, full calendar program) | Product owner | Blocked on the sequencing gate below, not on engineering capacity. |
+| Tier 5 — Chromium/e2e browser verification | Engineering | **Closed this session** — a real Chromium binary now launches successfully in this sandbox (`npx playwright install chromium`, confirmed via a live `chromium.launch()` smoke test). The "no headless browser available" caveat on the `UInput` width audit (§Form input/dropdown width convention, above) and on items 31/32 of the parallel list no longer applies — re-run `frontend/tests/e2e/*.spec.ts` live rather than treating them as sandbox-blocked. |
+| Dec-8 financial-architecture program — *identification* | Resolved 2026-12-16 | The product owner supplied the original December 8 audit document directly. It is a read-only architecture review (4 overlapping financial views, 12 numbered findings FIN-01..FIN-12, 9 simplification recommendations) — **not** previously tracked anywhere in this repo, confirmed by exhaustive grep before this. |
+| Dec-8 program — *reconciliation against current code, and any remediation* | Engineering, pending explicit go-ahead | Identification ≠ completion. The recovered audit's own §12 explicitly restricts this to a read-only reconciliation report first — no code, no migrations, no commits — before any implementation is authorized. Reconciliation is in progress (see below); do not treat "the program is now identified" as "the program is done," and do not let this unblock SC-1/SC-3 until the reconciliation report is actually delivered and the product owner has reviewed it. |
+| SMS/telephony vendor selection | Product owner / procurement | Explicitly deferred by the product owner, 2026-12-16, alongside Kapso/WhatsApp — business decision, not engineering. |
+| Kapso plan upgrade, WhatsApp integration follow-through | Product owner | Explicitly deferred by the product owner, 2026-12-16 — "leave for later." |
+| Remaining Tier 6 decisions (brand-color contrast, Nuxt-pin trade-off, license sign-off, OpenRouter ToS, manual acceptance checklists, live OAuth/Meta verification) | Named per-item in the prior session's "what is needed to close all of them" answer — product owner, legal, or a human operator, not engineering | Unchanged from that answer; not re-litigated here. |
+
+A **live regression was found and fixed during this same session**, independent of the above: the
+frontend container was serving raw untranslated i18n keys (`auth.email`, `app.tagline`, etc.) on
+the login page — the same surface symptom this file's own "Nuxt/Vitest regression: CLOSED" line
+below describes, but a **different, unrelated root cause this time** — confirmed by the fact that
+fixing the thing that looked like the obvious suspect did not fix the symptom.
+
+First (real, but not the cause): `package-lock.json` (committed in `9e9d48bb`) carried a stale,
+unnecessary nested `node_modules/nuxt/node_modules/vite@8.4.1` (pulling `rolldown` again) that
+nothing in the dependency tree actually required — confirmed by checking every real and peer
+dependency on `vite` in the lockfile; all of them are satisfied by the top-level pinned
+`vite@7.3.8`. Removed it (`npm ci` against the restored committed lockfile, then surgically
+deleted the two dead nested packages — plain `npm dedupe` left them in place; a from-scratch
+`npm install` instead hit an unrelated, separately-reproducible `citty`/`@nuxt/cli` module
+resolution error and was abandoned in favor of the `npm ci` + surgical-delete route). `nuxt
+prepare` ran clean afterward — but restarting the container showed the **exact same** raw-key
+symptom, proving this wasn't the actual cause of the live bug (it was still worth doing — see the
+Dependency section below for why it matters for the 23 still-open `npm audit` advisories, already
+confirmed gated on this same Nuxt pin).
+
+**Actual root cause**: `frontend/i18n/locales/{en,fr,ar}.json`'s `notifications.templatesPage.
+recipientPlaceholder` key held a literal `"you@example.com"` / `"vous@exemple.com"` — introduced
+in *this same session*, by this agent, in commit `40be0b66`'s Stage 2 email-preview/test-send i18n
+additions. vue-i18n's message compiler treats a bare `@` as the start of linked-message syntax
+(`@:key`); `you@example.com` isn't valid link syntax, so compilation failed with `[unplugin-vue-
+i18n] Invalid linked format (error code: 10)`, which crashed the locale-loading worker on every
+request (`Failed locale loading: IPC connection closed`) — hence the raw-key fallback. This repo
+already has an established escape convention for exactly this case (`{'@'}`, used in
+`frontend/i18n/locales/pt-BR.json` and `leads`' locale files) that this session's own earlier edit
+simply didn't follow. Fixed by escaping to `you{'@'}example.com` / `vous{'@'}exemple.com` in all
+three files; confirmed live — login page renders real text, zero locale/IPC errors since.
+
+---
+
 ## Dependency vulnerability management (Stage A, IN PROGRESS — 2026-12-08)
 
 **Nuxt/Vitest regression: CLOSED.** Root cause: `@nuxt/devtools-kit` (bumped 3.2.4→3.4.4 by this
