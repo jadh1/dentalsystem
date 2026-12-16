@@ -5,12 +5,11 @@ import { useActivityJournal, JOURNAL_EVENT_TYPES, type JournalEntry } from '../.
 
 definePageMeta({ middleware: ['auth'] })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { can } = usePermissions()
 const api = useApi()
 const journalApi = useActivityJournal()
-const { timezone } = useAuth()
-const { formatTime } = useOrgDateTime()
+const { formatDateTime } = useOrgDateTime()
 
 if (!can(PERMISSIONS.activityJournal.read)) {
   await navigateTo('/')
@@ -125,8 +124,9 @@ watch([filterType, filterDateFrom, filterDateTo], () => {
 })
 
 function fmtWhen(iso: string) {
-  const dateLabel = new Date(iso).toLocaleDateString(locale.value, { dateStyle: 'medium', timeZone: timezone.value })
-  return `${dateLabel} ${formatTime(iso)}`
+  // SA-1: the organization's configured date_format/time_format, not the
+  // UI language — see useOrgDateTime.ts.
+  return formatDateTime(iso)
 }
 
 const columns = computed(() => [

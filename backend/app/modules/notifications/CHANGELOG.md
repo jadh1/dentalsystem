@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fix(date/time architecture program, SA-1): `DeliveryLogPage.vue` and
+  `EmailTemplatesPage.vue` both still formatted their date half via
+  `toLocaleDateString(locale.value)` (UI language) while already using
+  `useOrgDateTime().formatTime` for the time half — re-pointed both to
+  `formatDateTime()` so both halves follow the organization's configured
+  `date_format`/`time_format` consistently.
+
 - feat: Communications Repair Program Stage 2 — email template preview and
   test-send. New `POST /templates/preview` renders a template's real content
   (override, file default, or an unsaved draft's own in-progress subject/

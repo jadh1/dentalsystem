@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(date/time architecture program, SA-1): `journal/index.vue`'s `fmtWhen` still
+  formatted its date half via `toLocaleDateString(locale.value)` (UI language) while
+  already using `useOrgDateTime().formatTime` for the time half — re-pointed to
+  `formatDateTime()` so both halves follow the organization's configured
+  `date_format`/`time_format` consistently.
+
 - feat(date/time architecture program): subscribe to
   `organization.settings_updated` so organization-level regional/timezone
   config changes are audited. This is the module's first org-scoped

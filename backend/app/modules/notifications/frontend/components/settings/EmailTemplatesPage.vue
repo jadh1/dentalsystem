@@ -19,7 +19,7 @@ interface TemplateEditForm {
  * (same precedence the backend already applies at send time).
  */
 
-const { t, locale: uiLocale } = useI18n()
+const { t } = useI18n()
 const {
   templates,
   isLoading,
@@ -33,8 +33,7 @@ const {
   previewTemplate,
   sendTestEmail
 } = useEmailTemplates()
-const { timezone } = useAuth()
-const { formatTime } = useOrgDateTime()
+const { formatDateTime } = useOrgDateTime()
 
 // Communications Repair Program, Stage 1: the catalog this page reads
 // from (list_templates' virtual-entry merge) only covers the three
@@ -62,8 +61,9 @@ const sorted = computed(() =>
 )
 
 function formatDate(iso: string): string {
-  const dateLabel = new Date(iso).toLocaleDateString(uiLocale.value, { dateStyle: 'medium', timeZone: timezone.value })
-  return `${dateLabel} ${formatTime(iso)}`
+  // SA-1: the organization's configured date_format/time_format, not the
+  // UI language — see useOrgDateTime.ts.
+  return formatDateTime(iso)
 }
 
 // ---- Edit modal -----------------------------------------------------
@@ -97,6 +97,10 @@ async function saveEdit() {
       ...editForm.value
     })
   } else {
+    // Non-system templates (a legacy DB row or a clinic override) always
+    // carry a real id — only a file-backed template with no DB row yet
+    // (the `is_system` branch above) can have `id: null`.
+    if (!target.id) return
     result = await updateTemplate(target.id, editForm.value)
   }
   if (result) {
@@ -106,6 +110,8 @@ async function saveEdit() {
 }
 
 async function removeOverride(template: EmailTemplate) {
+  // Only ever called on an existing override row, which always has a real id.
+  if (!template.id) return
   if (await deleteTemplate(template.id)) {
     await load()
   }

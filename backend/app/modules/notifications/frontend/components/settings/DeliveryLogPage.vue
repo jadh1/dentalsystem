@@ -8,10 +8,9 @@ import type { EmailLog, EmailLogStatus, ManualReviewAction } from '../../composa
  * list needs beyond plain viewing.
  */
 
-const { t, locale: uiLocale } = useI18n()
+const { t } = useI18n()
 const { logs, isLoading, isResolving, fetchLogs, resolveManualReview } = useEmailLogs()
-const { timezone } = useAuth()
-const { formatTime } = useOrgDateTime()
+const { formatDateTime } = useOrgDateTime()
 
 const statusFilter = ref<EmailLogStatus | 'all'>('all')
 const statusOptions: { value: EmailLogStatus | 'all', label: string }[] = [
@@ -43,8 +42,9 @@ onMounted(load)
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—'
-  const dateLabel = new Date(iso).toLocaleDateString(uiLocale.value, { dateStyle: 'medium', timeZone: timezone.value })
-  return `${dateLabel} ${formatTime(iso)}`
+  // SA-1: the organization's configured date_format/time_format, not the
+  // UI language — see useOrgDateTime.ts.
+  return formatDateTime(iso)
 }
 
 function statusColor(status: EmailLogStatus): 'success' | 'warning' | 'error' | 'neutral' {

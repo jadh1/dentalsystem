@@ -10,10 +10,9 @@ import type { SemanticRole } from '~/config/severity'
  * the GDPR erasure-coverage list this mirrors on the backend.
  */
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { statuses, isLoading, fetchHealth } = useIntegrationHealth()
-const { timezone } = useAuth()
-const { formatTime } = useOrgDateTime()
+const { formatDateTime } = useOrgDateTime()
 
 onMounted(fetchHealth)
 
@@ -35,8 +34,11 @@ function stateRole(state: IntegrationHealthState): SemanticRole {
 
 function formatDate(iso: string | null): string {
   if (!iso) return t('settings.integrationHealth.never')
-  const dateLabel = new Date(iso).toLocaleDateString(locale.value, { dateStyle: 'medium', timeZone: timezone.value })
-  return `${dateLabel} ${formatTime(iso)}`
+  // SA-1: the organization's configured date_format/time_format, not the
+  // UI language (see useOrgDateTime.ts) — this used to format the date
+  // half via the old toLocaleDateString(locale.value) pattern while
+  // already using this same composable for the time half.
+  return formatDateTime(iso)
 }
 
 function countEntries(row: IntegrationHealthStatus): [string, number][] {
