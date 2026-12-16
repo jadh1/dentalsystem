@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -398,3 +398,40 @@ class PeriodontogramService:
             )
         await db.delete(snap)
         await db.flush()
+
+    # ----- Event-handler support (PR-3, ADR 0019 transactional) --------
+
+    @staticmethod
+    async def refresh_teeth_for_performed_implant(
+        db: AsyncSession,
+        clinic_id: UUID,
+        patient_id: UUID,
+        tooth_numbers: list[int],
+    ) -> None:
+        """Flip ``is_present``/``is_implant`` on the active draft's affected teeth.
+
+        Mirrors ``_read_odontogram_flags``'s own implant rule. No-op when
+        there is no active draft — nothing to refresh.
+        """
+        draft = await PeriodontogramService.get_active_draft(db, clinic_id, patient_id)
+        if draft is None:
+            return
+        await db.execute(
+            update(PeriodontogramTooth)
+            .where(
+                PeriodontogramTooth.snapshot_id == draft.id,
+                PeriodontogramTooth.tooth_number.in_(tooth_numbers),
+            )
+            .values(is_present=True, is_implant=True)
+        )
+
+    @staticmethod
+    async def discard_active_draft_for_patient(
+        db: AsyncSession,
+        clinic_id: UUID,
+        patient_id: UUID,
+    ) -> None:
+        """Delete the patient's active draft, if any. No-op otherwise."""
+        draft = await PeriodontogramService.get_active_draft(db, clinic_id, patient_id)
+        if draft is not None:
+            await db.delete(draft)

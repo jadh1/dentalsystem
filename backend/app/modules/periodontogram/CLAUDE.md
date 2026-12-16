@@ -37,8 +37,8 @@ at draft creation to pre-fill `is_present` / `is_implant` per tooth.
 
 | Event | Handler | Effect |
 |---|---|---|
-| `odontogram.treatment.performed` | `on_odontogram_treatment_performed` | Still log only — real draft-flag refresh is not yet built (see `events.py`). |
-| `patient.archived` | `on_patient_archived` | Still log only — real draft discard is not yet built; the partial unique index prevents misuse in the meantime. |
+| `odontogram.treatment.performed` | `on_odontogram_treatment_performed` | Transactional (ADR 0019). Flips the active draft's `is_present`/`is_implant` to `True` for the affected teeth when `clinical_type == "implant"` — mirrors `_read_odontogram_flags`'s own rule exactly. No-op for every other clinical type: extraction's effect on presence runs through `ToothRecord.general_condition`, which odontogram doesn't publish an event for yet (`tooth.updated`/`condition.changed` are declared but not emitted — see that module's own CLAUDE.md). |
+| `patient.archived` | `on_patient_archived` | Transactional (ADR 0019). Deletes the active draft, if any. The partial unique index already stopped it being *reused*; this stops it lingering. |
 
 ## Lifecycle
 

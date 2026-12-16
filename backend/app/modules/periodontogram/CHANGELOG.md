@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- feat(events, PR-3): `on_odontogram_treatment_performed` and
+  `on_patient_archived` move from logging-only stubs to real,
+  transactional (ADR 0019) work. A performed `implant` treatment now
+  live-refreshes an *already-open* draft's `is_present`/`is_implant`
+  flags for the affected teeth (not just at next draft-creation
+  pre-fill); archiving a patient now deletes their stale active draft
+  instead of just blocking its reuse. Both verified to genuinely fail
+  against the old stub handlers before the fix, and pass after
+  (`test_odontogram_coupling.py`).
+
 - docs(#573): the screen doc `periodontogram-view.md` (en/es) is
   absorbed as a `#periodontogram` section of the patients detail page.
   The view is a sub-tab of the patient clinical record; as a standalone
