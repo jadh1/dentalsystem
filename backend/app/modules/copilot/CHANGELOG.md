@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(CUR-02, financial architecture program F1): the frontend's
+  `useCopilotFormat().money()` built its own `Intl.NumberFormat` with a
+  hardcoded `currency = 'EUR'` default — `CopilotPending.vue` always hit
+  that default (no currency in its payload at all), and
+  `CopilotResultCard.vue`'s own fallback almost always did too (tool
+  results rarely echo a `currency` key). Both now call the shared
+  `useCurrency().format()` (clinic-currency-aware, already the
+  established composable everywhere else in the app) instead; `money()`
+  removed from `useCopilotFormat` entirely rather than left as dead,
+  duplicate code. `CopilotSettingsPanel.vue`'s separate `usdFormatter`
+  is unrelated and untouched — OpenRouter provider spend is genuinely
+  USD-denominated infrastructure cost, not a clinic-currency patient
+  amount, so hardcoding USD there is correct, not a bug.
 - fix(date/time architecture program): `events.py::_end_of_local_day`
   (the next-clinic-local-midnight TTL for `appointment.cancelled`
   nudges) was still doing its own raw-SQL `SELECT timezone FROM

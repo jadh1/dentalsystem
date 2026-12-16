@@ -20,7 +20,7 @@ interface PendingItem {
 const { t } = useI18n()
 const api = useApi()
 const { open } = useCopilot()
-const { money } = useCopilotFormat()
+const { format: money } = useCurrency()
 
 const items = ref<PendingItem[]>([])
 const isLoading = ref(false)

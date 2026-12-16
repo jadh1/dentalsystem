@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fix(CUR-02, financial architecture program F1): `pages/treasury/index.vue`
+  built its own `Intl.NumberFormat` (reading `currentClinic.value?.currency`
+  correctly, but reimplementing the shared composable's logic — and
+  defaulting to `'EUR'` if that lookup ever came back empty) instead of
+  calling `useCurrency().format()`, which the page already imported for
+  `symbol()`. Removed the local `formatMoney`; call sites unchanged (same
+  single-argument shape).
 - feat(i18n): Hindi (`hi`) locale for the module's frontend layer.
 
 - feat(i18n): Telugu (`te`) locale for the module's frontend layer.
