@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -75,7 +75,7 @@ class ExpenseService:
         page: int = 1,
         page_size: int = 20,
     ) -> tuple[list[Expense], int]:
-        stmt = select(Expense).where(Expense.clinic_id == clinic_id)
+        stmt = select(Expense).where(Expense.clinic_id == clinic_id, Expense.deleted_at.is_(None))
         if category:
             stmt = stmt.where(Expense.category == category)
         if date_from:
@@ -96,7 +96,11 @@ class ExpenseService:
 
     @staticmethod
     async def get_expense(db: AsyncSession, clinic_id: UUID, expense_id: UUID) -> Expense:
-        stmt = select(Expense).where(Expense.id == expense_id, Expense.clinic_id == clinic_id)
+        stmt = select(Expense).where(
+            Expense.id == expense_id,
+            Expense.clinic_id == clinic_id,
+            Expense.deleted_at.is_(None),
+        )
         expense = (await db.execute(stmt)).scalar_one_or_none()
         if expense is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
@@ -115,8 +119,13 @@ class ExpenseService:
 
     @staticmethod
     async def delete_expense(db: AsyncSession, clinic_id: UUID, expense_id: UUID) -> None:
+        """Soft delete (FIN-09): rent/salaries/other fixed-cost rows are
+        exactly the data a clinic most needs for audit/accounting, so a
+        mis-click must stay recoverable. Sets ``deleted_at`` instead of
+        issuing a DELETE; every read path filters it out.
+        """
         expense = await ExpenseService.get_expense(db, clinic_id, expense_id)
-        await db.delete(expense)
+        expense.deleted_at = datetime.now(UTC)
         await db.commit()
 
     @staticmethod
@@ -127,6 +136,7 @@ class ExpenseService:
             select(Expense.category, func.sum(Expense.amount).label("total"))
             .where(
                 Expense.clinic_id == clinic_id,
+                Expense.deleted_at.is_(None),
                 func.extract("year", Expense.expense_date) == year,
                 func.extract("month", Expense.expense_date) == month,
             )

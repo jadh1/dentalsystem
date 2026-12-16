@@ -44,6 +44,35 @@ async def test_create_list_update_delete_happy_path(db_session: AsyncSession, te
 
 
 @pytest.mark.asyncio
+async def test_delete_is_soft_not_hard(db_session: AsyncSession, test_clinic: Clinic):
+    """FIN-09: delete must not destroy the row — rent/salary history must
+    stay recoverable (a DB-level un-delete, not a self-service UI
+    restore, is in scope for F1)."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        created_by=None,
+    )
+    await ExpenseService.delete_expense(db_session, test_clinic.id, expense.id)
+
+    # Excluded from normal reads...
+    with pytest.raises(HTTPException) as exc_info:
+        await ExpenseService.get_expense(db_session, test_clinic.id, expense.id)
+    assert exc_info.value.status_code == 404
+
+    # ...but the row itself still exists, with a recovery timestamp.
+    from sqlalchemy import select
+
+    from app.modules.expenses.models import Expense
+
+    result = await db_session.execute(select(Expense).where(Expense.id == expense.id))
+    row = result.scalar_one()
+    assert row.deleted_at is not None
+    assert row.amount == Decimal("1200.00")
+
+
+@pytest.mark.asyncio
 async def test_monthly_totals_by_category(db_session: AsyncSession, test_clinic: Clinic):
     await ExpenseService.create_expense(
         db_session,

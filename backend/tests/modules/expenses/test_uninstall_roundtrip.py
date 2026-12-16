@@ -2,8 +2,12 @@
 
 Mirrors patient_relationships/recalls/whatsapp_kapso: install -> uninstall
 -> reinstall must drop ONLY the expenses table and leave every other
-module untouched. The module owns a single revision (exp_0001), so the
-branch-scoped downgrade target is ``expenses@-1``. Marked
+module untouched. The module now owns two revisions (exp_0001, exp_0002 —
+FIN-09's soft-delete column), so a single ``expenses@-1`` step only reaches
+exp_0001, which still has the table. Walk the branch down one revision at
+a time until the table is actually gone (documents/inventory's pattern) —
+never a hardcoded step count, never ``@base`` (resolves across the whole
+merged multi-head graph, not just this branch). Marked
 ``alembic_roundtrip`` and excluded from the default pytest run.
 """
 
@@ -63,11 +67,16 @@ def test_expenses_uninstall_roundtrip_is_branch_scoped() -> None:
     )
     baseline_other = before - EXPENSES_TABLES
 
-    _alembic("downgrade", "expenses@-1")
-    after_down = _list_tables()
-    assert EXPENSES_TABLES.isdisjoint(after_down), (
-        f"expenses table survived downgrade: {EXPENSES_TABLES & after_down}"
-    )
+    after_down = before
+    for _ in range(10):
+        _alembic("downgrade", "expenses@-1")
+        after_down = _list_tables()
+        if EXPENSES_TABLES.isdisjoint(after_down):
+            break
+    else:
+        raise AssertionError(
+            f"expenses table survived full downgrade: {EXPENSES_TABLES & after_down}"
+        )
     assert baseline_other <= after_down, (
         f"downgrade leaked into other modules; missing: {baseline_other - after_down}"
     )

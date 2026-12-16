@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(FIN-09, financial architecture program F1): `delete_expense` hard-deleted
+  the row — rent, salaries and other fixed-cost history, exactly the data a
+  clinic most needs for audit/accounting, was unrecoverable after one
+  mis-click. Added nullable `expenses.deleted_at` (`exp_0002`); delete now
+  sets it instead of issuing a DELETE, and every read path
+  (`list_expenses`, `get_expense`, `monthly_totals_by_category`) filters
+  `deleted_at IS NULL`. No self-service restore endpoint yet — out of
+  scope for this fix (currency/treasury-account linkage for this item is
+  deferred to a later phase; see the financial architecture program's
+  FIN-09 entry). `test_uninstall_roundtrip.py` updated to walk
+  `expenses@-1` in a loop (the branch now has 2 revisions, so a single
+  step no longer reaches the empty state).
 - fix(ui): the expense date field now uses the shared `DatePicker` calendar component instead of the native browser date input, matching the rest of the picker-audit migration.
 
 - fix(#723): the paginated list query now ends its `order_by` on the primary key. Rows that tied on the sort column (same date, name or timestamp) were cut from different orderings on each page, so some appeared twice and others on no page.
