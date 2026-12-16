@@ -208,6 +208,76 @@ async def test_low_stock_event_fires_only_on_crossing(
 
 
 @pytest.mark.asyncio
+async def test_concurrent_adjustments_fire_the_low_stock_event_only_once(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Root-cause regression for the #153/#768 race class resurfacing as a
+    duplicate low-stock alert instead of lost stock: `adjust_stock` used to
+    capture `was_low` from an unlocked `get_item()` read taken *before*
+    `apply_movement`'s lock. Two sessions racing past that unlocked read
+    before either's lock landed would both see the pre-crossing state, so
+    whichever committed second — even though the item was already low by
+    the time its own lock was acquired — incorrectly re-fired the
+    "crossed into low stock" event. `was_low` is now derived entirely from
+    apply_movement's own post-lock return values (the same pattern
+    apply_consumption already used), so only the genuinely first crossing
+    fires."""
+    from app.database import async_session_maker
+
+    captured: list[dict] = []
+
+    async def _spy(data: dict) -> None:
+        captured.append(data)
+
+    event_bus.subscribe(EventType.INVENTORY_STOCK_LOW, _spy)
+    try:
+        item = await InventoryService.create_item(
+            db_session,
+            test_clinic.id,
+            InventoryItemCreate(
+                name="Suture kits",
+                category="consumables",
+                stock_quantity=Decimal("6"),
+                min_quantity=Decimal("5"),
+            ),
+            created_by=None,
+        )
+        await db_session.commit()
+        assert captured == []  # created above threshold
+
+        async with async_session_maker() as first, async_session_maker() as second:
+            # Both race past the unlocked get_item() read before either
+            # lock lands — this is exactly the shape the #768 fix closed
+            # for stock_quantity itself; here it's the same race against
+            # `was_low` instead. The results MUST be held (matching
+            # test_adjustment_after_a_concurrent_one_keeps_both's own
+            # `preloaded = ...` convention): SQLAlchemy's identity map
+            # holds only a weak reference, so an unbound result can be
+            # garbage-collected before adjust_stock's own internal read
+            # runs, silently forcing a fresh (non-stale) load and hiding
+            # the exact race this test exists to catch.
+            preloaded_first = await InventoryService.get_item(first, test_clinic.id, item.id)
+            preloaded_second = await InventoryService.get_item(second, test_clinic.id, item.id)
+            assert preloaded_first.stock_quantity == preloaded_second.stock_quantity == Decimal("6")
+
+            await InventoryService.adjust_stock(
+                first, test_clinic.id, item.id, Decimal("-1"), created_by=None
+            )
+            await first.commit()
+            assert len(captured) == 1  # 6 -> 5 is the real crossing
+
+            await InventoryService.adjust_stock(
+                second, test_clinic.id, item.id, Decimal("-1"), created_by=None
+            )
+            await second.commit()
+            # 5 -> 4: already low when `second`'s lock actually landed
+            # (after `first` committed) — not a second crossing.
+            assert len(captured) == 1
+    finally:
+        event_bus.unsubscribe(EventType.INVENTORY_STOCK_LOW, _spy)
+
+
+@pytest.mark.asyncio
 async def test_items_are_clinic_scoped(db_session: AsyncSession, test_clinic: Clinic):
     other_clinic = Clinic(
         id=uuid4(), name="Other Clinic", tax_id="B11111111", address={}, settings={}

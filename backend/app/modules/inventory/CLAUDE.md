@@ -29,6 +29,27 @@ post-mortem. Auto-deduction idempotency: partial unique index
 `uq_stock_movements_consumption_ref` + check-then-act under the row
 lock, `ON CONFLICT DO NOTHING` as the concurrency backstop.
 
+**The #153/#768 race class had one more instance (closed 2026-12-15, root-cause pass):**
+`adjust_stock` used to capture its `was_low` flag from a separate, unlocked
+`get_item()` read taken *before* `apply_movement`'s lock — #768 only fixed
+the locking query itself going stale against an earlier same-session read
+(SQLAlchemy's identity map keeps a loaded object's attributes as of its own
+read, never auto-refreshed on a later unrelated query, unless
+`populate_existing` or a lock is involved). Two concurrent `adjust_stock`
+calls racing past that unlocked read before either lock landed could both
+capture the pre-crossing state, so whichever applied second — even though
+the item was already low by the time its own lock was acquired — incorrectly
+re-fired `inventory.low_stock`. Fixed by deriving `was_low` entirely from
+`apply_movement`'s own post-lock return values (`updated.stock_quantity -
+applied <= updated.min_quantity`), the same race-free pattern
+`apply_consumption` already used. `get_item()` is still called first, but
+only for its 404 — never consumed for `was_low` again. Confirmed via a test
+that reproducibly fails on the old code and passes on the fix (the identity
+map's weak references mean the repro requires *holding* the preloaded
+object, same as `test_adjustment_after_a_concurrent_one_keeps_both` already
+does — an unbound read can be garbage-collected before the race window,
+silently hiding the bug).
+
 ## Dependencies
 
 `manifest.depends = []` — standalone. FKs point only at core tables.

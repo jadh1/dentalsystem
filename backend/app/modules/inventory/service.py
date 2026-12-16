@@ -209,12 +209,20 @@ class InventoryService:
         applied change lands in the movements ledger within the same
         transaction.
         """
-        # get_item gives us the 404 plus the pre-adjust low state, so the
-        # alert only fires on the not-low -> low crossing.
-        pre = await InventoryService.get_item(db, clinic_id, item_id)
-        was_low = pre.is_low_stock
+        # 404 only — this read is deliberately NEVER the source of
+        # `was_low` below. #768 fixed apply_movement's own locking query
+        # going stale against an earlier same-session read; this was the
+        # one remaining instance of that *same* root cause (unlocked
+        # pre-read, consumed after a later lock) — just surfacing as a
+        # duplicate/missed low-stock alert instead of lost stock. Two
+        # concurrent adjust_stock calls both racing past this unlocked
+        # get_item() before either's lock lands would both capture the
+        # pre-crossing state, so whichever applies second (and finds the
+        # item already low, from the first's committed write) would
+        # incorrectly fire a second "crossed into low stock" event.
+        await InventoryService.get_item(db, clinic_id, item_id)
 
-        updated, _applied = await InventoryService.apply_movement(
+        updated, applied = await InventoryService.apply_movement(
             db,
             clinic_id=clinic_id,
             item_id=item_id,
@@ -229,7 +237,11 @@ class InventoryService:
                 detail="adjustment would drive stock below zero",
             )
 
-        # Low-stock crossing is evaluated on the freshly returned row.
+        # Derived entirely from apply_movement's own post-lock return
+        # values — the same pattern apply_consumption already uses, and
+        # race-free because `updated`/`applied` only ever reflect the
+        # authoritative state as of lock acquisition.
+        was_low = (updated.stock_quantity - applied) <= updated.min_quantity
         await InventoryService._publish_low_if_crossed(db, updated, was_low=was_low)
         await db.commit()
         await db.refresh(updated)

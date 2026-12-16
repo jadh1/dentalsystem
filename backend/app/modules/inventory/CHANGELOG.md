@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix: root-cause pass on the #153/#768 race class (a backlog item flagged
+  it as "already regressed and been refixed once, needs a deeper pass, not
+  another patch") found one more instance: `adjust_stock`'s `was_low` flag
+  was still captured from a separate, unlocked `get_item()` read taken
+  *before* `apply_movement`'s lock — #768 only fixed the locking query
+  itself going stale, not this. Two concurrent adjustments racing past
+  that unlocked read could both capture the pre-crossing state, so
+  whichever applied second (already low by the time its own lock landed)
+  incorrectly re-fired `inventory.low_stock`. `was_low` is now derived
+  entirely from `apply_movement`'s own post-lock return values, the same
+  pattern `apply_consumption` already used — no second read of the row at
+  all. New regression test confirmed to fail on the pre-fix code and pass
+  on the fix (`test_concurrent_adjustments_fire_the_low_stock_event_only_once`).
+
 - fix(#768): the row locks in `apply_movement` / `update_item` now re-read the locked row (`populate_existing`). A `SELECT … FOR UPDATE` on a row already in the session returned the cached instance with its pre-lock values: `adjust_stock` loads the item first, so a concurrent adjustment was lost (+5 and +5 on 10 ended at 15). This undid the #153 fix.
 
 - fix(#750): deleting an item without stock history that is linked to a supplier, a treatment (consumables) or a purchase-order line answered 500. Those links live in modules that depend on inventory, and their FKs have no ondelete. The DELETE now runs in a savepoint and answers 409 `item_in_use`; the page shows a localised "deactivate it instead" toast (`inventory.cannotDeleteInUse`, all 12 locales).
