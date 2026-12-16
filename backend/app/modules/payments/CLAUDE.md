@@ -153,6 +153,18 @@ the public endpoints.
 - **No imports from odontogram or treatment_plan.** Earned data enters
   through event payloads only. Add fields to the publisher when needed —
   the snapshot pattern is the contract.
+- **`on_treatment_performed` books the remainder, not the full price
+  (FIN-16, closed 2026-12-16).** A direct odontogram completion can land
+  after one or more of the same treatment's sessions already booked their
+  own share via `on_session_completed` (the plan item stays `pending`
+  until every session is terminal). The handler sums existing
+  `PatientEarnedEntry` rows for the treatment and books only
+  `unit_price − already_booked`, skipping entirely if that's ≤0. This
+  module declares **no lock of its own** for the read-then-book — it
+  relies entirely on `treatment_plan` serializing the two completion paths
+  on the same `PlannedTreatmentItem`/`Treatment` row locks (see that
+  module's CLAUDE.md gotcha). Don't add a second, independent lock here;
+  two separate locks for the same invariant can drift out of sync.
 - **Allocations sum invariant** is enforced in the service, not the DB.
   Schemas validate at the boundary so 4xx never reach the workflow.
 - **Cross-clinic budgets** are rejected by the workflow. UI must filter

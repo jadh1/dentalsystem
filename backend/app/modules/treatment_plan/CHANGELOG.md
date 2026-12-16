@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- fix(FIN-16, financial architecture program F1): closed a cross-path
+  double-booking race between direct odontogram completion and
+  per-session completion of the *same* treatment. `complete_session` now
+  row-locks the `PlannedTreatmentItem` (`_load_item_with_sessions(...,
+  lock=True)`) before its session-status check-then-update, contending on
+  the exact row `events.py`'s `on_treatment_performed` already locks —
+  one authoritative serialization mechanism for both paths, not two that
+  could drift apart. **Lock order matters**: `complete_session` also now
+  locks the `Treatment` row *first*, before the `PlannedTreatmentItem` —
+  confirmed via a real two-connection test
+  (`test_fin16_concurrent_direct_perform_and_session_completion_never_overbook`)
+  that locking them in the other order reliably deadlocks Postgres,
+  because the direct path (`TreatmentService.perform`) always locks
+  `Treatment` first (via its own UPDATE) and `PlannedTreatmentItem` second
+  (via its event subscriber) — a method here holding the item lock while
+  waiting on the Treatment row, opposite the other transaction's order, is
+  a textbook deadlock cycle, not just contention. See
+  `_load_item_with_sessions`'s and `complete_session`'s docstrings in
+  `service.py`, and `payments/CHANGELOG.md` for the matching
+  earned-ledger half of this fix.
 - fix(a11y, SA-10 final closure): `PlanItemDoctorChip`'s aria-label was a
   static, generic "change assigned dentist" string that never contains
   the chip's own visible text (the doctor's initials) — axe

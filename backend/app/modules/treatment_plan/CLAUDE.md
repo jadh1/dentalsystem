@@ -198,6 +198,21 @@ migration — future ALTERs live on the ``tp`` Alembic branch.
   item's pending sessions so they can't book on top of the full-price
   row payments just wrote. Breaking either side double-charges the
   patient.
+- **Completing a session row-locks `Treatment` before `PlannedTreatmentItem`
+  (FIN-16, closed 2026-12-16).** `complete_session` must serialize against a
+  concurrent direct odontogram completion of the *same* treatment — both
+  paths eventually touch both rows, so they must lock them in the **same
+  order** or Postgres deadlocks. The direct path
+  (`TreatmentService.perform`) always locks `Treatment` first (its own
+  UPDATE) then `PlannedTreatmentItem` second (via `on_treatment_performed`'s
+  subscriber in `events.py`); `complete_session` now does the same —
+  Treatment first, then `_load_item_with_sessions(..., lock=True)`.
+  Reversing that order was tried and reliably deadlocked under genuine
+  concurrency (two independent connections, not just two sequential
+  calls) — confirmed via
+  `tests/test_treatment_plan.py::test_fin16_concurrent_direct_perform_and_session_completion_never_overbook`.
+  If a third code path ever needs to lock both rows, it must adopt the
+  same Treatment-then-Item order — don't introduce a fourth ordering.
 - **Completion still emits an audit event.** `treatment_plan.item_completed_without_note`
   fires whenever an item is completed; the timeline reconciles it with a
   follow-up `clinical_notes.treatment_created` event when the client

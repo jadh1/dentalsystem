@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(FIN-16, financial architecture program F1): `on_treatment_performed` (the
+  odontogram-direct-completion handler) re-booked the *full* treatment price on
+  top of whatever `treatment_plan`'s per-session completion had already
+  booked for the same treatment — a direct completion landing after 1+
+  sessions were already done over-booked by the sum already earned (e.g. an
+  €800 treatment with €200 already booked via one session booked €1000, not
+  €800). Fixed by summing existing `PatientEarnedEntry` rows for the
+  treatment and booking only the remainder. The module declares no lock of
+  its own for this — concurrency safety comes from `treatment_plan`'s shared
+  `PlannedTreatmentItem`/`Treatment` row locks (see that module's CHANGELOG).
+  An earlier design added a payments-local advisory lock instead; manual
+  race-ordering analysis showed it insufficient (it couldn't stop
+  `treatment_plan`'s own session-status check-then-update from racing a
+  direct completion), so it was replaced before landing, in favor of one
+  single authoritative lock rather than two that could drift out of sync.
+  See `tests/test_treatment_plan.py::test_fin16_*`.
 - fix(test infra): `refundConfirmModal.test.ts`'s 4 pre-existing failures
   (`$setup.t is not a function`) resolved at root cause, not worked
   around — bisected against a from-scratch minimal reproduction to

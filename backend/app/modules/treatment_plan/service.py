@@ -960,9 +960,15 @@ class TreatmentPlanService:
 
     @staticmethod
     async def _load_item_with_sessions(
-        db: AsyncSession, clinic_id: UUID, plan_id: UUID, item_id: UUID
+        db: AsyncSession, clinic_id: UUID, plan_id: UUID, item_id: UUID, *, lock: bool = False
     ) -> PlannedTreatmentItem | None:
-        result = await db.execute(
+        """``lock=True`` (FIN-16): row-locks the item for the duration of the
+        caller's transaction — used only by ``complete_session``, so it
+        contends on the exact same ``PlannedTreatmentItem`` row
+        ``on_treatment_performed`` already locks (``events.py``), closing the
+        race between a direct odontogram completion and a session completion
+        for the same treatment. Every other caller is unlocked, unchanged."""
+        stmt = (
             select(PlannedTreatmentItem)
             .where(
                 PlannedTreatmentItem.id == item_id,
@@ -971,6 +977,9 @@ class TreatmentPlanService:
             )
             .options(*_item_with_sessions_loader())
         )
+        if lock:
+            stmt = stmt.with_for_update(of=PlannedTreatmentItem)
+        result = await db.execute(stmt)
         return result.scalar_one_or_none()
 
     @staticmethod
@@ -1003,8 +1012,42 @@ class TreatmentPlanService:
         session, the parent item is finalized: status flips to
         ``completed``, the Treatment is performed, and the existing
         ``treatment_plan.treatment_completed`` audit/recall path runs.
+
+        FIN-16: row-locks the item (``lock=True``) so a concurrent direct
+        odontogram completion for the same treatment — which locks this
+        exact row in ``events.py``'s ``on_treatment_performed`` — can't
+        interleave with this method's own session-status check and
+        update. Whichever transaction gets here first runs to completion
+        (commit or rollback) before the other proceeds, so neither reads a
+        stale "pending" session the other has already cancelled or booked.
+
+        Lock order matters and is deliberate: the Treatment row is locked
+        *first*, the item second — confirmed by a real two-connection test
+        to deadlock Postgres otherwise. The direct path (``perform()``)
+        always updates the ``treatments`` row first (its own UPDATE) and
+        only locks this item second (via its event subscriber); finalizing
+        here calls ``perform()`` too, so without locking Treatment first,
+        this method could hold the item lock while waiting on the
+        Treatment row, exactly as the other transaction holds the
+        Treatment row while waiting on the item lock — a textbook
+        deadlock, not just lock contention. Locking Treatment first here
+        matches the direct path's order and removes the cycle.
         """
-        item = await TreatmentPlanService._load_item_with_sessions(db, clinic_id, plan_id, item_id)
+        treatment_id_row = await db.execute(
+            select(PlannedTreatmentItem.treatment_id).where(
+                PlannedTreatmentItem.id == item_id,
+                PlannedTreatmentItem.treatment_plan_id == plan_id,
+                PlannedTreatmentItem.clinic_id == clinic_id,
+            )
+        )
+        treatment_id = treatment_id_row.scalar_one_or_none()
+        if treatment_id is not None:
+            await db.execute(
+                select(Treatment.id).where(Treatment.id == treatment_id).with_for_update()
+            )
+        item = await TreatmentPlanService._load_item_with_sessions(
+            db, clinic_id, plan_id, item_id, lock=True
+        )
         if not item:
             return None
 

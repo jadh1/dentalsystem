@@ -1,7 +1,8 @@
 """Smoke tests for the treatment plan module after the Treatment refactor."""
 
+import asyncio
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -1420,8 +1421,10 @@ async def test_complete_first_session_does_not_finalize_item(
         assert session_events[0]["amount"] == "200.00"
         assert treatment_events == []
     finally:
-        event_bus._handlers.pop("treatment_plan.item_session_completed", None)  # noqa: SLF001
-        event_bus._handlers.pop("treatment_plan.treatment_completed", None)  # noqa: SLF001
+        # unsubscribe (not _handlers.pop) — pop would also remove the
+        # module handlers registered at startup and poison later tests.
+        event_bus.unsubscribe("treatment_plan.item_session_completed", _capture)
+        event_bus.unsubscribe("treatment_plan.treatment_completed", _capture)
 
 
 @pytest.mark.asyncio
@@ -1452,7 +1455,9 @@ async def test_complete_last_session_finalizes_item(
         assert item["status"] == "completed"
         assert len(events) == 1  # treatment_completed fires exactly once
     finally:
-        event_bus._handlers.pop("treatment_plan.treatment_completed", None)  # noqa: SLF001
+        # unsubscribe (not _handlers.pop) — pop would also remove the
+        # module handlers registered at startup and poison later tests.
+        event_bus.unsubscribe("treatment_plan.treatment_completed", _capture)
 
 
 @pytest.mark.asyncio
@@ -1490,7 +1495,9 @@ async def test_cancel_session_blocks_earned(
         # Only the completed session fired an earned event; cancelled didn't
         assert len(session_events) == 1
     finally:
-        event_bus._handlers.pop("treatment_plan.item_session_completed", None)  # noqa: SLF001
+        # unsubscribe (not _handlers.pop) — pop would also remove the
+        # module handlers registered at startup and poison later tests.
+        event_bus.unsubscribe("treatment_plan.item_session_completed", _capture)
 
 
 @pytest.mark.asyncio
@@ -1642,6 +1649,165 @@ async def test_odontogram_perform_first_cancels_pending_sessions(
         assert late.status_code == 400
     finally:
         event_bus.unsubscribe("odontogram.treatment.performed", _capture)
+
+
+# ---------------------------------------------------------------------------
+# FIN-16 — cross-path double-booking (direct completion vs. session
+# completion racing/interleaving on the same treatment)
+# ---------------------------------------------------------------------------
+
+
+async def _earned_total(db_session: AsyncSession, treatment_id) -> Decimal:
+    from app.modules.payments.models import PatientEarnedEntry
+
+    result = await db_session.execute(
+        select(PatientEarnedEntry).where(PatientEarnedEntry.treatment_id == treatment_id)
+    )
+    rows = result.scalars().all()
+    return sum((row.amount for row in rows), Decimal("0"))
+
+
+@pytest.mark.asyncio
+async def test_fin16_direct_perform_after_partial_session_books_remaining_only(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    setup_multi_session: dict,
+):
+    """Sequential interleaving: 1 of 2 sessions completed, then the same
+    treatment is performed directly on the odontogram.
+
+    The direct path has no notion of sessions and always publishes the
+    *full* price (€800). Before the fix this re-booked €800 on top of
+    the €200 the session already earned — €1000 total for an €800
+    treatment. The fix sums what's already booked and only books the
+    remainder (€600), landing on exactly €800.
+    """
+    plan_id, item_id, sessions = await _add_multi_session_item(
+        client, auth_headers, db_session, setup_multi_session
+    )
+    r = await client.patch(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/{item_id}"
+        f"/sessions/{sessions[0]['id']}/complete",
+        headers=auth_headers,
+        json={},
+    )
+    assert r.status_code == 200, r.text
+
+    item_resp = await client.get(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}", headers=auth_headers
+    )
+    treatment_id = next(
+        i["treatment_id"] for i in item_resp.json()["data"]["items"] if i["id"] == item_id
+    )
+    assert await _earned_total(db_session, treatment_id) == Decimal("200.00")
+
+    perform = await client.patch(
+        f"/api/v1/odontogram/treatments/{treatment_id}/perform",
+        headers=auth_headers,
+        json={},
+    )
+    assert perform.status_code == 200, perform.text
+
+    assert await _earned_total(db_session, treatment_id) == Decimal("800.00")
+
+    # The direct completion force-finalized the item and cancelled the
+    # remaining pending session; a late completion attempt is refused.
+    plan = await client.get(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}", headers=auth_headers
+    )
+    plan_item = next(i for i in plan.json()["data"]["items"] if i["id"] == item_id)
+    assert plan_item["status"] == "completed"
+    late = await client.patch(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/{item_id}"
+        f"/sessions/{sessions[1]['id']}/complete",
+        headers=auth_headers,
+        json={},
+    )
+    assert late.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_fin16_concurrent_direct_perform_and_session_completion_never_overbook(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    setup_multi_session: dict,
+):
+    """Genuine concurrency: two independent DB connections race a direct
+    odontogram completion against the completion of the treatment's last
+    remaining session.
+
+    Mirrors ``test_concurrent_identical_creates_yield_exactly_one_success``'s
+    pattern (``tests/modules/patients/test_patient_duplicate_protection.py``):
+    real independent connections via ``async_session_maker()``, not the
+    shared single-connection ``db_session``, so the row lock's actual
+    blocking behaviour — not test orchestration — is what serializes the
+    two paths. Per the explicit requirement this closes: "locking only
+    existing earned entries is insufficient unless independently proven
+    safe against concurrent inserts" — whichever path wins, the total
+    booked for the treatment must land on exactly €800, never more.
+    """
+    from app.database import async_session_maker
+    from app.modules.odontogram.service import TreatmentService
+    from app.modules.treatment_plan.service import TreatmentPlanService
+
+    plan_id, item_id, sessions = await _add_multi_session_item(
+        client, auth_headers, db_session, setup_multi_session
+    )
+    r = await client.patch(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/{item_id}"
+        f"/sessions/{sessions[0]['id']}/complete",
+        headers=auth_headers,
+        json={},
+    )
+    assert r.status_code == 200, r.text
+
+    item_resp = await client.get(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}", headers=auth_headers
+    )
+    treatment_id = next(
+        i["treatment_id"] for i in item_resp.json()["data"]["items"] if i["id"] == item_id
+    )
+    # Real commit (not just the identity-map housekeeping seen elsewhere in
+    # this file) — the two tasks below open brand-new Postgres connections
+    # that must actually see this data.
+    await db_session.commit()
+
+    clinic_id = UUID(setup_multi_session["clinic_id"])
+    user_id = UUID(setup_multi_session["user_id"])
+    plan_uuid = UUID(plan_id)
+    item_uuid = UUID(item_id)
+    session2_id = UUID(sessions[1]["id"])
+    treatment_uuid = UUID(treatment_id)
+
+    async def _complete_last_session() -> str:
+        async with async_session_maker() as db:
+            try:
+                await TreatmentPlanService.complete_session(
+                    db, clinic_id, plan_uuid, item_uuid, session2_id, user_id
+                )
+                await db.commit()
+                return "completed"
+            except ValueError:
+                await db.rollback()
+                return "lost_race"
+
+    async def _direct_perform() -> str:
+        async with async_session_maker() as db:
+            await TreatmentService.perform(db, clinic_id, treatment_uuid, user_id)
+            await db.commit()
+            return "performed"
+
+    results = await asyncio.gather(
+        _complete_last_session(), _direct_perform(), return_exceptions=True
+    )
+    for outcome in results:
+        assert not isinstance(outcome, Exception), outcome
+
+    async with async_session_maker() as verify_db:
+        total = await _earned_total(verify_db, treatment_id)
+    assert total == Decimal("800.00")
 
 
 # ---------------------------------------------------------------------------

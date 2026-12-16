@@ -35,6 +35,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,6 +73,15 @@ def _parse_amount(value: Any) -> Decimal | None:
         return Decimal(str(value))
     except Exception:
         return None
+
+
+async def _sum_existing_earned(db: AsyncSession, treatment_id: UUID) -> Decimal:
+    result = await db.execute(
+        select(func.coalesce(func.sum(PatientEarnedEntry.amount), 0)).where(
+            PatientEarnedEntry.treatment_id == treatment_id
+        )
+    )
+    return Decimal(result.scalar_one())
 
 
 async def _upsert_earned_entry(
@@ -137,7 +147,52 @@ async def _upsert_earned_entry(
 
 
 async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> None:
-    """Handler for ``odontogram.treatment.performed`` (single-session row)."""
+    """Handler for ``odontogram.treatment.performed`` (single-session row).
+
+    FIN-16: a direct completion can land after one or more of the same
+    treatment's sessions already booked their own share (item still
+    ``pending`` until every session is terminal — a direct perform can
+    fire while 2 of 3 are already completed, force-completing the item
+    and cancelling the rest). The old behavior re-booked the *full*
+    ``unit_price`` on top of what sessions already booked. Books only
+    the remainder still owed against ``price_snapshot`` — never
+    re-booking what's already there, and never going negative.
+
+    Concurrency: the read below is safe against a genuinely concurrent
+    session-completion for the same treatment because the *publisher*
+    of this event already serializes against it — ``treatment_plan``'s
+    own ``on_treatment_performed`` (events.py) and ``complete_session``
+    (service.py) both row-lock the exact same ``PlannedTreatmentItem``
+    before either can proceed, so one request's full completion chain
+    (status change through this earned-ledger write) always finishes
+    before the other's begins. This module declares no lock of its own
+    for the same key — one authoritative serialization mechanism, not
+    two that could drift out of sync.
+    """
+    treatment_id = _parse_uuid(data.get("treatment_id"))
+    total = _parse_amount(data.get("unit_price") or data.get("price_snapshot"))
+    if treatment_id is not None and total is not None:
+        already_booked = await _sum_existing_earned(db, treatment_id)
+        remaining = total - already_booked
+        if remaining <= 0:
+            logger.info(
+                "odontogram.treatment.performed: treatment %s already fully recognized "
+                "(%s already booked against %s total) — skipping",
+                treatment_id,
+                already_booked,
+                total,
+            )
+            return
+        await _upsert_earned_entry(
+            data,
+            source_event="odontogram.treatment.performed",
+            db=db,
+            amount_override=remaining,
+        )
+        return
+    # unit_price is None (publish_price=False — sessions already booked
+    # this treatment's money) or treatment_id is malformed: fall through
+    # to the original no-op/skip behavior unchanged.
     await _upsert_earned_entry(data, source_event="odontogram.treatment.performed", db=db)
 
 
@@ -148,6 +203,15 @@ async def on_session_completed(data: dict[str, Any], *, db: AsyncSession) -> Non
     source_session_id)``. Treatments without a session_id (legacy single
     completion through ``odontogram.treatment.performed``) live on a
     separate row whose ``source_session_id`` is NULL.
+
+    FIN-16: this handler's own amount is always the session's fixed,
+    pre-determined share, never adjusted — nothing here needs to read
+    other earned rows. Concurrency safety against a racing direct
+    completion for the same treatment comes from the publisher side,
+    same as ``on_treatment_performed`` above: ``treatment_plan``'s
+    ``complete_session`` row-locks the ``PlannedTreatmentItem`` before
+    firing this event, so it can never interleave with that module's own
+    ``on_treatment_performed`` handler for the same treatment.
     """
     session_id = _parse_uuid(data.get("session_id"))
     description = data.get("label")
