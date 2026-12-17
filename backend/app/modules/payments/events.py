@@ -30,7 +30,7 @@ carries no FK to stop it (issue #183).
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -234,3 +234,83 @@ async def on_session_completed(data: dict[str, Any], *, db: AsyncSession) -> Non
         description=description if isinstance(description, str) else None,
         performed_at_override=data.get("occurred_at"),
     )
+
+
+async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """Handler for ``odontogram.treatment.reversed`` (FIN-13, financial
+    architecture program F3/§4).
+
+    A treatment has exactly one earned entry when it was completed
+    directly (``source_session_id IS NULL``), but a staged/plan-linked
+    treatment completed via session-by-session billing has one entry
+    *per completed session* instead (``source_session_id`` set, one
+    row per session — see this module's own docstring above). A
+    reversal must compensate *every* un-reversed entry for the
+    treatment, not just the direct-completion shape — leaving the
+    others untouched would mark the treatment "reversed" while its
+    actual booked revenue (and any invoice lines drawn from it) stays
+    fully intact, a silent no-op dressed up as a success.
+
+    Creates one compensating negative entry per original, each pointing
+    at it via ``reverses_entry_id`` and preserving its
+    ``source_session_id`` (not forced to NULL — the partial unique
+    indexes on ``patient_earned_entries`` are narrowed to
+    ``reverses_entry_id IS NULL`` specifically so an original and its
+    compensating row can share the same ``(treatment_id,
+    source_session_id)`` without colliding). If the treatment never
+    earned anything (no ``price_snapshot`` at creation), there is
+    nothing to compensate — not an error.
+
+    Idempotent against event redelivery two ways: ``on_conflict_do_
+    nothing`` against ``uq_earned_entry_reverses`` (at most one
+    compensating entry per original), and odontogram's own
+    ``uq_treatment_reversal_treatment`` means this event only ever
+    fires once per treatment in the first place.
+    """
+    treatment_id = _parse_uuid(data.get("treatment_id"))
+    if treatment_id is None:
+        logger.debug("odontogram.treatment.reversed: missing treatment_id, skipping")
+        return
+
+    originals = (
+        (
+            await db.execute(
+                select(PatientEarnedEntry).where(
+                    PatientEarnedEntry.treatment_id == treatment_id,
+                    PatientEarnedEntry.reverses_entry_id.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not originals:
+        logger.info(
+            "odontogram.treatment.reversed: no earned entry for treatment %s — "
+            "nothing to compensate",
+            treatment_id,
+        )
+        return
+
+    reversed_at = _parse_datetime(data.get("reversed_at")) or datetime.now(UTC)
+    reason = data.get("reason")
+    for original in originals:
+        stmt = (
+            pg_insert(PatientEarnedEntry)
+            .values(
+                clinic_id=original.clinic_id,
+                patient_id=original.patient_id,
+                treatment_id=original.treatment_id,
+                catalog_item_id=original.catalog_item_id,
+                source_session_id=original.source_session_id,
+                description=f"Reversal: {reason}"[:160] if reason else "Reversal",
+                amount=-original.amount,
+                vat_rate=original.vat_rate,
+                performed_at=reversed_at,
+                professional_id=_parse_uuid(data.get("authorized_by")),
+                source_event="odontogram.treatment.reversed",
+                reverses_entry_id=original.id,
+            )
+            .on_conflict_do_nothing(index_elements=["reverses_entry_id"])
+        )
+        await db.execute(stmt)

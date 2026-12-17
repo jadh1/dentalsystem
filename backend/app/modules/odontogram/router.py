@@ -28,6 +28,7 @@ from .schemas import (
     TreatmentCreate,
     TreatmentPerform,
     TreatmentResponse,
+    TreatmentReverse,
     TreatmentUpdate,
 )
 from .service import OdontogramService, TreatmentService, build_treatment_response
@@ -422,7 +423,10 @@ async def delete_treatment(
     _: Annotated[None, Depends(require_permission("odontogram.treatments.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
-    deleted = await TreatmentService.delete(db, ctx.clinic_id, treatment_id, ctx.user_id)
+    try:
+        deleted = await TreatmentService.delete(db, ctx.clinic_id, treatment_id, ctx.user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Treatment not found")
 
@@ -445,6 +449,40 @@ async def perform_treatment(
         user_id=ctx.user_id,
         notes=data.notes,
     )
+    if not treatment:
+        raise HTTPException(status_code=404, detail="Treatment not found")
+    return ApiResponse(data=TreatmentResponse.model_validate(build_treatment_response(treatment)))
+
+
+@router.post(
+    "/treatments/{treatment_id}/reverse",
+    response_model=ApiResponse[TreatmentResponse],
+)
+async def reverse_treatment(
+    treatment_id: UUID,
+    data: TreatmentReverse,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("odontogram.treatments.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TreatmentResponse]:
+    """Reverse a performed treatment's financial consequences (FIN-13).
+
+    Scoped to the two simplest cases only (no invoice line linked, or
+    linked to a still-draft invoice line) — see
+    ``TreatmentService.reverse()``. A 409 means the entry is linked to
+    an issued invoice, which needs credit-note settlement (not yet
+    built, F5).
+    """
+    try:
+        treatment = await TreatmentService.reverse(
+            db=db,
+            clinic_id=ctx.clinic_id,
+            treatment_id=treatment_id,
+            user_id=ctx.user_id,
+            reason=data.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not treatment:
         raise HTTPException(status_code=404, detail="Treatment not found")
     return ApiResponse(data=TreatmentResponse.model_validate(build_treatment_response(treatment)))

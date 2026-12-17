@@ -139,7 +139,7 @@ class PlannedTreatmentItem(Base, TimestampMixin):
     sequence_order: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(
         String(20), default="pending"
-    )  # pending|completed|cancelled
+    )  # pending|completed|cancelled|reversed (FIN-13: mirrors a reversed Treatment)
 
     # Completion tracking
     completed_without_appointment: Mapped[bool] = mapped_column(Boolean, default=False)

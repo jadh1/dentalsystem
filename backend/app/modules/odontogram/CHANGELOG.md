@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- feat(FIN-13, financial architecture program F3/§4): `TreatmentService.reverse()` — reverses a
+  performed treatment's financial consequences without ever deleting the clinical record.
+  `TreatmentStatus.reversed` (additive); new `TreatmentReversal` audit table
+  (`treatment_id`/`reason`/`authorized_by`/`reversed_at`, exactly-once via
+  `uq_treatment_reversal_treatment`, migration `odo_0003`). Publishes
+  `odontogram.treatment.reversed` transactionally (ADR 0019) — payments' subscriber creates a
+  compensating negative earned entry; billing's subscriber removes a still-draft invoice line or
+  raises (rolling back the whole call) if the line was already issued, since odontogram can't
+  check that itself (it doesn't depend on billing). `TreatmentService.delete()` now rejects any
+  `performed` treatment, directing to `reverse()` instead — a never-performed `planned` treatment
+  is unaffected. Scoped to F3's two simplest cases only (no invoice line linked; linked to a
+  draft line) — the issued/paid cases need credit-note settlement, not yet built (F5). Tests:
+  `tests/test_treatment_reversal.py` (8 tests, including a genuine two-connection concurrency
+  test proving exactly-once under a real race, mirroring FIN-16's own precedent, and a
+  multi-session staged-treatment case added after review found payments'/billing's first-draft
+  subscribers only handled a direct completion's single entry — see their own CHANGELOGs).
+  treatment_plan also gained its own `on_treatment_reversed` subscriber (clinical consistency:
+  mirrors the reversal onto `PlannedTreatmentItem.status`), not just payments/billing.
+
 - feat(DIR-01, financial architecture program F3): `perform()`'s `odontogram.treatment.performed`
   payload now carries `vat_rate` (from `Treatment.vat_rate_snapshot`, already frozen at
   treatment-creation time) — so a direct invoice-from-this-treatment link (billing's new

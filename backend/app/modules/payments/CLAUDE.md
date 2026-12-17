@@ -77,6 +77,7 @@ returning. Enforced by tests in `tests/test_module_tools.py`.
 |---|---|---|
 | `odontogram.treatment.performed` | `on_treatment_performed` | Upsert `PatientEarnedEntry` (single-session row, `source_session_id=NULL`) |
 | `treatment_plan.item_session_completed` | `on_session_completed` | Upsert per-session `PatientEarnedEntry` keyed on `(treatment_id, source_session_id)`. Replaces the legacy `treatment_plan.treatment_completed` subscription since the multi-session feature — see ADR/changelog. |
+| `odontogram.treatment.reversed` | `on_treatment_reversed` | FIN-13 (financial architecture program F3/§4). Finds **every** un-reversed original entry for the treatment (`reverses_entry_id IS NULL`) — one for a direct completion, one *per completed session* for a staged/plan-linked treatment — and inserts a compensating negative entry for each, preserving its `source_session_id` (never forced to `NULL`). Generalized 2026-12-17 after finding the original single-entry-only version silently left a multi-session treatment's revenue untouched while still reporting the reversal as successful — see `test_treatment_reversal.py::test_reverse_multi_session_staged_treatment_compensates_every_entry` (confirmed to fail against the narrow version). No-op if the treatment never earned anything. Idempotent against event redelivery via `uq_earned_entry_reverses` (`on_conflict_do_nothing`, one compensating row per original). |
 
 Both handlers require `unit_price`/`price_snapshot` in the payload. If
 the publisher omits it, the entry is skipped with a warning — see
@@ -165,6 +166,17 @@ the public endpoints.
   on the same `PlannedTreatmentItem`/`Treatment` row locks (see that
   module's CLAUDE.md gotcha). Don't add a second, independent lock here;
   two separate locks for the same invariant can drift out of sync.
+- **`PatientEarnedEntry.reverses_entry_id` (FIN-13, closed 2026-12-17) narrows both idempotency
+  guards to original entries only.** A compensating entry deliberately shares its original's
+  `treatment_id`/`source_session_id` — `uq_earned_treatment_session` and
+  `uq_earned_treatment_null_session` are both now partial indexes gated
+  `WHERE reverses_entry_id IS NULL`, so the compensating row never collides with the entry it's
+  reversing. `uq_earned_entry_reverses` (a plain, non-partial unique index on `reverses_entry_id`
+  itself — every `NULL` is distinct, so it only constrains the rare non-null case) caps it at
+  exactly one compensating entry per original. Any future query filtering "real" earned activity
+  must add `reverses_entry_id IS NULL` where it matters — `_sum_existing_earned` (FIN-16, above)
+  deliberately does **not**, since a compensating entry's negative amount is exactly what's
+  supposed to net out of that sum.
 - **Allocations sum invariant** is enforced in the service, not the DB.
   Schemas validate at the boundary so 4xx never reach the workflow.
 - **Cross-clinic budgets** are rejected by the workflow. UI must filter

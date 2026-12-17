@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat(FIN-13, financial architecture program F3/§4): new `on_treatment_reversed` handler for
+  `odontogram.treatment.reversed` — mirrors the reversal onto the item's own
+  `PlannedTreatmentItem.status` (→ `reversed`) when the treatment belongs to a plan item.
+  Clinical-consistency fix found while reviewing FIN-13's financial handlers: without this, a
+  plan-linked treatment's item stayed `completed` forever after its `Treatment` moved to
+  `reversed`, so the plan UI would keep showing booked, payable work odontogram no longer
+  considers performed. Row-locks the item (lock order matches FIN-16 — Treatment already locked
+  by the publisher, Item second).
+
 - feat(DIR-01/STG-01, financial architecture program F3): `complete_session`'s
   `treatment_plan.item_session_completed` payload now carries `vat_rate` (from the session's
   treatment's own `Treatment.vat_rate_snapshot`) — same reasoning and same field name as

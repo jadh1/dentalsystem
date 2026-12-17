@@ -120,7 +120,12 @@ class BillingModule(BaseModule):
         # to budget lifecycle events again.
         from app.core.events import EventType
 
-        from .events import on_clinic_created, on_payment_allocated, on_payment_refunded
+        from .events import (
+            on_clinic_created,
+            on_payment_allocated,
+            on_payment_refunded,
+            on_treatment_reversed,
+        )
 
         return {
             # Transactional handlers (ADR 0019): run inside the payments
@@ -130,6 +135,10 @@ class BillingModule(BaseModule):
             EventType.PAYMENT_REFUNDED: on_payment_refunded,
             # Fresh clinic → default FAC/RECT series.
             EventType.CLINIC_CREATED: on_clinic_created,
+            # FIN-13 (financial architecture program F3): remove a
+            # still-draft invoice line on reversal; reject (rolling back
+            # the whole reversal) if it was already issued (F5 scope).
+            EventType.ODONTOGRAM_TREATMENT_REVERSED: on_treatment_reversed,
         }
 
     def get_erasure_contributors(self) -> list[ErasureContributor]:

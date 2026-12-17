@@ -147,6 +147,7 @@ class EventType:
     ODONTOGRAM_TREATMENT_STATUS_CHANGED = "odontogram.treatment.status_changed"
     ODONTOGRAM_TREATMENT_PERFORMED = "odontogram.treatment.performed"
     ODONTOGRAM_TREATMENT_DELETED = "odontogram.treatment.deleted"
+    ODONTOGRAM_TREATMENT_REVERSED = "odontogram.treatment.reversed"
 
     # Document / media events
     DOCUMENT_UPLOADED = "document.uploaded"

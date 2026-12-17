@@ -134,6 +134,7 @@ class TreatmentPlanModule(BaseModule):
             on_budget_renegotiated,
             on_budget_superseded,
             on_treatment_performed,
+            on_treatment_reversed,
         )
 
         return {
@@ -144,4 +145,5 @@ class TreatmentPlanModule(BaseModule):
             EventType.BUDGET_RENEGOTIATED: on_budget_renegotiated,
             EventType.BUDGET_SUPERSEDED: on_budget_superseded,
             EventType.ODONTOGRAM_TREATMENT_PERFORMED: on_treatment_performed,
+            EventType.ODONTOGRAM_TREATMENT_REVERSED: on_treatment_reversed,
         }

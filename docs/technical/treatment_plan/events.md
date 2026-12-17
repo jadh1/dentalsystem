@@ -45,6 +45,7 @@ the publisher's session, so plan and budget move together or not at all
 | `budget.cancelled` | `events.py::on_budget_cancelled` | pending → draft via `reopen_from_budget` (issue #162). No-op without `plan_id` (standalone budget). |
 | `budget.superseded` | `events.py::on_budget_superseded` | Repoint `plan.budget_id` to the resent version — only while the plan still points at the superseded budget (idempotent). Status untouched. |
 | `odontogram.treatment.performed` | `events.py::on_treatment_performed` | Mark the matching pending item completed **and cancel its pending sessions** (no session events) — the performed event already carried the full price to payments; a later session completion would book the same money twice. |
+| `odontogram.treatment.reversed` | `events.py::on_treatment_reversed` | FIN-13: mirror the reversal onto the matching `PlannedTreatmentItem.status` (→ `reversed`), if one exists for the treatment. Clinical-consistency half only — payments'/billing's own subscribers handle the financial consequences (compensating earned entry, draft-line removal). Row-locks the item; lock order matches FIN-16 (Treatment already locked by the publisher, Item second). |
 
 ## Adding a new event
 

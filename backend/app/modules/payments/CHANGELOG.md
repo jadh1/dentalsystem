@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- feat(FIN-13, financial architecture program F3/§4): `PatientEarnedEntry` gains
+  `reverses_entry_id` (self-referencing FK, migration `pay_0008_earned_entry_reversal.py`) and a
+  new `on_treatment_reversed` handler for `odontogram.treatment.reversed` — inserts a
+  compensating negative entry pointing at the original it negates. Both existing idempotency
+  guards (`uq_earned_treatment_session`, `uq_earned_treatment_null_session`) are narrowed to
+  `WHERE reverses_entry_id IS NULL` so a compensating entry (which deliberately shares its
+  original's `treatment_id`/`source_session_id`) isn't rejected as a duplicate; a new
+  `uq_earned_entry_reverses` caps it at exactly one compensating entry per original. See
+  odontogram's CHANGELOG for the full chain. **Generalized same day**: the handler initially
+  compensated only the direct-completion entry (`source_session_id IS NULL`) — found during
+  review that a staged/plan-linked treatment's session-keyed entries were silently left
+  uncompensated while the reversal still reported success. Now iterates every un-reversed
+  original entry for the treatment, preserving each one's `source_session_id` on its compensating
+  row. Regression: `tests/test_treatment_reversal.py::test_reverse_multi_session_staged_treatment_compensates_every_entry`
+  (confirmed to fail against the narrow version first).
+
 - feat(DIR-01, financial architecture program F3): `PatientEarnedEntry` gains `vat_rate`
   (`Numeric(5, 3)`, migration `pay_0007_earned_entry_vat_rate.py`) — the tax rate frozen at the
   moment the underlying treatment was priced, carried through both `odontogram.treatment.performed`

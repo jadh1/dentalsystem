@@ -764,7 +764,7 @@ irreversible operations, security risk, production actions, or unresolvable bloc
 against current code, 2026-12-17" block above. Not blocking F3–F9.
 
 **F3 — direct treatment-to-invoice linkage, budget-free activation, stage-level invoicing:**
-NOT complete. Three of four pieces done:
+**Complete, 2026-12-17.** All four pieces done:
 - **DIR-01** (direct treatment → invoice linkage) — done. `odontogram.treatment.performed` and
   `treatment_plan`'s session-completed event now carry `vat_rate` (frozen at treatment-creation
   time, never re-derived live from the catalog). New `PatientEarnedEntry.vat_rate` (payments,
@@ -786,15 +786,34 @@ NOT complete. Three of four pieces done:
 - All three proven, not assumed: `test_direct_treatment_invoicing.py` (5 tests, real
   end-to-end through the actual service/event chain). Full regression
   (`test_treatment_plan.py` + `tests/modules/billing` + the new file): 133 passed, 0 failed.
-- **FIN-13 (treatment reversal) — NOT started.** This is the remaining F3 requirement ("initial
-  reversal safeguards"). Needs: a new `TreatmentStatus.reversed` value; a guard in
-  `TreatmentService.delete()` rejecting deletion of any `performed` treatment in favor of the new
-  reversal path; `TreatmentService.reverse(target, reason, authorized_by)` covering F3's two
-  scoped cases (a treatment with no invoice line linked → compensating negative earned entry, no
-  credit note; an earned entry linked only to a **draft**, unissued invoice line → remove the
-  draft line + compensating entry); a new `TreatmentReversal` audit table with an exactly-once
-  constraint per treatment; dedicated end-to-end tests. **F3 as a whole is not complete until
-  this lands** — do not read DIR-01/DIR-02/STG-01 being done as F3 being done.
+- **FIN-13 (treatment reversal, F3's two simplest cases) — Done, 2026-12-17.**
+  `TreatmentService.reverse()` (odontogram): new `TreatmentStatus.reversed`; a guard in
+  `TreatmentService.delete()` rejecting deletion of any `performed` treatment, directing to
+  `reverse()` instead; a new `TreatmentReversal` audit table (migration `odo_0003`, exactly-once
+  via `uq_treatment_reversal_treatment`, enforced even under genuine concurrency — a real
+  two-connection race test proves the loser gets a clean rejection, not a crash or a second
+  compensating entry). Publishes `odontogram.treatment.reversed` transactionally (ADR 0019).
+  Payments' new `on_treatment_reversed` (migration `pay_0008`) creates a compensating negative
+  `PatientEarnedEntry` (`reverses_entry_id`, self-referencing — both existing idempotency guards
+  narrowed to `WHERE reverses_entry_id IS NULL` so the compensating row doesn't collide with the
+  entry it reverses). Billing's new `on_treatment_reversed` removes a still-**draft** invoice
+  line via the existing `InvoiceItemService.delete_item`, or — if the line was already
+  **issued** — raises (rolling back the *entire* reversal, including odontogram's status flip
+  and payments' compensating entry), since odontogram cannot tell the two cases apart itself (it
+  doesn't depend on billing or payments). The issued/paid cases need credit-note settlement, not
+  yet built — correctly deferred to F5, unchanged. **Generalized same day, before commit**: the
+  first-draft payments/billing handlers only compensated/checked a direct-completion treatment's
+  single earned entry (`source_session_id IS NULL`) — found during review that a staged/
+  plan-linked treatment (one earned entry *per completed session*) would silently leave every
+  other session's revenue and invoice lines untouched while the reversal still reported success.
+  Both handlers now iterate every un-reversed original entry for the treatment. `treatment_plan`
+  also gained its own `on_treatment_reversed` subscriber (clinical consistency: mirrors the
+  reversal onto `PlannedTreatmentItem.status`, which nothing previously updated — a plan item
+  would otherwise stay `completed` forever after its treatment moved to `reversed`). Tests:
+  `tests/test_treatment_reversal.py` (8 tests, including a multi-session case confirmed to fail
+  against the narrow first draft and pass after the generalization). **F3 is now complete in
+  full** — all four pieces (DIR-01, DIR-02, STG-01, FIN-13's two F3-scoped cases, now correctly
+  generalized across both the direct and staged/multi-session shapes) done and verified.
 
 **F4 through F9 — not started.** FIN-01 ledger-formula implementation, FIN-03/05, SET-01,
 CUR-04/07, D7 rounding, mixed-currency checkout (F4); FIN-06/10, GAP-01, FIN-13's remaining two

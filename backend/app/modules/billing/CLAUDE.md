@@ -43,6 +43,7 @@ by tests in `tests/test_module_tools.py`.
 | `payment.allocated` | `events.py:on_payment_allocated` | transactional (ADR 0019) | `payment_bridge.reconcile_payment` — mirror the payment's budget allocations onto `invoice_payments` of that budget's open invoices (FIFO, preferred invoice first via `context.prefer_invoice_id`), unlink LIFO on reallocation, recompute status. Issue #178. |
 | `payment.refunded` | `events.py:on_payment_refunded` | transactional | Recompute status of invoices linked to the refunded payment. |
 | `clinic.created` | `events.py:on_clinic_created` | own session (published after setup commits) | Default `FAC` / `RECT` series. |
+| `odontogram.treatment.reversed` | `events.py:on_treatment_reversed` | transactional | FIN-13 (financial architecture program F3/§4). Finds **every** un-reversed earned entry for the treatment (via `payments.PatientEarnedEntry`, which billing already depends on — one for a direct completion, one per completed session for a staged treatment), then each one's linked `InvoiceItem` (if any). No entries or no linked items → no-op. Checks **every** linked line before deleting any: if any is on an **issued** invoice, **raises `HTTPException(409)`** — deliberately, not this module's usual `ValueError` — rolling back the *entire* reversal (odontogram's status flip, payments' compensating entries too), not just this module's own non-action, so a multi-line reversal never partially applies. Only once every line is confirmed draft-or-absent does it delete the draft ones via `InvoiceItemService.delete_item` (same path the manual delete endpoint uses). The issued/paid case needs credit-note settlement, not yet built (F5). |
 
 The legacy ``budget.completed`` subscription was removed in 2026-04 —
 that event was never published.
@@ -54,6 +55,16 @@ that event was never published.
 
 ## Gotchas
 
+- **`on_treatment_reversed` is the one event handler in this module that raises `HTTPException`
+  directly, not `ValueError` (FIN-13, closed 2026-12-17).** Every other handler in this file
+  raises `ValueError` on a malformed payload, which a global handler would turn into a 500 if
+  ever uncaught at the API boundary — fine for "this should never happen" cases. The issued-
+  invoice rejection here is a genuine, expected business-rule outcome that needs a real 4xx, and
+  there's no existing domain-exception-to-HTTP mapping convention in this codebase to reuse —
+  `HTTPException` propagates correctly through FastAPI's own registered handler regardless of
+  call depth, so this was the pragmatic choice over inventing new cross-cutting exception
+  infrastructure for one case. Don't follow this as the general pattern for new handlers; it's
+  deliberate and narrow.
 - **A series prefix is unique per clinic, not per series type.**
   `uq_invoice_series_clinic_prefix` covers `(clinic_id, prefix)`, so a
   credit-note series cannot borrow an invoice series' prefix. Both

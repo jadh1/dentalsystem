@@ -21,13 +21,15 @@ import logging
 from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_maker
+from app.modules.payments.models import PatientEarnedEntry
 
-from .models import Invoice, InvoicePayment
-from .service import InvoiceSeriesService
+from .models import Invoice, InvoiceItem, InvoicePayment
+from .service import InvoiceItemService, InvoiceSeriesService
 from .workflow import InvoiceWorkflowService
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,84 @@ async def on_payment_refunded(data: dict[str, Any], *, db: AsyncSession) -> None
     for invoice in invoices_q.scalars():
         actor_id = _uuid(data.get("refunded_by")) or invoice.created_by
         await InvoiceWorkflowService.recalc_invoice_status(db, invoice, actor_id=actor_id)
+
+
+async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """Handler for ``odontogram.treatment.reversed`` (FIN-13, financial
+    architecture program F3/§4).
+
+    A staged/plan-linked treatment can have earned entries across
+    *several* invoice lines (one per completed session, each invoiced
+    independently) — every one of them must be checked and handled
+    together, not just a single direct-completion entry, or a
+    multi-session treatment's issued lines would be silently left
+    untouched (see payments' own ``on_treatment_reversed`` docstring
+    for the full reasoning).
+
+    Scoped to F3's two simplest cases, now applied per affected line:
+
+    * No invoice line was ever linked to one of the treatment's earned
+      entries — nothing to do for that entry; payments' own subscriber
+      already compensated the ledger.
+    * An entry is linked to a still-**draft** invoice line — remove it
+      (safe, not yet fiscal) via the same ``InvoiceItemService.
+      delete_item`` the manual delete endpoint uses, so hooks/
+      recalculation/`invoiced_quantity` resync all run identically.
+
+    An entry linked to an **issued** invoice line needs credit-note
+    settlement (§5), which doesn't exist yet (F5) — odontogram cannot
+    check this itself (it does not depend on billing), so this handler
+    raises here instead, deliberately an ``HTTPException`` rather than
+    this module's usual ``ValueError``: it is transactional (ADR 0019),
+    so raising rolls back the *entire* reversal — including
+    odontogram's own status flip and payments' compensating entries —
+    not just this module's own (non-)action. Checked across *every*
+    affected line before deleting any of them, so a reversal spanning
+    several invoices never partially applies (deleting one draft line
+    and then discovering a sibling line is issued).
+    """
+    treatment_id = _uuid(data.get("treatment_id"))
+    if treatment_id is None:
+        raise ValueError("odontogram.treatment.reversed payload missing treatment_id")
+
+    original_ids = (
+        (
+            await db.execute(
+                select(PatientEarnedEntry.id).where(
+                    PatientEarnedEntry.treatment_id == treatment_id,
+                    PatientEarnedEntry.reverses_entry_id.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not original_ids:
+        return
+
+    rows = (
+        await db.execute(
+            select(InvoiceItem, Invoice)
+            .join(Invoice, InvoiceItem.invoice_id == Invoice.id)
+            .where(InvoiceItem.earned_entry_id.in_(original_ids))
+        )
+    ).all()
+    if not rows:
+        return
+
+    for _item, invoice in rows:
+        if not InvoiceWorkflowService.can_edit(invoice):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This treatment has a line on an invoice that was already "
+                    "issued — reversing it needs credit-note settlement, which "
+                    "is not yet built (F5). The reversal was not applied."
+                ),
+            )
+
+    for item, invoice in rows:
+        await InvoiceItemService.delete_item(db, item, invoice)
 
 
 async def on_clinic_created(data: dict[str, Any]) -> None:

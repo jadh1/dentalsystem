@@ -22,6 +22,13 @@ Routes mounted at `/api/v1/odontogram/`.
 - `odontogram.treatment.status_changed`
 - `odontogram.treatment.performed`
 - `odontogram.treatment.deleted`
+- `odontogram.treatment.reversed` — FIN-13 (financial architecture program F3/§4). Published
+  transactionally (`db=db`, ADR 0019) from `TreatmentService.reverse()`. Payload:
+  `{clinic_id, patient_id, treatment_id, reason, authorized_by, reversed_at}`. Payments'
+  `on_treatment_reversed` creates a compensating negative `PatientEarnedEntry`; billing's
+  `on_treatment_reversed` removes a still-draft invoice line, or **raises** (rolling back this
+  entire call, including the status flip and the compensating entry) if the entry is linked to
+  an already-issued invoice line — that case needs credit-note settlement, not yet built (F5).
 
 (Surface/tooth update events `odontogram.surface.updated`,
 `odontogram.tooth.updated`, `odontogram.condition.changed` are declared
@@ -69,6 +76,23 @@ None.
   See `tests/test_treatments.py::test_perform_multi_tooth_*`.
 - **Surface state lives in JSONB** (`constants.py` defines the keys).
   Migrations that change the shape must include data migrations.
+- **A `performed` treatment can't be hard-deleted (FIN-13, closed 2026-12-17).**
+  `TreatmentService.delete()` now raises `ValueError` for any treatment whose status is
+  `performed` — it may already have an earned entry, possibly an invoice line, and hard-deleting
+  it would silently erase both with no compensating record. Use `TreatmentService.reverse()`
+  instead (status → `reversed`, never deleted; one `TreatmentReversal` audit row per treatment,
+  exactly-once via `uq_treatment_reversal_treatment`). `delete()` is unchanged for a never-performed
+  `planned` treatment. Scoped to F3's two simplest cases only (no invoice line linked; linked to a
+  still-draft line) — an entry linked to an **issued** invoice line is rejected (409, via billing's
+  subscriber raising) until F5 builds credit-note settlement. Odontogram cannot tell the two cases
+  apart itself — it doesn't depend on billing or payments — so `reverse()` always publishes and lets
+  the reacting modules decide; see `payments/CLAUDE.md` and `billing/CLAUDE.md` for their halves.
+  **Known gap, not fixed here (out of F3's scope, flagged rather than silently left)**:
+  `perform()` itself still has no guard against being called on an already-`reversed` treatment —
+  it would silently flip the status back to `performed` and refire the event. Payments' insert
+  would be swallowed by the existing unique index (no double-booking), but nothing currently
+  stops a UI action from doing this. Needs its own guard if "re-performing a reversed treatment"
+  is ever a real workflow this product wants to support — not assumed here.
 
 ## Related ADRs
 

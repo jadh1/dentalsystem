@@ -310,3 +310,44 @@ async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> N
 
     await TreatmentPlanService._check_and_complete_plan(db, UUID(clinic_id), item.treatment_plan_id)
     logger.info("Marked planned item %s as completed from odontogram", item.id)
+
+
+async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """FIN-13 (financial architecture program F3/§4): mirror an
+    odontogram treatment reversal onto its ``PlannedTreatmentItem``, if
+    the treatment belongs to one.
+
+    Clinical-consistency half of the reversal — the financial
+    consequences are payments'/billing's own subscribers' job. Without
+    this, a plan-linked treatment's item would stay forever
+    ``completed`` after its underlying ``Treatment`` moved to
+    ``reversed``, so the plan UI would keep showing booked, payable
+    work that odontogram no longer considers performed at all.
+
+    Transactional (ADR 0019): shares the publisher's session and locks.
+    Lock order matters here exactly as it does for FIN-16 — odontogram's
+    ``TreatmentService.reverse()`` already row-locks ``Treatment`` before
+    publishing, so locking ``PlannedTreatmentItem`` here (second) matches
+    the established Treatment-then-Item order and introduces no new
+    deadlock risk.
+    """
+    treatment_id = data.get("treatment_id")
+    clinic_id = data.get("clinic_id")
+    if not treatment_id or not clinic_id:
+        logger.warning("on_treatment_reversed: missing treatment_id or clinic_id")
+        return
+
+    result = await db.execute(
+        select(PlannedTreatmentItem)
+        .where(
+            PlannedTreatmentItem.treatment_id == UUID(treatment_id),
+            PlannedTreatmentItem.clinic_id == UUID(clinic_id),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    item = result.scalar_one_or_none()
+    if item is None:
+        return
+
+    item.status = "reversed"

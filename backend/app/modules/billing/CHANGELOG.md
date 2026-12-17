@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat(FIN-13, financial architecture program F3/§4): new `on_treatment_reversed` handler for
+  `odontogram.treatment.reversed`. Finds the treatment's linked `InvoiceItem` (if any) via
+  `PatientEarnedEntry` (billing already depends on payments). No link → no-op. Linked to a
+  **draft** line → removed via the existing `InvoiceItemService.delete_item` (same path the
+  manual delete endpoint uses — hooks/recalculation/`invoiced_quantity` resync all run
+  identically). Linked to an **issued** line → raises `HTTPException(409)`, rolling back the
+  *entire* reversal (odontogram's status flip, payments' compensating entry too) — that case
+  needs credit-note settlement, not yet built (F5). **Generalized same day** alongside payments'
+  own fix: checks *every* invoice line linked to any of the treatment's earned entries (not just
+  a single direct-completion one), validating all are draft-or-absent before deleting any, so a
+  reversal spanning several invoice lines never partially applies.
+
 - feat(DIR-01, financial architecture program F3): direct, budget-free treatment-to-invoice
   linkage. `InvoiceItem.earned_entry_id` (nullable FK to `payments.patient_earned_entries.id` —
   the legal direction, billing already depends on payments per ADR 0010; migration

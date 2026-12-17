@@ -404,6 +404,14 @@ class TreatmentPerform(BaseModel):
     notes: str | None = None
 
 
+class TreatmentReverse(BaseModel):
+    """Reverse a performed Treatment (FIN-13, financial architecture
+    program F3). ``reason`` is mandatory — this is an audited financial
+    correction, not a routine edit."""
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class TreatmentListFilter(BaseModel):
     """Filter parameters for listing treatments."""
 

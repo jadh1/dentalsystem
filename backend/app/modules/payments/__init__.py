@@ -21,7 +21,7 @@ from fastapi import APIRouter
 from app.core.events import EventType
 from app.core.plugins import BaseModule
 
-from .events import on_session_completed, on_treatment_performed
+from .events import on_session_completed, on_treatment_performed, on_treatment_reversed
 from .models import (
     PatientEarnedEntry,
     Payment,
@@ -93,4 +93,7 @@ class PaymentsModule(BaseModule):
             # ``treatment_plan.treatment_completed`` handler was removed
             # to avoid double-booking the same treatment.
             EventType.TREATMENT_PLAN_ITEM_SESSION_COMPLETED: on_session_completed,
+            # FIN-13 (financial architecture program F3): compensating
+            # negative earned entry for a reversed treatment.
+            EventType.ODONTOGRAM_TREATMENT_REVERSED: on_treatment_reversed,
         }

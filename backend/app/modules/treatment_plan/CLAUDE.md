@@ -96,6 +96,7 @@ Clinical-note created events (`clinical_notes.{administrative,diagnosis,treatmen
 | `budget.cancelled`              | `on_budget_cancelled`       | pending → draft via `reopen_from_budget`; no-op without `plan_id` |
 | `budget.superseded`             | `on_budget_superseded`      | repoint `budget_id` to the resent version (only while still pointing at the old one) |
 | `odontogram.treatment.performed` | `on_treatment_performed`   | mark planned item completed when its tooth treatment is performed |
+| `odontogram.treatment.reversed` | `on_treatment_reversed` | FIN-13 (financial architecture program F3/§4): row-locks and mirrors the reversal onto the item's own `PlannedTreatmentItem.status` (→ `reversed`) if the treatment belongs to one — clinical-consistency half only; payments'/billing's own subscribers handle the financial consequences. Lock order matches FIN-16 (Treatment already locked by the publisher, Item locked here second). |
 
 ## Agenda planned-work provider
 

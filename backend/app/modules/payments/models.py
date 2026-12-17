@@ -14,7 +14,6 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
-    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -263,6 +262,19 @@ class PatientEarnedEntry(Base, TimestampMixin):
     performed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     professional_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     source_event: Mapped[str] = mapped_column(String(50))
+    # FIN-13 (financial architecture program F3/§4): set on a
+    # compensating entry created in reaction to
+    # `odontogram.treatment.reversed` — points at the original entry it
+    # negates. Self-referencing, so no new cross-module coupling. NULL
+    # on every normal entry (the overwhelming majority). A compensating
+    # entry deliberately shares its original's `treatment_id`/
+    # `source_session_id` — see the two partial-index WHERE clauses
+    # below, both narrowed to `reverses_entry_id IS NULL` specifically
+    # so the compensating row isn't rejected as a duplicate of the
+    # entry it's reversing.
+    reverses_entry_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("patient_earned_entries.id"), default=None
+    )
 
     clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
     patient: Mapped["Patient"] = relationship()
@@ -272,8 +284,24 @@ class PatientEarnedEntry(Base, TimestampMixin):
         # corrections (``Nota Económica``) as negative ``TtosMed.Importe``
         # rows that the migration importer needs to land so the patient
         # ledger reconciles with the source. Event-driven publishers
-        # still emit positive amounts in normal flow.
-        UniqueConstraint("treatment_id", "source_session_id", name="uq_earned_treatment_session"),
+        # still emit positive amounts in normal flow. A FIN-13
+        # compensating entry is also legitimately negative, via this
+        # same `amount` column — it is not a distinct representation.
+        #
+        # Both idempotency guards below apply only to original entries
+        # (`reverses_entry_id IS NULL`) — a compensating entry shares
+        # its original's (treatment_id, source_session_id) on purpose,
+        # and "at most one compensating entry per original" is enforced
+        # one layer up, by odontogram's own
+        # `uq_treatment_reversal_treatment` (exactly one reversal per
+        # treatment).
+        Index(
+            "uq_earned_treatment_session",
+            "treatment_id",
+            "source_session_id",
+            unique=True,
+            postgresql_where=text("reverses_entry_id IS NULL"),
+        ),
         # Postgres treats NULLs as distinct in a plain unique constraint,
         # so the legacy single-session path (source_session_id IS NULL)
         # needs its own partial index to stay idempotent.
@@ -281,8 +309,13 @@ class PatientEarnedEntry(Base, TimestampMixin):
             "uq_earned_treatment_null_session",
             "treatment_id",
             unique=True,
-            postgresql_where=text("source_session_id IS NULL"),
+            postgresql_where=text("source_session_id IS NULL AND reverses_entry_id IS NULL"),
         ),
+        # At most one compensating entry per original — a plain
+        # (non-partial) unique index is enough, since Postgres treats
+        # every NULL as distinct: the overwhelming majority of rows
+        # (reverses_entry_id IS NULL) never collide with each other.
+        Index("uq_earned_entry_reverses", "reverses_entry_id", unique=True),
         Index("idx_earned_clinic_patient", "clinic_id", "patient_id"),
         Index("idx_earned_clinic_performed", "clinic_id", "performed_at"),
     )

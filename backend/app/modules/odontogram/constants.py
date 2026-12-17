@@ -128,10 +128,14 @@ class TreatmentStatus(StrEnum):
     planned: decided but not yet done.
     performed: executed (applies to treatments done in this clinic or pre-existing
     findings discovered during diagnosis).
+    reversed: a performed treatment's financial consequences were undone
+    (FIN-13, financial architecture program F3) — the clinical record is
+    never deleted, only flagged. See ``TreatmentService.reverse()``.
     """
 
     PLANNED = "planned"
     PERFORMED = "performed"
+    REVERSED = "reversed"
 
 
 class TreatmentScope(StrEnum):

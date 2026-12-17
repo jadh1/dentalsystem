@@ -219,3 +219,45 @@ class OdontogramHistory(Base):
         Index("idx_odontogram_history_patient", "patient_id"),
         Index("idx_odontogram_history_tooth", "patient_id", "tooth_number"),
     )
+
+
+class TreatmentReversal(Base, TimestampMixin):
+    """Audit record of a treatment's financial reversal (FIN-13,
+    financial architecture program F3/§4).
+
+    The treatment itself is never deleted — ``Treatment.status`` moves
+    to ``reversed`` and the clinical record (teeth, notes, odontogram
+    history) stays exactly as it was. This table is the audit trail of
+    *why* and *by whom* only: the actual compensating rows (payments'
+    negative earned entry via ``PatientEarnedEntry.reverses_entry_id``,
+    billing's removed draft line) live in those modules' own tables,
+    found by querying *their* side for this ``treatment_id`` — this
+    table cannot point at them directly, since odontogram does not
+    depend on payments or billing (ADR 0010 keeps billing → payments
+    one-directional; odontogram sits outside both) and a cross-module
+    FK/pointer here would be exactly the kind of coupling that
+    dependency rule exists to prevent.
+
+    ``uq_treatment_reversal_treatment`` enforces exactly-once: a
+    treatment can be reversed once. A second reversal attempt is a
+    separate, fully manual, fully audited correction — not an
+    automated path.
+    """
+
+    __tablename__ = "treatment_reversals"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    treatment_id: Mapped[UUID] = mapped_column(
+        ForeignKey("treatments.id", ondelete="RESTRICT"), index=True
+    )
+    reason: Mapped[str] = mapped_column(Text)
+    authorized_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    reversed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    treatment: Mapped["Treatment"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("treatment_id", name="uq_treatment_reversal_treatment"),
+        Index("idx_treatment_reversals_clinic", "clinic_id"),
+    )

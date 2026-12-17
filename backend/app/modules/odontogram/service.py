@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -22,7 +23,7 @@ from .constants import (
     TreatmentStatus,
     get_tooth_type,
 )
-from .models import OdontogramHistory, ToothRecord, Treatment, TreatmentTooth
+from .models import OdontogramHistory, ToothRecord, Treatment, TreatmentReversal, TreatmentTooth
 
 
 def build_treatment_response(treatment: Treatment) -> dict:
@@ -890,6 +891,19 @@ class TreatmentService:
         treatment = await TreatmentService.get_treatment(db, clinic_id, treatment_id)
         if not treatment:
             return False
+        # FIN-13 (financial architecture program F3): a performed
+        # treatment may already have financial consequences (an earned
+        # entry, possibly an invoice line) — hard-deleting it would
+        # silently erase them with no compensating record. Reversal
+        # (`reverse()`) is the only path for a performed treatment; a
+        # never-performed `planned` treatment has no financial
+        # consequence and keeps using this method unchanged.
+        if treatment.status == TreatmentStatus.PERFORMED.value:
+            raise ValueError(
+                "Cannot delete a performed treatment — use the reverse "
+                "action instead, which records why and compensates any "
+                "earned revenue/invoice line."
+            )
         event_data = {
             "clinic_id": str(clinic_id),
             "patient_id": str(treatment.patient_id),
@@ -906,3 +920,85 @@ class TreatmentService:
         await db.flush()
         await event_bus.publish(EventType.ODONTOGRAM_TREATMENT_DELETED, event_data)
         return True
+
+    @staticmethod
+    async def reverse(
+        db: AsyncSession,
+        clinic_id: UUID,
+        treatment_id: UUID,
+        user_id: UUID,
+        reason: str,
+    ) -> Treatment | None:
+        """Reverse a performed treatment's financial consequences
+        (FIN-13, financial architecture program F3/§4).
+
+        Scoped to F3's two simplest cases only — a treatment whose
+        earned entry has no invoice line linked, or is linked only to
+        a still-draft (unissued) invoice line. The issued/paid cases
+        need credit-note settlement, which doesn't exist yet (F5); this
+        method does not attempt to distinguish those cases itself —
+        it publishes ``odontogram.treatment.reversed`` transactionally
+        (``db=db``, ADR 0019) and relies on billing's own subscriber to
+        reject (raising, which rolls back this entire call) if it finds
+        the entry linked to anything past a draft line. Odontogram
+        cannot check that itself — it does not depend on billing.
+
+        The treatment is never deleted: only its status moves to
+        ``reversed``. Clinical history (teeth, notes, odontogram
+        history) is untouched.
+        """
+        treatment = await TreatmentService.get_treatment(db, clinic_id, treatment_id)
+        if not treatment:
+            return None
+        if treatment.status != TreatmentStatus.PERFORMED.value:
+            raise ValueError(
+                f"Only a performed treatment can be reversed (current status: "
+                f"{treatment.status!r}). A never-performed treatment has no "
+                "financial consequence — delete it instead."
+            )
+
+        existing = (
+            await db.execute(
+                select(TreatmentReversal.id).where(TreatmentReversal.treatment_id == treatment_id)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise ValueError("This treatment has already been reversed.")
+
+        now = datetime.now(UTC)
+        treatment.status = TreatmentStatus.REVERSED.value
+        # Two genuinely concurrent reversal requests for the same
+        # treatment both pass the pre-check above before either
+        # commits — `uq_treatment_reversal_treatment` is the actual
+        # arbiter. Savepoint so the loser's failed INSERT doesn't
+        # poison the rest of this transaction while we convert it to a
+        # clean rejection, same idiom as payments' own idempotency-key
+        # race handling (`workflow.py::record_payment`).
+        try:
+            async with db.begin_nested():
+                db.add(
+                    TreatmentReversal(
+                        clinic_id=clinic_id,
+                        treatment_id=treatment_id,
+                        reason=reason,
+                        authorized_by=user_id,
+                        reversed_at=now,
+                    )
+                )
+                await db.flush()
+        except IntegrityError as exc:
+            raise ValueError("This treatment has already been reversed.") from exc
+
+        await event_bus.publish(
+            EventType.ODONTOGRAM_TREATMENT_REVERSED,
+            {
+                "clinic_id": str(clinic_id),
+                "patient_id": str(treatment.patient_id),
+                "treatment_id": str(treatment_id),
+                "reason": reason,
+                "authorized_by": str(user_id),
+                "reversed_at": now.isoformat(),
+            },
+            db=db,
+        )
+        return treatment
