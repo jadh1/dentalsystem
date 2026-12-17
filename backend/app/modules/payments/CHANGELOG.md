@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- feat(SET-01, financial architecture program F4): `PaymentAllocation` gains
+  `reserved_for_budget_id` (nullable FK to `budgets.id`, migration `pay_0009`) — an
+  `on_account` allocation can now be earmarked for one specific future budget (a deposit
+  collected against a quote with no invoice yet). `AllocationCreate`/`AllocationResponse`
+  carry it (`is_reserved` derived property, no separate persisted boolean — a second column
+  would only ever need to agree with the FK's own null-ness). `PatientLedger` exposes
+  `reserved_advance` (informational; billing's receivable summary is the authoritative place
+  it's actually excluded from spendable credit — see billing's own CHANGELOG). New
+  `workflow.release_reserved_advances_for_budget`: converts every on-account row reserved for
+  a given budget into a plain `target_type='budget'` row — called by billing's
+  `payment_bridge.sweep_budget_into_invoice` immediately before its existing FIFO sweep, so a
+  reservation "applies only when its named target is actually billed" with no second, parallel
+  FIFO mechanism. Tests: `tests/modules/billing/test_reserved_advance.py` (4 tests, confirmed
+  to fail against the pre-fix code).
+
 - fix(FIN-03, financial architecture program F4): `PaymentReadService.summaries_by_budgets` /
   `total_collected_for_budget` now net each underlying payment's own refunds (new shared
   `_refund_adjusted_allocation_total` helper — the same proportional "imputed minus its share of

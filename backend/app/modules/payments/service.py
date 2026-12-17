@@ -626,6 +626,21 @@ class LedgerService:
         )
         on_account_balance: Decimal = on_account_row.scalar_one()
 
+        # SET-01: the reserved subset of on_account_balance, informational
+        # here (see PatientLedger.reserved_advance's own docstring for why
+        # this ledger isn't where the exclusion is actually enforced).
+        reserved_advance_row = await db.execute(
+            select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
+            .join(Payment, Payment.id == PaymentAllocation.payment_id)
+            .where(
+                Payment.clinic_id == clinic_id,
+                Payment.patient_id == patient_id,
+                PaymentAllocation.target_type == "on_account",
+                PaymentAllocation.reserved_for_budget_id.is_not(None),
+            )
+        )
+        reserved_advance: Decimal = reserved_advance_row.scalar_one()
+
         timeline = await LedgerService._build_timeline(db, clinic_id, patient_id)
 
         return PatientLedger(
@@ -637,6 +652,7 @@ class LedgerService:
             patient_credit=max(Decimal("0"), net_paid - total_earned_gross),
             clinic_receivable=max(Decimal("0"), total_earned_gross - net_paid),
             on_account_balance=on_account_balance,
+            reserved_advance=reserved_advance,
             timeline=timeline,
         )
 

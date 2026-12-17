@@ -202,6 +202,15 @@ the public endpoints.
 - **`Clinic.currency` snapshot.** Payments capture the clinic currency
   at write time. If a clinic ever switches currency, historical
   payments stay in the old one (correct behaviour).
+- **`PaymentAllocation.reserved_for_budget_id` (SET-01) is a reservation, not an allocation
+  target.** The row still reads `target_type='on_account'` — `is_reserved`/
+  `reserved_for_budget_id` only narrow how much of that on-account money billing's receivable
+  summary treats as spendable; they never make the FIFO sweep (`payment_bridge
+  .reconcile_payment`) touch the row. Converting it to a real `target_type='budget'` row is
+  billing's job, done once (via `workflow.release_reserved_advances_for_budget`), at the
+  moment its named budget's first invoice is issued — never here. Only ever set alongside
+  `target_type='on_account'` (CHECK `ck_alloc_reserved_on_account_only`); validated in
+  `_validate_allocations_for_clinic` same as a `budget` target's `target_id`.
 
 ## Related ADRs
 

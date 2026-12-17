@@ -878,7 +878,31 @@ class PatientReceivableService:
         )
         invoice_linked_from_on_account: Decimal = invoice_linked_from_on_account_row.scalar_one()
 
-        available_credit = max(Decimal("0"), on_account_total - invoice_linked_from_on_account)
+        # SET-01 (financial architecture program F4): money reserved for a
+        # specific future budget is excluded from Available Unrestricted
+        # Credit — it is shown separately (reserved_advance) and only ever
+        # applies to its named budget, released automatically (as a plain
+        # budget allocation) the moment that budget is actually billed
+        # (payment_bridge.sweep_budget_into_invoice). Netting it out here
+        # mirrors FIN-05's already-established pattern of correcting
+        # on_account_total for money that, while nominally on_account, is
+        # not actually free/unassigned.
+        reserved_advance_row = await db.execute(
+            select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
+            .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
+            .where(
+                PaymentModel.clinic_id == clinic_id,
+                PaymentModel.patient_id == patient_id,
+                PaymentAllocation.target_type == "on_account",
+                PaymentAllocation.reserved_for_budget_id.is_not(None),
+            )
+        )
+        reserved_advance: Decimal = reserved_advance_row.scalar_one()
+
+        available_credit = max(
+            Decimal("0"),
+            on_account_total - invoice_linked_from_on_account - reserved_advance,
+        )
 
         return {
             "patient_id": patient_id,
@@ -886,6 +910,7 @@ class PatientReceivableService:
             "uninvoiced_gross": uninvoiced_total,
             "receivable": receivable,
             "available_credit": available_credit,
+            "reserved_advance": reserved_advance,
             "net_due": max(Decimal("0"), receivable - available_credit),
             "credit_surplus": max(Decimal("0"), available_credit - receivable),
         }

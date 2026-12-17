@@ -1327,12 +1327,17 @@ export interface PaymentAllocation {
   created_at: string
   created_by: string
   method?: PaymentMethod
+  // SET-01: earmarks an on_account row for one specific future budget.
+  reserved_for_budget_id?: string
+  is_reserved?: boolean
 }
 
 export interface PaymentAllocationCreate {
   target_type: AllocationTarget
   target_id?: string
   amount: number
+  // SET-01: only valid alongside target_type === 'on_account'.
+  reserved_for_budget_id?: string
 }
 
 export interface PaymentRefund {
@@ -1414,6 +1419,10 @@ export interface PatientLedger {
   patient_credit: number
   clinic_receivable: number
   on_account_balance: number
+  // SET-01: the reserved subset of on_account_balance (informational --
+  // the receivable summary below is where this is actually excluded
+  // from spendable credit).
+  reserved_advance: number
   timeline: PatientLedgerEntry[]
 }
 
@@ -1712,6 +1721,10 @@ export interface PatientReceivableSummary {
   uninvoiced_gross: number
   receivable: number
   available_credit: number
+  // SET-01: on-account money earmarked for a specific future budget --
+  // excluded from available_credit, applies only once that budget is
+  // actually billed.
+  reserved_advance: number
   net_due: number
   credit_surplus: number
 }

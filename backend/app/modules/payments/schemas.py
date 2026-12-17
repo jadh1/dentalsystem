@@ -40,6 +40,12 @@ class AllocationCreate(BaseModel):
     target_type: AllocationTarget
     target_id: UUID | None = None  # required iff target_type == 'budget'
     amount: Decimal = Field(gt=0)
+    # SET-01 (financial architecture program F4): only meaningful alongside
+    # target_type == 'on_account' — earmarks this on-account money for one
+    # specific future budget, excluded from Available Unrestricted Credit
+    # until that budget is actually billed. See payments/models.py's
+    # PaymentAllocation docstring.
+    reserved_for_budget_id: UUID | None = None
 
     @model_validator(mode="after")
     def _check_target_id(self) -> "AllocationCreate":
@@ -47,6 +53,8 @@ class AllocationCreate(BaseModel):
             raise ValueError("target_id is required when target_type='budget'")
         if self.target_type == "on_account" and self.target_id is not None:
             raise ValueError("target_id must be null when target_type='on_account'")
+        if self.target_type == "budget" and self.reserved_for_budget_id is not None:
+            raise ValueError("reserved_for_budget_id is only valid when target_type='on_account'")
         return self
 
 
@@ -58,6 +66,8 @@ class AllocationResponse(BaseModel):
     created_at: datetime
     created_by: UUID
     method: str | None = None
+    reserved_for_budget_id: UUID | None = None
+    is_reserved: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -71,6 +81,8 @@ class AllocationResponse(BaseModel):
             created_at=alloc.created_at,
             created_by=alloc.created_by,
             method=alloc.payment.method if alloc.payment else None,
+            reserved_for_budget_id=alloc.reserved_for_budget_id,
+            is_reserved=alloc.is_reserved,
         )
 
 
@@ -229,6 +241,11 @@ class PatientLedger(BaseModel):
     patient_credit: Decimal  # max(0, total_paid − total_earned_gross)
     clinic_receivable: Decimal  # max(0, total_earned_gross − total_paid)
     on_account_balance: Decimal  # Σ on_account allocations not yet reassigned
+    # SET-01: the subset of on_account_balance earmarked for a future
+    # budget (reserved_for_budget_id IS NOT NULL) — informational here;
+    # billing.PatientReceivableService.get_patient_receivable is the
+    # authoritative place this is actually excluded from spendable credit.
+    reserved_advance: Decimal = Decimal("0")
     timeline: list[LedgerEntry] = []
 
 

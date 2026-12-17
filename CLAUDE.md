@@ -820,11 +820,20 @@ against current code, 2026-12-17" block above. Not blocking F3–F9.
   full** — all four pieces (DIR-01, DIR-02, STG-01, FIN-13's two F3-scoped cases, now correctly
   generalized across both the direct and staged/multi-session shapes) done and verified.
 
-**F4 through F9 — not started.** FIN-01 ledger-formula implementation, FIN-03/05, SET-01,
-CUR-04/07, D7 rounding, mixed-currency checkout (F4); FIN-06/10, GAP-01, FIN-13's remaining two
-cases (F5); FIN-07, CUR-05, SET-02, treasury two-state-machine design, expense/treasury currency
-linkage (F6); unified workflow, FIN-12 cleanup, full currency-display adoption including CUR-08's
-fix (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full regression + manual
+**F4 — in progress, 2026-12-17 (continued after the canonical program doc was recovered and
+reconciled into the repo as `docs/technical/financial-architecture-program.md`; see that
+document's own §16 for exactly what was reconciled).** Done: FIN-01's invoice-ledger formula,
+FIN-03 (refund-aware bulk summaries), FIN-05 (manual-invoice double-booking), CUR-07 (WhatsApp
+notification-context formatting), CUR-08's foundation (invoice currency snapshot, landed ahead of
+its F7 slot), and SET-01 (reserved advances — `PaymentAllocation.reserved_for_budget_id`,
+excluded from available credit, released into the existing FIFO sweep only when its own named
+budget is billed). Remaining F4 work: CUR-04 (payment-currency selection) and D7/§11's
+mixed-currency checkout — D7's own rounding-tolerance decision wasn't carried in the recovered
+program doc (see its §11 note); a narrow engineering default is documented there pending the
+original decision's recovery. **F5 through F9 — not started.** FIN-06/10, GAP-01, FIN-13's
+remaining two cases (F5); FIN-07, CUR-05, SET-02, treasury two-state-machine design,
+expense/treasury currency linkage (F6); unified workflow, FIN-12 cleanup, full currency-display
+adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full regression + manual
 acceptance (F9).
 
 **Environment/test findings tracked separately, not silently resolved, not fixed inside financial

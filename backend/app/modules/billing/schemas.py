@@ -572,7 +572,11 @@ class PatientReceivableResponse(BaseModel):
     invoiced_open_balance: Decimal  # Σ open balance of every issued invoice
     uninvoiced_gross: Decimal  # Σ gross of uninvoiced entries + draft manual lines
     receivable: Decimal  # invoiced_open_balance + uninvoiced_gross
-    available_credit: Decimal  # unreserved on-account balance
+    available_credit: Decimal  # unrestricted on-account balance (excludes reserved_advance)
+    # SET-01: on-account money earmarked for a specific future budget —
+    # excluded from available_credit, applies only once that budget is
+    # actually billed.
+    reserved_advance: Decimal = Decimal("0")
     net_due: Decimal  # max(0, receivable − available_credit) — collect this today
     credit_surplus: Decimal  # max(0, available_credit − receivable)
 

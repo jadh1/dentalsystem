@@ -36,21 +36,34 @@ async def _validate_allocations_for_clinic(
     clinic_id: UUID,
     allocations: list[dict],
 ) -> None:
-    """Confirm every budget target exists and belongs to ``clinic_id``."""
+    """Confirm every budget target (and SET-01 reservation target) exists
+    and belongs to ``clinic_id``."""
     budget_ids = {
         a["target_id"]
         for a in allocations
         if a["target_type"] == "budget" and a.get("target_id") is not None
     }
-    if not budget_ids:
+    reserved_budget_ids = {
+        a.get("reserved_for_budget_id")
+        for a in allocations
+        if a.get("reserved_for_budget_id") is not None
+    }
+    for a in allocations:
+        if a.get("reserved_for_budget_id") is not None and a["target_type"] != "on_account":
+            raise PaymentWorkflowError(
+                "reserved_for_budget_id is only valid when target_type='on_account'"
+            )
+
+    all_ids = budget_ids | reserved_budget_ids
+    if not all_ids:
         return
 
     result = await db.execute(
-        select(Budget.id, Budget.clinic_id, Budget.status).where(Budget.id.in_(budget_ids))
+        select(Budget.id, Budget.clinic_id, Budget.status).where(Budget.id.in_(all_ids))
     )
     rows = {row.id: row for row in result.all()}
 
-    for bid in budget_ids:
+    for bid in all_ids:
         row = rows.get(bid)
         if row is None:
             raise PaymentWorkflowError(f"Budget {bid} not found")
@@ -190,6 +203,7 @@ async def record_payment(
             payment_id=payment.id,
             target_type=spec["target_type"],
             budget_id=spec.get("target_id") if spec["target_type"] == "budget" else None,
+            reserved_for_budget_id=spec.get("reserved_for_budget_id"),
             amount=Decimal(str(spec["amount"])),
             created_by=recorded_by,
         )
@@ -292,6 +306,7 @@ async def reallocate_payment(
             payment_id=payment.id,
             target_type=spec["target_type"],
             budget_id=spec.get("target_id") if spec["target_type"] == "budget" else None,
+            reserved_for_budget_id=spec.get("reserved_for_budget_id"),
             amount=Decimal(str(spec["amount"])),
             created_by=changed_by,
         )
@@ -416,9 +431,67 @@ async def refund_payment(
     return refund
 
 
+async def release_reserved_advances_for_budget(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    budget_id: UUID,
+    actor_id: UUID,
+) -> list[PaymentAllocation]:
+    """SET-01 (financial architecture program F4): convert every on-account
+    allocation reserved for ``budget_id`` into a real ``target_type='budget'``
+    allocation.
+
+    This is the one place a reservation's "applies only when its named
+    target is actually billed" rule is enforced. Called by billing
+    (``payment_bridge``, which already depends on this module per ADR
+    0010) immediately before its existing ``sweep_budget_into_invoice`` —
+    converting the row here is what makes that already-proven FIFO sweep
+    pick it up; this function does no invoice-facing work itself. The
+    caller is expected to already hold a lock on ``budget_id`` (billing's
+    own ``lock_budget``) for the duration, so no additional lock is taken
+    here beyond the row-level ``FOR UPDATE`` on the allocations themselves.
+    """
+    result = await db.execute(
+        select(PaymentAllocation)
+        .where(
+            PaymentAllocation.clinic_id == clinic_id,
+            PaymentAllocation.target_type == "on_account",
+            PaymentAllocation.reserved_for_budget_id == budget_id,
+        )
+        .with_for_update()
+    )
+    allocations = list(result.scalars().all())
+    now = _now()
+    for alloc in allocations:
+        previous_state = {
+            "target_type": alloc.target_type,
+            "target_id": None,
+            "reserved_for_budget_id": str(budget_id),
+        }
+        alloc.target_type = "budget"
+        alloc.budget_id = budget_id
+        alloc.reserved_for_budget_id = None
+        db.add(
+            PaymentHistory(
+                clinic_id=clinic_id,
+                payment_id=alloc.payment_id,
+                action="reserved_advance_released",
+                changed_by=actor_id,
+                changed_at=now,
+                previous_state=previous_state,
+                new_state={"target_type": "budget", "target_id": str(budget_id)},
+            )
+        )
+    if allocations:
+        await db.flush()
+    return allocations
+
+
 __all__ = [
     "PaymentWorkflowError",
     "record_payment",
     "reallocate_payment",
     "refund_payment",
+    "release_reserved_advances_for_budget",
 ]

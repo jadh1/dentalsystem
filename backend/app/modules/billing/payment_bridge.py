@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.budget.models import Budget
 from app.modules.payments.models import PaymentAllocation
+from app.modules.payments.workflow import release_reserved_advances_for_budget
 
 from .models import Invoice, InvoicePayment
 from .service import compute_paid_summary
@@ -173,9 +174,21 @@ async def sweep_budget_into_invoice(db: AsyncSession, *, invoice: Invoice, actor
     Reconciles every payment that has an allocation to ``invoice.budget_id``,
     oldest first, preferring the freshly issued invoice. No-op for
     invoices without a budget.
+
+    SET-01 (financial architecture program F4): before the ordinary
+    budget-allocation sweep below, release every on-account allocation
+    reserved for this exact budget — this is the one point "a reservation
+    applies only when its named target is actually billed" is enforced.
+    Releasing converts each reserved row into a plain ``target_type=
+    'budget'`` allocation, so it's picked up by the very same FIFO sweep
+    immediately below, with no second FIFO mechanism.
     """
     if invoice.budget_id is None:
         return
+    await lock_budget(db, invoice.clinic_id, invoice.budget_id)
+    await release_reserved_advances_for_budget(
+        db, clinic_id=invoice.clinic_id, budget_id=invoice.budget_id, actor_id=actor_id
+    )
     rows = await db.execute(
         select(PaymentAllocation.payment_id)
         .where(

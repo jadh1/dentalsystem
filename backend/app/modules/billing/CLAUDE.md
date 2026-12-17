@@ -132,6 +132,13 @@ that event was never published.
   invoices). `reconcile_payment` is idempotent (objective − current);
   never write `invoice_payments` for a from-budget invoice anywhere
   else. Lock order is **budget row → invoice rows** (`lock_budget`).
+- **SET-01 reserved advances release inside `sweep_budget_into_invoice`, before the FIFO
+  sweep itself.** It calls `payments.workflow.release_reserved_advances_for_budget` first —
+  converts every on-account allocation reserved for `invoice.budget_id` into a plain
+  `target_type='budget'` row, which is what makes the existing FIFO sweep immediately below
+  pick it up. This is the only place a reservation's "applies only when its named target is
+  actually billed" rule is enforced; don't duplicate it elsewhere — a reservation for budget A
+  must never be touched while issuing an invoice for budget B.
 - **`compute_paid_summary` is the only paid arithmetic.** Refunds are
   subtracted proportionally there; any other surface (reports' patient
   summary, lists) must reuse it / `compute_paid_summaries_for_invoices`

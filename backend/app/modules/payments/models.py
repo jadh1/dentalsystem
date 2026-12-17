@@ -125,6 +125,22 @@ class PaymentAllocation(Base, TimestampMixin):
     Allocations to a specific Invoice live in the billing module's
     ``invoice_payments`` table — that link sits on the billing side so
     payments does not have to depend on billing.
+
+    SET-01 (financial architecture program F4): an ``on_account`` row may
+    additionally be earmarked for one specific *future* budget via
+    ``reserved_for_budget_id`` — e.g. a deposit collected against a quote
+    that hasn't produced any invoice yet. A reserved row is excluded from
+    "Available Unrestricted Credit" (``billing.PatientReceivableService
+    .get_patient_receivable``) until its named budget is actually billed:
+    at that point billing's ``payment_bridge`` converts it into a plain
+    ``target_type='budget'`` row (see ``release_reserved_advances_for_
+    budget`` in ``workflow.py``), which is what makes the existing,
+    already-proven FIFO sweep (``payment_bridge.sweep_budget_into_invoice``)
+    pick it up — no second, parallel FIFO mechanism. Deliberately a single
+    nullable FK rather than a separate persisted boolean flag: the two
+    would only ever need to agree with each other, so there is nothing a
+    second column would add except a way for them to drift apart — see
+    the ``is_reserved`` property below for the boolean view.
     """
 
     __tablename__ = "payment_allocations"
@@ -144,6 +160,13 @@ class PaymentAllocation(Base, TimestampMixin):
         ForeignKey("budgets.id", ondelete="RESTRICT"), nullable=True, default=None, index=True
     )
 
+    # SET-01 — only ever set alongside target_type == 'on_account'; see
+    # the class docstring. Cleared the moment the row is converted to a
+    # real budget allocation.
+    reserved_for_budget_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("budgets.id", ondelete="RESTRICT"), nullable=True, default=None, index=True
+    )
+
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
 
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
@@ -151,7 +174,10 @@ class PaymentAllocation(Base, TimestampMixin):
     # Relationships
     clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
     payment: Mapped["Payment"] = relationship(back_populates="allocations")
-    budget: Mapped["Budget | None"] = relationship()
+    budget: Mapped["Budget | None"] = relationship(foreign_keys=[budget_id])
+    reserved_for_budget: Mapped["Budget | None"] = relationship(
+        foreign_keys=[reserved_for_budget_id]
+    )
     creator: Mapped["User"] = relationship(foreign_keys=[created_by])
 
     __table_args__ = (
@@ -161,8 +187,13 @@ class PaymentAllocation(Base, TimestampMixin):
             "OR (target_type = 'on_account' AND budget_id IS NULL)",
             name="ck_alloc_target_consistency",
         ),
+        CheckConstraint(
+            "(target_type = 'on_account') OR (reserved_for_budget_id IS NULL)",
+            name="ck_alloc_reserved_on_account_only",
+        ),
         Index("idx_alloc_payment", "payment_id"),
         Index("idx_alloc_clinic_budget", "clinic_id", "budget_id"),
+        Index("idx_alloc_reserved_for_budget", "clinic_id", "reserved_for_budget_id"),
     )
 
     @property
@@ -171,6 +202,11 @@ class PaymentAllocation(Base, TimestampMixin):
         if self.target_type == "budget":
             return self.budget_id
         return None
+
+    @property
+    def is_reserved(self) -> bool:
+        """SET-01: true for an on-account row earmarked for a future budget."""
+        return self.reserved_for_budget_id is not None
 
 
 class Refund(Base, TimestampMixin):

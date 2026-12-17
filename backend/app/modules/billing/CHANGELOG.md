@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- feat(SET-01, financial architecture program F4): `PatientReceivableService
+  .get_patient_receivable`'s `available_credit` now nets out `reserved_advance` (on-account
+  money earmarked for a specific future budget via payments' new
+  `PaymentAllocation.reserved_for_budget_id`) in addition to the existing FIN-05 on-account/
+  InvoicePayment netting — reserved money must not read as spendable unrestricted credit.
+  `payment_bridge.sweep_budget_into_invoice` gained a step, before its existing FIFO sweep,
+  that releases every reservation for the budget being billed (`payments.workflow
+  .release_reserved_advances_for_budget`) by converting it to a plain budget allocation — the
+  existing sweep then picks it up with no new FIFO logic. `PatientReceivableResponse` gained
+  `reserved_advance`. Tests: `tests/modules/billing/test_reserved_advance.py` (4 tests,
+  including the negative case — a reservation for one budget must never apply when a
+  *different* budget is billed; confirmed to fail against the pre-fix code).
+
 - feat(FIN-01/FIN-15, financial architecture program F4): `PatientReceivableService
   .get_patient_receivable` + `GET /patients/{id}/receivable-summary` — the authoritative patient
   receivable, invoice-linkage-aware (lives here, not payments, per ADR 0010 — see this module's
