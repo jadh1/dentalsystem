@@ -154,6 +154,57 @@ class PaymentService:
         return result.scalars().unique().one_or_none()
 
 
+async def _refund_adjusted_allocation_total(
+    db: AsyncSession, clinic_id: UUID, *, target_type: str, budget_id: UUID | None = None
+) -> Decimal:
+    """FIN-03 (financial architecture program F4): Σ allocation amount,
+    net of each underlying payment's own refunds — the same proportional
+    "imputed minus its share of the payment's refunds" idiom
+    ``compute_paid_summary`` (billing) already uses for invoices,
+    applied here to a plain ``PaymentAllocation`` sum instead of
+    ``InvoicePayment``. Without this, a budget's "cobrado" stayed at the
+    full original amount forever even after the underlying payment was
+    partially or fully refunded — refund-unaware by construction, not
+    merely incomplete.
+    """
+    filters = [
+        PaymentAllocation.clinic_id == clinic_id,
+        PaymentAllocation.target_type == target_type,
+    ]
+    if budget_id is not None:
+        filters.append(PaymentAllocation.budget_id == budget_id)
+
+    rows = await db.execute(
+        select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount))
+        .where(*filters)
+        .group_by(PaymentAllocation.payment_id)
+    )
+    imputed_per_payment: dict[UUID, Decimal] = dict(rows.all())
+    if not imputed_per_payment:
+        return Decimal("0")
+
+    payment_ids = list(imputed_per_payment.keys())
+    payment_rows = await db.execute(
+        select(Payment.id, Payment.amount).where(Payment.id.in_(payment_ids))
+    )
+    payment_amount: dict[UUID, Decimal] = dict(payment_rows.all())
+
+    refund_rows = await db.execute(
+        select(Refund.payment_id, func.coalesce(func.sum(Refund.amount), Decimal("0")))
+        .where(Refund.payment_id.in_(payment_ids))
+        .group_by(Refund.payment_id)
+    )
+    refunded_per_payment: dict[UUID, Decimal] = dict(refund_rows.all())
+
+    total = Decimal("0")
+    for payment_id, imputed in imputed_per_payment.items():
+        full_amount = payment_amount.get(payment_id, imputed)
+        refunded = refunded_per_payment.get(payment_id, Decimal("0"))
+        adjustment = refunded * (imputed / full_amount) if full_amount > 0 else Decimal("0")
+        total += imputed - adjustment
+    return total
+
+
 class PaymentReadService:
     """Narrow public surface other modules read.
 
@@ -181,14 +232,9 @@ class PaymentReadService:
     async def total_collected_for_budget(
         db: AsyncSession, clinic_id: UUID, budget_id: UUID
     ) -> Decimal:
-        result = await db.execute(
-            select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0"))).where(
-                PaymentAllocation.clinic_id == clinic_id,
-                PaymentAllocation.target_type == "budget",
-                PaymentAllocation.budget_id == budget_id,
-            )
+        return await _refund_adjusted_allocation_total(
+            db, clinic_id, target_type="budget", budget_id=budget_id
         )
-        return result.scalar_one()
 
     # --- Cross-module bulk summaries (for /budgets and /patients lists) ---
     #
@@ -206,26 +252,54 @@ class PaymentReadService:
         """Bulk collected/pending/payment_status per budget id.
 
         Pure payments axis: ``collected = Σ allocation.amount`` to this
-        budget; ``pending = max(0, budget.total - collected)``. Never
-        compared to invoiced totals (off-books safe).
+        budget, net of each underlying payment's own refunds (FIN-03) —
+        never compared to invoiced totals (off-books safe).
         """
         if not budget_ids:
             return {}
 
-        # Per-budget sum of allocations
+        # Per-(budget, payment) imputed amounts, bulk — avoids an N+1
+        # per-budget query for what is otherwise the same per-payment
+        # refund-proportioning _refund_adjusted_allocation_total does.
         alloc_rows = await db.execute(
             select(
                 PaymentAllocation.budget_id,
-                func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")),
+                PaymentAllocation.payment_id,
+                func.sum(PaymentAllocation.amount),
             )
             .where(
                 PaymentAllocation.clinic_id == clinic_id,
                 PaymentAllocation.target_type == "budget",
                 PaymentAllocation.budget_id.in_(budget_ids),
             )
-            .group_by(PaymentAllocation.budget_id)
+            .group_by(PaymentAllocation.budget_id, PaymentAllocation.payment_id)
         )
-        collected_per_budget: dict[UUID, Decimal] = {row[0]: row[1] for row in alloc_rows.all()}
+        imputed_rows = alloc_rows.all()
+        payment_ids = list({row[1] for row in imputed_rows})
+
+        payment_amount: dict[UUID, Decimal] = {}
+        refunded_per_payment: dict[UUID, Decimal] = {}
+        if payment_ids:
+            payment_amount_rows = await db.execute(
+                select(Payment.id, Payment.amount).where(Payment.id.in_(payment_ids))
+            )
+            payment_amount = dict(payment_amount_rows.all())
+
+            refund_rows = await db.execute(
+                select(Refund.payment_id, func.coalesce(func.sum(Refund.amount), Decimal("0")))
+                .where(Refund.payment_id.in_(payment_ids))
+                .group_by(Refund.payment_id)
+            )
+            refunded_per_payment = dict(refund_rows.all())
+
+        collected_per_budget: dict[UUID, Decimal] = {}
+        for budget_id, payment_id, imputed in imputed_rows:
+            full_amount = payment_amount.get(payment_id, imputed)
+            refunded = refunded_per_payment.get(payment_id, Decimal("0"))
+            adjustment = refunded * (imputed / full_amount) if full_amount > 0 else Decimal("0")
+            collected_per_budget[budget_id] = collected_per_budget.get(budget_id, Decimal("0")) + (
+                imputed - adjustment
+            )
 
         # Per-budget total_with_tax. ``Budget.total`` is the post-discount
         # tax-inclusive total in this codebase (see budget/models.py
@@ -292,18 +366,28 @@ class PaymentReadService:
         )
         refunded_per_patient: dict[UUID, Decimal] = dict(refunded_rows.all())
 
+        # FIN-01: gross (tax-inclusive), same convention as
+        # ``LedgerService.get_patient_ledger`` — comparing net production
+        # against gross net_paid manufactured a phantom "debt" reduction
+        # equal to the tax on every taxed treatment (the inverse of that
+        # method's own phantom-credit symptom, same root cause).
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
         earned_rows = await db.execute(
             select(
                 PatientEarnedEntry.patient_id,
-                func.coalesce(func.sum(PatientEarnedEntry.amount), Decimal("0")),
-            )
-            .where(
+                PatientEarnedEntry.amount,
+                PatientEarnedEntry.vat_rate,
+            ).where(
                 PatientEarnedEntry.clinic_id == clinic_id,
                 PatientEarnedEntry.patient_id.in_(patient_ids),
             )
-            .group_by(PatientEarnedEntry.patient_id)
         )
-        earned_per_patient: dict[UUID, Decimal] = dict(earned_rows.all())
+        earned_gross_per_patient: dict[UUID, Decimal] = {}
+        for pid, amount, vat_rate in earned_rows.all():
+            rate = vat_rate if (taxation_enabled and vat_rate is not None) else Decimal("0")
+            earned_gross_per_patient[pid] = earned_gross_per_patient.get(pid, Decimal("0")) + (
+                amount + (amount * rate / Decimal("100"))
+            )
 
         on_account_rows = await db.execute(
             select(
@@ -324,9 +408,9 @@ class PaymentReadService:
         for pid in patient_ids:
             paid = paid_per_patient.get(pid, Decimal("0"))
             refunded = refunded_per_patient.get(pid, Decimal("0"))
-            earned = earned_per_patient.get(pid, Decimal("0"))
+            earned_gross = earned_gross_per_patient.get(pid, Decimal("0"))
             net_paid = paid - refunded
-            debt = max(Decimal("0"), earned - net_paid)
+            debt = max(Decimal("0"), earned_gross - net_paid)
             out[pid] = PatientSummaryByIds(
                 total_paid=net_paid,
                 debt=debt,

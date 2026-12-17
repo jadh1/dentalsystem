@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(FIN-03, financial architecture program F4): `PaymentReadService.summaries_by_budgets` /
+  `total_collected_for_budget` now net each underlying payment's own refunds (new shared
+  `_refund_adjusted_allocation_total` helper — the same proportional "imputed minus its share of
+  the payment's refunds" idiom `compute_paid_summary` (billing) already uses for invoices, applied
+  here to a plain `PaymentAllocation` sum). Previously, a budget's "cobrado" stayed at the full
+  original amount forever even after the underlying payment was partially or fully refunded —
+  refund-**un**aware, not merely incomplete. `summaries_by_patients`'s `debt` also gained the same
+  tax-inclusive fix as `LedgerService.get_patient_ledger` below (a separate bulk code path with
+  the identical FIN-01 defect — comparing gross net-paid against net `PatientEarnedEntry.amount`
+  manufactured a phantom debt reduction equal to the tax). Tests:
+  `tests/test_refund_aware_summaries.py` (both confirmed to fail against the prior formulas).
+
 - fix(FIN-01, financial architecture program F4): `LedgerService.get_patient_ledger`'s
   `patient_credit`/`clinic_receivable` now compare net payments against a new
   `total_earned_gross` (each earned entry's own frozen `vat_rate` applied, zeroed when the org's
