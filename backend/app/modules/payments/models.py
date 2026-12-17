@@ -246,6 +246,20 @@ class PatientEarnedEntry(Base, TimestampMixin):
     # without re-querying treatment_plan.
     description: Mapped[str | None] = mapped_column(String(160), default=None)
     amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    # DIR-01 (financial architecture program F3): the tax rate frozen
+    # at the moment this treatment was priced (odontogram's own
+    # `Treatment.vat_rate_snapshot`) — carried through the event
+    # payload so a direct invoice-from-this-entry link (billing's
+    # `InvoiceItem.earned_entry_id`) preserves the rate that actually
+    # applied, never re-deriving it from a catalog item that may have
+    # since changed. `NULL` for session-keyed entries (not yet
+    # plumbed) and for any entry predating this column — an eventual
+    # invoice line falls back to 0% in that case, the same convention
+    # a manual line with no VAT info already uses. No FK to
+    # `catalog_item_id`/VatType on purpose, same reasoning as
+    # `treatment_id`/`catalog_item_id` above — payments must not
+    # depend on catalog.
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 3), default=None)
     performed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     professional_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     source_event: Mapped[str] = mapped_column(String(50))

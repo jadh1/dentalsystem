@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat(DIR-01, financial architecture program F3): `PatientEarnedEntry` gains `vat_rate`
+  (`Numeric(5, 3)`, migration `pay_0007_earned_entry_vat_rate.py`) — the tax rate frozen at the
+  moment the underlying treatment was priced, carried through both `odontogram.treatment.performed`
+  and `treatment_plan.item_session_completed`'s event payloads (both now include `vat_rate`) and
+  persisted by `_upsert_earned_entry`. No FK, same "no FK on purpose" convention this table's own
+  `treatment_id`/`catalog_item_id` already use. `NULL` for any entry recorded before this column
+  existed — an eventual invoice line falls back to 0%, the same convention a manual invoice line
+  with no VAT info already uses.
+
 - fix(FIN-16, financial architecture program F1): `on_treatment_performed` (the
   odontogram-direct-completion handler) re-booked the *full* treatment price on
   top of whatever `treatment_plan`'s per-session completion had already

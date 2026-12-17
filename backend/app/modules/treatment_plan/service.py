@@ -1073,8 +1073,11 @@ class TreatmentPlanService:
         await db.flush()
 
         patient_id_str: str | None = None
+        vat_rate_str: str | None = None
         if item.treatment:
             patient_id_str = str(item.treatment.patient_id)
+            if item.treatment.vat_rate_snapshot is not None:
+                vat_rate_str = str(item.treatment.vat_rate_snapshot)
 
         await event_bus.publish(
             EventType.TREATMENT_PLAN_ITEM_SESSION_COMPLETED,
@@ -1090,6 +1093,13 @@ class TreatmentPlanService:
                 "patient_id": patient_id_str,
                 "completed_by": str(user_id),
                 "occurred_at": session.completed_at.isoformat(),
+                # DIR-01/STG-01 (financial architecture program F3): the
+                # tax rate frozen on the treatment this session belongs
+                # to, so a direct invoice-from-this-session-entry link
+                # preserves the rate that actually applied — same
+                # reasoning and same field name as odontogram's own
+                # `odontogram.treatment.performed` payload.
+                "vat_rate": vat_rate_str,
             },
             db=db,
         )

@@ -32,6 +32,7 @@ from .schemas import (
     InvoiceHistoryResponse,
     InvoiceIssueRequest,
     InvoiceItemCreate,
+    InvoiceItemFromEarnedEntry,
     InvoiceItemResponse,
     InvoiceItemUpdate,
     InvoiceListResponse,
@@ -46,6 +47,7 @@ from .schemas import (
     InvoiceUpdate,
     PatientBillingSummary,
     SeriesResetRequest,
+    UninvoicedEarnedEntryResponse,
 )
 from .service import (
     InvoiceHistoryService,
@@ -531,6 +533,40 @@ async def add_invoice_item(
 
     try:
         item = await InvoiceItemService.create_item(db, ctx.clinic_id, invoice, data.model_dump())
+        await db.commit()
+        return ApiResponse(data=InvoiceItemResponse.model_validate(item))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post(
+    "/invoices/{invoice_id}/items/from-earned-entry",
+    response_model=ApiResponse[InvoiceItemResponse],
+    status_code=201,
+)
+async def add_invoice_item_from_earned_entry(
+    invoice_id: UUID,
+    data: InvoiceItemFromEarnedEntry,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("billing.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[InvoiceItemResponse]:
+    """DIR-01 (financial architecture program F3): link a direct,
+    budget-free treatment's earned entry onto this invoice as a new
+    line — never a second obligation, only a link (§2)."""
+    invoice = await InvoiceService.get_invoice(
+        db, ctx.clinic_id, invoice_id, include_items=True, include_payments=False
+    )
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    if not InvoiceWorkflowService.can_edit(invoice):
+        raise HTTPException(status_code=400, detail="Can only edit draft invoices")
+
+    try:
+        item = await InvoiceItemService.create_from_earned_entry(
+            db, ctx.clinic_id, invoice, data.earned_entry_id
+        )
         await db.commit()
         return ApiResponse(data=InvoiceItemResponse.model_validate(item))
     except ValueError as e:
@@ -1223,3 +1259,27 @@ async def get_patient_billing_summary(
 
     summary = await BillingReportService.get_patient_summary(db, ctx.clinic_id, patient_id)
     return ApiResponse(data=PatientBillingSummary(**summary))
+
+
+@router.get(
+    "/patients/{patient_id}/uninvoiced-earned-entries",
+    response_model=ApiResponse[list[UninvoicedEarnedEntryResponse]],
+)
+async def get_uninvoiced_earned_entries(
+    patient_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("billing.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[UninvoicedEarnedEntryResponse]]:
+    """DIR-01/§3 (financial architecture program F3): every direct,
+    budget-free treatment performed for this patient that isn't linked
+    to an invoice item yet — what reception can invoice right now, with
+    zero lag, the moment a treatment is marked performed. See
+    ``InvoiceItemService.list_uninvoiced_earned_entries``'s own
+    docstring: patient-scoped only, never a clinic-wide total."""
+    entries = await InvoiceItemService.list_uninvoiced_earned_entries(
+        db, ctx.clinic_id, patient_id
+    )
+    return ApiResponse(
+        data=[UninvoicedEarnedEntryResponse.model_validate(e) for e in entries]
+    )

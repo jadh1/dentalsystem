@@ -192,6 +192,30 @@ class InvoiceItemFromBudget(BaseModel):
     quantity: int | None = Field(default=None, ge=1)  # None = invoice remaining quantity
 
 
+class InvoiceItemFromEarnedEntry(BaseModel):
+    """DIR-01 (financial architecture program F3): create an invoice
+    item linked to a direct, budget-free ``PatientEarnedEntry``."""
+
+    earned_entry_id: UUID
+
+
+class UninvoicedEarnedEntryResponse(BaseModel):
+    """§3's live "eligible work" query — one direct, budget-free
+    treatment not yet linked to any invoice item. Patient-scoped only;
+    see ``InvoiceItemService.list_uninvoiced_earned_entries``'s own
+    docstring for why this must never become a clinic-wide total."""
+
+    id: UUID
+    treatment_id: UUID
+    catalog_item_id: UUID | None
+    description: str | None
+    amount: Decimal
+    vat_rate: Decimal | None
+    performed_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class InvoiceItemUpdate(BaseModel):
     """Schema for updating an invoice item."""
 

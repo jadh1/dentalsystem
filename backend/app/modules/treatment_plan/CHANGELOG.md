@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- feat(DIR-01/STG-01, financial architecture program F3): `complete_session`'s
+  `treatment_plan.item_session_completed` payload now carries `vat_rate` (from the session's
+  treatment's own `Treatment.vat_rate_snapshot`) — same reasoning and same field name as
+  odontogram's `odontogram.treatment.performed` payload, so a session-linked invoice line
+  (billing's new `InvoiceItem.earned_entry_id`) preserves the tax rate that actually applied.
+
+  **DIR-02 (budget-free plan activation) and the staged-billing half of STG-01 verified already
+  working, no code change needed**: `VALID_PLAN_TRANSITIONS` already permits
+  `draft → pending → active` with no budget involved — only the dedicated `confirm()` method
+  creates a budget as a side effect; the generic `PATCH /treatment-plans/{id}/status` endpoint
+  does not. A session's `amount` is set at add-time from the treatment's own `price_snapshot`,
+  independent of any budget (§8's design was already true in the code). Confirmed end to end via
+  `tests/test_direct_treatment_invoicing.py::test_budget_free_plan_activation_and_staged_session_billing`
+  (billing module) — a plan activated via the status endpoint only, a session completed, and the
+  resulting earned entry invoiced, all with zero budget involvement at any point.
+
 - fix(FIN-16, financial architecture program F1): closed a cross-path
   double-booking race between direct odontogram completion and
   per-session completion of the *same* treatment. `complete_session` now

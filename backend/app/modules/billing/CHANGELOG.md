@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- feat(DIR-01, financial architecture program F3): direct, budget-free treatment-to-invoice
+  linkage. `InvoiceItem.earned_entry_id` (nullable FK to `payments.patient_earned_entries.id` —
+  the legal direction, billing already depends on payments per ADR 0010; migration
+  `bil_0009_earned_entry_link.py`). New `InvoiceItemService.create_from_earned_entry` links a line
+  to an existing earned entry without ever mutating or deleting it (§2's "pure linking operation"),
+  snapshotting the entry's own `amount`/`vat_rate` as-is — never re-derived from the catalog item
+  live. Rejects linking the same entry twice. New `InvoiceItemService.list_uninvoiced_earned_entries`
+  (§3's live "eligible work" query, patient-scoped only — see its own docstring for why this must
+  never become a clinic-wide "earned vs. invoiced" total, which `payments/CLAUDE.md`'s own standing
+  gotcha forbids). New endpoints: `POST /invoices/{id}/items/from-earned-entry`,
+  `GET /patients/{id}/uninvoiced-earned-entries`.
+
+  **DIR-02/STG-01 verified working with no additional backend code**: direct inspection before
+  writing anything found that budget-free plan activation (`VALID_PLAN_TRANSITIONS` already allows
+  draft→pending→active with no budget involved; only the dedicated `confirm()` method creates one,
+  as a side effect the generic `PATCH /treatment-plans/{id}/status` endpoint never triggers) and
+  staged billing without a budget (a session's `amount` is already set at add-time from the
+  treatment's own `price_snapshot`, never from a budget; `on_session_completed` already writes a
+  `PatientEarnedEntry` for every completed session regardless of whether a budget exists — the
+  exact same table and the exact same new query/link mechanism above, with no session-vs-direct
+  distinction in either) were both already true in the code. Proven end to end, not assumed:
+  `tests/test_direct_treatment_invoicing.py::test_budget_free_plan_activation_and_staged_session_billing`
+  activates a plan via the generic status endpoint only (never `/confirm`, never a budget),
+  completes a session, and links the resulting earned entry to an invoice — correct amount,
+  correct VAT. FIN-13's reversal safeguards (the other F3 item) remain **not built**.
+
+  Tests: `tests/test_direct_treatment_invoicing.py` (5 tests). Full regression: 215+ passed across
+  `test_treatments.py`, `tests/modules/billing`, `tests/modules/payments`,
+  `test_taxation_enforcement.py`, `test_budget.py`, `test_treatment_plan.py`.
+
 - feat: financial architecture program F2 §10 — `taxation_enabled`
   (`OrganizationFinancialSettings`, resolved via
   `core.utils.taxation.taxation_enabled_for_clinic`) is now enforced

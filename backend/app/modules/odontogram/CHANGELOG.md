@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- feat(DIR-01, financial architecture program F3): `perform()`'s `odontogram.treatment.performed`
+  payload now carries `vat_rate` (from `Treatment.vat_rate_snapshot`, already frozen at
+  treatment-creation time) — so a direct invoice-from-this-treatment link (billing's new
+  `InvoiceItem.earned_entry_id`) preserves the tax rate that actually applied, never re-deriving
+  it from the catalog item live. See payments/billing CHANGELOGs for the rest of the chain.
+
 - fix(FIN-02, financial architecture program F1): `perform()`'s event payload multiplied the
   already-final `price_snapshot` by tooth count a second time, double-booking revenue for every
   multi-tooth treatment completed directly (not via a treatment plan). Flat €100 on 3 teeth

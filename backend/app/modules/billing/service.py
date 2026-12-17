@@ -13,6 +13,7 @@ from app.core.i18n_names import catalog_name
 from app.core.list_query import parse_sort
 from app.core.utils.dates import clinic_today_for
 from app.core.utils.taxation import taxation_enabled_for_clinic
+from app.modules.payments.models import PatientEarnedEntry
 from app.modules.payments.models import Payment as PaymentModel
 from app.modules.payments.models import Refund as RefundModel
 
@@ -566,6 +567,119 @@ class InvoiceItemService:
         await InvoiceService.recalculate_totals(db, invoice)
 
         return item
+
+    @staticmethod
+    async def create_from_earned_entry(
+        db: AsyncSession,
+        clinic_id: UUID,
+        invoice: Invoice,
+        earned_entry_id: UUID,
+    ) -> InvoiceItem:
+        """DIR-01 (financial architecture program F3): link an invoice
+        line directly to a ``PatientEarnedEntry`` — a direct, budget-free
+        treatment with nothing else to invoice from. Mirrors
+        ``create_from_budget``'s shape, scaled down to one line.
+
+        §2's "invoice issuance is a pure linking operation": this never
+        mutates or deletes the earned entry — it only ever creates a new
+        ``InvoiceItem`` whose ``earned_entry_id`` points at it. "Already
+        invoiced" is answered by whether *any* invoice item already
+        references this entry (checked below), never by a field on the
+        entry itself — see the model's own docstring for why the
+        direction has to be this way (ADR 0010: billing depends on
+        payments, never the reverse).
+
+        Tax: the entry's own frozen ``vat_rate`` (DIR-01's new column —
+        the rate that applied when the treatment was actually priced) is
+        used as-is, never re-derived from the catalog item today. A
+        legacy entry with no ``vat_rate`` (recorded before this column
+        existed, or a session-keyed entry — not yet plumbed) invoices at
+        0%, the same convention an existing manual line with no VAT info
+        already uses.
+        """
+        entry = (
+            await db.execute(
+                select(PatientEarnedEntry).where(
+                    PatientEarnedEntry.id == earned_entry_id,
+                    PatientEarnedEntry.clinic_id == clinic_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if entry is None:
+            raise ValueError("Earned entry not found")
+
+        already_invoiced = (
+            await db.execute(
+                select(InvoiceItem.id).where(InvoiceItem.earned_entry_id == entry.id).limit(1)
+            )
+        ).first()
+        if already_invoiced is not None:
+            raise ValueError("This treatment has already been invoiced")
+
+        description = entry.description
+        if not description and entry.catalog_item_id is not None:
+            from app.modules.catalog.models import TreatmentCatalogItem
+
+            catalog_item = await db.get(TreatmentCatalogItem, entry.catalog_item_id)
+            if catalog_item is not None:
+                description = catalog_name(catalog_item.names or {})
+        description = description or "Treatment"
+
+        item = InvoiceItem(
+            clinic_id=clinic_id,
+            invoice_id=invoice.id,
+            earned_entry_id=entry.id,
+            catalog_item_id=entry.catalog_item_id,
+            description=description,
+            unit_price=entry.amount,
+            quantity=1,
+            vat_rate=entry.vat_rate or Decimal("0"),
+            display_order=0,
+        )
+        db.add(item)
+
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        await InvoiceService.calculate_item_totals(item, taxation_enabled=taxation_enabled)
+
+        await db.flush()
+        await InvoiceService.recalculate_totals(db, invoice)
+
+        return item
+
+    @staticmethod
+    async def list_uninvoiced_earned_entries(
+        db: AsyncSession, clinic_id: UUID, patient_id: UUID
+    ) -> list[PatientEarnedEntry]:
+        """§3's live query: a direct, budget-free treatment is billable
+        the instant its ``PatientEarnedEntry`` commits — no sweep, no
+        lag. Returns every entry for this patient with no invoice item
+        referencing it yet, newest first.
+
+        **Patient-scoped only, by design — not a clinic-wide aggregate.**
+        This is "what can reception invoice for this patient right now,"
+        the same thing a budget-linked quote's own Collect/Invoice screen
+        already shows. It must never be exposed as a clinic- or
+        org-level "earned vs. invoiced" total: `payments/CLAUDE.md`'s own
+        standing gotcha forbids exactly that ("Reports must not subtract
+        paid from invoiced or earned from invoiced... exposing that diff
+        documents the operative and is a stopper for adoption", ADR
+        0010) — a clinic legitimately leaves some treatments off the
+        books by patient preference, and this query exists to help bill
+        the ones staff *do* want invoiced, not to audit the gap.
+        """
+        invoiced_subquery = select(InvoiceItem.earned_entry_id).where(
+            InvoiceItem.earned_entry_id.is_not(None)
+        )
+        result = await db.execute(
+            select(PatientEarnedEntry)
+            .where(
+                PatientEarnedEntry.clinic_id == clinic_id,
+                PatientEarnedEntry.patient_id == patient_id,
+                PatientEarnedEntry.id.not_in(invoiced_subquery),
+            )
+            .order_by(PatientEarnedEntry.performed_at.desc())
+        )
+        return list(result.scalars().all())
 
     @staticmethod
     async def update_item(

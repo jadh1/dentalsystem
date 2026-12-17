@@ -124,6 +124,15 @@ async def _upsert_earned_entry(
 
     catalog_item_id = _parse_uuid(data.get("catalog_item_id"))
     professional_id = _parse_uuid(data.get("performed_by") or data.get("professional_id"))
+    # DIR-01 (financial architecture program F3): the tax rate frozen at
+    # the moment this treatment was created/priced (odontogram's
+    # `Treatment.vat_rate_snapshot`), carried through so a later direct
+    # invoice-from-this-entry link preserves the rate that actually
+    # applied. `None` (no `vat_rate` in the payload — e.g. a
+    # session-keyed entry, which doesn't carry one yet) means the
+    # eventual invoice line falls back to 0%, the same convention a
+    # manual line with no VAT info already uses today — not a new risk.
+    vat_rate = _parse_amount(data.get("vat_rate"))
 
     stmt = (
         pg_insert(PatientEarnedEntry)
@@ -135,6 +144,7 @@ async def _upsert_earned_entry(
             source_session_id=source_session_id,
             description=description,
             amount=amount,
+            vat_rate=vat_rate,
             performed_at=performed_at,
             professional_id=professional_id,
             source_event=source_event,

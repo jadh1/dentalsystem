@@ -240,6 +240,22 @@ class InvoiceItem(Base, TimestampMixin):
     catalog_item_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("treatment_catalog_items.id"), index=True, default=None
     )
+    # DIR-01 (financial architecture program F3): links this line to the
+    # `PatientEarnedEntry` it was invoiced from — a direct (budget-free)
+    # treatment with nothing else to link to. Real FK (not "no FK on
+    # purpose" like most cross-module references in this codebase)
+    # because billing already depends on payments (manifest.depends),
+    # so this is the legal direction — payments itself must never FK
+    # the other way (ADR 0010: billing depends on payments, never the
+    # reverse). §2's "invoice issuance only ever sets that entry's
+    # invoice_item_id" is implemented from this side for exactly that
+    # reason: "is this entry already invoiced" is a billing-side
+    # question (`EXISTS (... WHERE earned_entry_id = entry.id)`), never
+    # something `patient_earned_entries` points at itself. `NULL` for
+    # every other kind of line (budget-linked, manual, catalog-direct).
+    earned_entry_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("patient_earned_entries.id"), index=True, default=None
+    )
 
     # Description (snapshotted)
     description: Mapped[str] = mapped_column(String(500))  # Treatment name
@@ -291,6 +307,7 @@ class InvoiceItem(Base, TimestampMixin):
         Index("idx_invoice_items_invoice", "invoice_id"),
         Index("idx_invoice_items_budget_item", "budget_item_id"),
         Index("idx_invoice_items_catalog_item", "catalog_item_id"),
+        Index("idx_invoice_items_earned_entry", "earned_entry_id"),
     )
 
 

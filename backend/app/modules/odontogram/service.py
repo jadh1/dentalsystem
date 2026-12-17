@@ -870,6 +870,16 @@ class TreatmentService:
                 "unit_price": str(treatment.price_snapshot)
                 if publish_price and treatment.price_snapshot is not None
                 else None,
+                # DIR-01 (financial architecture program F3): the tax
+                # rate frozen at treatment-creation time
+                # (`vat_rate_snapshot`, from the catalog item's VAT type
+                # at that moment) — carried through so a later direct
+                # invoice-from-treatment link preserves the rate that
+                # actually applied, rather than re-deriving it from
+                # whatever the catalog item's VAT type says today.
+                "vat_rate": str(treatment.vat_rate_snapshot)
+                if treatment.vat_rate_snapshot is not None
+                else None,
             },
             db=db,
         )
