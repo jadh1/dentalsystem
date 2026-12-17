@@ -2,14 +2,22 @@
 
 Install → uninstall → reinstall must drop ONLY the module's tables
 (``treasury_accounts``, ``treasury_entries``) and leave every other
-module untouched. Branch-scoped target ``treasury@-1`` — the branch is
-a single revision (``tre_0001``; the former ``tre_0002``/``tre_0003``
-were folded back in); the ``-N`` count
-must grow with the branch. Plain ``base`` (or ``<label>@base``) would
-downgrade every branch to the shared ancestor (see
-_downgrade_target_for) — and a bare ``-1`` only peels the newest
-revision. Marked ``alembic_roundtrip`` and excluded from the default
-pytest run.
+module untouched.
+
+**Corrected 2026-12-17**: the branch grew a second revision
+(``tre_0002`` — the organization-currency-change lock trigger,
+financial architecture program F2 correction) on top of the
+single-revision ``tre_0001`` this docstring used to describe. A single
+hardcoded ``treasury@-1`` downgrade — exactly what this test used
+before this correction — now only peels off ``tre_0002`` and leaves
+``tre_0001`` (and both tables) still installed, so the "tables are gone
+after uninstall" assertion below would fail. Walks the branch down one
+revision at a time until the tables are actually gone instead (same
+fix already applied to expenses' sibling test for the identical
+reason, documents/inventory's original pattern) — never a hardcoded
+step count, never ``@base`` (resolves across the whole merged
+multi-head graph, not just this branch). Marked ``alembic_roundtrip``
+and excluded from the default pytest run.
 """
 
 from __future__ import annotations
@@ -64,13 +72,17 @@ def test_treasury_uninstall_roundtrip_is_branch_scoped() -> None:
     _alembic("upgrade", "heads")
     before = _list_tables()
     assert TRE_TABLES.issubset(before), "treasury tables missing after upgrade"
+    baseline_other = before - TRE_TABLES
 
-    _alembic("downgrade", "treasury@-1")
-    after_down = _list_tables()
-    assert TRE_TABLES.isdisjoint(after_down), "treasury tables still present after downgrade"
-
-    other_tables = before - TRE_TABLES
-    assert other_tables.issubset(after_down), "downgrade leaked beyond treasury branch"
+    after_down = before
+    for _ in range(10):
+        _alembic("downgrade", "treasury@-1")
+        after_down = _list_tables()
+        if TRE_TABLES.isdisjoint(after_down):
+            break
+    else:
+        raise AssertionError(f"treasury tables survived full downgrade: {TRE_TABLES & after_down}")
+    assert baseline_other <= after_down, "downgrade leaked beyond treasury branch"
 
     _alembic("upgrade", "heads")
     after_up = _list_tables()
