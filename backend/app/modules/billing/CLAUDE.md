@@ -158,6 +158,16 @@ that event was never published.
   unreserved on-account credit; `credit_surplus` is the reverse when credit exceeds receivable.
   Tests: `tests/test_patient_receivable.py` (the canonical program's own §2/§7 worked scenarios —
   A0 prepayment, overpayment credit surplus, manual draft charge, tax-inclusive full settlement).
+  **FIN-05, found and fixed in the same pass**: `apply_payment_to_invoice`'s manual-invoice path
+  (no `budget_id`) allocates the payment `on_account` *and* links it to that one invoice directly
+  via `InvoicePayment` (issue #178 — payments has no native "allocated to a specific billing
+  invoice" target, since that would need billing-dependent types on the payments side, forbidden
+  by ADR 0010). Left alone, that money was double-booked: reducing the invoice's own open balance
+  *and* still counting as unassigned on-account credit. `available_credit` now nets out whatever
+  of the on_account total has already been linked to an invoice via `InvoicePayment` — this
+  correction can only live here (billing), never in payments' own ledger, since payments cannot
+  see `InvoicePayment` at all. Confirmed via `test_manual_invoice_payment_does_not_double_book_as_
+  available_credit` (fails against the naive sum, passes after netting).
 
 ## Related ADRs
 

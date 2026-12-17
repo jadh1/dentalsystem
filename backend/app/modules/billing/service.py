@@ -837,7 +837,21 @@ class PatientReceivableService:
         uninvoiced_total = uninvoiced_earned_gross + draft_manual_gross
         receivable = invoiced_open_balance + uninvoiced_total
 
-        available_credit_row = await db.execute(
+        # FIN-05: a manual (budget-free) invoice's "pay now" action
+        # (``apply_payment_to_invoice``) deliberately allocates the
+        # payment ``on_account`` *and* links it to that one invoice via
+        # an explicit ``InvoicePayment`` row (issue #178 — payments has
+        # no native "allocated to a specific billing invoice" target,
+        # since that would need an FK into billing from payments,
+        # forbidden by ADR 0010). Left alone, that money is double-
+        # booked: counted as reducing the invoice's own open balance
+        # above *and* as still-unassigned credit here. Net out whatever
+        # of the on_account total has actually been spent on a specific
+        # invoice via ``InvoicePayment`` — payments' own ledger cannot
+        # make this correction itself (it cannot see billing's
+        # ``InvoicePayment` table), which is exactly why this
+        # correction belongs in this receivable summary, not there.
+        on_account_total_row = await db.execute(
             select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
             .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
             .where(
@@ -846,7 +860,25 @@ class PatientReceivableService:
                 PaymentAllocation.target_type == "on_account",
             )
         )
-        available_credit: Decimal = available_credit_row.scalar_one()
+        on_account_total: Decimal = on_account_total_row.scalar_one()
+
+        invoice_linked_from_on_account_row = await db.execute(
+            select(func.coalesce(func.sum(InvoicePayment.amount), Decimal("0"))).where(
+                InvoicePayment.clinic_id == clinic_id,
+                InvoicePayment.payment_id.in_(
+                    select(PaymentAllocation.payment_id)
+                    .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
+                    .where(
+                        PaymentModel.clinic_id == clinic_id,
+                        PaymentModel.patient_id == patient_id,
+                        PaymentAllocation.target_type == "on_account",
+                    )
+                ),
+            )
+        )
+        invoice_linked_from_on_account: Decimal = invoice_linked_from_on_account_row.scalar_one()
+
+        available_credit = max(Decimal("0"), on_account_total - invoice_linked_from_on_account)
 
         return {
             "patient_id": patient_id,

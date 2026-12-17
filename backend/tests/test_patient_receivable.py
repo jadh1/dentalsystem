@@ -265,6 +265,51 @@ async def test_manual_draft_invoice_line_counts_toward_receivable(
     assert Decimal(after["receivable"]) == Decimal("30.00")
 
 
+async def test_manual_invoice_payment_does_not_double_book_as_available_credit(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """FIN-05: paying a manual (budget-free) invoice via the dedicated
+    "pay now" endpoint allocates the payment on_account *and* links it
+    to that one invoice directly (issue #178) -- the same money must
+    never also show up as spendable credit. One euro settles one
+    obligation, never two."""
+    ctx = await _setup(db_session)
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    assert invoice.status_code == 201, invoice.text
+    invoice_id = invoice.json()["data"]["id"]
+
+    item = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items",
+        headers=ctx["headers"],
+        json={"description": "Manual charge", "unit_price": "50.00", "quantity": 1},
+    )
+    assert item.status_code == 201, item.text
+
+    issued = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/issue", headers=ctx["headers"], json={}
+    )
+    assert issued.status_code == 200, issued.text
+
+    paid = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/payments",
+        headers=ctx["headers"],
+        json={"amount": "50.00", "method": "cash", "payment_date": "2026-12-17"},
+    )
+    assert paid.status_code == 201, paid.text
+
+    summary = await _receivable(client, ctx)
+    assert Decimal(summary["invoiced_open_balance"]) == Decimal("0.00")
+    assert Decimal(summary["available_credit"]) == Decimal("0.00"), (
+        "the 50 just paid is already spent on this invoice -- it must not also "
+        "appear as unassigned patient credit"
+    )
+    assert Decimal(summary["receivable"]) == Decimal("0.00")
+    assert Decimal(summary["net_due"]) == Decimal("0.00")
+
+
 async def test_tax_inclusive_treatment_fully_paid_has_zero_net_due(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:

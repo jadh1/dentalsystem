@@ -10,6 +10,14 @@
   own ledger fix only covered the tax-inclusive, non-invoice-aware part). Tests:
   `tests/test_patient_receivable.py`, exercising the canonical program's own worked scenarios.
 
+- fix(FIN-05, financial architecture program F4): a manual invoice's "pay now" action
+  (`apply_payment_to_invoice`) double-booked its payment — on_account allocation *and* a direct
+  `InvoicePayment` link for the same money (issue #178's own workaround for payments having no
+  native invoice-target type). `PatientReceivableService.available_credit` now nets out whatever
+  of a patient's on_account total has already been spent via `InvoicePayment`, closing the gap
+  where paying a manual invoice in full still left an equal "credit" sitting on the ledger. Only
+  fixable here — payments' own ledger cannot see `InvoicePayment` at all.
+
 - feat(FIN-13, financial architecture program F3/§4): new `on_treatment_reversed` handler for
   `odontogram.treatment.reversed`. Finds the treatment's linked `InvoiceItem` (if any) via
   `PatientEarnedEntry` (billing already depends on payments). No link → no-op. Linked to a
