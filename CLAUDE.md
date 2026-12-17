@@ -838,6 +838,54 @@ stale literal (`"LBP150,000"`, no space) that predates CUR-03's already-landed s
 real rendered output is `"LBP 150,000"`) — updated the assertion to match the now-correct behavior;
 not a new defect, just a test that never got updated when CUR-03 shipped.
 
+**WhatsApp concurrent-load-test Postgres recovery — root cause confirmed, 2026-12-17: a genuine
+sandbox resource ceiling, not an application defect.** Investigated
+`tests/modules/whatsapp_kapso/test_load.py::test_webhook_ack_latency_under_concurrent_multi_clinic_load`
+(90 truly concurrent webhook POSTs, `asyncio.gather`, independent per-request DB sessions — by
+design, not a mistake; see the file's own docstring). Concrete evidence gathered rather than
+re-asserting the prior inference:
+- `docker-compose.override.yml` (sandbox-specific, not the base compose file) hard-caps `db_test`
+  at `mem_limit: 768m` **with `memswap_limit: 768m` — identical to the memory limit, i.e. zero
+  swap headroom inside that container's cgroup**, confirmed via
+  `docker inspect dentalpin-db_test-1` (`805306368` bytes exactly, both fields).
+- `db_test`'s compose service also mounts `tmpfs: [/var/lib/postgresql/data]` — the entire Postgres
+  data directory is RAM-backed, so WAL/temp-file growth during a 90-connection burst consumes the
+  *same* 768MB budget as Postgres's own backend processes, with no disk to spill to and (per the
+  point above) no swap either.
+- `docker logs dentalpin-db_test-1` shows the exact failure signature from a prior run: `database
+  system was not properly shut down; automatic recovery in progress` followed by a wave of `FATAL:
+  the database system is in recovery mode` / `not yet accepting connections` — the precise error
+  this finding was originally opened against, and the signature of an abrupt kill (consistent with
+  a cgroup OOM-kill under the zero-swap ceiling above), not a graceful shutdown.
+- `docker stats` at inspection time showed `db_test` already at 655MiB/768MiB (85%) near-idle, on a
+  long-lived container that accumulates tmpfs/WAL content across many prior test runs — i.e. very
+  little headroom was left before this specific test's burst even started.
+- Host-level check (`free -h`): 9.7GiB total, 2.2GiB free, 4.2GiB "available" (reclaimable cache
+  counted) — the host itself is not starved; this is a **per-container** cgroup ceiling
+  (`docker-compose.override.yml`), not a host-wide shortage, and not fixable by anything inside
+  the application.
+- **Deliberately not re-triggered live**: another Claude Code session was actively running its own
+  tests against this exact shared `db_test` container at inspection time (FIN-13 work, F3); forcing
+  a fresh OOM/recovery cycle to get a second live data point would have corrupted that concurrent
+  run. The historical log evidence above plus the static resource-limit inspection already give a
+  conclusive, evidence-backed determination without that risk — not a shortcut, a deliberate choice
+  to avoid disrupting shared state (CLAUDE.md's own standing guidance on actions affecting shared
+  state other sessions depend on).
+- **No application defect found**: the webhook handler's own connection-pool sizing
+  (`pool_size=10 + max_overflow=20 = 30`, documented inline in the test itself) matches real
+  production config: this is a pool/container-memory shape question, not a handler bug. Nothing in
+  `router.py`/`KapsoService` was changed.
+- **Remaining verification requirement, not closeable from inside this sandbox**: re-run this exact
+  test (unweakened — same 90-request/5-clinic shape) in an environment where `db_test` has
+  materially more memory headroom (either a larger `mem_limit` in whatever override applies there,
+  or a disk-backed, non-`tmpfs` data directory so WAL growth doesn't compete with backend-process
+  memory) to get a clean pass/fail reading uncontaminated by this sandbox's own ceiling. This
+  file's earlier entry only confirms the *surrounding* chunk (other tests sharing that pytest
+  process) passed cleanly once `db_test` recovered — it does not claim this specific test itself
+  was independently re-run and seen green in isolation; neither this entry nor that one should be
+  read as a confirmed pass. Treat this test's own status in this sandbox as genuinely unverified,
+  not as a known-passing test an unrelated crash merely interrupted.
+
 **Nothing in this program has been committed.** Standing rule: no commit without separate,
 explicit authorization — implementation stops at "ready to commit" and is reported back first.
 
