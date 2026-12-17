@@ -1,12 +1,14 @@
 """Currency: helper + clinic-level setting + cross-module inheritance."""
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, ClinicMembership, Organization, User
+from app.core.auth.service import create_access_token, hash_password
 from app.core.utils.currency import format_currency
 
 # ---------------------------------------------------------------------------
@@ -155,3 +157,100 @@ async def test_update_clinic_currency_rejects_invalid_iso(
         headers=auth_headers,
     )
     assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Clinic.currency override cannot contradict its organization's
+# authoritative currencies (2026-12-17 correction — §11: exactly one
+# base + one optional secondary currency per organization, no
+# unsupported third currency; a clinic override naming anything else
+# would silently relabel amounts in a currency the organization has no
+# real accounting basis for).
+# ---------------------------------------------------------------------------
+
+async def _org_clinic_setup(
+    db: AsyncSession, secondary_currency: str | None = "LBP"
+) -> tuple[dict[str, str], Clinic]:
+    org = Organization(id=uuid4(), name="Currency Override Test Org", base_currency="USD")
+    org.secondary_currency = secondary_currency
+    db.add(org)
+    await db.flush()
+
+    user = User(
+        id=uuid4(),
+        email=f"currency-override-{uuid4().hex[:8]}@example.com",
+        password_hash=hash_password("Str0ngPassw0rd!!"),
+        first_name="Currency",
+        last_name="Tester",
+    )
+    db.add(user)
+    await db.flush()
+
+    clinic = Clinic(
+        id=uuid4(),
+        name="Currency Override Test Clinic",
+        tax_id=f"B{uuid4().int % 10**8:08d}",
+        organization_id=org.id,
+        address={},
+        settings={},
+    )
+    db.add(clinic)
+    await db.flush()
+    db.add(ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=clinic.id, role="admin"))
+    await db.commit()
+
+    token = create_access_token(user.id, token_version=user.token_version)
+    return {"Authorization": f"Bearer {token}"}, clinic
+
+
+@pytest.mark.asyncio
+async def test_clinic_currency_override_rejects_a_third_currency(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, _clinic = await _org_clinic_setup(db_session)
+    response = await client.put("/api/v1/auth/clinics", json={"currency": "EUR"}, headers=headers)
+    assert response.status_code == 422, response.text
+    assert "USD" in response.json()["message"]
+    assert "LBP" in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_clinic_currency_override_allows_the_base_currency(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, _clinic = await _org_clinic_setup(db_session)
+    response = await client.put("/api/v1/auth/clinics", json={"currency": "USD"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["currency"] == "USD"
+
+
+@pytest.mark.asyncio
+async def test_clinic_currency_override_allows_the_secondary_currency(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, _clinic = await _org_clinic_setup(db_session)
+    response = await client.put("/api/v1/auth/clinics", json={"currency": "LBP"}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["currency"] == "LBP"
+
+
+@pytest.mark.asyncio
+async def test_clinic_currency_override_rejects_third_currency_even_with_no_secondary(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    headers, _clinic = await _org_clinic_setup(db_session, secondary_currency=None)
+    response = await client.put("/api/v1/auth/clinics", json={"currency": "EUR"}, headers=headers)
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+async def test_clinic_currency_override_clear_is_always_allowed(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Clearing the override (empty string) never needs to match
+    anything — there's nothing left to validate once it's cleared."""
+    headers, _clinic = await _org_clinic_setup(db_session)
+    await client.put("/api/v1/auth/clinics", json={"currency": "USD"}, headers=headers)
+    response = await client.put("/api/v1/auth/clinics", json={"currency": ""}, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["currency_inherited"] is True

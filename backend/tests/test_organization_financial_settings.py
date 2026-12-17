@@ -468,17 +468,22 @@ async def test_clinic_metadata_update_sets_and_clears_a_currency_override(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:
     org = await _org(db_session)
+    # 2026-12-17 correction: a clinic override must name the organization's
+    # base or secondary currency, never an arbitrary third one — set LBP
+    # as the org's secondary currency first so overriding to it is legal.
+    org.secondary_currency = "LBP"
+    await db_session.commit()
     clinic = await _clinic(db_session, org.id)
     user = await _user(db_session, "clinic-fx-admin-2@test.clinic")
     db_session.add(ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=clinic.id, role="admin"))
     await db_session.commit()
     headers = _headers(user)
 
-    response = await client.put("/api/v1/auth/clinics", json={"currency": "GBP"}, headers=headers)
+    response = await client.put("/api/v1/auth/clinics", json={"currency": "LBP"}, headers=headers)
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["currency"] == "GBP"
-    assert data["currency_override"] == "GBP"
+    assert data["currency"] == "LBP"
+    assert data["currency_override"] == "LBP"
     assert data["currency_inherited"] is False
 
     response = await client.put("/api/v1/auth/clinics", json={"currency": ""}, headers=headers)

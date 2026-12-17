@@ -1462,10 +1462,40 @@ async def update_clinic_metadata(
         # clear-the-field convention as legal_name/brand_color/logo above.
         clinic.timezone = data.timezone or None
     if data.currency is not None:
+        new_currency = data.currency or None
+        # §11: an organization has exactly one base + one optional
+        # secondary currency, by design — no unsupported third currency.
+        # A clinic override that names neither would silently relabel
+        # every amount this clinic's staff sees without ever being a
+        # real accounting currency for the organization, so it's
+        # rejected outright rather than accepted and resolved later.
+        # Clearing the override (``None``) is always allowed; a clinic
+        # with no organization has nothing to validate against.
+        if new_currency is not None and clinic.organization_id is not None:
+            org_currencies_row = (
+                await db.execute(
+                    select(Organization.base_currency, Organization.secondary_currency).where(
+                        Organization.id == clinic.organization_id
+                    )
+                )
+            ).first()
+            if org_currencies_row is not None:
+                base_currency, secondary_currency = org_currencies_row
+                if new_currency not in (base_currency, secondary_currency):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=(
+                            f"currency must be this clinic's organization's base "
+                            f"currency ({base_currency}) or secondary currency "
+                            f"({secondary_currency or 'not configured'}) — a clinic "
+                            "cannot override to a currency its organization doesn't "
+                            "actually use"
+                        ),
+                    )
         # Empty string clears the override, reverting this clinic to
         # inheriting Organization.base_currency (financial architecture
         # program F2) — same clear-the-field convention as timezone above.
-        clinic.currency = data.currency or None
+        clinic.currency = new_currency
 
     await db.commit()
     # Re-query with cabinets + organization eagerly loaded so
