@@ -24,6 +24,7 @@ from app.core.auth.models import User
 from app.core.i18n_names import catalog_name
 from app.core.list_query import parse_sort
 from app.core.utils.dates import clinic_today_for
+from app.core.utils.taxation import taxation_enabled_for_clinic
 from app.modules.budget.models import Budget
 
 from .models import (
@@ -502,6 +503,34 @@ class LedgerService:
         )
         total_earned: Decimal = total_earned_row.scalar_one()
 
+        # FIN-01 (financial architecture program F4): `patient_credit`/
+        # `clinic_receivable` must compare against the tax-INCLUSIVE
+        # amount the patient actually owes/paid, never the net clinical
+        # production above (`total_earned`, deliberately kept as its own,
+        # separate, net-of-tax metric — "net clinical production" and
+        # "gross patient charges" are two distinct numbers, never
+        # conflated, per the four-number receivable model). Comparing
+        # gross payments against a net `total_earned` manufactured a
+        # phantom credit equal to the tax: a €100 net + €21 VAT treatment,
+        # paid in full for €121, read as "€21 overpaid" even though
+        # nothing was actually overpaid. Each entry's own frozen
+        # `vat_rate` is used (never re-derived from today's catalog), and
+        # the org's current `taxation_enabled` flag zeroes it out exactly
+        # like `InvoiceService.calculate_item_totals` already does for a
+        # new invoice line — never retroactively changing a line's own
+        # stored classification, only this calculation's output.
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        entries_for_gross = await db.execute(
+            select(PatientEarnedEntry.amount, PatientEarnedEntry.vat_rate).where(
+                PatientEarnedEntry.clinic_id == clinic_id,
+                PatientEarnedEntry.patient_id == patient_id,
+            )
+        )
+        total_earned_gross = Decimal("0")
+        for amount, vat_rate in entries_for_gross.all():
+            rate = vat_rate if (taxation_enabled and vat_rate is not None) else Decimal("0")
+            total_earned_gross += amount + (amount * rate / Decimal("100"))
+
         on_account_row = await db.execute(
             select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
             .join(Payment, Payment.id == PaymentAllocation.payment_id)
@@ -520,8 +549,9 @@ class LedgerService:
             currency=currency,
             total_paid=net_paid,
             total_earned=total_earned,
-            patient_credit=max(Decimal("0"), net_paid - total_earned),
-            clinic_receivable=max(Decimal("0"), total_earned - net_paid),
+            total_earned_gross=total_earned_gross,
+            patient_credit=max(Decimal("0"), net_paid - total_earned_gross),
+            clinic_receivable=max(Decimal("0"), total_earned_gross - net_paid),
             on_account_balance=on_account_balance,
             timeline=timeline,
         )

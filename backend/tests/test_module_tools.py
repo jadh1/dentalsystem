@@ -878,7 +878,11 @@ async def test_record_payment_and_history(db_session, test_clinic) -> None:
     )
     assert res.ok
     assert res.data["amount"] == 50.1
-    assert res.data["currency"] == "EUR"
+    # test_clinic has no organization, so effective_currency falls back to
+    # the product default (USD, not EUR -- see root CLAUDE.md's standing
+    # EUR→USD correction). Stale literal, unrelated to this test's own
+    # intent (float->Decimal coercion passthrough).
+    assert res.data["currency"] == "USD"
 
     # Allocation sum mismatch → structured workflow error.
     res = await tool_registry.call(

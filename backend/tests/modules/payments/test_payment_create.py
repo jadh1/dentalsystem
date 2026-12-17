@@ -180,6 +180,63 @@ async def test_patient_ledger_endpoint(
 
 
 @pytest.mark.asyncio
+async def test_patient_ledger_receivable_is_tax_inclusive(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+):
+    """FIN-01 (financial architecture program F4): a €100 net + €21 VAT
+    treatment paid in full for €121 must read as €0 receivable and €0
+    credit — not a phantom €21 "overpayment" from comparing gross cash
+    against net (ex-tax) production."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from app.modules.payments.models import PatientEarnedEntry
+
+    setup = await _setup_clinic(db_session, auth_headers, client)
+
+    db_session.add(
+        PatientEarnedEntry(
+            id=uuid4(),
+            clinic_id=setup["clinic_id"],
+            patient_id=setup["patient_id"],
+            treatment_id=uuid4(),
+            amount=Decimal("100.00"),
+            vat_rate=Decimal("21.000"),
+            performed_at=datetime.now(UTC),
+            source_event="test",
+        )
+    )
+    await db_session.commit()
+
+    await client.post(
+        f"/api/v1/payments?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+        json={
+            "patient_id": setup["patient_id"],
+            "amount": "121.00",
+            "method": "cash",
+            "payment_date": date.today().isoformat(),
+            "allocations": [{"target_type": "on_account", "amount": "121.00"}],
+        },
+    )
+
+    resp = await client.get(
+        f"/api/v1/payments/patients/{setup['patient_id']}/ledger?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    ledger = resp.json()["data"]
+    assert Decimal(ledger["total_earned"]) == Decimal("100.00"), (
+        "net clinical production stays net -- a distinct number from gross"
+    )
+    assert Decimal(ledger["total_earned_gross"]) == Decimal("121.00")
+    assert Decimal(ledger["clinic_receivable"]) == Decimal("0.00")
+    assert Decimal(ledger["patient_credit"]) == Decimal("0.00")
+
+
+@pytest.mark.asyncio
 async def test_idempotency_key_returns_existing_payment(
     client: AsyncClient,
     auth_headers: dict,

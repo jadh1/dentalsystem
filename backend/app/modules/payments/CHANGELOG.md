@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(FIN-01, financial architecture program F4): `LedgerService.get_patient_ledger`'s
+  `patient_credit`/`clinic_receivable` now compare net payments against a new
+  `total_earned_gross` (each earned entry's own frozen `vat_rate` applied, zeroed when the org's
+  `taxation_enabled` flag is off) instead of the existing `total_earned` (kept as its own,
+  separate net-of-tax "clinical production" figure — the four-number receivable model never
+  conflates the two). Previously, a €100 net + €21 VAT treatment paid in full for €121 read as
+  "€21 overpaid" (comparing €121 paid against €100 net earned) — a phantom credit, not a real
+  one. `PatientLedger` gains the new `total_earned_gross` field (additive; `payments/tools.py`'s
+  agent-facing allowlist already excludes both old and new ledger totals, so the off-books
+  boundary is unaffected). Test:
+  `tests/modules/payments/test_payment_create.py::test_patient_ledger_receivable_is_tax_inclusive`
+  (confirmed to fail against the old formula, pass after the fix). Does not yet address FIN-15
+  (manual invoice charges with no earned entry) — that needs billing-side visibility payments
+  structurally cannot have (ADR 0010); tracked as its own follow-up in this same phase.
+
 - feat(FIN-13, financial architecture program F3/§4): `PatientEarnedEntry` gains
   `reverses_entry_id` (self-referencing FK, migration `pay_0008_earned_entry_reversal.py`) and a
   new `on_treatment_reversed` handler for `odontogram.treatment.reversed` — inserts a

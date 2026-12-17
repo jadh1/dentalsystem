@@ -218,9 +218,16 @@ class PatientLedger(BaseModel):
     patient_id: UUID
     currency: str
     total_paid: Decimal  # Σ payments − Σ refunds
-    total_earned: Decimal  # Σ earned entries
-    patient_credit: Decimal  # max(0, total_paid − total_earned)
-    clinic_receivable: Decimal  # max(0, total_earned − total_paid)
+    total_earned: Decimal  # Σ earned entries (net clinical production, ex-tax)
+    # FIN-01 (financial architecture program F4): tax-inclusive total —
+    # each entry's own frozen vat_rate applied (zeroed when the org has
+    # taxation disabled), summed. What `patient_credit`/`clinic_receivable`
+    # actually compare against net payments — never `total_earned` above,
+    # which is net production, a distinct number by design (the four-number
+    # receivable model never conflates the two).
+    total_earned_gross: Decimal
+    patient_credit: Decimal  # max(0, total_paid − total_earned_gross)
+    clinic_receivable: Decimal  # max(0, total_earned_gross − total_paid)
     on_account_balance: Decimal  # Σ on_account allocations not yet reassigned
     timeline: list[LedgerEntry] = []
 

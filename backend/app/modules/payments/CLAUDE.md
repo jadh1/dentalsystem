@@ -151,6 +151,16 @@ the public endpoints.
   `invoiced` or `earned` from `invoiced`. Dental clinics legitimately
   leave some treatments off the invoice; exposing that diff documents
   the operative and is a stopper for adoption. See ADR 0010.
+- **`patient_credit`/`clinic_receivable` compare against `total_earned_gross`, never
+  `total_earned` (FIN-01, closed 2026-12-17).** `total_earned` is net clinical production
+  (ex-tax) — a real, separate number, never a stand-in for what the patient actually owes.
+  `total_earned_gross` applies each entry's own frozen `vat_rate` (zeroed when
+  `taxation_enabled_for_clinic` is false), computed the same way `InvoiceService
+  .calculate_item_totals` already treats a fresh invoice line — comparing gross payments against
+  net production manufactured a phantom credit equal to the tax on every taxed treatment. This
+  still doesn't solve FIN-15 (a manual invoice charge with no earned entry at all) — that needs
+  billing-side visibility this module structurally cannot have (ADR 0010); a correct
+  invoice-aware Bucket A/B receivable split belongs in billing, not here.
 - **No imports from odontogram or treatment_plan.** Earned data enters
   through event payloads only. Add fields to the publisher when needed —
   the snapshot pattern is the contract.

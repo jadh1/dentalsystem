@@ -1408,6 +1408,9 @@ export interface PatientLedger {
   currency: string
   total_paid: number
   total_earned: number
+  // FIN-01: tax-inclusive total -- what patient_credit/clinic_receivable
+  // actually compare against net payments, never total_earned above.
+  total_earned_gross: number
   patient_credit: number
   clinic_receivable: number
   on_account_balance: number
