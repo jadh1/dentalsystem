@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(CUR-07, financial architecture program F4): `KapsoAdapter.send()` now formats every
+  money-shaped template parameter before it reaches `client.build_named_components` (a bare
+  `str(v)` substitution, with no Jinja filter chain to catch an unformatted number the way
+  email templates already do via their `money(currency, locale)` filter). Two conventions
+  across the template registry: "merged" (`total` — symbol+amount in one placeholder, via the
+  new `format_currency`) and "bare" (`amount`, paired with a separate `{{currency}}`
+  placeholder, e.g. `payment_recorded` — via the new `format_currency_amount`, still
+  currency-precision-correct but with no symbol, since the template already renders the code
+  separately). Currency resolves from an explicit `currency` context key if present, else the
+  clinic's own `effective_clinic_currency`. Tests:
+  `test_template_send_formats_merged_money_parameter` /
+  `..._formats_bare_amount_parameter_without_symbol` (both confirmed to fail against the prior
+  bare `str(v)` substitution).
+
 - feat: **Platform administration foundation, Stages 2–5** — organization-level WhatsApp
   quota administration, built on Stage 1's RBAC authorization (same day). Stage 2 (the
   `platform` role-scope/RBAC foundation itself) lives entirely in `app/core/auth/` — see

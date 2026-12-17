@@ -67,6 +67,29 @@ def format_currency(
     return _PREFIX_CODE_NO_SPACE.sub(r"\1\2 ", text)
 
 
+def format_currency_amount(
+    amount: Decimal | float | int,
+    currency: str,
+    locale: str = "es_ES",
+) -> str:
+    """The number only, no symbol/code — for a template that renders the
+    currency as its own separate placeholder (e.g. WhatsApp's
+    ``payment_recorded``: ``"{{amount}} {{currency}}"``). Still respects
+    the currency's own decimal precision and the locale's grouping (LBP
+    renders ``9,000,000``, not ``9,000,000.00`` — same precision Babel
+    already applies inside ``format_currency`` above, just without the
+    symbol this caller's template places separately).
+    """
+    text = _babel_format_currency(
+        amount, currency, locale=locale.replace("-", "_"), format_type="standard"
+    )
+    # Babel's "standard" format is still symbol+number; strip the parts
+    # that aren't digits/separators (the currency code the template's own
+    # {{currency}} placeholder already carries) rather than reimplementing
+    # precision/grouping rules a second time.
+    return re.sub(r"[^\d.,\s٠-٩-]", "", text).strip()
+
+
 def effective_currency(clinic: Clinic) -> str:
     """The resolved, effective ISO 4217 currency for an already-loaded
     ``Clinic`` — its own explicit override if set, else its

@@ -9,12 +9,18 @@ wire: load per-clinic creds, build the Kapso payload, map the response to an
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import select
 
 from app.core.auth.models import Clinic
+from app.core.utils.currency import (
+    effective_clinic_currency,
+    format_currency,
+    format_currency_amount,
+)
 from app.modules.notifications.channels import (
     AdapterResult,
     Channel,
@@ -30,6 +36,54 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+#: CUR-07 (financial architecture program F4): WhatsApp HSM parameters are
+#: plain text substitutions (``client.build_named_components``'s own bare
+#: ``str(v)``) -- unlike email, there is no Jinja ``money`` filter chain to
+#: catch an unformatted number before it reaches the patient. Two
+#: conventions across the template registry:
+#: - "merged" (symbol+amount in one placeholder, e.g. budget_sent's
+#:   ``{{total}}`` rendering "$350.00") -- formatted via ``format_currency``.
+#: - "bare" (a plain number alongside the template's own separate
+#:   ``{{currency}}`` placeholder, e.g. payment_recorded's
+#:   ``"{{amount}} {{currency}}"``) -- formatted via
+#:   ``format_currency_amount`` (still currency-precision-correct, just no
+#:   symbol/code, which the template already renders on its own).
+_MERGED_MONEY_PARAMS = frozenset({"total"})
+_BARE_MONEY_PARAMS = frozenset({"amount"})
+
+
+async def _formatted_template_context(db: AsyncSession, msg: OutboundMessage) -> dict:
+    raw = _template_context(msg)
+    money_keys = [
+        k for k in raw if k in (_MERGED_MONEY_PARAMS | _BARE_MONEY_PARAMS) and raw[k] is not None
+    ]
+    if not money_keys:
+        return raw
+
+    currency = raw.get("currency") or await effective_clinic_currency(db, msg.clinic_id)
+    locale = msg.locale or "en"
+
+    formatted = dict(raw)
+    for key in money_keys:
+        try:
+            amount = Decimal(str(raw[key]))
+        except Exception:  # noqa: BLE001 — never fail a send over formatting
+            continue
+        try:
+            if key in _MERGED_MONEY_PARAMS:
+                formatted[key] = format_currency(amount, currency, locale=locale)
+            else:
+                formatted[key] = format_currency_amount(amount, currency, locale=locale)
+        except Exception:  # noqa: BLE001 — a bad/unknown currency code must not crash a send
+            logger.warning(
+                "whatsapp_kapso: failed to format money parameter %r (currency=%r) for "
+                "template %r — sending the raw value instead",
+                key,
+                currency,
+                msg.template_key,
+            )
+    return formatted
 
 
 def _template_context(msg: OutboundMessage) -> dict:
@@ -148,7 +202,9 @@ class KapsoAdapter:
                 to=msg.to_address,
                 name=msg.provider_template_name or msg.template_key,
                 language=msg.locale,
-                components=client.build_named_components(_template_context(msg)),
+                components=client.build_named_components(
+                    await _formatted_template_context(db, msg)
+                ),
             )
 
         try:

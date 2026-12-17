@@ -109,6 +109,80 @@ async def test_kapso_error_maps_to_failed(db_session, test_clinic, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_template_send_formats_merged_money_parameter(db_session, test_clinic, monkeypatch):
+    """CUR-07 (financial architecture program F4): WhatsApp HSM params are
+    plain ``str(v)`` substitutions with no Jinja filter chain to catch an
+    unformatted number — unlike email. budget_sent's ``total`` must arrive
+    as a real formatted currency string, not a bare Python float/str."""
+    from decimal import Decimal
+
+    from app.core.utils.currency import format_currency
+
+    await _give_organization(db_session, test_clinic)
+    await _settings(db_session, test_clinic.id)
+    captured = {}
+
+    async def fake_send(api_key, pnid, payload):
+        captured["payload"] = payload
+        return {"messages": [{"id": "wamid.money"}]}
+
+    monkeypatch.setattr(kapso_client, "send_message", fake_send)
+    msg = _msg(
+        test_clinic.id,
+        template_key="budget_sent",
+        context={"patient_name": "Ana", "budget_number": "PRES-0001", "total": 350.0},
+        provider_template_name="budget_sent",
+    )
+    res = await KapsoAdapter().send(db_session, msg)
+    assert res.status == SendStatus.SENT
+
+    params = {
+        p["parameter_name"]: p["text"]
+        for p in captured["payload"]["template"]["components"][0]["parameters"]
+    }
+    expected = format_currency(Decimal("350.0"), "USD", locale="es")
+    assert params["total"] == expected
+    assert params["total"] != "350.0", "a bare, unformatted float must never reach the patient"
+
+
+@pytest.mark.asyncio
+async def test_template_send_formats_bare_amount_parameter_without_symbol(
+    db_session, test_clinic, monkeypatch
+):
+    """payment_recorded's own template already carries a separate
+    ``{{currency}}`` placeholder alongside ``{{amount}}`` -- amount must
+    be a plain, precision-correct number, not re-prefixed with a symbol
+    (which would read "$50.00 USD", duplicating the currency)."""
+    from app.core.utils.currency import format_currency_amount
+
+    await _give_organization(db_session, test_clinic)
+    await _settings(db_session, test_clinic.id)
+    captured = {}
+
+    async def fake_send(api_key, pnid, payload):
+        captured["payload"] = payload
+        return {"messages": [{"id": "wamid.amount"}]}
+
+    monkeypatch.setattr(kapso_client, "send_message", fake_send)
+    msg = _msg(
+        test_clinic.id,
+        template_key="payment_recorded",
+        context={"patient_name": "Ana", "amount": "50.00", "currency": "USD"},
+        provider_template_name="payment_recorded",
+    )
+    res = await KapsoAdapter().send(db_session, msg)
+    assert res.status == SendStatus.SENT
+
+    params = {
+        p["parameter_name"]: p["text"]
+        for p in captured["payload"]["template"]["components"][0]["parameters"]
+    }
+    assert params["amount"] == format_currency_amount(50.0, "USD", locale="es")
+    assert "$" not in params["amount"] and "USD" not in params["amount"]
+    assert params["currency"] == "USD"
+
+
+@pytest.mark.asyncio
 async def test_supports_requires_active_settings(db_session, test_clinic):
     adapter = KapsoAdapter()
     assert await adapter.supports(db_session, test_clinic.id) is False
