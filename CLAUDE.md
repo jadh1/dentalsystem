@@ -712,10 +712,15 @@ three files; confirmed live — login page renders real text, zero locale/IPC er
 
 ### Financial architecture program (F1–F3 in progress, 2026-12-17)
 
-Full canonical tracking doc (41 tracking identifiers, worked examples, schema, full evidence
-tables): `financial-architecture-program.md`, published artifact
-`https://claude.ai/code/artifact/ceaa22ce-3fea-4306-870e-cb26bbbff92e`. This section is a status
-summary only — the artifact is the source of truth for formulas, schemas, and per-item evidence.
+Full canonical tracking doc (42 tracking identifiers, worked examples, schema, full evidence
+tables): [`docs/technical/financial-architecture-program.md`](./docs/technical/financial-architecture-program.md)
+— recovered and reconciled against the live repository 2026-12-17 after the previously-relied-on
+external artifact (`https://claude.ai/code/artifact/ceaa22ce-3fea-4306-870e-cb26bbbff92e`) became
+unreachable from this session; see that document's own provenance note and §16 for what was
+corrected during recovery (one corrupted table name, several status lines reconciled to current
+repo state). This section is a status summary only — the repo-local document is the source of
+truth for formulas, schemas, and per-item evidence, and should be kept updated in place as each
+phase lands rather than superseded.
 
 **Program origin**: the Dec-8 audit (identified 2026-12-16, see the Ownership table above) found 4
 overlapping financial views and 12 numbered findings (FIN-01..FIN-12) plus 9 simplification
