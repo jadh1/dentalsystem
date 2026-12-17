@@ -210,6 +210,12 @@ class PaymentMapper:
                 patient_id=pid,
                 amount=share_amount,
                 currency=currency,
+                # CUR-04: imported legacy data carries no exchange-rate
+                # context of its own -- treat the recorded amount as
+                # already being the authoritative (base-currency) figure,
+                # same convention as every other backfill in this
+                # program (no conversion ever applied to historical data).
+                base_currency_equivalent=share_amount,
                 method=method,
                 payment_date=paid_at,
                 notes=note,

@@ -59,10 +59,24 @@ REFUND_REASON_CODES = [
 class Payment(Base, TimestampMixin):
     """A patient cash-in event.
 
-    The amount is gross. Reductions happen via ``Refund`` rows. A
-    payment must be fully covered by ``PaymentAllocation`` rows whose
-    amounts sum to ``Payment.amount`` (invariant enforced in the
-    service layer).
+    The amount is gross, in ``currency`` — the currency actually
+    collected (cash handed over, card charged). Reductions happen via
+    ``Refund`` rows. A payment's ``PaymentAllocation`` rows sum to its
+    ``base_currency_equivalent`` (invariant enforced in the service
+    layer) — not to ``amount`` directly, except in the overwhelmingly
+    common case where ``currency`` already *is* the organization's base
+    currency, where the two are identical by construction.
+
+    CUR-04 (financial architecture program F4): before this, ``currency``
+    was always whatever ``effective_currency(clinic)`` returned at write
+    time — a clinic's one configured currency, never a per-payment
+    choice. A payment can now be collected in either the organization's
+    base or secondary currency regardless of the clinic's own effective
+    currency (e.g. a patient paying cash in the secondary currency while
+    the clinic bills in the base one). ``fx_rate_applied``/
+    ``base_currency_equivalent`` are frozen at record time (invariant
+    #17) — a later exchange-rate change never retroactively changes an
+    already-recorded payment's own equivalent.
     """
 
     __tablename__ = "payments"
@@ -73,6 +87,23 @@ class Payment(Base, TimestampMixin):
 
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     currency: Mapped[str] = mapped_column(String(3))  # snapshot of Clinic.currency
+    # CUR-04 — null when currency already is the organization's base
+    # currency (the overwhelmingly common case; also every payment
+    # recorded before this feature shipped). Otherwise the rate from
+    # `organization_exchange_rate_history` applied at record time —
+    # secondary-currency units per one base-currency unit, same
+    # convention as that table's own `rate` column.
+    fx_rate_applied: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), default=None)
+    # CUR-04 — `amount` converted to the organization's base currency.
+    # Equal to `amount` exactly when `currency` already is the base
+    # currency. This, not `amount`, is what every `PaymentAllocation`
+    # for this payment must sum to.
+    base_currency_equivalent: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    # §11 (mixed-currency checkout) — a plain grouping key shared by every
+    # Payment row created from one Collect Payment action with more than
+    # one currency/method portion. Null for an ordinary single-portion
+    # payment. No FK target; nothing else references it.
+    collection_batch_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     method: Mapped[str] = mapped_column(String(30))
     payment_date: Mapped[date] = mapped_column(Date)
     reference: Mapped[str | None] = mapped_column(String(100), default=None)
@@ -100,9 +131,16 @@ class Payment(Base, TimestampMixin):
 
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_payments_amount_positive"),
+        CheckConstraint(
+            "base_currency_equivalent > 0", name="ck_payments_base_equivalent_positive"
+        ),
+        CheckConstraint(
+            "fx_rate_applied IS NULL OR fx_rate_applied > 0", name="ck_payments_fx_rate_positive"
+        ),
         Index("idx_payments_clinic_patient", "clinic_id", "patient_id"),
         Index("idx_payments_clinic_date", "clinic_id", "payment_date"),
         Index("idx_payments_clinic_method", "clinic_id", "method"),
+        Index("idx_payments_clinic_batch", "clinic_id", "collection_batch_id"),
         Index(
             "uq_payments_clinic_idempotency",
             "clinic_id",

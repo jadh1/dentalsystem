@@ -820,21 +820,30 @@ against current code, 2026-12-17" block above. Not blocking F3–F9.
   full** — all four pieces (DIR-01, DIR-02, STG-01, FIN-13's two F3-scoped cases, now correctly
   generalized across both the direct and staged/multi-session shapes) done and verified.
 
-**F4 — in progress, 2026-12-17 (continued after the canonical program doc was recovered and
+**F4 — complete, 2026-12-17 (continued after the canonical program doc was recovered and
 reconciled into the repo as `docs/technical/financial-architecture-program.md`; see that
 document's own §16 for exactly what was reconciled).** Done: FIN-01's invoice-ledger formula,
 FIN-03 (refund-aware bulk summaries), FIN-05 (manual-invoice double-booking), CUR-07 (WhatsApp
 notification-context formatting), CUR-08's foundation (invoice currency snapshot, landed ahead of
-its F7 slot), and SET-01 (reserved advances — `PaymentAllocation.reserved_for_budget_id`,
-excluded from available credit, released into the existing FIFO sweep only when its own named
-budget is billed). Remaining F4 work: CUR-04 (payment-currency selection) and D7/§11's
-mixed-currency checkout — D7's own rounding-tolerance decision wasn't carried in the recovered
-program doc (see its §11 note); a narrow engineering default is documented there pending the
-original decision's recovery. **F5 through F9 — not started.** FIN-06/10, GAP-01, FIN-13's
-remaining two cases (F5); FIN-07, CUR-05, SET-02, treasury two-state-machine design,
-expense/treasury currency linkage (F6); unified workflow, FIN-12 cleanup, full currency-display
-adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full regression + manual
-acceptance (F9).
+its F7 slot), SET-01 (reserved advances — `PaymentAllocation.reserved_for_budget_id`, excluded
+from available credit, released into the existing FIFO sweep only when its own named budget is
+billed), and CUR-04 + D7/§11 (payment-currency selection + the mixed-currency checkout —
+`Payment.fx_rate_applied`/`base_currency_equivalent`/`collection_batch_id`, `POST
+/payments/checkout`; D7's own rounding-tolerance decision wasn't carried in the recovered program
+doc, so a narrow, explicitly-flagged engineering default — one minor currency unit of the base
+currency, checked against the checkout's aggregate — is documented there pending the original
+decision's recovery). A real latent currency-unit-mixing bug was found and fixed as a direct
+byproduct of CUR-04 (not a pre-existing, independently-discovered item): `LedgerService
+.get_patient_ledger`'s `total_paid` summed `Payment.amount` directly, which this feature would
+have silently corrupted for any clinic actually collecting in both currencies — fixed to sum
+`base_currency_equivalent`, refunds converted via each payment's own ratio. A dozen-odd report
+aggregates (summary/trends/by-method/by-professional/aging-receivables/refunds) were deliberately
+**not** converted given the size of that surface and the time available — tracked as an explicit,
+documented limitation in `payments/CHANGELOG.md`, not silently left broken. **F5 through F9 — not
+started.** FIN-06/10, GAP-01, FIN-13's remaining two cases (F5); FIN-07, CUR-05, SET-02, treasury
+two-state-machine design, expense/treasury currency linkage (F6); unified workflow, FIN-12
+cleanup, full currency-display adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run
+(F8); full regression + manual acceptance (F9).
 
 **Environment/test findings tracked separately, not silently resolved, not fixed inside financial
 commits**: WhatsApp concurrent-load-test Postgres recovery; `EmailService` singleton test

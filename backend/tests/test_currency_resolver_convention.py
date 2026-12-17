@@ -148,6 +148,39 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/razorpay/adapter.py",
         "verify_payment_status",
     ): "GatewayConfirmation.currency / PaymentGatewayRequest.currency — provider payload and stored snapshot",
+    # -- CUR-08 (financial architecture program F4/F7 foundation): Invoice.currency, the
+    #    legal-denomination snapshot added by bil_0010 -- never the live Clinic/Organization
+    #    value once an invoice has its own snapshot. Found missing from this allowlist during
+    #    CUR-04's own pass (the convention test was not re-run after CUR-08 shipped earlier
+    #    this session) -- a real gap in this test's own coverage, not in CUR-08's code.
+    (
+        "modules/billing/pdf.py",
+        "_generate_html",
+    ): "invoice.currency — CUR-08's own snapshot field, falls back to effective_currency() only for a still-unissued draft with no snapshot yet",
+    (
+        "modules/billing/workflow.py",
+        "issue_invoice",
+    ): "invoice.currency — checks CUR-08's own snapshot before setting it via effective_currency(), not a second independent Clinic read",
+    (
+        "modules/billing/workflow.py",
+        "create_credit_note",
+    ): "original_invoice.currency — inherits CUR-08's snapshot from the invoice being corrected, not a Clinic/Organization read",
+    # -- CUR-04 (financial architecture program F4): the resolver's own new entry point for
+    #    "which two currencies can this organization collect in" -- same exemption shape as
+    #    effective_currency/effective_clinic_currency above, just not hardcoded into the
+    #    checker since it isn't named identically.
+    (
+        "core/utils/currency.py",
+        "organization_currency_pair",
+    ): "this is the authoritative resolver for CUR-04's base/secondary pair",
+    (
+        "modules/payments/router.py",
+        "create_payment",
+    ): "payload.currency — PaymentCreate's own CUR-04 request field (explicit currency selection), not a Clinic/Organization read",
+    (
+        "modules/payments/schemas.py",
+        "_check_allocation_sum",
+    ): "self.currency — PaymentCreate's own CUR-04 request field, not a Clinic/Organization read",
 }
 
 

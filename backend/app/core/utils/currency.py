@@ -22,14 +22,16 @@ allowlist.
 """
 
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
 from babel.numbers import format_currency as _babel_format_currency
+from babel.numbers import get_currency_precision
 from sqlalchemy import ARRAY, String, bindparam, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic, Organization
+from app.core.auth.models import Clinic, Organization, OrganizationExchangeRateHistory
 
 #: The one ultimate fallback when nothing resolves at all (corrupt/
 #: missing configuration, or a clinic with no organization_id at all —
@@ -130,6 +132,65 @@ async def effective_clinic_currency(db: AsyncSession, clinic_id: UUID) -> str:
         return _ULTIMATE_FALLBACK
     clinic_currency, org_currency = row
     return clinic_currency or org_currency or _ULTIMATE_FALLBACK
+
+
+async def organization_currency_pair(
+    db: AsyncSession, organization_id: UUID
+) -> tuple[str, str | None]:
+    """``(base_currency, secondary_currency)`` for an organization id —
+    CUR-04 (financial architecture program F4)'s one entry point for
+    "which two currencies can this organization actually collect in."
+    ``secondary_currency`` is ``None`` when the organization hasn't
+    configured one yet.
+    """
+    row = (
+        await db.execute(
+            select(Organization.base_currency, Organization.secondary_currency).where(
+                Organization.id == organization_id
+            )
+        )
+    ).first()
+    if row is None:
+        return _ULTIMATE_FALLBACK, None
+    return row[0], row[1]
+
+
+async def latest_exchange_rate(
+    db: AsyncSession, organization_id: UUID, *, as_of: datetime | None = None
+) -> OrganizationExchangeRateHistory | None:
+    """The rate row in effect at ``as_of`` (default: now) — the most
+    recent row with ``effective_from`` at or before it. ``None`` if the
+    organization has never recorded one. Same "newest effective row
+    wins" rule as ``list_organization_exchange_rates``
+    (``core/auth/router_organizations.py``) — this is the read side
+    other modules (payments' CUR-04 checkout) use instead of duplicating
+    that query.
+    """
+    as_of = as_of or datetime.now(UTC)
+    return (
+        await db.execute(
+            select(OrganizationExchangeRateHistory)
+            .where(
+                OrganizationExchangeRateHistory.organization_id == organization_id,
+                OrganizationExchangeRateHistory.effective_from <= as_of,
+            )
+            .order_by(OrganizationExchangeRateHistory.effective_from.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+def minor_unit(currency: str) -> Decimal:
+    """The smallest representable amount for ``currency`` — 1 cent for a
+    2-decimal currency, 1 unit for a zero-decimal currency like LBP, etc.
+    D7 (financial architecture program F4, §11): the rounding tolerance
+    for a mixed-currency checkout's aggregate base-currency equivalent is
+    exactly one of these, in the organization's base currency — see
+    ``payments.workflow``'s own D7 note for why this specific tolerance
+    was chosen (the original D1-D10 decision wasn't recovered with the
+    rest of the canonical program document).
+    """
+    return Decimal(1).scaleb(-get_currency_precision(currency))
 
 
 async def lock_organization_currency_change(db: AsyncSession, organization_id: UUID) -> None:

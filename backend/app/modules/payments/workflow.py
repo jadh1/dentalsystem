@@ -1,7 +1,10 @@
 """Transactional payment workflows.
 
 Service-level invariants:
-- ``Σ allocation.amount == payment.amount``
+- ``Σ allocation.amount == payment.base_currency_equivalent`` (CUR-04 —
+  equal to ``payment.amount`` exactly when ``currency`` already is the
+  organization's base currency, which is every payment before CUR-04
+  and the overwhelming majority after it)
 - ``Σ refund.amount ≤ payment.amount``
 - Allocations to ``target_type='budget'`` must reference a budget in
   the same ``clinic_id``.
@@ -10,14 +13,15 @@ Service-level invariants:
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import Decimal
-from uuid import UUID
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
+from app.core.utils.currency import latest_exchange_rate, minor_unit, organization_currency_pair
 from app.modules.budget.models import Budget
 
 from .models import Payment, PaymentAllocation, PaymentHistory, Refund
@@ -111,6 +115,46 @@ async def _publish_allocated(
     )
 
 
+async def _resolve_currency_conversion(
+    db: AsyncSession,
+    *,
+    organization_id: UUID | None,
+    currency: str,
+    amount: Decimal,
+) -> tuple[Decimal, Decimal | None]:
+    """CUR-04: ``(base_currency_equivalent, fx_rate_applied)`` for one
+    payment amount in ``currency``.
+
+    ``organization_id=None`` (no organization resolvable for this clinic
+    — a bare test fixture, or legacy data) preserves the pre-CUR-04
+    behavior exactly: no conversion, ``base_currency_equivalent ==
+    amount``. Otherwise ``currency`` must be the organization's base or
+    secondary currency — ``update_clinic_metadata`` already enforces
+    that a clinic's own effective currency can only ever be one of
+    those two (§7/Part 1.2), so this never rejects anything the existing
+    default call path could produce; it only matters for an explicit
+    CUR-04 currency selection.
+    """
+    if organization_id is None:
+        return amount, None
+
+    base_currency, secondary_currency = await organization_currency_pair(db, organization_id)
+    if currency == base_currency:
+        return amount, None
+    if secondary_currency is not None and currency == secondary_currency:
+        rate_row = await latest_exchange_rate(db, organization_id)
+        if rate_row is None:
+            raise PaymentWorkflowError(
+                f"No exchange rate configured to convert {currency} to {base_currency}"
+            )
+        equivalent = (amount / rate_row.rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return equivalent, rate_row.rate
+    raise PaymentWorkflowError(
+        f"{currency} is neither the organization's base ({base_currency}) nor "
+        f"secondary ({secondary_currency}) currency"
+    )
+
+
 async def record_payment(
     db: AsyncSession,
     *,
@@ -126,6 +170,10 @@ async def record_payment(
     notes: str | None = None,
     context: dict | None = None,
     idempotency_key: str | None = None,
+    organization_id: UUID | None = None,
+    base_currency_equivalent: Decimal | None = None,
+    fx_rate_applied: Decimal | None = None,
+    collection_batch_id: UUID | None = None,
 ) -> Payment:
     """Create a Payment with its allocations transactionally.
 
@@ -134,10 +182,18 @@ async def record_payment(
     is written — a gateway callback / agent retry / public-API retry can
     never double-record money.
 
-    Each item of ``allocations`` is ``{target_type, target_id?, amount}``.
-    ``context`` is an opaque dict echoed into every ``payment.allocated``
-    payload for transactional subscribers (e.g. billing passes the
-    invoice the user is collecting on); payments never interprets it.
+    Each item of ``allocations`` is ``{target_type, target_id?, amount,
+    reserved_for_budget_id?}``. ``context`` is an opaque dict echoed into
+    every ``payment.allocated`` payload for transactional subscribers
+    (e.g. billing passes the invoice the user is collecting on); payments
+    never interprets it.
+
+    CUR-04: ``base_currency_equivalent``/``fx_rate_applied`` are normally
+    computed here (via ``organization_id``) — pass them explicitly only
+    from ``record_mixed_currency_checkout``, which has already validated
+    the *aggregate* across every portion of a batch (D7) and must not
+    have this function re-derive or re-validate a single portion in
+    isolation.
     """
     if idempotency_key:
         existing = (
@@ -153,11 +209,18 @@ async def record_payment(
 
     if not allocations:
         raise PaymentWorkflowError("At least one allocation required")
-    allocated_total = _allocations_sum(allocations)
-    if allocated_total != amount:
-        raise PaymentWorkflowError(
-            f"Allocations sum {allocated_total} does not match payment amount {amount}"
+
+    if base_currency_equivalent is None:
+        base_currency_equivalent, fx_rate_applied = await _resolve_currency_conversion(
+            db, organization_id=organization_id, currency=currency, amount=amount
         )
+        allocated_total = _allocations_sum(allocations)
+        if allocated_total != base_currency_equivalent:
+            raise PaymentWorkflowError(
+                f"Allocations sum {allocated_total} does not match payment amount "
+                f"{base_currency_equivalent}"
+            )
+    # else: the batch checkout caller already validated the aggregate — see docstring.
 
     await _validate_allocations_for_clinic(db, clinic_id, allocations)
 
@@ -166,6 +229,9 @@ async def record_payment(
         patient_id=patient_id,
         amount=amount,
         currency=currency,
+        base_currency_equivalent=base_currency_equivalent,
+        fx_rate_applied=fx_rate_applied,
+        collection_batch_id=collection_batch_id,
         method=method,
         payment_date=payment_date,
         reference=reference,
@@ -488,9 +554,99 @@ async def release_reserved_advances_for_budget(
     return allocations
 
 
+async def record_mixed_currency_checkout(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    organization_id: UUID | None,
+    patient_id: UUID,
+    recorded_by: UUID,
+    portions: list[dict],
+    reference: str | None = None,
+    notes: str | None = None,
+    context: dict | None = None,
+) -> list[Payment]:
+    """§11 (financial architecture program F4): one Collect Payment action
+    spanning more than one currency/method portion — e.g. $50 USD cash +
+    4,000,000 LBP cash for one $90 charge.
+
+    Each ``portions`` item is ``{amount, currency, method, allocations,
+    reference?, notes?}`` — same allocation shape as ``record_payment``.
+    Creates one ``Payment`` row per portion, all sharing one freshly
+    generated ``collection_batch_id``, in this one transaction.
+
+    D7's rounding tolerance applies to the *aggregate* across every
+    portion, not to each portion individually (canonical doc §11): a
+    portion's own allocations must still sum exactly to that portion's
+    own ``base_currency_equivalent` (no per-portion slack — same
+    exactness ``record_payment`` already enforces for an ordinary single
+    payment), but the checkout as a whole is accepted if the total
+    declared across every portion's allocations is within one minor unit
+    of the organization's base currency of the total base-currency
+    equivalent actually collected — a portion can be currency-exact on
+    its own while the sum still carries a small aggregate remainder from
+    an exchange rate that doesn't divide evenly.
+    """
+    if not portions:
+        raise PaymentWorkflowError("At least one portion required")
+
+    resolved: list[tuple[dict, Decimal, Decimal | None]] = []
+    total_base_equivalent = Decimal("0")
+    total_allocated = Decimal("0")
+    for portion in portions:
+        currency = portion["currency"]
+        amount = Decimal(str(portion["amount"]))
+        allocations = portion["allocations"]
+        if not allocations:
+            raise PaymentWorkflowError("At least one allocation required per portion")
+        base_equivalent, fx_rate_applied = await _resolve_currency_conversion(
+            db, organization_id=organization_id, currency=currency, amount=amount
+        )
+        resolved.append((portion, base_equivalent, fx_rate_applied))
+        total_base_equivalent += base_equivalent
+        total_allocated += _allocations_sum(allocations)
+
+    base_currency = (
+        (await organization_currency_pair(db, organization_id))[0]
+        if organization_id is not None
+        else resolved[0][0]["currency"]
+    )
+    tolerance = minor_unit(base_currency)
+    if abs(total_allocated - total_base_equivalent) > tolerance:
+        raise PaymentWorkflowError(
+            f"Allocations across the checkout sum to {total_allocated}, more than "
+            f"{tolerance} away from the total base-currency equivalent "
+            f"{total_base_equivalent}"
+        )
+
+    batch_id = uuid4()
+    created: list[Payment] = []
+    for portion, base_equivalent, fx_rate_applied in resolved:
+        payment = await record_payment(
+            db,
+            clinic_id=clinic_id,
+            currency=portion["currency"],
+            patient_id=patient_id,
+            amount=Decimal(str(portion["amount"])),
+            method=portion["method"],
+            payment_date=portion.get("payment_date") or datetime.now(UTC).date(),
+            recorded_by=recorded_by,
+            allocations=portion["allocations"],
+            reference=portion.get("reference", reference),
+            notes=portion.get("notes", notes),
+            context=context,
+            base_currency_equivalent=base_equivalent,
+            fx_rate_applied=fx_rate_applied,
+            collection_batch_id=batch_id,
+        )
+        created.append(payment)
+    return created
+
+
 __all__ = [
     "PaymentWorkflowError",
     "record_payment",
+    "record_mixed_currency_checkout",
     "reallocate_payment",
     "refund_payment",
     "release_reserved_advances_for_budget",

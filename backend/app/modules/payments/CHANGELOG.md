@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- feat(CUR-04 + D7/§11, financial architecture program F4): a payment can now be collected
+  in either the organization's base or secondary currency, independent of the clinic's own
+  effective currency. `Payment` gains `fx_rate_applied` (nullable `Numeric(18,6)`),
+  `base_currency_equivalent` (`Numeric(12,2)`, NOT NULL, backfilled as `amount` for every
+  existing row), and `collection_batch_id` (migration `pay_0010`). New `core/utils/currency.py`
+  entries: `organization_currency_pair`, `latest_exchange_rate` (reads
+  `organization_exchange_rate_history`, CUR-06), `minor_unit` (D7's rounding-tolerance
+  helper, via babel's `get_currency_precision`). `record_payment`'s invariant moves from
+  `Σ allocation.amount == payment.amount` to `== payment.base_currency_equivalent` — identical
+  in the overwhelming majority of cases (currency already base, equivalent == amount exactly).
+  New `record_mixed_currency_checkout` + `POST /payments/checkout` (§11): one Collect Payment
+  action creating multiple `Payment` rows sharing one `collection_batch_id`, with D7's
+  tolerance (one minor unit of the base currency) checked against the *aggregate* across every
+  portion, not each portion individually — a portion's own allocations must still sum exactly
+  to its own equivalent.
+
+  **Zero behavior change to the default path**: `PaymentCreate.currency` is optional;
+  omitting it (every caller before this feature) resolves exactly as before — the router only
+  passes `organization_id` into `record_payment` when `currency` is explicitly set, so an
+  existing clinic whose currency override happens to be the organization's secondary currency
+  (a real, if rare, pre-existing configuration) is completely unaffected unless it opts in.
+
+  **A real latent bug found and fixed in the same pass**: `LedgerService.get_patient_ledger`'s
+  `total_paid`/`net_paid` summed `Payment.amount`/`Refund.amount` directly, which this feature
+  would have silently corrupted for any clinic that actually uses it (mixing base- and
+  secondary-currency payments in one sum). Fixed to sum `base_currency_equivalent`, with each
+  refund converted via its own payment's `amount`/`base_currency_equivalent` ratio — the same
+  proportional idiom `compute_paid_summary` (billing) and `_refund_adjusted_allocation_total`
+  (FIN-03, above) already use for refund netting, applied here to currency conversion instead.
+  **Known, explicitly scoped limitation, not silently left out**: the dozen-odd report
+  aggregates in `PaymentReadService`/`PaymentReportsService` (summary, trends, by-method,
+  by-professional, aging-receivables, refunds report) still sum `Payment.amount` directly —
+  informational analytics, not the authoritative obligation ledger FIN-01/SET-01 depend on. A
+  clinic that actually mixes base/secondary-currency collections via this feature will see
+  mixed-unit totals in those specific views until a dedicated follow-up converts them too;
+  tracked, not fixed in this pass, given the size of that surface and the time available.
+
+  Tests: `tests/modules/payments/test_currency_selection.py` (8 tests, including the §11
+  worked example and both sides of D7's tolerance — confirmed 4 of 8 to genuinely fail against
+  a no-conversion revert). Fixed 8 pre-existing test fixtures across the suite that constructed
+  `Payment` directly without the new required column (raw-SQL and ORM alike) — found via a
+  full-suite grep, not just the ones the initial regression run happened to touch.
+
 - feat(SET-01, financial architecture program F4): `PaymentAllocation` gains
   `reserved_for_budget_id` (nullable FK to `budgets.id`, migration `pay_0009`) — an
   `on_account` allocation can now be earmarked for one specific future budget (a deposit

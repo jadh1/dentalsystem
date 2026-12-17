@@ -28,6 +28,8 @@ from .schemas import (
     BudgetSummariesByIds,
     FilterIdsResponse,
     MethodBreakdown,
+    MixedCurrencyCheckoutCreate,
+    MixedCurrencyCheckoutResponse,
     PatientIdsRequest,
     PatientLedger,
     PatientSummariesByIds,
@@ -50,6 +52,7 @@ from .service import (
 from .workflow import (
     PaymentWorkflowError,
     reallocate_payment,
+    record_mixed_currency_checkout,
     record_payment,
     refund_payment,
 )
@@ -115,7 +118,11 @@ async def create_payment(
         payment = await record_payment(
             db,
             clinic_id=ctx.clinic_id,
-            currency=effective_currency(ctx.clinic),
+            # CUR-04: an explicit currency selection is validated against
+            # the organization's base/secondary pair in record_payment;
+            # omitting it preserves the exact pre-CUR-04 default.
+            currency=payload.currency or effective_currency(ctx.clinic),
+            organization_id=ctx.organization_id if payload.currency is not None else None,
             patient_id=payload.patient_id,
             amount=payload.amount,
             method=payload.method,
@@ -133,6 +140,47 @@ async def create_payment(
     if fresh is None:  # pragma: no cover - defensive
         raise HTTPException(status_code=500, detail="Payment vanished after create")
     return ApiResponse(data=PaymentResponse.from_model(fresh))
+
+
+@router.post(
+    "/checkout", response_model=ApiResponse[MixedCurrencyCheckoutResponse], status_code=201
+)
+async def create_mixed_currency_checkout(
+    payload: MixedCurrencyCheckoutCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("payments.record.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[MixedCurrencyCheckoutResponse]:
+    """§11 (financial architecture program F4): one Collect Payment action
+    spanning more than one currency/method portion, e.g. $50 USD cash +
+    4,000,000 LBP cash for one charge."""
+    try:
+        payments = await record_mixed_currency_checkout(
+            db,
+            clinic_id=ctx.clinic_id,
+            organization_id=ctx.organization_id,
+            patient_id=payload.patient_id,
+            recorded_by=ctx.user_id,
+            portions=[
+                {**p.model_dump(), "payment_date": payload.payment_date} for p in payload.portions
+            ],
+        )
+    except PaymentWorkflowError as exc:
+        raise _bad_request(exc)
+
+    fresh_payments = []
+    for payment in payments:
+        fresh = await PaymentService.get(db, ctx.clinic_id, payment.id)
+        if fresh is None:  # pragma: no cover - defensive
+            raise HTTPException(status_code=500, detail="Payment vanished after create")
+        fresh_payments.append(fresh)
+
+    return ApiResponse(
+        data=MixedCurrencyCheckoutResponse(
+            collection_batch_id=fresh_payments[0].collection_batch_id,
+            payments=[PaymentResponse.from_model(p) for p in fresh_payments],
+        )
+    )
 
 
 @router.get("/{payment_id}", response_model=ApiResponse[PaymentResponse])
@@ -405,7 +453,9 @@ async def reports_aging(
     _: Annotated[None, Depends(require_permission("payments.reports.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[AgingBuckets]:
-    data = await PaymentReportsService.aging_receivables(db, ctx.clinic_id, effective_currency(ctx.clinic))
+    data = await PaymentReportsService.aging_receivables(
+        db, ctx.clinic_id, effective_currency(ctx.clinic)
+    )
     return ApiResponse(data=data)
 
 

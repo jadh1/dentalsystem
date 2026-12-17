@@ -1365,6 +1365,13 @@ export interface PaymentRecord {
   patient_id: string
   amount: number
   currency: string
+  // CUR-04: null when currency already is the organization's base
+  // currency (every payment before this feature, most after it).
+  fx_rate_applied?: number | null
+  base_currency_equivalent: number
+  // §11 (mixed-currency checkout): shared by every Payment row from one
+  // Collect Payment action with more than one currency/method portion.
+  collection_batch_id?: string | null
   method: PaymentMethod
   payment_date: string
   reference?: string
@@ -1382,6 +1389,11 @@ export interface PaymentRecord {
 export interface PaymentRecordCreate {
   patient_id: string
   amount: number
+  // CUR-04: explicit currency selection -- omit to collect in the
+  // clinic's own effective currency (unchanged default). When set,
+  // allocations are expressed in the organization's base currency, not
+  // in `currency` -- the server resolves and validates that sum.
+  currency?: string
   method: PaymentMethod
   payment_date?: string
   reference?: string
@@ -1391,6 +1403,28 @@ export interface PaymentRecordCreate {
 
 export interface PaymentReallocate {
   allocations: PaymentAllocationCreate[]
+}
+
+// §11 (financial architecture program F4): one Collect Payment action
+// spanning more than one currency/method portion.
+export interface CheckoutPortionCreate {
+  amount: number
+  currency: string
+  method: PaymentMethod
+  allocations: PaymentAllocationCreate[]
+  reference?: string
+  notes?: string
+}
+
+export interface MixedCurrencyCheckoutCreate {
+  patient_id: string
+  portions: CheckoutPortionCreate[]
+  payment_date?: string
+}
+
+export interface MixedCurrencyCheckoutResponse {
+  collection_batch_id: string
+  payments: PaymentRecord[]
 }
 
 export interface PatientLedgerEntry {

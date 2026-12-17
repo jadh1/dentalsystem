@@ -71,6 +71,7 @@ async def test_budget_collected_nets_refunds(
         patient_id=setup["patient_id"],
         amount=Decimal("200.00"),
         currency="USD",
+        base_currency_equivalent=Decimal("200.00"),
         method="cash",
         payment_date=date.today(),
         recorded_by=setup["user_id"],

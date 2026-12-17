@@ -179,9 +179,9 @@ def test_payment_insert_blocks_while_currency_change_lock_is_held() -> None:
             await tr.start()
             await conn.execute(
                 "INSERT INTO payments "
-                "(id, clinic_id, patient_id, amount, currency, method, "
-                "payment_date, recorded_by, created_at, updated_at) "
-                "VALUES ($1, $2, $3, 10.00, 'USD', 'cash', $4, $5, now(), now())",
+                "(id, clinic_id, patient_id, amount, currency, base_currency_equivalent, "
+                "method, payment_date, recorded_by, created_at, updated_at) "
+                "VALUES ($1, $2, $3, 10.00, 'USD', 10.00, 'cash', $4, $5, now(), now())",
                 uuid.uuid4(),
                 ctx["clinic_id"],
                 ctx["patient_id"],
@@ -262,9 +262,7 @@ def test_invoice_issuance_blocks_while_draft_invoice_creation_does_not() -> None
         try:
             tr = conn.transaction()
             await tr.start()
-            await conn.execute(
-                "UPDATE invoices SET status = 'issued' WHERE id = $1", invoice_id
-            )
+            await conn.execute("UPDATE invoices SET status = 'issued' WHERE id = $1", invoice_id)
             await tr.commit()
             completed_at.append(time.monotonic())
         finally:

@@ -118,6 +118,7 @@ async def make_invoice(
             patient_id=patient.id,
             amount=total,
             currency="EUR",
+            base_currency_equivalent=total,
             method=method,
             payment_date=pay,
             recorded_by=user.id,

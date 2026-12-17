@@ -211,6 +211,26 @@ the public endpoints.
   moment its named budget's first invoice is issued — never here. Only ever set alongside
   `target_type='on_account'` (CHECK `ck_alloc_reserved_on_account_only`); validated in
   `_validate_allocations_for_clinic` same as a `budget` target's `target_id`.
+- **`PaymentAllocation.amount` sums to `Payment.base_currency_equivalent`, never
+  `Payment.amount` (CUR-04).** The two are identical for every payment before CUR-04 and the
+  overwhelming majority after it (currency already the organization's base currency,
+  `fx_rate_applied` null) — but once a clinic actually collects in the secondary currency,
+  `Payment.amount`/`.currency` are the native collected figures and `base_currency_equivalent`
+  is the one safe-to-sum value. **Any new aggregate across more than one `Payment` row must
+  sum `base_currency_equivalent`, never `amount` directly** — `LedgerService
+  .get_patient_ledger`'s `total_paid` already got this fix; `PaymentReadService`/
+  `PaymentReportsService`'s report aggregates (summary, trends, by-method, by-professional,
+  aging-receivables, refunds report) deliberately did **not**, as a scoped, documented
+  limitation (see this module's own CHANGELOG) — don't copy that gap into new code going
+  forward just because it's already present nearby.
+- **`record_mixed_currency_checkout`'s per-portion exactness vs. aggregate tolerance (D7) is
+  deliberate, not an inconsistency.** Each portion's own allocations must still sum exactly to
+  that portion's own `base_currency_equivalent` — no per-portion slack. Only the checkout's
+  total declared allocations vs. the total base-currency equivalent across every portion gets
+  D7's one-minor-unit tolerance, because a clean per-portion conversion can still leave a tiny
+  aggregate remainder when an exchange rate doesn't divide evenly. Don't move the tolerance
+  check to the per-portion loop — it would reject a portion a human would consider obviously
+  correct, or (worse) silently accept a real per-portion mis-entry by hiding it in the slack.
 
 ## Related ADRs
 

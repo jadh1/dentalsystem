@@ -92,6 +92,15 @@ class AllocationResponse(BaseModel):
 class PaymentCreate(BaseModel):
     patient_id: UUID
     amount: Decimal = Field(gt=0)
+    # CUR-04 (financial architecture program F4): explicit currency
+    # selection — None (default, unchanged behavior) collects in the
+    # clinic's own effective currency; otherwise must be the
+    # organization's base or secondary currency. When set, allocations
+    # are expressed in the organization's base currency (the converted
+    # equivalent), not in `currency` — the service layer is what
+    # resolves and validates that sum, since it needs the organization's
+    # configured exchange rate, which this schema has no access to.
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
     method: PaymentMethod
     payment_date: date = Field(default_factory=date.today)
     reference: str | None = Field(default=None, max_length=100)
@@ -110,6 +119,11 @@ class PaymentCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check_allocation_sum(self) -> "PaymentCreate":
+        if self.currency is not None:
+            # CUR-04: the sum must match the base-currency equivalent,
+            # which needs the organization's exchange rate — resolved
+            # and validated in record_payment, not here.
+            return self
         allocated = sum(a.amount for a in self.allocations)
         if allocated != self.amount:
             raise ValueError(f"Allocations must sum to amount ({self.amount}); got {allocated}")
@@ -126,6 +140,12 @@ class PaymentResponse(BaseModel):
     patient_id: UUID
     amount: Decimal
     currency: str
+    # CUR-04 — null when currency already is the organization's base
+    # currency (every payment before this feature, and most after it).
+    fx_rate_applied: Decimal | None = None
+    base_currency_equivalent: Decimal = Decimal("0")
+    # §11 — shared by every Payment row from one mixed-currency checkout.
+    collection_batch_id: UUID | None = None
     method: str
     payment_date: date
     reference: str | None = None
@@ -151,6 +171,9 @@ class PaymentResponse(BaseModel):
             patient_id=payment.patient_id,
             amount=payment.amount,
             currency=payment.currency,
+            fx_rate_applied=payment.fx_rate_applied,
+            base_currency_equivalent=payment.base_currency_equivalent,
+            collection_batch_id=payment.collection_batch_id,
             method=payment.method,
             payment_date=payment.payment_date,
             reference=payment.reference,
@@ -164,6 +187,31 @@ class PaymentResponse(BaseModel):
             recorder=UserBrief.model_validate(payment.recorder) if payment.recorder else None,
             patient=PatientBrief.model_validate(payment.patient) if payment.patient else None,
         )
+
+
+# --- Mixed-currency checkout (§11, financial architecture program F4) ----
+
+
+class CheckoutPortionCreate(BaseModel):
+    """One currency/method portion of a mixed-currency checkout."""
+
+    amount: Decimal = Field(gt=0)
+    currency: str = Field(min_length=3, max_length=3)
+    method: PaymentMethod
+    allocations: list[AllocationCreate] = Field(min_length=1)
+    reference: str | None = Field(default=None, max_length=100)
+    notes: str | None = None
+
+
+class MixedCurrencyCheckoutCreate(BaseModel):
+    patient_id: UUID
+    portions: list[CheckoutPortionCreate] = Field(min_length=2)
+    payment_date: date = Field(default_factory=date.today)
+
+
+class MixedCurrencyCheckoutResponse(BaseModel):
+    collection_batch_id: UUID
+    payments: list[PaymentResponse]
 
 
 # --- Refund --------------------------------------------------------------

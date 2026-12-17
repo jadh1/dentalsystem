@@ -4353,6 +4353,10 @@ def generate_invoices_data(catalog_items_map: dict[str, dict], budgets_result: d
                     "patient_id": patient["id"],
                     "amount": amount,
                     "currency": "EUR",
+                    # CUR-04: demo data has no exchange-rate context --
+                    # the seeded amount is already the authoritative
+                    # (base-currency) figure.
+                    "base_currency_equivalent": amount,
                     "method": payment_data["method"],
                     "payment_date": pay_date,
                     "reference": f"REF-{payment_idx:04d}",

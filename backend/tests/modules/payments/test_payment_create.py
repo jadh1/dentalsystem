@@ -321,9 +321,10 @@ async def test_idempotency_key_concurrent_race_adopts_winner(
         await original(db, clinic_id, allocations)
         await db.execute(
             text(
-                "INSERT INTO payments (id, clinic_id, patient_id, amount, currency, method, "
+                "INSERT INTO payments (id, clinic_id, patient_id, amount, currency, "
+                " base_currency_equivalent, method, "
                 " payment_date, recorded_by, idempotency_key, created_at, updated_at) "
-                "VALUES (gen_random_uuid(), :clinic, :patient, 80.00, 'EUR', 'card', "
+                "VALUES (gen_random_uuid(), :clinic, :patient, 80.00, 'EUR', 80.00, 'card', "
                 " CURRENT_DATE, :user, 'gw-race-1', now(), now())"
             ),
             {

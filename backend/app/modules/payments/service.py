@@ -563,19 +563,34 @@ class LedgerService:
     async def get_patient_ledger(
         db: AsyncSession, clinic_id: UUID, patient_id: UUID, currency: str
     ) -> PatientLedger:
+        # CUR-04: sums base_currency_equivalent, not amount — a patient's
+        # payments can now span both the organization's base and
+        # secondary currency, and only the equivalent is safe to sum
+        # across them (invariant #18). Equal to amount exactly for every
+        # payment before CUR-04 and the overwhelming majority after it.
         total_paid_row = await db.execute(
             select(
-                func.coalesce(func.sum(Payment.amount), Decimal("0")),
+                func.coalesce(func.sum(Payment.base_currency_equivalent), Decimal("0")),
             ).where(Payment.clinic_id == clinic_id, Payment.patient_id == patient_id)
         )
         total_paid: Decimal = total_paid_row.scalar_one()
 
-        total_refunded_row = await db.execute(
-            select(func.coalesce(func.sum(Refund.amount), Decimal("0")))
+        # Refund.amount is denominated in its own payment's native
+        # currency (§11) — converted here via that payment's own
+        # amount/base_currency_equivalent ratio, the same proportional
+        # idiom compute_paid_summary (billing) and
+        # _refund_adjusted_allocation_total (FIN-03, below) already use
+        # for refund netting, just applied to currency conversion instead
+        # of partial-coverage imputation.
+        refund_rows = await db.execute(
+            select(Refund.amount, Payment.amount, Payment.base_currency_equivalent)
             .join(Payment, Payment.id == Refund.payment_id)
             .where(Payment.clinic_id == clinic_id, Payment.patient_id == patient_id)
         )
-        total_refunded: Decimal = total_refunded_row.scalar_one()
+        total_refunded = Decimal("0")
+        for refund_amount, payment_amount, payment_base_equivalent in refund_rows.all():
+            if payment_amount > 0:
+                total_refunded += refund_amount * (payment_base_equivalent / payment_amount)
 
         net_paid = total_paid - total_refunded
 

@@ -67,6 +67,7 @@ async def _invoice_paid_then_refunded(
         patient_id=patient_id,
         amount=Decimal(paid),
         currency="EUR",
+        base_currency_equivalent=Decimal(paid),
         method="cash",
         payment_date=date.today(),
         recorded_by=user_id,
