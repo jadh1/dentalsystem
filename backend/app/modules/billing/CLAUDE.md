@@ -144,6 +144,21 @@ that event was never published.
   reintroduce a `float` annotation anywhere on this field — that would
   put the drift back one layer earlier, before the DB write.
 
+- **`GET /patients/{id}/receivable-summary` (FIN-01/FIN-15, financial architecture program F4)
+  is the authoritative "what does this patient actually owe right now" figure — lives here, not
+  in payments, specifically because it needs invoice-linkage awareness (an issued invoice's own
+  open balance, whether a draft line has ever been earned-linked) alongside earned entries;
+  payments must never import billing (ADR 0010), so this is the legal direction.
+  `PatientReceivableService.get_patient_receivable` sums two buckets — Σ open balance of every
+  **issued** invoice (credit notes excluded; netting them in needs FIN-06 settlement, F5, not yet
+  built) + Σ gross of uninvoiced earned entries and **draft** invoices' manual lines
+  (`earned_entry_id IS NULL AND budget_item_id IS NULL` — the FIN-15 case: a charge billing
+  itself created that payments' own ledger structurally cannot see) — both tax-inclusive, same
+  `taxation_enabled_for_clinic` convention as everywhere else. `net_due` subtracts the patient's
+  unreserved on-account credit; `credit_surplus` is the reverse when credit exceeds receivable.
+  Tests: `tests/test_patient_receivable.py` (the canonical program's own §2/§7 worked scenarios —
+  A0 prepayment, overpayment credit surplus, manual draft charge, tax-inclusive full settlement).
+
 ## Related ADRs
 
 - `docs/adr/0001-modular-plugin-architecture.md`

@@ -46,6 +46,7 @@ from .schemas import (
     InvoiceSeriesUpdate,
     InvoiceUpdate,
     PatientBillingSummary,
+    PatientReceivableResponse,
     SeriesResetRequest,
     UninvoicedEarnedEntryResponse,
 )
@@ -55,6 +56,7 @@ from .service import (
     InvoicePaymentService,
     InvoiceSeriesService,
     InvoiceService,
+    PatientReceivableService,
     compute_paid_summaries_for_invoices,
     compute_paid_summary,
     vat_legal_notes_for_invoice,
@@ -1277,9 +1279,24 @@ async def get_uninvoiced_earned_entries(
     zero lag, the moment a treatment is marked performed. See
     ``InvoiceItemService.list_uninvoiced_earned_entries``'s own
     docstring: patient-scoped only, never a clinic-wide total."""
-    entries = await InvoiceItemService.list_uninvoiced_earned_entries(
-        db, ctx.clinic_id, patient_id
-    )
-    return ApiResponse(
-        data=[UninvoicedEarnedEntryResponse.model_validate(e) for e in entries]
-    )
+    entries = await InvoiceItemService.list_uninvoiced_earned_entries(db, ctx.clinic_id, patient_id)
+    return ApiResponse(data=[UninvoicedEarnedEntryResponse.model_validate(e) for e in entries])
+
+
+@router.get(
+    "/patients/{patient_id}/receivable-summary",
+    response_model=ApiResponse[PatientReceivableResponse],
+)
+async def get_patient_receivable_summary(
+    patient_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("billing.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PatientReceivableResponse]:
+    """FIN-01/FIN-15 (financial architecture program F4): the
+    authoritative amount this patient actually owes right now, and the
+    net amount to collect today after available credit. See
+    ``PatientReceivableService``'s own docstring for the full
+    bucket-split reasoning."""
+    summary = await PatientReceivableService.get_patient_receivable(db, ctx.clinic_id, patient_id)
+    return ApiResponse(data=PatientReceivableResponse(**summary))

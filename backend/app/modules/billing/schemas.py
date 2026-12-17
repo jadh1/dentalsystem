@@ -562,6 +562,21 @@ class InvoiceListResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PatientReceivableResponse(BaseModel):
+    """FIN-01/FIN-15 (financial architecture program F4): the
+    authoritative patient receivable — see `PatientReceivableService`'s
+    own docstring for the full bucket-split reasoning.
+    """
+
+    patient_id: UUID
+    invoiced_open_balance: Decimal  # Σ open balance of every issued invoice
+    uninvoiced_gross: Decimal  # Σ gross of uninvoiced entries + draft manual lines
+    receivable: Decimal  # invoiced_open_balance + uninvoiced_gross
+    available_credit: Decimal  # unreserved on-account balance
+    net_due: Decimal  # max(0, receivable − available_credit) — collect this today
+    credit_surplus: Decimal  # max(0, available_credit − receivable)
+
+
 # ============================================================================
 # Workflow Schemas
 # ============================================================================

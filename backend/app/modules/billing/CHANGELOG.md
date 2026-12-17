@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- feat(FIN-01/FIN-15, financial architecture program F4): `PatientReceivableService
+  .get_patient_receivable` + `GET /patients/{id}/receivable-summary` — the authoritative patient
+  receivable, invoice-linkage-aware (lives here, not payments, per ADR 0010 — see this module's
+  own CLAUDE.md gotcha for the full bucket-split reasoning). Closes FIN-15 (a manual invoice
+  charge with no earned entry now counts) and completes FIN-01's invoice-aware half (payments'
+  own ledger fix only covered the tax-inclusive, non-invoice-aware part). Tests:
+  `tests/test_patient_receivable.py`, exercising the canonical program's own worked scenarios.
+
 - feat(FIN-13, financial architecture program F3/§4): new `on_treatment_reversed` handler for
   `odontogram.treatment.reversed`. Finds the treatment's linked `InvoiceItem` (if any) via
   `PatientEarnedEntry` (billing already depends on payments). No link → no-op. Linked to a

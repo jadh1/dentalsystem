@@ -1704,6 +1704,18 @@ export interface Invoice {
   credit_note_for?: InvoiceBrief
 }
 
+// FIN-01/FIN-15 (financial architecture program F4): the authoritative
+// patient receivable -- GET /billing/patients/{id}/receivable-summary.
+export interface PatientReceivableSummary {
+  patient_id: string
+  invoiced_open_balance: number
+  uninvoiced_gross: number
+  receivable: number
+  available_credit: number
+  net_due: number
+  credit_surplus: number
+}
+
 export interface InvoiceDetail extends Invoice {
   items: InvoiceItem[]
   invoice_payments: InvoicePayment[]

@@ -744,6 +744,121 @@ class InvoiceItemService:
         await resync_invoiced_quantities(db, invoice.clinic_id, [budget_item_id])
 
 
+class PatientReceivableService:
+    """The authoritative patient receivable (financial architecture program
+    F4 — FIN-01's invoice-aware half, FIN-15).
+
+    Lives in billing, not payments, because the correct figure needs
+    invoice-linkage awareness (an issued invoice's own open balance;
+    whether a draft invoice's manual line has ever been linked to an
+    earned entry) *alongside* earned entries — payments must never
+    import billing (ADR 0010), so this is the legal direction; billing
+    already depends on payments and already imports ``PatientEarnedEntry``
+    for DIR-01's own ``list_uninvoiced_earned_entries``.
+
+    §2's bucket split, implemented exactly:
+
+    - **Invoiced** bucket: Σ open balance (``compute_paid_summaries_
+      for_invoices``'s own ``balance_due`` — total minus payments minus
+      proportional refunds) of every **issued** invoice for this patient.
+      Credit notes are deliberately excluded here — netting an issued
+      credit note into receivable needs its own settlement bookkeeping
+      (FIN-06, F5), not yet built; counting its raw total as debt here
+      would be wrong, not merely incomplete.
+    - **Uninvoiced** bucket: Σ gross of every uninvoiced earned entry
+      (``InvoiceItemService.list_uninvoiced_earned_entries`` — already
+      patient-scoped, never a clinic-wide aggregate, same gotcha as that
+      method) *plus* Σ gross of every **draft** invoice's manual lines
+      (``earned_entry_id IS NULL`` and ``budget_item_id IS NULL`` — a
+      line with neither is the FIN-15 case: a charge that exists on an
+      invoice but nowhere in ``PatientEarnedEntry``, invisible to
+      payments' own ledger). A draft invoice's underlying charge must
+      never disappear from the patient's balance just because it hasn't
+      been issued yet.
+
+    Both are **tax-inclusive** — uninvoiced earned entries use each
+    entry's own frozen ``vat_rate`` (zeroed when the org's
+    ``taxation_enabled`` flag is off, exactly as ``InvoiceService
+    .calculate_item_totals`` already treats a fresh line); draft manual
+    lines already store a tax-inclusive ``line_total`` directly.
+
+    ``net_due`` is receivable minus the patient's available unrestricted
+    credit (on-account balance not yet reserved/reassigned) — the
+    "amount to actually collect right now" a reception screen needs,
+    never the two raw numbers left for staff to subtract mentally.
+    """
+
+    @staticmethod
+    async def get_patient_receivable(db: AsyncSession, clinic_id: UUID, patient_id: UUID) -> dict:
+        from app.modules.payments.models import PaymentAllocation
+
+        issued_invoice_ids_result = await db.execute(
+            select(Invoice.id).where(
+                Invoice.clinic_id == clinic_id,
+                Invoice.patient_id == patient_id,
+                Invoice.status.in_(["issued", "partial", "paid"]),
+                Invoice.credit_note_for_id.is_(None),
+            )
+        )
+        issued_invoice_ids = [row[0] for row in issued_invoice_ids_result.all()]
+        paid_summaries = await compute_paid_summaries_for_invoices(
+            db, clinic_id, issued_invoice_ids
+        )
+        invoiced_open_balance = sum(
+            (balance_due for _, balance_due in paid_summaries.values()), Decimal("0")
+        )
+
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        uninvoiced_entries = await InvoiceItemService.list_uninvoiced_earned_entries(
+            db, clinic_id, patient_id
+        )
+        uninvoiced_earned_gross = Decimal("0")
+        for entry in uninvoiced_entries:
+            rate = (
+                entry.vat_rate
+                if (taxation_enabled and entry.vat_rate is not None)
+                else Decimal("0")
+            )
+            uninvoiced_earned_gross += entry.amount + (entry.amount * rate / Decimal("100"))
+
+        draft_manual_total_row = await db.execute(
+            select(func.coalesce(func.sum(InvoiceItem.line_total), Decimal("0")))
+            .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+            .where(
+                Invoice.clinic_id == clinic_id,
+                Invoice.patient_id == patient_id,
+                Invoice.status == "draft",
+                InvoiceItem.earned_entry_id.is_(None),
+                InvoiceItem.budget_item_id.is_(None),
+            )
+        )
+        draft_manual_gross: Decimal = draft_manual_total_row.scalar_one()
+
+        uninvoiced_total = uninvoiced_earned_gross + draft_manual_gross
+        receivable = invoiced_open_balance + uninvoiced_total
+
+        available_credit_row = await db.execute(
+            select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
+            .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
+            .where(
+                PaymentModel.clinic_id == clinic_id,
+                PaymentModel.patient_id == patient_id,
+                PaymentAllocation.target_type == "on_account",
+            )
+        )
+        available_credit: Decimal = available_credit_row.scalar_one()
+
+        return {
+            "patient_id": patient_id,
+            "invoiced_open_balance": invoiced_open_balance,
+            "uninvoiced_gross": uninvoiced_total,
+            "receivable": receivable,
+            "available_credit": available_credit,
+            "net_due": max(Decimal("0"), receivable - available_credit),
+            "credit_surplus": max(Decimal("0"), available_credit - receivable),
+        }
+
+
 class InvoiceService:
     """Service for invoice operations."""
 
