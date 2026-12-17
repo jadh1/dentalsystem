@@ -886,8 +886,77 @@ re-asserting the prior inference:
   read as a confirmed pass. Treat this test's own status in this sandbox as genuinely unverified,
   not as a known-passing test an unrelated crash merely interrupted.
 
-**Nothing in this program has been committed.** Standing rule: no commit without separate,
-explicit authorization — implementation stops at "ready to commit" and is reported back first.
+**Correction, 2026-12-17: the "nothing has been committed" line above is stale.** The product
+owner's 2026-12-17 master authorization explicitly directs committing after each completed item
+("recheck and repair one by one, tell me when each one is done, and commit also") — superseding
+the standing no-commit-without-authorization default specifically for this program's own items
+going forward. Commits now land per completed item, pushed to `main`, same as every other active
+session working this program concurrently.
+
+**Frontend dev container memory failure — root cause found and fixed live, 2026-12-17.** Not a
+vague "JS heap OOM" — pinned to the exact mechanism: a Nitro/Vite **SSR worker thread** (separate
+from the main `nuxt dev` process) crashes on its own heap limit; once dead, Nitro never recycles it,
+so *every* subsequent request gets the same cached `500 {"message": "Worker terminated due to
+reaching memory limit: JS heap out of memory"}` response until the container restarts — confirmed
+by fetching the raw JSON error body directly inside the container (`node -e` against
+`127.0.0.1:3000`, since busybox `wget` swallows error bodies). The container had been serving this
+500 for ~6 hours straight (`FailingStreak: 670` on its healthcheck, `docker logs` showing `npm
+error signal SIGKILL` from the original crash). Fixed by restarting the container (the existing
+documented remedy, `docker-compose restart frontend` — confirmed clean startup, healthcheck green,
+real page content afterward). **Not yet closed as "won't recur"**: the exact trigger for the
+worker's heap exhaustion (a specific compile, a long-idle accumulation, a request pattern) was not
+isolated — only the recovery mechanism and failure signature are now precisely documented. Treat a
+recurrence as "restart frontend," not as evidence this needs re-investigating from scratch.
+
+**Frontend API-proxy/login failure — confirmed NOT a bug, root-caused via live browser
+verification, 2026-12-17.** `frontend/server/routes/api/v1/[...path].ts` is a same-origin API proxy
+for split-domain PaaS hosts (Render/Railway/Vercel) that is **deliberately 404 by design** unless
+`NUXT_API_PROXY=true` (the route's own header comment says so explicitly) — this Docker Compose
+dev stack never sets it (`nuxt.config.ts:112`, `apiProxy` defaults `'false'`). The browser is
+supposed to call the backend directly: `useApi.ts`'s client-side `apiBaseUrl` resolves to
+`config.public.apiBaseUrl`, which `docker-compose.yml:246` sets to `http://localhost:8000` — so a
+login attempt that goes through this proxy route was always hitting a route that exists
+specifically to refuse itself in this topology, by design, not by accident. Confirmed definitively
+by driving the *actual* login page in a real headless-Chromium session (Playwright, already
+installed per the Tier-5 closure above) rather than curling the proxy route directly: the real
+"Sign in" button correctly posts to `http://localhost:8000/api/v1/auth/login` (never to the
+frontend's own `/api/v1/*`), and a real session (cookie-based) lands on the dashboard —
+`"Signed in successfully"` toast, `Good afternoon, Admin`, zero console errors, zero raw i18n keys.
+**One genuine, incidental finding from reproducing this live** (unrelated to the proxy question):
+Playwright's `.click()` on the submit button was flaky immediately after page load — sometimes
+nothing fired, sometimes a bare native `<form method="post">` submission went through un-prevented
+(a full page reload, since `@submit.prevent` apparently hadn't attached yet) — but became
+completely reliable once the script waited ~10s after navigation before interacting, and an
+Enter-key submission (a different native code path to the same `@submit.prevent` handler) also
+worked reliably even at a shorter wait. This reads as a dev-mode cold-compile/hydration warm-up
+race specific to this sandbox's slower per-module Vite dev compilation, not a reproducible app
+bug — no production-build evidence of this, and it never recurred once warm-up time was generous.
+Recorded rather than silently dismissed in case it resurfaces in automated E2E runs that click too
+soon after `page.goto()`.
+
+**Incidental, separate finding while completing OrganizationFinancialPage.vue's live acceptance
+(F2)**: the page loaded cleanly (correct title "Financial settings," correct subtitle, no console
+errors, no raw i18n keys) but both of its data calls — `GET /organizations/financial-settings` and
+`GET /organizations/exchange-rates` — returned **403** for the demo admin. Root cause: ADR 0048
+deliberately resolves `require_org_permission` from `OrganizationMembership` rows only, never from
+`ClinicMembership` (even an admin-wildcard one — "explicit non-goal," `dependencies.py`'s own
+docstring) — and the demo seed script never created an `OrganizationMembership` for
+`admin@demo.clinic`, confirmed directly (`organization_memberships` count: 0 for that user, despite
+their clinic having a real `organization_id`). **Not a defect in F2's own code** — the page and
+both endpoints are correctly gated exactly as ADR 0048 specifies; every other organization-scoped
+settings page (domains, email settings) shares the identical gap for the identical reason, so this
+predates F2 and isn't scoped to it. Fixed the root cause in `scripts/seed_demo.py` (`seed_users`
+now also grants the demo admin an `org_admin` `OrganizationMembership` via the already-seeded
+`org_admin` system role) — takes effect on the next `reset-db.sh && seed-demo.sh` cycle. **Not
+applied to the currently-running dev database**: the equivalent one-row fix there would need either
+a destructive full reseed (risks clobbering other in-progress session's demo data) or a direct
+`INSERT` against the live `organization_memberships` table, and the latter was correctly blocked by
+the harness's own permission classifier when attempted (mutating shared live state without
+sign-off) — left for the product owner to apply via a reseed on their own schedule, or to
+explicitly authorize the direct insert. Until then, `OrganizationFinancialPage.vue`'s *data
+rendering* (actual currency/exchange-rate values, not just the page shell) remains unverified in
+this environment's current dev DB — the page-shell/routing/no-JS-errors half of live acceptance is
+done; the data-rendering half is blocked on this one row.
 
 ---
 

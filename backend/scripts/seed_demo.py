@@ -30,13 +30,21 @@ import argparse
 import asyncio
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
+from uuid import UUID
 
 from fastapi import FastAPI
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth.models import Clinic, ClinicMembership, Organization, User
+from app.core.auth.models import (
+    Clinic,
+    ClinicMembership,
+    Organization,
+    OrganizationMembership,
+    Role,
+    User,
+)
 from app.core.auth.rbac import resolve_role_id
 from app.core.auth.service import hash_password
 from app.core.plugins.loader import mount_modules, register_discovered
@@ -282,10 +290,34 @@ async def seed_email_settings(db: AsyncSession, clinic_id) -> str | None:
 
 
 async def seed_users(db: AsyncSession, password_hash: str) -> list[User]:
-    """Create demo users with their clinic memberships."""
+    """Create demo users with their clinic memberships.
+
+    The demo admin also gets an ``OrganizationMembership`` (``org_admin``,
+    ADR 0048) alongside their ``ClinicMembership`` — without this, every
+    organization-scoped endpoint (``require_org_permission``, e.g.
+    `/organizations/financial-settings`, `/organizations/exchange-rates`,
+    the domains/email-settings pages) 403s for the demo admin even though
+    they are the clinic's own admin, because `get_organization_context` is
+    deliberately resolved from `OrganizationMembership` only — never from
+    `ClinicMembership`, even an admin-wildcard one (ADR 0048 §4's explicit
+    non-goal). Confirmed live: a fresh demo seed had zero
+    `organization_memberships` rows for `admin@demo.clinic`, so
+    `OrganizationFinancialPage.vue` (and its domains/email-settings
+    siblings) rendered empty — not a bug in those pages, a seed gap found
+    while completing their live browser acceptance."""
     from app.core.auth.seed_rbac import seed_rbac
 
     await seed_rbac(db)
+    clinic = await db.get(Clinic, CLINIC_ID)
+    org_admin_role_id: UUID | None = None
+    if clinic is not None and clinic.organization_id is not None:
+        org_admin_role_id = await db.scalar(
+            select(Role.id).where(
+                Role.name == "org_admin",
+                Role.scope == "organization",
+                Role.organization_id.is_(None),
+            )
+        )
     users: list[User] = []
     for user_data in get_users_data():
         user = User(
@@ -310,6 +342,16 @@ async def seed_users(db: AsyncSession, password_hash: str) -> list[User]:
                 role_id=await resolve_role_id(db, CLINIC_ID, user_data["role"]),
             )
         )
+
+        if user_data["role"] == "admin" and org_admin_role_id is not None and clinic is not None:
+            db.add(
+                OrganizationMembership(
+                    user_id=user_data["id"],
+                    organization_id=clinic.organization_id,
+                    role_id=org_admin_role_id,
+                )
+            )
+
         print(f"  Created user: {user.email} ({user_data['role']})")
 
     await db.flush()
