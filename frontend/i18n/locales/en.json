@@ -1674,6 +1674,39 @@
         "fetchFailed": "Could not load email settings",
         "saveFailed": "Could not save email settings"
       }
+    },
+    "organizationFinancial": {
+      "title": "Financial settings",
+      "description": "Configure your organization's base and secondary currency, taxation policy, and exchange-rate history.",
+      "accessDenied": "You don't have organization-admin access here.",
+      "currencyTitle": "Currency",
+      "baseCurrency": "Base currency",
+      "baseCurrencyHelp": "The organization's authoritative currency. Clinics inherit this unless they explicitly override it. Cannot be changed once the organization has any recorded financial activity.",
+      "baseCurrencyChangeWarning": "Changing the base currency is blocked once this organization has any recorded financial activity (earned entries, payments, issued invoices, accepted budgets, expenses, or treasury movements).",
+      "secondaryCurrency": "Secondary currency (optional)",
+      "secondaryCurrencyHelp": "An optional second currency for mixed-currency checkout and exchange-rate tracking. Leave empty if this organization only uses its base currency.",
+      "taxationEnabled": "Taxation enabled",
+      "taxationEnabledHelp": "When off, every new invoice and budget line is charged 0% tax, regardless of its VAT type. Existing lines already priced are never changed retroactively — turning this back on only affects new lines.",
+      "displayMode": "Currency display",
+      "displayModeHelp": "Whether amounts are shown in the base currency alone, or alongside the secondary currency's equivalent. Independent of which currencies you actually accept at checkout.",
+      "displayModeSingle": "Base currency only",
+      "displayModeDual": "Base + secondary currency",
+      "saved": "Financial settings saved",
+      "exchangeRatesTitle": "Exchange rate history",
+      "exchangeRatesDescription": "A record of exchange rates between the base and secondary currency. Append-only — a correction is a new row with a later effective date, never an edit.",
+      "addRate": "Record rate",
+      "noSecondaryCurrency": "Set a secondary currency above to start recording exchange rates.",
+      "noRates": "No exchange rates recorded yet.",
+      "effectiveFrom": "Effective from",
+      "rate": "Rate",
+      "rateHelp": "How many {secondary} for 1 {base}.",
+      "rateSaved": "Exchange rate recorded",
+      "errors": {
+        "fetchFailed": "Could not load financial settings",
+        "saveFailed": "Could not save financial settings",
+        "ratesFetchFailed": "Could not load exchange rate history",
+        "rateSaveFailed": "Could not record exchange rate"
+      }
     }
   },
   "selector": {

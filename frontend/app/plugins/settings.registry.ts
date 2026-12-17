@@ -129,6 +129,24 @@ export default defineNuxtPlugin(() => {
     order: 42
   })
 
+  // Financial architecture program F2 (CUR-01/CUR-06/§7/§10): the
+  // frontend half of `/api/v1/organizations/financial-settings` and
+  // `/api/v1/organizations/exchange-rates`, which shipped
+  // backend-complete with no UI (same backend-first precedent as
+  // B19/roles and organization-email above). Same self-gating shape as
+  // OrganizationDomainsPage.vue — no `permission:` gate here either,
+  // for the identical reason.
+  registerSettingsPage({
+    path: 'organization-financial',
+    category: 'people',
+    labelKey: 'settings.organizationFinancial.title',
+    descriptionKey: 'settings.organizationFinancial.description',
+    icon: 'i-lucide-coins',
+    component: () => import('~/components/settings/pages/OrganizationFinancialPage.vue'),
+    searchKeywords: ['currency', 'عملة', 'devise', 'tax', 'ضريبة', 'taxe', 'vat', 'exchange rate', 'سعر الصرف', 'taux de change'],
+    order: 43
+  })
+
   // B12 — frontend for the existing core/agents approval queue
   // (agents.supervise). Grouped with copilot's own settings entry
   // (category 'integrations') since it's the human-review side of the

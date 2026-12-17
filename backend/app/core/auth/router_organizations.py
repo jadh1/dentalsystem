@@ -278,6 +278,7 @@ class OrganizationFinancialSettingsResponse(BaseModel):
     base_currency: str
     secondary_currency: str | None
     taxation_enabled: bool
+    currency_display_mode: str
 
 
 class OrganizationFinancialSettingsUpdate(BaseModel):
@@ -294,6 +295,7 @@ class OrganizationFinancialSettingsUpdate(BaseModel):
     base_currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
     secondary_currency: str | None = Field(default=None, pattern="^([A-Z]{3})?$")
     taxation_enabled: bool | None = None
+    currency_display_mode: Literal["single", "dual"] | None = None
 
     @field_validator("secondary_currency")
     @classmethod
@@ -326,7 +328,12 @@ async def get_organization_financial_settings(
     """The organization's base/secondary currency (``Organization``
     itself, financial architecture program F2) and taxation policy
     (``OrganizationFinancialSettings``, lazily created on first read —
-    no row is the "taxation enabled" default state)."""
+    no row is the "taxation disabled" default state for any
+    organization created after migration ``0023``; every organization
+    that already existed at that migration was explicitly backfilled
+    with its own ``taxation_enabled=true`` row, so this lazy-create
+    path can only ever apply the new off-by-default behavior to a
+    genuinely new organization)."""
     org = ctx.organization
     settings = await _get_or_create_financial_settings(db, ctx.organization_id)
     await db.commit()
@@ -336,6 +343,7 @@ async def get_organization_financial_settings(
             base_currency=org.base_currency,
             secondary_currency=org.secondary_currency,
             taxation_enabled=settings.taxation_enabled,
+            currency_display_mode=settings.currency_display_mode,
         )
     )
 
@@ -392,9 +400,32 @@ async def update_organization_financial_settings(
                 detail="secondary_currency cannot equal base_currency",
             )
         org.secondary_currency = secondary
+        # Clearing the secondary currency while display mode is "dual"
+        # (or being set to "dual" in this same request) would otherwise
+        # leave nothing to show alongside the base currency — revert to
+        # "single" automatically rather than leaving an inconsistent
+        # state the dual-currency check above didn't anticipate (it only
+        # sees data.currency_display_mode when the caller sent it).
+        if secondary is None and settings.currency_display_mode == "dual":
+            settings.currency_display_mode = "single"
 
     if data.taxation_enabled is not None:
         settings.taxation_enabled = data.taxation_enabled
+
+    if data.currency_display_mode is not None:
+        effective_secondary = (
+            secondary if "secondary_currency" in update_fields else org.secondary_currency
+        )
+        if data.currency_display_mode == "dual" and effective_secondary is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    "currency_display_mode cannot be 'dual' without a configured "
+                    "secondary_currency — there is nothing to show alongside the "
+                    "base currency"
+                ),
+            )
+        settings.currency_display_mode = data.currency_display_mode
 
     await event_bus.publish(
         EventType.ORGANIZATION_SETTINGS_UPDATED,
@@ -403,7 +434,13 @@ async def update_organization_financial_settings(
             "changes": {
                 k: v
                 for k, v in update_fields.items()
-                if k in ("base_currency", "secondary_currency", "taxation_enabled")
+                if k
+                in (
+                    "base_currency",
+                    "secondary_currency",
+                    "taxation_enabled",
+                    "currency_display_mode",
+                )
             },
             "changed_by": str(ctx.user_id),
         },
@@ -418,6 +455,7 @@ async def update_organization_financial_settings(
             base_currency=org.base_currency,
             secondary_currency=org.secondary_currency,
             taxation_enabled=settings.taxation_enabled,
+            currency_display_mode=settings.currency_display_mode,
         )
     )
 

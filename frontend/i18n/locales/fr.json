@@ -1657,6 +1657,39 @@
         "fetchFailed": "Impossible de charger les paramètres d'e-mail",
         "saveFailed": "Impossible d'enregistrer les paramètres d'e-mail"
       }
+    },
+    "organizationFinancial": {
+      "title": "Paramètres financiers",
+      "description": "Configurez la devise de base et secondaire de votre organisation, la politique de taxation, et l'historique des taux de change.",
+      "accessDenied": "Vous n'avez pas d'accès administrateur d'organisation ici.",
+      "currencyTitle": "Devise",
+      "baseCurrency": "Devise de base",
+      "baseCurrencyHelp": "La devise de référence de l'organisation. Les cliniques l'héritent sauf si elles la remplacent explicitement. Ne peut plus être modifiée dès que l'organisation a une activité financière enregistrée.",
+      "baseCurrencyChangeWarning": "La modification de la devise de base est bloquée dès que cette organisation a une activité financière enregistrée (écritures acquises, paiements, factures émises, devis acceptés, dépenses ou mouvements de trésorerie).",
+      "secondaryCurrency": "Devise secondaire (optionnel)",
+      "secondaryCurrencyHelp": "Une seconde devise optionnelle pour l'encaissement multi-devises et le suivi des taux de change. Laissez vide si cette organisation n'utilise que sa devise de base.",
+      "taxationEnabled": "Taxation activée",
+      "taxationEnabledHelp": "Si désactivé, chaque nouvelle ligne de facture et de devis est taxée à 0 %, quel que soit son type de TVA. Les lignes déjà tarifées ne sont jamais modifiées rétroactivement — réactiver ceci n'affecte que les nouvelles lignes.",
+      "displayMode": "Affichage de la devise",
+      "displayModeHelp": "Indique si les montants sont affichés uniquement dans la devise de base, ou accompagnés de leur équivalent dans la devise secondaire. Indépendant des devises réellement acceptées à l'encaissement.",
+      "displayModeSingle": "Devise de base uniquement",
+      "displayModeDual": "Devise de base + secondaire",
+      "saved": "Paramètres financiers enregistrés",
+      "exchangeRatesTitle": "Historique des taux de change",
+      "exchangeRatesDescription": "Un enregistrement des taux de change entre la devise de base et la devise secondaire. Ajout seul — une correction est une nouvelle ligne avec une date d'effet ultérieure, jamais une modification.",
+      "addRate": "Enregistrer un taux",
+      "noSecondaryCurrency": "Définissez une devise secondaire ci-dessus pour commencer à enregistrer des taux de change.",
+      "noRates": "Aucun taux de change enregistré pour l'instant.",
+      "effectiveFrom": "En vigueur à partir de",
+      "rate": "Taux",
+      "rateHelp": "Combien de {secondary} pour 1 {base}.",
+      "rateSaved": "Taux de change enregistré",
+      "errors": {
+        "fetchFailed": "Impossible de charger les paramètres financiers",
+        "saveFailed": "Impossible d'enregistrer les paramètres financiers",
+        "ratesFetchFailed": "Impossible de charger l'historique des taux de change",
+        "rateSaveFailed": "Impossible d'enregistrer le taux de change"
+      }
     }
   },
   "selector": {

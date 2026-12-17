@@ -118,13 +118,32 @@ class OrganizationFinancialSettings(Base, TimestampMixin):
     The stored classification (``vat_type_id``, ``VatType.rate``) is
     never mutated by this flag; only the calculation's output is
     overridden for as long as it is ``False``.
+
+    ``currency_display_mode`` (added 2026-12-17, migration
+    ``0024_currency_display_mode``) is a persistent display preference —
+    ``"single"`` (base currency only) or ``"dual"`` (base + secondary
+    equivalent shown together) — completely independent of which
+    currencies a clinic actually *accepts* at checkout (CUR-04/§11).
+    Defaults ``"single"``: dual display is an opt-in enhancement, never
+    a surprise default. This is the foundation column only; F7 is where
+    every money-rendering surface in the app is made to actually read
+    and apply it.
     """
 
     __tablename__ = "organization_financial_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "currency_display_mode IN ('single', 'dual')",
+            name="ck_currency_display_mode_valid",
+        ),
+    )
 
     organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
     taxation_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    currency_display_mode: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="single", server_default=text("'single'")
     )
 
 

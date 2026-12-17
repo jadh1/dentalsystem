@@ -253,6 +253,80 @@ async def test_put_financial_settings_rejects_secondary_equal_to_base(
 
 
 # ---------------------------------------------------------------------------
+# PUT /financial-settings — currency_display_mode (2026-12-17 correction):
+# a display preference, independent of which currencies are accepted at
+# checkout. Foundation only — full app-wide adoption is F7.
+# ---------------------------------------------------------------------------
+
+
+async def test_get_financial_settings_defaults_display_mode_to_single(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    org = await _org(db_session)
+    user = await _org_admin(db_session, org, "fin-admin-display-1@test.clinic")
+
+    response = await client.get(
+        "/api/v1/organizations/financial-settings", headers=_headers(user)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["currency_display_mode"] == "single"
+
+
+async def test_put_financial_settings_rejects_dual_display_without_secondary_currency(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    org = await _org(db_session)
+    user = await _org_admin(db_session, org, "fin-admin-display-2@test.clinic")
+
+    response = await client.put(
+        "/api/v1/organizations/financial-settings",
+        json={"currency_display_mode": "dual"},
+        headers=_headers(user),
+    )
+    assert response.status_code == 422, response.text
+
+
+async def test_put_financial_settings_accepts_dual_display_with_secondary_currency(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    org = await _org(db_session)
+    user = await _org_admin(db_session, org, "fin-admin-display-3@test.clinic")
+
+    response = await client.put(
+        "/api/v1/organizations/financial-settings",
+        json={"secondary_currency": "LBP", "currency_display_mode": "dual"},
+        headers=_headers(user),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["currency_display_mode"] == "dual"
+
+
+async def test_put_financial_settings_clearing_secondary_currency_reverts_dual_to_single(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    org = await _org(db_session)
+    user = await _org_admin(db_session, org, "fin-admin-display-4@test.clinic")
+    headers = _headers(user)
+
+    setup = await client.put(
+        "/api/v1/organizations/financial-settings",
+        json={"secondary_currency": "LBP", "currency_display_mode": "dual"},
+        headers=headers,
+    )
+    assert setup.json()["data"]["currency_display_mode"] == "dual"
+
+    response = await client.put(
+        "/api/v1/organizations/financial-settings",
+        json={"secondary_currency": ""},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["secondary_currency"] is None
+    assert data["currency_display_mode"] == "single"
+
+
+# ---------------------------------------------------------------------------
 # PUT /financial-settings — base_currency protection (§7)
 # ---------------------------------------------------------------------------
 
