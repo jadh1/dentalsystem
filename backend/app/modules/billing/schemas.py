@@ -480,6 +480,10 @@ class InvoiceResponse(BaseModel):
     billing_address: dict | None
     billing_email: str | None
 
+    # CUR-08: null for a still-unissued draft (follows the clinic's current
+    # currency live); snapshotted, immutable once issued.
+    currency: str | None
+
     # Totals. ``total_paid`` / ``balance_due`` are computed from
     # ``invoice_payments`` at response build time — the router populates
     # them from ``compute_paid_summary`` rather than reading model

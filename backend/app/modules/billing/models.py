@@ -123,6 +123,16 @@ class Invoice(Base, TimestampMixin):
     )  # {street, city, postal_code, country}
     billing_email: Mapped[str | None] = mapped_column(String(255), default=None)
 
+    # Legal denomination (financial architecture program F4, CUR-08) — null
+    # for drafts, snapshotted at issue time (mirrors billing_name/
+    # billing_tax_id's own null-for-drafts pattern exactly). A fiscal
+    # document's total must be expressed in the currency it was actually
+    # issued in, immutably — this is what lets a later clinic currency
+    # override change without retroactively relabeling an old invoice's
+    # already-issued total. `effective_currency(clinic)` is still the
+    # live fallback for a draft that hasn't been issued yet.
+    currency: Mapped[str | None] = mapped_column(String(3), default=None)
+
     # Totals (Decimal for money). `total_paid` and `balance_due` are no
     # longer stored — they are computed from ``InvoicePayment`` minus
     # proportional refunds via ``BillingService.invoice_paid_summary``.

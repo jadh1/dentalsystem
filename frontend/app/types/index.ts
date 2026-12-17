@@ -1671,6 +1671,8 @@ export interface Invoice {
   billing_tax_id?: string
   billing_address?: BillingAddress
   billing_email?: string
+  // CUR-08: null for a still-unissued draft; snapshotted, immutable once issued.
+  currency: string | null
   // Totals
   subtotal: number
   total_discount: number

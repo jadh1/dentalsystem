@@ -141,10 +141,14 @@ class InvoicePDFService:
         # Determine if this is a credit note
         is_credit_note = invoice.credit_note_for_id is not None
 
-        # Format currency from clinic.currency, locale derived from language.
+        # Format currency, locale derived from language. CUR-08: an issued
+        # document's own snapshotted currency is authoritative — it must
+        # never re-render in whatever the clinic's currency happens to be
+        # *today* if that changed since issuance. Only a still-unissued
+        # draft (no snapshot yet) falls back to the live clinic setting.
         money_locale = _LOCALE_BY_LANG.get(locale, "es_ES")
 
-        clinic_currency = effective_currency(clinic)
+        clinic_currency = invoice.currency or effective_currency(clinic)
 
         def format_currency(amount: Decimal) -> str:
             return _fmt_currency(amount, clinic_currency, locale=money_locale)

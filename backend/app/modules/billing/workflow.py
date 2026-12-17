@@ -174,6 +174,15 @@ class InvoiceWorkflowService:
             invoice.billing_address = patient.billing_address
             invoice.billing_email = patient.billing_email or patient.email
 
+        # CUR-08: snapshot the legal denomination at issue time, once.
+        # A credit note already inherited this at creation (see
+        # create_credit_note) — never overwritten here even if this is
+        # its first issue, so it keeps tracking the original invoice.
+        if invoice.currency is None:
+            from app.core.utils.currency import effective_currency
+
+            invoice.currency = effective_currency(invoice.clinic)
+
         # Validate billing data completeness.
         #
         # ``billing_tax_id`` is required by default for plain invoicing, but
@@ -619,6 +628,14 @@ class InvoiceWorkflowService:
             billing_tax_id=original_invoice.billing_tax_id,
             billing_address=original_invoice.billing_address,
             billing_email=original_invoice.billing_email,
+            # CUR-08: inherited at creation, not deferred to this credit
+            # note's own issue time — a credit note must always preserve
+            # the denomination of the document it corrects, even if the
+            # clinic's currency changes in between. `None` only for a
+            # pre-CUR-08 original invoice that was never snapshotted;
+            # falls back to the clinic's current currency at this credit
+            # note's own issue time, same as any other draft.
+            currency=original_invoice.currency,
             internal_notes=f"Nota de crédito por: {reason}",
             public_notes=f"Rectificación de factura {original_invoice.invoice_number}",
             created_by=created_by,
