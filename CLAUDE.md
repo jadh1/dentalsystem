@@ -627,6 +627,39 @@ calendar items, the WhatsApp platform-admin frontend, `TreatmentMultiSelector`, 
 identified by the parallel reconciliation pass but — per that pass's own status at the time —
 had not yet been authorized for work to begin.
 
+**Tier 3 reconciled against current code, 2026-12-17** (the literal original "items 15-24"
+numbering this list once used could not be recovered from any artifact or git history still
+accessible — documented as unrecoverable rather than guessed; every item below is preserved under
+its own existing canonical identifier instead). Each item was independently re-verified against
+source, not trusted from a prior label — none were found stale; the code matches what's already
+written here and in each module's own CLAUDE.md:
+- **Org-slug unique sender addresses** — not started. No `Organization.slug` column exists at
+  all; sender-address gating today is domain-level only (`is_allowed_sender_domain`,
+  `core/email/service.py`), with no mechanism enforcing a per-org unique local-part.
+- **Periodontogram PR-3 handlers** — done (2026-12-16 session).
+- **Calendar items ("Cal.1-6", the numbered identifiers the master reconciliation report's Q.39
+  actually uses — recovered and preserved here since "calendar items 18-21" above was always a
+  reference to this same set under a different numbering)**: Cal.1 Lebanese/country public-holiday
+  retrieval, Cal.2 centralized auto-refreshing holiday registry, Cal.3 local holiday caching +
+  manual correction, Cal.4 organization/location-specific holiday-aware closures, Cal.5
+  calendar-native reminders/alarms on synced events, Cal.6 proactive reconnection alerts on a
+  calendar-connection error — **all six confirmed not started** (zero code; `calendar_sync`'s own
+  CLAUDE.md already states this directly). All six are SC-3 scope and stay gated behind the
+  sequencing rule above — not touched. (The dual-provider Google/Microsoft sync engine itself —
+  connections, reassignment, dedup, OAuth refresh/retry — is explicitly *not* part of Cal.1-6 and
+  is confirmed already complete, unaffected by this gate.)
+- **OdontogramChart/TreatmentBar RBAC audit** — done (2026-12-16 session).
+- **WhatsApp platform-admin frontend** — not started; backend-only. The gating permissions
+  (`platform.whatsapp_quota.*`/`platform.whatsapp_usage.*`) and their endpoints are real and
+  already shipped (`whatsapp_kapso/router.py`); zero frontend consumes them. The module's own
+  CLAUDE.md already says so in two places.
+- **`TreatmentMultiSelector`** — exists as a fully-built, zero-consumer component, not a stub and
+  not simple dead code: git history shows it briefly had a real second purpose (bulk-adding
+  catalog treatments to a plan) that was removed hours after being added, with no ADR and no
+  replacement capability — today's add-treatment flow is strictly one-at-a-time, with no bulk
+  backend endpoint either. A genuine, still-open product decision (restore bulk-add, or accept
+  one-at-a-time as final) — not an engineering task to just "finish."
+
 ### Ownership — who closes what (2026-12-16)
 
 The product owner asked explicitly who is responsible for each remaining item on the backlog
@@ -674,6 +707,109 @@ already has an established escape convention for exactly this case (`{'@'}`, use
 `frontend/i18n/locales/pt-BR.json` and `leads`' locale files) that this session's own earlier edit
 simply didn't follow. Fixed by escaping to `you{'@'}example.com` / `vous{'@'}exemple.com` in all
 three files; confirmed live — login page renders real text, zero locale/IPC errors since.
+
+---
+
+### Financial architecture program (F1–F3 in progress, 2026-12-17)
+
+Full canonical tracking doc (41 tracking identifiers, worked examples, schema, full evidence
+tables): `financial-architecture-program.md`, published artifact
+`https://claude.ai/code/artifact/ceaa22ce-3fea-4306-870e-cb26bbbff92e`. This section is a status
+summary only — the artifact is the source of truth for formulas, schemas, and per-item evidence.
+
+**Program origin**: the Dec-8 audit (identified 2026-12-16, see the Ownership table above) found 4
+overlapping financial views and 12 numbered findings (FIN-01..FIN-12) plus 9 simplification
+recommendations. Explicitly authorized by the product owner to proceed phase-by-phase (F0–F9)
+without stopping for routine technical decisions; stop only for genuine new product decisions,
+irreversible operations, security risk, production actions, or unresolvable blockers.
+
+**F1/F2 — 10 corrections, all done, 2026-12-17:**
+1. Taxation now defaults **off** for new organizations (`OrganizationFinancialSettings
+   .taxation_enabled`); every pre-existing org explicitly backfilled to `true` first
+   (migration `0023`) so the default flip only affects genuinely new rows — the established
+   preserve-effective-value-before-flipping-default pattern from migrations 0018/0021. A clinic
+   with no organization at all still defaults to taxed (`taxation_enabled_for_clinic` in
+   `core/utils/taxation.py` distinguishes "no org" from "org has no settings row").
+2. `Clinic.currency` can no longer be set to a value that contradicts the owning org's
+   `base_currency`/`secondary_currency` — 422 rejection in `update_clinic_metadata`
+   (`core/auth/router.py`), 5 new tests.
+3. Persistent single/dual currency display preference — foundation built:
+   `OrganizationFinancialSettings.currency_display_mode` (migration `0024`, CHECK constraint),
+   settings endpoint + `OrganizationFinancialPage.vue` UI, auto-revert to single when the
+   secondary currency is cleared. Full adoption across every money-rendering surface is F7 scope,
+   not yet done.
+4. Base-currency-change concurrency protection — the prior design was a lock nothing else ever
+   took. Rebuilt as a real Postgres advisory-lock mechanism: core migration `0025` defines
+   `fn_lock_org_currency_change()` (exclusive `pg_advisory_xact_lock`, taken by the
+   currency-change endpoint); 5 new per-module migrations (`payments`, `billing`, `budget`,
+   `expenses`, `treasury`, each `depends_on=("0025",)`) add a trigger taking the matching
+   **shared** lock on every insert, so a currency change now genuinely waits for in-flight
+   writers and blocks new ones. Proven with real two-Postgres-connection timing tests
+   (`test_organization_currency_concurrency.py`, `alembic_roundtrip`-marked — `create_all()`-built
+   test schemas have no knowledge of migration-only raw SQL, so this class of test must drive real
+   `alembic upgrade heads`).
+5–7. Receivable formula (payments applied to uninvoiced obligations), card-clearing reconciliation
+   equation (must use only card-settlement movements, not the whole bank balance), and the
+   one-credit-note-can-reference-multiple-invoices question — all three were doc-level design
+   defects in the canonical artifact itself, corrected there (worked example, §6 equation, §4/§7
+   schema). The corresponding code lands in F4–F6, on the original schedule — not done yet.
+8. New currency-formatting regression tests added, including the worked 1 USD = 100,000 LBP
+   example and LBP's zero-decimal handling. Found and tracked (not fixed — F7 scope) a new gap,
+   **CUR-08**: `Invoice` has no currency snapshot, so a clinic's base-currency change after
+   issuance can retroactively change how an old invoice displays.
+9–10. Canonical-doc arithmetic/reference errors fixed; F2's status corrected from an unqualified
+   "verified" to the honest "implementation-complete, live-browser-acceptance pending."
+
+**Tier 3 reconciliation** — done as its own pass against current code; see the "Tier 3 reconciled
+against current code, 2026-12-17" block above. Not blocking F3–F9.
+
+**F3 — direct treatment-to-invoice linkage, budget-free activation, stage-level invoicing:**
+NOT complete. Three of four pieces done:
+- **DIR-01** (direct treatment → invoice linkage) — done. `odontogram.treatment.performed` and
+  `treatment_plan`'s session-completed event now carry `vat_rate` (frozen at treatment-creation
+  time, never re-derived live from the catalog). New `PatientEarnedEntry.vat_rate` (payments,
+  migration `pay_0007`, no FK — payments doesn't depend on odontogram/catalog, same convention as
+  the existing `treatment_id`/`catalog_item_id` columns). New `InvoiceItem.earned_entry_id`
+  (billing, migration `bil_0009`, a real FK — billing depends on payments per ADR 0010, so the
+  link lives on billing's side, not payments'). `InvoiceItemService.create_from_earned_entry` is a
+  pure link — it only ever sets the link field, never mutates/deletes the source earned entry.
+  `InvoiceItemService.list_uninvoiced_earned_entries` is deliberately patient-scoped only, never a
+  clinic-wide aggregate — payments' own "no paid-vs-invoiced metrics" rule (a clinic may
+  legitimately leave treatments off invoices by patient preference; this must never surface as a
+  clinic-wide discrepancy).
+- **DIR-02** (plan activation without a budget) — verified already working; no new code needed.
+  Traced `VALID_PLAN_TRANSITIONS` and the generic `PATCH /treatment-plans/{id}/status` endpoint
+  (not `/confirm`) and confirmed the state machine already supports budget-free activation.
+- **STG-01, budget-free half** (stage-level invoicing without a budget) — verified already
+  working via the same mechanism; `_build_sessions_for_item`'s amount-at-add-time logic already
+  handles this.
+- All three proven, not assumed: `test_direct_treatment_invoicing.py` (5 tests, real
+  end-to-end through the actual service/event chain). Full regression
+  (`test_treatment_plan.py` + `tests/modules/billing` + the new file): 133 passed, 0 failed.
+- **FIN-13 (treatment reversal) — NOT started.** This is the remaining F3 requirement ("initial
+  reversal safeguards"). Needs: a new `TreatmentStatus.reversed` value; a guard in
+  `TreatmentService.delete()` rejecting deletion of any `performed` treatment in favor of the new
+  reversal path; `TreatmentService.reverse(target, reason, authorized_by)` covering F3's two
+  scoped cases (a treatment with no invoice line linked → compensating negative earned entry, no
+  credit note; an earned entry linked only to a **draft**, unissued invoice line → remove the
+  draft line + compensating entry); a new `TreatmentReversal` audit table with an exactly-once
+  constraint per treatment; dedicated end-to-end tests. **F3 as a whole is not complete until
+  this lands** — do not read DIR-01/DIR-02/STG-01 being done as F3 being done.
+
+**F4 through F9 — not started.** FIN-01 ledger-formula implementation, FIN-03/05, SET-01,
+CUR-04/07, D7 rounding, mixed-currency checkout (F4); FIN-06/10, GAP-01, FIN-13's remaining two
+cases (F5); FIN-07, CUR-05, SET-02, treasury two-state-machine design, expense/treasury currency
+linkage (F6); unified workflow, FIN-12 cleanup, full currency-display adoption including CUR-08's
+fix (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full regression + manual
+acceptance (F9).
+
+**Environment/test findings tracked separately, not silently resolved, not fixed inside financial
+commits**: WhatsApp concurrent-load-test Postgres recovery; `EmailService` singleton test
+pollution; frontend dev container OOM; a frontend API-proxy/login failure. Each belongs to its own
+separately-authorized program.
+
+**Nothing in this program has been committed.** Standing rule: no commit without separate,
+explicit authorization — implementation stops at "ready to commit" and is reported back first.
 
 ---
 
@@ -907,7 +1043,13 @@ above:
 
 ## Code style
 
-- Code in English; UI strings in Spanish (i18n).
+- Code in English. **Default UI language is English, not Spanish.** The product's primary/default
+  locales are **English, Arabic, and French** — add/update all three whenever you touch UI copy.
+  `frontend/i18n/locales/` carries many more locales (es, de, it, pt, pt-BR, pl, hu, ta, te, hi) —
+  keep those in sync too when editing an existing key that already has them, but English/Arabic/
+  French are the three that must never be skipped. (Corrected 2026-12-17 — a prior pass on this
+  file wrongly said "UI strings in Spanish"; that line reflected neither this project's actual
+  default nor the user's explicit instruction.)
 - Python: type hints required, ruff for lint/format.
 - TypeScript: strict mode, ESLint.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`).
