@@ -808,6 +808,36 @@ commits**: WhatsApp concurrent-load-test Postgres recovery; `EmailService` singl
 pollution; frontend dev container OOM; a frontend API-proxy/login failure. Each belongs to its own
 separately-authorized program.
 
+**`EmailService` singleton test pollution — CLOSED 2026-12-17 (Communications Repair Program).**
+Root cause, pinned down more precisely than this file's own earlier description: the leak is not
+in `test_email_provider_production.py` (every usage there builds a fresh `EmailService()`, never
+touching the shared singleton) — it's `tests/test_email_smtp_mailpit_integration.py`'s
+`_dispatch_through_real_smtp` helper, which points the real, module-level `email_service`
+singleton's cached `_provider` at a live `SMTPProvider` (Mailpit) for 7 call sites and never
+restores it. `EmailService._initialize()` latches `_initialized=True` permanently, so once any one
+of those 7 tests ran, every later test in the same pytest process that goes through the real
+singleton (e.g. `test_notifications.py::test_test_email_endpoint`, asserting `provider ==
+"console"`) got `"smtp"` instead, depending on run order — confirmed by reproducing the exact
+`AssertionError: assert 'smtp' == 'console'` with `test_financial_email_uses_the_clinics_own_
+currency_not_a_hardcoded_default[budget_sent]` run immediately before it, then confirming the
+fix closes it. Fixed with an autouse fixture scoped to that one file
+(`_restore_email_service_singleton`) that snapshots `_provider`/`_initialized` before each test and
+restores them after — a test-lifecycle fix, not a change to the singleton's otherwise-correct
+once-per-process production caching. Verified: the exact repro now passes; the complete affected
+communication regression (`test_notifications.py`, `test_notifications_gateway.py`,
+`test_email_idempotent_retry.py`, `test_email_domain_enforcement.py`,
+`test_email_suppression_enforcement.py`, `test_forgot_password.py`,
+`test_email_organization_resolution.py`, `test_mandatory_email_quota_bypass.py`,
+`test_email_smtp_mailpit_integration.py`, `test_email_provider_production.py`,
+`modules/verifactu/test_admin_alerts_use_outbox.py`, `modules/notifications/test_org_email_quota.py`,
+`modules/notifications/test_email_rate_limit.py`, `modules/notifications/test_delivery_failure_
+alert.py`) is 198/198 green, run twice with the leak-source file in different positions to confirm
+order-independence. **Incidental, separate fix in the same file**: 3 parametrized cases of
+`test_financial_email_uses_the_clinics_own_currency_not_a_hardcoded_default` were failing on a
+stale literal (`"LBP150,000"`, no space) that predates CUR-03's already-landed spacing fix (the
+real rendered output is `"LBP 150,000"`) — updated the assertion to match the now-correct behavior;
+not a new defect, just a test that never got updated when CUR-03 shipped.
+
 **Nothing in this program has been committed.** Standing rule: no commit without separate,
 explicit authorization — implementation stops at "ready to commit" and is reported back first.
 

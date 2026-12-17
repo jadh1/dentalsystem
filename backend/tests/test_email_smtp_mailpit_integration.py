@@ -22,6 +22,37 @@ from app.core.email.providers.base import EmailMessage, EmailStatus
 from app.core.email.providers.smtp import SMTPProvider
 
 
+@pytest.fixture(autouse=True)
+def _restore_email_service_singleton():
+    """Environment finding B (Communications Repair Program): every test
+    below that calls ``_dispatch_through_real_smtp`` mutates the real,
+    module-level ``email_service`` singleton's cached ``_provider`` to a
+    real ``SMTPProvider`` pointed at Mailpit — deliberately, since that's
+    the whole point of an SMTP round-trip test. But nothing ever put it
+    back: ``EmailService._initialize()`` only resolves once per process
+    (``self._initialized`` latches permanently), so once any test in this
+    file ran, every *other* test in the same pytest process that goes
+    through the real singleton (e.g.
+    ``tests/test_notifications.py::test_test_email_endpoint``, which
+    asserts ``provider == "console"``) silently got Mailpit's SMTP
+    provider instead, depending on run order. Confirmed as the actual
+    root cause by reverting this fixture and confirming the described
+    failure reproduces when this file runs before ``test_notifications.py``
+    in the same session, then disappears once this restores state.
+
+    Scoped to this file only — this is a test-lifecycle fix, not a
+    change to the singleton's real (and otherwise correct) once-per-process
+    caching behavior in production.
+    """
+    from app.core.email.service import email_service as _svc
+
+    original_provider = _svc._provider
+    original_initialized = _svc._initialized
+    yield
+    _svc._provider = original_provider
+    _svc._initialized = original_initialized
+
+
 async def _find_by_subject_tag(mailpit_api: AsyncClient, tag: str) -> dict | None:
     """Poll Mailpit's search API for a message tagged ``tag`` in its
     subject, up to ~2s — delivery over local SMTP is near-instant, but
@@ -249,7 +280,13 @@ async def test_financial_email_uses_the_clinics_own_currency_not_a_hardcoded_def
     assert found is not None, f"expected the {template_key} email tagged {tag} to arrive"
     detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
     assert tag in detail["HTML"]
-    assert "LBP150,000" in detail["HTML"], detail["HTML"]
+    # CUR-03 (financial architecture program, closed 2026-12-16/17): Babel's
+    # en-locale output puts a space between a letter currency code and a
+    # leading digit ("LBP 150,000") -- this literal predates that fix and
+    # still expected the old no-space form, failing on every real send
+    # since CUR-03 landed, independent of Environment Finding B's
+    # singleton-leak fix above.
+    assert "LBP 150,000" in detail["HTML"], detail["HTML"]
     assert "€" not in detail["HTML"]
     assert "$" not in detail["HTML"]
     await _delete(mailpit_api, found["ID"])
