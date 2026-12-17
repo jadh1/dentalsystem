@@ -189,7 +189,9 @@ async def test_budget_item_tax_is_charged_when_taxation_enabled(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:
     ctx = await _setup(db_session)
-    # taxation_enabled defaults True — no explicit toggle needed.
+    # taxation_enabled now defaults False for a new org (2026-12-17
+    # correction) — explicit enable required.
+    await _set_taxation_enabled(client, ctx["headers"], True)
 
     budget_id = await _create_budget(client, ctx)
     response = await client.post(
@@ -268,6 +270,10 @@ async def test_credit_note_reverses_the_original_charges_tax_state_not_todays_fl
     disables taxation — it is reversing a historical charge, not
     re-pricing it under today's policy."""
     ctx = await _setup(db_session)
+    # taxation_enabled now defaults False for a new org (2026-12-17
+    # correction) — explicit enable required before this invoice's line
+    # is created, so it's actually taxed at issuance.
+    await _set_taxation_enabled(client, ctx["headers"], True)
 
     invoice = await client.post(
         "/api/v1/billing/invoices",
@@ -309,3 +315,33 @@ async def test_credit_note_reverses_the_original_charges_tax_state_not_todays_fl
     # The reversal still carries the real 21% tax that was actually
     # charged — not zeroed just because taxation is disabled today.
     assert Decimal(credit_item["line_tax"]) == Decimal("-21.00")
+
+
+async def test_clinic_with_no_organization_at_all_still_defaults_to_taxed(
+    db_session: AsyncSession,
+) -> None:
+    """A clinic with no organization at all (``organization_id`` is
+    nullable — a legacy/fixture shape, not a "new organization") must
+    keep the pre-correction "always taxed" behavior. Only a clinic that
+    *belongs to* an organization can ever see the new off-by-default
+    behavior (migration 0023) — flipping the fallback globally would
+    have silently turned off taxation for every org-less clinic, caught
+    for real via a regression in test_budget.py's
+    test_global_discount_vat_on_discounted_base (uses the org-less
+    shared test_clinic fixture, started computing 0 tax instead of the
+    real VAT it always had)."""
+    from app.core.auth.models import Clinic
+    from app.core.utils.taxation import taxation_enabled_for_clinic
+
+    clinic = Clinic(
+        id=uuid4(),
+        name="No-Organization Clinic",
+        tax_id=f"B{uuid4().int % 10**8:08d}",
+        address={},
+        settings={},
+    )
+    assert clinic.organization_id is None
+    db_session.add(clinic)
+    await db_session.commit()
+
+    assert await taxation_enabled_for_clinic(db_session, clinic.id) is True

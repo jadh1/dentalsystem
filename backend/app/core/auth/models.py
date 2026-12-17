@@ -102,10 +102,18 @@ class OrganizationFinancialSettings(Base, TimestampMixin):
     state), same convention as ``OrganizationEmailSettings``
     (notifications module) and ``WhatsappOrganizationQuota``.
 
-    ``taxation_enabled`` defaults ``True``: an organization that never
-    touches this setting changes nothing about any existing
-    calculation. When ``False``, the *effective* VAT rate used in every
-    tax calculation is forced to zero, unconditionally — see
+    ``taxation_enabled`` defaults ``False`` (corrected 2026-12-17 — see
+    migration ``0023_taxation_default_off``): taxation is opt-in for a
+    brand-new organization, which should never start silently charging
+    VAT it never configured. Every organization that already existed
+    when that migration ran was explicitly backfilled with a
+    ``taxation_enabled=true`` row first, so this default-flip changes
+    nothing about any organization's existing behavior — it only
+    applies to an organization lazily creating its *first* row after
+    the migration, which can only be a genuinely new organization
+    (every pre-existing one now has its own explicit row). When
+    ``False``, the *effective* VAT rate used in every tax calculation
+    is forced to zero, unconditionally — see
     ``catalog/pricing.py``/``billing/service.py`` for the enforcement.
     The stored classification (``vat_type_id``, ``VatType.rate``) is
     never mutated by this flag; only the calculation's output is
@@ -116,7 +124,7 @@ class OrganizationFinancialSettings(Base, TimestampMixin):
 
     organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
     taxation_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
 
 

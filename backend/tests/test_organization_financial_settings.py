@@ -115,7 +115,13 @@ async def test_get_financial_settings_returns_defaults_for_a_fresh_org(
     assert data["organization_id"] == str(org.id)
     assert data["base_currency"] == "USD"
     assert data["secondary_currency"] is None
-    assert data["taxation_enabled"] is True
+    # Corrected 2026-12-17: taxation is opt-in for a brand-new org
+    # (migration 0023) — an org that never configured tax should never
+    # silently start charging VAT it never set up. Existing orgs at
+    # migration time were explicitly backfilled with `true`; this test
+    # constructs its org fresh, after that migration, so it must see
+    # the new off-by-default behavior.
+    assert data["taxation_enabled"] is False
 
 
 async def test_get_financial_settings_requires_organization_read_permission(
