@@ -16,7 +16,7 @@ import csv
 import io
 import zipfile
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,7 +92,21 @@ class AccountingExportService:
 
     @staticmethod
     def payment_rows(invoices: list) -> list[dict]:
-        """One row per invoice↔payment allocation (off-books safe)."""
+        """One row per invoice↔payment allocation (off-books safe), plus
+        one signed correction row per refund that actually affects an
+        exported invoice (GitHub #19, DF-18 · FIN-04).
+
+        The original allocation row is never mutated — a later refund
+        on the underlying payment used to change the invoice's own
+        live balance (``compute_paid_summary`` already nets refunds
+        there) with no matching movement in this export, silently
+        overstating net receipts by the refund amount. Each refund is
+        attributed across every invoice its payment funded using the
+        same proportional share ``compute_paid_summary`` already uses
+        (``refund.amount * imputed / payment.amount``) — a payment
+        split across several invoices only has some of its refund
+        belonging to any one of them.
+        """
         rows: list[dict] = []
         for inv in invoices:
             for ip in inv.invoice_payments:
@@ -106,6 +120,25 @@ class AccountingExportService:
                         "referencia": (p.reference if p else "") or "",
                     }
                 )
+                if p is None or not p.amount or not getattr(p, "refunds", None):
+                    continue
+                for refund in p.refunds:
+                    share = (refund.amount * ip.amount / p.amount).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    if share <= 0:
+                        continue
+                    rows.append(
+                        {
+                            "fecha_pago": refund.refunded_at.date().isoformat()
+                            if refund.refunded_at
+                            else "",
+                            "factura": inv.invoice_number or "",
+                            "importe": -share,
+                            "metodo": refund.method,
+                            "referencia": f"Reembolso {str(refund.id)[:8]}",
+                        }
+                    )
         return rows
 
     @staticmethod

@@ -1240,7 +1240,9 @@ class InvoiceService:
                 joinedload(Invoice.patient),
                 joinedload(Invoice.series),
                 selectinload(Invoice.items),
-                selectinload(Invoice.invoice_payments).joinedload(InvoicePayment.payment),
+                selectinload(Invoice.invoice_payments)
+                .joinedload(InvoicePayment.payment)
+                .selectinload(PaymentModel.refunds),
             )
             .order_by(Invoice.issue_date, Invoice.invoice_number)
         )

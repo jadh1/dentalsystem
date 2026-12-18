@@ -52,6 +52,13 @@ payment not tied to any invoice does not appear. Drafts are excluded
 
 ## Gotchas
 
+- **`cobros.csv` carries signed correction rows for refunds (GitHub #19, DF-18 · FIN-04,
+  closed 2026-12-18).** `payment_rows` never mutates the original allocation row — a refund
+  on the underlying payment gets its own separate negative row instead, dated to the refund's
+  own `refunded_at`, attributed proportionally across every invoice that payment funded (same
+  share `billing.service.compute_paid_summary` uses). `InvoiceService.list_for_export` eager-
+  loads `Payment.refunds` for exactly this — if that eager-load ever gets dropped, refund rows
+  silently disappear again (no error, just a quiet regression back to overstated net receipts).
 - **No new dependencies.** CSV via stdlib `csv`, bundle via stdlib
   `zipfile`. XLSX/ContaPlus/A3 are deliberate follow-ups.
 - **Verifactu data is out.** Verifactu is optional and can't go in

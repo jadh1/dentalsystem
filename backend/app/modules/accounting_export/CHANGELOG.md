@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #19, DF-18 · FIN-04): `cobros.csv` built one row per `InvoicePayment` link and
+  never changed it when the underlying payment was later refunded — a bookkeeper importing the
+  file as net cash collected overstated receipts by the refund amount. `payment_rows` now emits
+  a separate, signed correction row per refund (the original allocation row is never mutated —
+  preserves the audit trail), attributed proportionally across every invoice the refunded
+  payment funded (`refund.amount * imputed / payment.amount`, the same share
+  `billing.service.compute_paid_summary` already uses to net refunds into an invoice's own live
+  balance — this export just needed the identical math applied to its own rows). Required
+  eager-loading `Payment.refunds` in `InvoiceService.list_for_export` (billing's own service,
+  not a new model import here — the off-books boundary is unchanged). 3 new tests (full refund,
+  partial refund, a refund on a payment split across two invoices attributed by each invoice's
+  own share) — all confirmed to fail against the reverted correction logic.
+
 - feat(i18n): Hindi (`hi`) locale for the module's frontend layer.
 - test(#552): branch-scoped uninstall round-trip test (heads, branch downgrade, reinstall).
 

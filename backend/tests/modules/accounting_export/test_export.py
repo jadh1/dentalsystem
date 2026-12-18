@@ -23,7 +23,7 @@ from app.modules.accounting_export.service import AccountingExportService
 from app.modules.billing.models import Invoice, InvoiceItem, InvoicePayment
 from app.modules.billing.service import InvoiceService
 from app.modules.patients.models import Patient
-from app.modules.payments.models import Payment
+from app.modules.payments.models import Payment, Refund
 
 
 async def _invoice(
@@ -101,6 +101,26 @@ async def _pay_invoice(db, clinic_id, patient_id, user_id, invoice_id, amount) -
     return pay
 
 
+async def _refund(
+    db, clinic_id, payment_id, user_id, amount, refunded_at=date(2026, 5, 20)
+) -> Refund:
+    from datetime import UTC, datetime
+
+    refund = Refund(
+        id=uuid4(),
+        clinic_id=clinic_id,
+        payment_id=payment_id,
+        amount=amount,
+        method="card",
+        reason_code="error",
+        refunded_at=datetime.combine(refunded_at, datetime.min.time(), tzinfo=UTC),
+        refunded_by=user_id,
+    )
+    db.add(refund)
+    await db.flush()
+    return refund
+
+
 async def _me(client: AsyncClient, headers: dict) -> str:
     res = await client.get("/api/v1/auth/me", headers=headers)
     return res.json()["data"]["user"]["id"]
@@ -158,6 +178,124 @@ async def test_rows_and_offbooks_boundary(
     assert len(pay_rows) == 1
     assert pay_rows[0]["factura"] == "FAC-1"
     assert pay_rows[0]["importe"] == Decimal("121.00")
+
+
+@pytest.mark.asyncio
+async def test_full_refund_produces_a_signed_correction_row(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """DF-18 (GitHub #19): a full refund must produce a negative
+    correction row -- the original allocation row stays unchanged
+    (audit trail), but net exported receipts must reconcile."""
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-REF")
+    payment = await _pay_invoice(
+        db_session, test_clinic.id, test_patient.id, user_id, inv.id, Decimal("121.00")
+    )
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("121.00"))
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = AccountingExportService.payment_rows(invoices)
+
+    assert len(pay_rows) == 2
+    original = next(r for r in pay_rows if r["importe"] > 0)
+    correction = next(r for r in pay_rows if r["importe"] < 0)
+    assert original["importe"] == Decimal("121.00")
+    assert correction["importe"] == Decimal("-121.00")
+    assert correction["factura"] == "FAC-REF"
+    assert correction["fecha_pago"] == "2026-05-20"
+    assert sum(r["importe"] for r in pay_rows) == Decimal("0.00")
+
+
+@pytest.mark.asyncio
+async def test_partial_refund_produces_a_proportional_correction(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-PART")
+    payment = await _pay_invoice(
+        db_session, test_clinic.id, test_patient.id, user_id, inv.id, Decimal("100.00")
+    )
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"))
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = AccountingExportService.payment_rows(invoices)
+
+    assert sum(r["importe"] for r in pay_rows) == Decimal("70.00")
+
+
+@pytest.mark.asyncio
+async def test_refund_on_a_payment_split_across_two_invoices_is_attributed_proportionally(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """A single payment funding two invoices (60/40 split) is refunded
+    in full -- each invoice's correction must reflect only its own
+    share, not the whole refund."""
+    user_id = await _me(client, auth_headers)
+    inv_a = await _invoice(
+        db_session, test_clinic.id, test_patient.id, user_id, number="FAC-SPLIT-A"
+    )
+    inv_b = await _invoice(
+        db_session, test_clinic.id, test_patient.id, user_id, number="FAC-SPLIT-B"
+    )
+
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="card",
+        payment_date=date(2026, 5, 16),
+        recorded_by=user_id,
+    )
+    db_session.add(payment)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            InvoicePayment(
+                id=uuid4(),
+                clinic_id=test_clinic.id,
+                invoice_id=inv_a.id,
+                payment_id=payment.id,
+                amount=Decimal("60.00"),
+                created_by=user_id,
+            ),
+            InvoicePayment(
+                id=uuid4(),
+                clinic_id=test_clinic.id,
+                invoice_id=inv_b.id,
+                payment_id=payment.id,
+                amount=Decimal("40.00"),
+                created_by=user_id,
+            ),
+        ]
+    )
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("100.00"))
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = AccountingExportService.payment_rows(invoices)
+
+    correction_a = next(r for r in pay_rows if r["factura"] == "FAC-SPLIT-A" and r["importe"] < 0)
+    correction_b = next(r for r in pay_rows if r["factura"] == "FAC-SPLIT-B" and r["importe"] < 0)
+    assert correction_a["importe"] == Decimal("-60.00")
+    assert correction_b["importe"] == Decimal("-40.00")
 
 
 @pytest.mark.asyncio
