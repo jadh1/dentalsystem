@@ -265,6 +265,22 @@ class NoteService:
 
         await db.flush()
 
+        # Commit before publishing (GitHub #24, DF-23/CL-03) — the
+        # opposite of ADR 0019's "publish before commit" convention,
+        # and deliberately so: that convention exists for *transactional*
+        # subscribers (``publish(..., db=db)``) that share this same
+        # transaction and roll back with it. None of this event's
+        # subscribers are transactional (patient_timeline's handlers
+        # never declare a ``db`` param — they open their own session and
+        # commit independently, by design). Publishing before this
+        # commit let a later rollback of *this* transaction (e.g. a
+        # failure elsewhere in the same request, after create() returns)
+        # leave an already-committed, independent timeline entry behind
+        # for a note that was never actually saved. Committing first
+        # means the event — and whatever a non-transactional subscriber
+        # does with it — only ever reflects a note that genuinely exists.
+        await db.commit()
+
         event_name = _NOTE_TYPE_TO_EVENT[note_type]
         await event_bus.publish(
             event_name,

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(GitHub #24, DF-23/CL-03): `create()` published its
+  `clinical_notes.*_created` event before committing the note itself.
+  None of this event's subscribers are transactional
+  (`patient_timeline`'s handlers never declare a `db` param — they open
+  their own session and commit independently), so a later rollback of
+  *this* transaction (an unrelated failure elsewhere in the same
+  request, after `create()` already returned) undid the note insert
+  while the already-committed, independent timeline entry survived — a
+  history entry for a note that never actually existed. `create()` now
+  commits before publishing. New test
+  (`test_clinical_note_timeline_consistency.py`) simulates exactly this
+  shape — calls `create()`, then rolls back the same session, as
+  `get_db`'s except-branch would on a later unrelated failure — and
+  confirmed to fail against the old ordering (note gone, timeline entry
+  still present) and pass with the fix (note survives the rollback
+  because it's already committed, so the two can never disagree).
+
 - fix(#699): `linkAttachment` / `unlinkAttachment` posted to
   `/api/v1/clinical_notes/attachments`, which does not exist — this
   module exposes only the note-aware read, while media owns the rows and

@@ -112,6 +112,21 @@ None.
 - **No DB-level FK on owner_id.** Don't add one — it would require
   polymorphic-FK trickery and break uninstall safety. Trust the
   service-layer validators.
+- **`create()` commits before publishing (GitHub #24, DF-23/CL-03,
+  closed 2026-12-18) — the opposite of ADR 0019's usual "publish before
+  commit."** That convention exists for *transactional* subscribers
+  sharing the publisher's own transaction (`publish(..., db=db)`); none
+  of `clinical_notes.*_created`'s subscribers are transactional
+  (`patient_timeline`'s handlers never declare `db` — they commit
+  independently in their own session). Publishing before this
+  transaction commits let a later rollback of the same session (an
+  unrelated failure elsewhere in the same request) undo the note while
+  the already-committed, independent timeline entry survived — a
+  history entry for a note that never existed. If you add a new
+  `*_created`/`*_updated` event here with only non-transactional
+  subscribers, commit before publishing it too; only switch back to
+  publish-before-commit if a future subscriber actually needs
+  transactional (`db=`) coupling.
 - **Spanish UI strings live in this module's i18n locale.** Add new
   strings under ``frontend/i18n/locales/{en,es}.json`` and key them
   with ``clinicalNotes.*``.
