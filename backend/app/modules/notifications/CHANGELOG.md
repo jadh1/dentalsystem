@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- feat(GAP-01, financial architecture program F5): `on_payment_recorded` now attaches a real
+  PDF receipt to the email it sends. `manifest.depends` gains `payments` (same "heavy
+  subscriber reads the publisher's own model directly" shape already used for
+  prescriptions/staff_tasks/lab_orders, B34) — the handler loads the real `Payment` row for
+  the event's `payment_id`, resolves the clinic communication locale, and calls
+  `payments.receipt.PaymentReceiptService.generate_pdf`, setting the result on a new
+  `_receipt_attachment` context key (same established convention as the existing
+  `_ics_attachment` key — see `channels/email_adapter.py`). Wrapped in a try/except: a missing
+  or malformed `payment_id` (should never happen, but the event payload is not DB-validated at
+  this boundary) logs a warning and the notification still sends without the attachment —
+  never blocks the send itself. `email_adapter.py`'s `send()` now checks both attachment keys
+  and combines whichever are present into one `attachments` list.
+
 - fix(date/time architecture program, SA-1): `DeliveryLogPage.vue` and
   `EmailTemplatesPage.vue` both still formatted their date half via
   `toLocaleDateString(locale.value)` (UI language) while already using

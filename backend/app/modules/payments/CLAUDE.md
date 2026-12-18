@@ -17,6 +17,7 @@ Routes mounted at `/api/v1/payments/`.
 | `/` | GET | `payments.record.read` |
 | `/` | POST | `payments.record.write` |
 | `/{id}` | GET | `payments.record.read` |
+| `/{id}/receipt` | GET | `payments.record.read` |
 | `/{id}/reallocate` | POST | `payments.record.write` |
 | `/{id}/refunds` | GET | `payments.record.read` |
 | `/{id}/refunds` | POST | `payments.record.refund` |
@@ -223,6 +224,14 @@ the public endpoints.
   aging-receivables, refunds report) deliberately did **not**, as a scoped, documented
   limitation (see this module's own CHANGELOG) — don't copy that gap into new code going
   forward just because it's already present nearby.
+- **`receipt.py` is deliberately a non-fiscal document (GAP-01).** No sequential numbering, no
+  legal-retention guarantee, no immutability — unlike `billing/pdf.py`'s invoices/credit
+  notes. `GET /{id}/receipt` regenerates it from the live `Payment` row on every call; the
+  `Payment` row itself is the only record this module treats as authoritative. The PDF
+  attached to the `payment.recorded` email (via `notifications`' `_receipt_attachment` context
+  key) is generated in the **handler**, not inside `record_payment` itself — kept off the
+  payment-recording request's hot path, same reasoning as why sending itself is queued (see
+  `notifications/CLAUDE.md`'s "No outbound network calls during a request").
 - **`record_mixed_currency_checkout`'s per-portion exactness vs. aggregate tolerance (D7) is
   deliberate, not an inconsistency.** Each portion's own allocations must still sum exactly to
   that portion's own `base_currency_equivalent` — no per-portion slack. Only the checkout's

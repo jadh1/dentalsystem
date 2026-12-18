@@ -61,6 +61,12 @@ class NotificationsModule(BaseModule):
             "prescriptions",
             "staff_tasks",
             "lab_orders",
+            # GAP-01 (financial architecture program F5): on_payment_recorded
+            # loads the real Payment row to generate and attach a receipt
+            # PDF (payments.receipt.PaymentReceiptService) — same shape as
+            # the three deps just above, not reachable through the thin
+            # event payload alone.
+            "payments",
         ],
         "installable": True,
         "auto_install": True,

@@ -1,6 +1,6 @@
 ---
 module: payments
-last_verified_commit: 2195ad0e
+last_verified_commit: 9b77f791
 ---
 
 # Payments — permissions
@@ -10,7 +10,7 @@ Returned by `PaymentsModule.get_permissions()` (relative names
 
 | Permission | Allows | Required by |
 |------------|--------|-------------|
-| `payments.record.read` | Listing payments, viewing payment details and refund logs, inspecting patient ledgers and pending charges, viewing budget allocations, fetching bulk budget and patient payment summaries, and querying payment status filter lists. | `GET /`, `GET /{payment_id}`, `GET /{payment_id}/refunds`, `GET /patients/{patient_id}/ledger`, `GET /patients/{patient_id}/pending-charges`, `GET /budgets/{budget_id}/allocations`, `POST /summary/by-budgets`, `POST /summary/by-patients`, `GET /filters/budgets-by-status`, `GET /filters/patients-with-debt`. |
+| `payments.record.read` | Listing payments, viewing payment details and refund logs, downloading a payment receipt PDF, inspecting patient ledgers and pending charges, viewing budget allocations, fetching bulk budget and patient payment summaries, and querying payment status filter lists. | `GET /`, `GET /{payment_id}`, `GET /{payment_id}/receipt`, `GET /{payment_id}/refunds`, `GET /patients/{patient_id}/ledger`, `GET /patients/{patient_id}/pending-charges`, `GET /budgets/{budget_id}/allocations`, `POST /summary/by-budgets`, `POST /summary/by-patients`, `GET /filters/budgets-by-status`, `GET /filters/patients-with-debt`. |
 | `payments.record.write` | Recording patient collections and reallocating payments across budgets or patient on-account credit balances. | `POST /`, `POST /{payment_id}/reallocate`. |
 | `payments.record.refund` | Issuing payment refunds back to patients. | `POST /{payment_id}/refunds`. |
 | `payments.reports.read` | Accessing payment reports including overview KPI summaries, method breakdowns, professional performance breakdowns, aging receivable debt analysis, refund audit logs, and collection trends over time. | `GET /reports/summary`, `GET /reports/by-method`, `GET /reports/by-professional`, `GET /reports/aging-receivables`, `GET /reports/refunds`, `GET /reports/trends`. |

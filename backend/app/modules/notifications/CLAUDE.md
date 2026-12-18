@@ -38,7 +38,7 @@ settings, logs).
 
 ## Dependencies
 
-`manifest.depends = ["patients", "agenda", "budget", "billing", "catalog", "prescriptions", "staff_tasks", "lab_orders"]`.
+`manifest.depends = ["patients", "agenda", "budget", "billing", "catalog", "prescriptions", "staff_tasks", "lab_orders", "payments"]`.
 
 ## Permissions
 
@@ -94,7 +94,13 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   `manifest.depends` now includes `prescriptions`, `staff_tasks`, and
   `lab_orders` for the direct model reads these three handlers need
   (medication lines, task title, lab order detail) beyond what the thin
-  event payload carries.
+  event payload carries. **GAP-01** (financial architecture program F5) adds `payments` to the
+  same list for the same reason: `on_payment_recorded` loads the real `Payment` row for the
+  event's `payment_id` and calls `payments.receipt.PaymentReceiptService.generate_pdf`,
+  attaching the result via a new `_receipt_attachment` context key (same convention as the
+  existing `_ics_attachment` key — see `channels/email_adapter.py`). A missing/foreign
+  `payment_id` is caught and logged as a warning; the notification still sends without the
+  attachment rather than being blocked.
 - `appointment.updated` fires on any plain field edit (no status change
   — a status change goes through `appointment.status_changed` instead,
   which this module does not subscribe to). `handlers.on_appointment_updated`

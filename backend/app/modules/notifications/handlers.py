@@ -1062,6 +1062,38 @@ class NotificationHandlers:
                     "clinic_phone": clinic.phone if clinic else None,
                 }
 
+                # GAP-01 (financial architecture program F5): "payments" is
+                # in this module's own manifest.depends (same shape as the
+                # prescriptions/staff_tasks/lab_orders deps just above) —
+                # the thin event payload has everything the *text*
+                # notification needs, but the attached PDF needs the real
+                # Payment row. Best-effort: a PDF-render failure must never
+                # block the payment-recorded notification itself.
+                try:
+                    from app.modules.payments.models import Payment as PaymentModel
+                    from app.modules.payments.receipt import (
+                        PaymentReceiptService,
+                        receipt_attachment,
+                    )
+
+                    from .service import resolve_clinic_communication_locale
+
+                    payment_row = await db.get(PaymentModel, UUID(payment_id))
+                    if payment_row is not None:
+                        pdf_locale = await resolve_clinic_communication_locale(db, clinic_id)
+                        pdf_bytes = await PaymentReceiptService.generate_pdf(
+                            payment_row, clinic, patient, locale=pdf_locale
+                        )
+                        context["_receipt_attachment"] = receipt_attachment(
+                            pdf_bytes, filename=f"recibo_{str(payment_row.id)[:8]}.pdf"
+                        )
+                except Exception:  # noqa: BLE001 — never block the notification over a PDF
+                    logger.warning(
+                        "notifications: failed to render payment receipt for %s",
+                        payment_id,
+                        exc_info=True,
+                    )
+
                 await NotificationGateway.enqueue(
                     db=db,
                     clinic_id=clinic_id,

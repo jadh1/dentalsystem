@@ -841,7 +841,7 @@ aggregates (summary/trends/by-method/by-professional/aging-receivables/refunds) 
 **not** converted given the size of that surface and the time available — tracked as an explicit,
 documented limitation in `payments/CHANGELOG.md`, not silently left broken.
 
-**F5 — in progress, 2026-12-18.** Done: FIN-06 (credit-note settlement — new
+**F5 — complete, 2026-12-18.** Done: FIN-06 (credit-note settlement — new
 `credit_note_settlement_portions` table, five types per §5; `reduction`/`refund`/`credit` have
 a real, immediate consequence, `reapplication`'s spend workflow and `pending`'s own execution
 path are built, only the "spend reapplied credit against a future invoice" mechanism stays
@@ -856,7 +856,21 @@ migration `bud_0006`) snapshots the chosen VAT type's own `legal_note` alongside
 `vat_rate`, flowing through `create_from_budget` into the invoice line; the manual/direct
 invoice-item path auto-fills the same way. The direct-completion (no-budget) path is explicitly
 scoped out — `PatientEarnedEntry` has no VAT-type-snapshot mechanism at all yet, tracked as a
-follow-up. Remaining F5 work: GAP-01 (payment receipts). **F6
+follow-up. GAP-01 (payment receipts) is also done — new `payments/receipt.py`
+(`PaymentReceiptService`, WeasyPrint-via-HTML, same shape as billing's own PDF service) renders
+a one-page, non-fiscal proof-of-payment PDF (patient, amount, currency, method, date,
+reference, es/en/fr/ar) from the live `Payment` row; `GET /payments/{id}/receipt` serves it
+directly, and `notifications`' existing `on_payment_recorded` handler now attaches the same PDF
+to the payment-recorded email via a new `_receipt_attachment` context key (the established
+`_ics_attachment` convention, extended) — requiring `notifications.manifest.depends` to gain
+`payments`, the same "heavy subscriber reads the publisher's model directly" shape already used
+for prescriptions/staff_tasks/lab_orders (B34). A missing/foreign `payment_id` in the event
+payload is caught and logged, never blocks the send. Tests:
+`tests/modules/notifications/test_gap01_payment_receipt.py` (3). Full regression
+(`tests/modules/notifications tests/modules/payments tests/test_manifest_validator.py`): 182
+passed, confirming the new cross-module dependency doesn't break manifest validation. **F5 is
+now complete in full** — all four remaining items (FIN-06, FIN-13's last two cases, FIN-10,
+GAP-01) done and verified. **F6
 through F9 — not started.** FIN-07, CUR-05, SET-02, treasury two-state-machine design,
 expense/treasury currency linkage (F6); unified workflow, FIN-12 cleanup, full
 currency-display adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full

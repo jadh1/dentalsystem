@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- feat(GAP-01, financial architecture program F5): payment receipts. New
+  `payments/receipt.py` (`PaymentReceiptService.generate_pdf`, WeasyPrint-via-HTML, same shape
+  as billing's `InvoicePDFService`) renders a one-page, non-fiscal proof-of-payment PDF
+  (patient, amount, currency, method, date, reference) in es/en/fr/ar. New
+  `GET /payments/{payment_id}/receipt` returns it directly for manual download. The
+  `notifications` module's existing `payment.recorded` handler now attaches a real receipt PDF
+  to the email it sends — see that module's own changelog for the mechanism; `payments` itself
+  does not publish anything new or change `record_payment`'s behavior. Deliberately not a
+  fiscal document: no sequential numbering, no retention requirement — the `Payment` row
+  remains the only authoritative record, and the PDF can be regenerated at any time.
+
 - feat(CUR-04 + D7/§11, financial architecture program F4): a payment can now be collected
   in either the organization's base or secondary currency, independent of the clinic's own
   effective currency. `Payment` gains `fx_rate_applied` (nullable `Numeric(18,6)`),

@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
@@ -194,6 +194,38 @@ async def get_payment(
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found")
     return ApiResponse(data=PaymentResponse.from_model(payment))
+
+
+@router.get("/{payment_id}/receipt")
+async def download_payment_receipt(
+    payment_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("payments.record.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    locale: str = Query(default="es", pattern="^[a-z]{2}$"),
+) -> Response:
+    """GAP-01 (financial architecture program F5): download a plain
+    proof-of-payment receipt. Not a fiscal document — see
+    ``receipt.PaymentReceiptService``'s own docstring."""
+    from app.core.auth.models import Clinic
+    from app.modules.patients.models import Patient
+
+    from .receipt import PaymentReceiptService
+
+    payment = await PaymentService.get(db, ctx.clinic_id, payment_id)
+    if payment is None:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    clinic = await db.get(Clinic, ctx.clinic_id)
+    patient = await db.get(Patient, payment.patient_id)
+
+    pdf_bytes = await PaymentReceiptService.generate_pdf(payment, clinic, patient, locale=locale)
+    filename = f"recibo_{str(payment.id)[:8]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/{payment_id}/reallocate", response_model=ApiResponse[PaymentResponse])

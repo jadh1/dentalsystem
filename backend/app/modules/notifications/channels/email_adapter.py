@@ -62,8 +62,11 @@ class EmailAdapter:
         # cross-channel OutboundMessage field.
         attachments = None
         ics_attachment = msg.context.get("_ics_attachment") if msg.context else None
-        if ics_attachment:
-            attachments = [ics_attachment]
+        # GAP-01 (financial architecture program F5): same convention,
+        # second named key — see payments.receipt.receipt_attachment.
+        receipt_attachment = msg.context.get("_receipt_attachment") if msg.context else None
+        if ics_attachment or receipt_attachment:
+            attachments = [a for a in (ics_attachment, receipt_attachment) if a]
         result = await email_service.send_templated(
             to_email=msg.to_address,
             template_key=msg.template_key,
