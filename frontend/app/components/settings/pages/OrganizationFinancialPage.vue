@@ -20,8 +20,12 @@ const {
   fetchSettings,
   saveSettings,
   rates,
+  ratesTotal,
+  ratesPage,
+  ratesPageSize,
   isLoadingRates,
   fetchRates,
+  setRatesPage,
   createRate
 } = useOrganizationFinancialSettings()
 
@@ -307,6 +311,18 @@ async function saveAddRate() {
         </tr>
       </tbody>
     </table>
+
+    <div
+      v-if="ratesTotal > ratesPageSize"
+      class="flex justify-center pt-4 border-t border-default mt-4"
+    >
+      <UPagination
+        :page="ratesPage"
+        :total="ratesTotal"
+        :items-per-page="ratesPageSize"
+        @update:page="setRatesPage"
+      />
+    </div>
   </SectionCard>
 
   <!-- Add exchange rate -->

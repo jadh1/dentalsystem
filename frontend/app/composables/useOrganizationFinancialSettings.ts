@@ -63,8 +63,10 @@ export function useOrganizationFinancialSettings() {
   const isLoading = ref(false)
   const accessDenied = ref(false)
 
+  const RATES_PAGE_SIZE = 50
   const rates = ref<OrganizationExchangeRate[]>([])
   const ratesTotal = ref(0)
+  const ratesPage = ref(1)
   const isLoadingRates = ref(false)
 
   async function fetchSettings(): Promise<void> {
@@ -115,7 +117,11 @@ export function useOrganizationFinancialSettings() {
     }
   }
 
-  async function fetchRates(page = 1, pageSize = 50): Promise<void> {
+  // DF-07 (GitHub #8): `ratesPage` is now owned here (not left for the
+  // page component to forget to wire up) so a later rate always stays
+  // reachable once the append-only history grows past one page.
+  async function fetchRates(page = ratesPage.value, pageSize = RATES_PAGE_SIZE): Promise<void> {
+    ratesPage.value = page
     isLoadingRates.value = true
     try {
       const response = await api.get<PaginatedResponse<OrganizationExchangeRate>>(RATES_URL, {
@@ -133,6 +139,10 @@ export function useOrganizationFinancialSettings() {
     } finally {
       isLoadingRates.value = false
     }
+  }
+
+  function setRatesPage(page: number): void {
+    fetchRates(page, RATES_PAGE_SIZE)
   }
 
   async function createRate(data: OrganizationExchangeRateCreate): Promise<boolean> {
@@ -169,8 +179,11 @@ export function useOrganizationFinancialSettings() {
     saveSettings,
     rates: readonly(rates),
     ratesTotal: readonly(ratesTotal),
+    ratesPage: readonly(ratesPage),
+    ratesPageSize: RATES_PAGE_SIZE,
     isLoadingRates: readonly(isLoadingRates),
     fetchRates,
+    setRatesPage,
     createRate
   }
 }
