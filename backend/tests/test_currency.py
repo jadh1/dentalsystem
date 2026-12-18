@@ -42,18 +42,20 @@ def test_format_currency_lbp_has_no_decimals() -> None:
     assert "." not in out
 
 
-def test_format_currency_lbp_en_locales_separate_code_from_digits() -> None:
-    """CUR-03: babel's en/en_IN/hi_IN patterns glue a letter-code currency
-    with no dedicated glyph (LBP, AED, ...) directly onto the digits —
-    ``"LBP9,000,000"`` instead of ``"LBP 9,000,000"``. Every other server
-    locale and the frontend's own Intl.NumberFormat already separate them;
-    this is a babel/CLDR en-family quirk, confirmed directly against the
-    installed babel version before writing the fix."""
-    assert format_currency(Decimal("9000000"), "LBP", locale="en_US") == "LBP 9,000,000"
-    assert format_currency(Decimal("-9000000"), "LBP", locale="en_US") == "-LBP 9,000,000"
-    assert format_currency(Decimal("0"), "LBP", locale="en_US") == "LBP 0"
-    assert format_currency(Decimal("9000000"), "LBP", locale="hi_IN") == "LBP 90,00,000"
-    assert format_currency(Decimal("9000000"), "AED", locale="en_US") == "AED 9,000,000.00"
+def test_format_currency_lbp_en_locales_put_the_code_after_the_digits() -> None:
+    """GitHub #6 (DF-05, CUR-03 completed): babel's en/en_IN/hi_IN
+    patterns put a letter-code currency with no dedicated glyph (LBP,
+    AED, ...) BEFORE the digits, glued on with no space —
+    ``"LBP9,000,000"``. Every other server locale (es, fr, ar) puts the
+    same code AFTER the digits. The original CUR-03 fix only inserted a
+    space (``"LBP 9,000,000"``), which stopped the glyph-glued
+    rendering but left the position itself inconsistent with every
+    other locale — this is the corrected, suffix-position expectation."""
+    assert format_currency(Decimal("9000000"), "LBP", locale="en_US") == "9,000,000 LBP"
+    assert format_currency(Decimal("-9000000"), "LBP", locale="en_US") == "-9,000,000 LBP"
+    assert format_currency(Decimal("0"), "LBP", locale="en_US") == "0 LBP"
+    assert format_currency(Decimal("9000000"), "LBP", locale="hi_IN") == "90,00,000 LBP"
+    assert format_currency(Decimal("9000000"), "AED", locale="en_US") == "9,000,000.00 AED"
 
 
 def test_format_currency_real_symbol_currencies_unaffected() -> None:
@@ -79,9 +81,9 @@ def test_format_currency_worked_example_1_usd_equals_100000_lbp() -> None:
     both currencies actually render through, not just asserted as a
     standalone arithmetic fact."""
     assert format_currency(Decimal("1"), "USD", locale="en_US") == "$1.00"
-    assert format_currency(Decimal("100000"), "LBP", locale="en_US") == "LBP 100,000"
+    assert format_currency(Decimal("100000"), "LBP", locale="en_US") == "100,000 LBP"
     assert format_currency(Decimal("90"), "USD", locale="en_US") == "$90.00"
-    assert format_currency(Decimal("9000000"), "LBP", locale="en_US") == "LBP 9,000,000"
+    assert format_currency(Decimal("9000000"), "LBP", locale="en_US") == "9,000,000 LBP"
 
 
 def test_format_currency_exchange_rate_presentation_precision() -> None:

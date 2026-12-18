@@ -280,13 +280,12 @@ async def test_financial_email_uses_the_clinics_own_currency_not_a_hardcoded_def
     assert found is not None, f"expected the {template_key} email tagged {tag} to arrive"
     detail = (await mailpit_api.get(f"/api/v1/message/{found['ID']}")).json()
     assert tag in detail["HTML"]
-    # CUR-03 (financial architecture program, closed 2026-12-16/17): Babel's
-    # en-locale output puts a space between a letter currency code and a
-    # leading digit ("LBP 150,000") -- this literal predates that fix and
-    # still expected the old no-space form, failing on every real send
-    # since CUR-03 landed, independent of Environment Finding B's
-    # singleton-leak fix above.
-    assert "LBP 150,000" in detail["HTML"], detail["HTML"]
+    # CUR-03 (financial architecture program, closed 2026-12-16/17; order
+    # corrected 2026-12-18, GitHub #6/DF-05): Babel's en-locale output puts
+    # the currency code after the amount, matching every other locale
+    # ("150,000 LBP", not "LBP 150,000" or the original no-space
+    # "LBP150,000") -- this literal predates both fixes.
+    assert "150,000 LBP" in detail["HTML"], detail["HTML"]
     assert "€" not in detail["HTML"]
     assert "$" not in detail["HTML"]
     await _delete(mailpit_api, found["ID"])

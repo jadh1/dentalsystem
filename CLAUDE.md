@@ -380,6 +380,26 @@ stored amount was correct, only the displayed unit was wrong.
   `frontend/app` and every module's `frontend/` tree — zero hits after this fix; re-run before
   closing any new currency-display finding to confirm no sibling instance was missed.
 
+### A letter-code currency (LBP, AED, KWD, …) must render consistently across locales
+
+**Fixed 2026-12-18 (GitHub #6, DF-05 · CUR-03 completed).** Both babel (backend
+`core/utils/currency.py`) and JS `Intl.NumberFormat` (frontend `useCurrency().format()`) put a
+currency that has no dedicated glyph — a bare letter code like `LBP`, `AED`, `KWD` — **before**
+the digits in the `en` locale family (`en`/`en_IN`/`hi_IN`), while **every other locale this
+product ships (`es`, `fr`, `ar`) puts the same code after the digits.** The original CUR-03 fix
+(2026-12-16/17) only inserted the missing space in the `en` family (`"LBP9,000,000"` →
+`"LBP 9,000,000"`) — it stopped the glyph-glued rendering but never noticed the position itself
+disagreed with every other locale, and a regression test even locked the wrong position in as
+"correct." Both formatters now move the letter code to the suffix position for this locale
+family (`"9,000,000 LBP"`), matching `es`/`fr`/`ar` and the real-world convention. **A real
+currency symbol (`$`, `€`, `£`) is never touched** — only a bare 2-5 letter uppercase code is
+affected, which babel/Intl never produce for glyphed currencies in any locale this product ships.
+Regression guards: `backend/tests/test_currency.py::test_format_currency_lbp_en_locales_put_the_
+code_after_the_digits`, `frontend/tests/composables/useCurrency.test.ts`'s "letter-code currency
+position" describe block. When touching either formatter again, verify against **all three**
+required locales (English, Arabic, French — not just English) before trusting a single-locale
+test green.
+
 ---
 
 ## Backend patterns

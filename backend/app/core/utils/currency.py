@@ -42,17 +42,24 @@ from app.core.auth.models import Clinic, Organization, OrganizationExchangeRateH
 #: its instability), never assume EUR as the generic fallback.
 _ULTIMATE_FALLBACK = "USD"
 
-# CUR-03: babel's en/en_IN/hi_IN patterns glue a letter-code currency with
-# no dedicated glyph (LBP, AED, ...) directly onto the digits with no
-# separating space -- "LBP9,000,000" instead of "LBP 9,000,000". Confirmed
-# locale-specific to babel/CLDR's en-family data: JS's Intl.NumberFormat
-# (the frontend's own formatter) already renders the space correctly, and
-# every other server locale already separates the two. Matches only a
-# leading ASCII letter-code (2-5 letters, optionally after a minus sign)
-# immediately followed by a digit or an Arabic-Indic digit -- never a real
-# currency symbol (€, $, £), which babel already spaces correctly where
-# locale convention calls for it.
-_PREFIX_CODE_NO_SPACE = re.compile(r"^(-?)([A-Z]{2,5})(?=[\d٠-٩])")
+# CUR-03 (GitHub #6, DF-05 — order corrected 2026-12-18): babel's
+# en/en_IN/hi_IN patterns put a letter-code currency with no dedicated
+# glyph (LBP, AED, ...) BEFORE the digits, glued on with no separating
+# space -- "LBP9,000,000". Every other server locale (es, fr, ar, ...)
+# puts the same code AFTER the digits -- "9.000.000 LBP" / "9 000 000
+# £LB" / "٩٬٠٠٠٬٠٠٠ ل.ل." -- confirmed directly against the installed
+# babel version, and JS's Intl.NumberFormat (the frontend's own
+# formatter) has the identical en-only prefix quirk, not just a missing
+# space. The original CUR-03 fix only inserted a space
+# ("LBP 9,000,000"), which stopped the glyph-glued rendering but left
+# the position itself inconsistent with every other locale -- this
+# finishes the fix by moving the code to the suffix position en matches
+# everywhere else, instead of merely spacing the wrong position. Matches
+# only a leading ASCII letter-code (2-5 letters, optionally after a
+# minus sign) immediately followed by a digit or an Arabic-Indic digit
+# -- never a real currency symbol (€, $, £), which babel already
+# positions correctly per locale convention.
+_PREFIX_CODE_NO_SPACE = re.compile(r"^(-?)([A-Z]{2,5})(?=[\d٠-٩])(.*)$", re.DOTALL)
 
 
 def format_currency(
@@ -66,7 +73,7 @@ def format_currency(
     babel only accepts the latter, so we normalize.
     """
     text = _babel_format_currency(amount, currency, locale=locale.replace("-", "_"))
-    return _PREFIX_CODE_NO_SPACE.sub(r"\1\2 ", text)
+    return _PREFIX_CODE_NO_SPACE.sub(r"\1\3 \2", text)
 
 
 def format_currency_amount(

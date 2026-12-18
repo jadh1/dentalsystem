@@ -75,3 +75,34 @@ describe('useCurrency decimals/step', () => {
     expect(step).toBeCloseTo(0.001)
   })
 })
+
+describe('useCurrency format() — letter-code currency position (GitHub #6, DF-05)', () => {
+  it('puts a no-glyph currency code after the digits in the en locale, matching every other locale', async () => {
+    const { useCurrency } = await import('~/composables/useCurrency')
+    const results = await withCurrency('LBP', () => {
+      const { locale } = useI18n()
+      locale.value = 'en'
+      const { format } = useCurrency()
+      return {
+        positive: format(9000000),
+        negative: format(-9000000),
+        zero: format(0)
+      }
+    })
+    // Intl's own separator is a non-breaking space (U+00A0), carried
+    // through unchanged by the fix — it only reorders the segments.
+    expect(results.positive).toBe('9,000,000\u00A0LBP')
+    expect(results.negative).toBe('-9,000,000\u00A0LBP')
+    expect(results.zero).toBe('0\u00A0LBP')
+  })
+
+  it('never touches a currency with a real glyph ($, €)', async () => {
+    const { useCurrency } = await import('~/composables/useCurrency')
+    const formatted = await withCurrency('USD', () => {
+      const { locale } = useI18n()
+      locale.value = 'en'
+      return useCurrency().format(9000000)
+    })
+    expect(formatted).toBe('$9,000,000.00')
+  })
+})
