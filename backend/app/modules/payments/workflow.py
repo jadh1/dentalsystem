@@ -599,6 +599,13 @@ async def record_mixed_currency_checkout(
     if not portions:
         raise PaymentWorkflowError("At least one portion required")
 
+    base_currency = (
+        (await organization_currency_pair(db, organization_id))[0]
+        if organization_id is not None
+        else portions[0]["currency"]
+    )
+    tolerance = minor_unit(base_currency)
+
     resolved: list[tuple[dict, Decimal, Decimal | None]] = []
     total_base_equivalent = Decimal("0")
     total_allocated = Decimal("0")
@@ -611,16 +618,28 @@ async def record_mixed_currency_checkout(
         base_equivalent, fx_rate_applied = await _resolve_currency_conversion(
             db, organization_id=organization_id, currency=currency, amount=amount
         )
+        # DF-02 (GitHub #3): per-portion attribution, alongside the
+        # aggregate check below — this was previously unenforced here,
+        # since `record_payment` itself skips its own equality check
+        # whenever a pre-resolved `base_currency_equivalent` is passed
+        # in (see its own docstring). Without a per-portion bound, an
+        # arbitrarily large excess on one portion could silently cancel
+        # an equally large shortfall on another and still pass the
+        # aggregate tolerance — attributing the wrong amount to each
+        # individual payment while the checkout as a whole looked
+        # correct. Bounded by the same D7 minor-unit tolerance (not
+        # exact equality) so a single portion's own legitimate
+        # rounding remainder is still accepted.
+        portion_allocated = _allocations_sum(allocations)
+        if abs(portion_allocated - base_equivalent) > tolerance:
+            raise PaymentWorkflowError(
+                f"Portion allocations sum to {portion_allocated}, more than {tolerance} "
+                f"away from this portion's base-currency equivalent {base_equivalent}"
+            )
         resolved.append((portion, base_equivalent, fx_rate_applied))
         total_base_equivalent += base_equivalent
-        total_allocated += _allocations_sum(allocations)
+        total_allocated += portion_allocated
 
-    base_currency = (
-        (await organization_currency_pair(db, organization_id))[0]
-        if organization_id is not None
-        else resolved[0][0]["currency"]
-    )
-    tolerance = minor_unit(base_currency)
     if abs(total_allocated - total_base_equivalent) > tolerance:
         raise PaymentWorkflowError(
             f"Allocations across the checkout sum to {total_allocated}, more than "

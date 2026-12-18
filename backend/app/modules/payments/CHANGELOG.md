@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(GitHub #3/#4, DF-02/DF-03 · D7): `record_mixed_currency_checkout` only ever checked the
+  *aggregate* across every portion against D7's rounding tolerance — it never bounded any
+  individual portion. `record_payment`'s own per-payment equality check is skipped whenever a
+  pre-resolved `base_currency_equivalent` is passed in (exactly what the checkout does for every
+  portion), so an arbitrarily large excess on one portion and an equally large shortfall on
+  another could cancel out in the aggregate and pass with zero complaint — silently attributing
+  the wrong amount to each individual payment. Fixed by also bounding each portion to the same
+  D7 minor-unit tolerance against its own `base_currency_equivalent`, in addition to (not instead
+  of) the existing aggregate check. The existing "tolerates a small aggregate rounding remainder"
+  test only ever exercised the zero-net-difference case (two offsetting one-cent differences) and
+  never checked stored allocations — replaced with explicit zero/one/two-minor-unit net-difference
+  tests (the two-minor-unit case specifically targets the aggregate check, since each portion
+  individually stays within its own tolerance there) plus a dedicated large-offsetting-portions
+  test reproducing DF-02's own scenario, all verifying the actual stored `PaymentAllocation`
+  rows. `payments/CLAUDE.md`'s own gotcha corrected — it previously (incorrectly) documented
+  "no per-portion slack" as the deliberate design when the code never actually enforced that.
+
 - fix(GitHub #2, DF-01 · CUR-04): `reallocate_payment` validated new allocations against
   `payment.amount` (the nominal figure in whatever currency the payment was collected in)
   instead of `payment.base_currency_equivalent` — the invariant `record_payment` itself already

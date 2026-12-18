@@ -306,63 +306,189 @@ async def test_mixed_currency_checkout_worked_example(
     assert Decimal(lbp_leg["fx_rate_applied"]) == Decimal("100000.000000")
 
 
-async def test_mixed_currency_checkout_tolerates_a_small_aggregate_rounding_remainder(
-    db_session: AsyncSession, client: AsyncClient
-) -> None:
-    """D7: the aggregate across every portion is checked against the
-    rounding tolerance, not each portion individually — one portion's
-    allocations may differ from its own exact base-equivalent by a cent
-    as long as the whole batch still balances within one minor unit."""
-    ctx = await _setup(db_session)
-    resp = await client.post(
+async def _checkout(client: AsyncClient, ctx: dict, portions: list[dict]) -> dict:
+    return await client.post(
         f"/api/v1/payments/checkout?clinic_id={ctx['clinic_id']}",
         headers=ctx["headers"],
         json={
             "patient_id": ctx["patient_id"],
             "payment_date": "2026-12-17",
-            "portions": [
-                {
-                    "amount": "50.01",
-                    "currency": "USD",
-                    "method": "cash",
-                    "allocations": [{"target_type": "on_account", "amount": "50.00"}],
-                },
-                {
-                    "amount": "4000000",
-                    "currency": "LBP",
-                    "method": "cash",
-                    "allocations": [{"target_type": "on_account", "amount": "40.01"}],
-                },
-            ],
+            "portions": portions,
         },
     )
+
+
+async def _allocation_amounts(db: AsyncSession, payment_id: str) -> list[Decimal]:
+    from app.modules.payments.models import PaymentAllocation
+
+    rows = (
+        (
+            await db.execute(
+                select(PaymentAllocation).where(PaymentAllocation.payment_id == payment_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [r.amount for r in rows]
+
+
+async def test_mixed_currency_checkout_zero_net_difference_is_accepted(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """D7, zero minor units of *net* difference: each portion's own
+    allocations differ from its own base-equivalent by exactly one
+    minor unit (within the per-portion tolerance — DF-02/GitHub #3),
+    but in opposite directions, so the aggregate nets to zero."""
+    ctx = await _setup(db_session)
+    resp = await _checkout(
+        client,
+        ctx,
+        [
+            {
+                "amount": "50.01",
+                "currency": "USD",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "50.00"}],
+            },
+            {
+                "amount": "4000000",
+                "currency": "LBP",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "40.01"}],
+            },
+        ],
+    )
     assert resp.status_code == 201, resp.text
+    payments = resp.json()["data"]["payments"]
+    usd_leg = next(p for p in payments if p["currency"] == "USD")
+    lbp_leg = next(p for p in payments if p["currency"] == "LBP")
+    assert await _allocation_amounts(db_session, usd_leg["id"]) == [Decimal("50.00")]
+    assert await _allocation_amounts(db_session, lbp_leg["id"]) == [Decimal("40.01")]
+
+
+async def test_mixed_currency_checkout_one_minor_unit_net_difference_is_accepted(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """D7, one minor unit of net difference — exactly at the aggregate
+    tolerance boundary: one portion exact, the other off by one cent."""
+    ctx = await _setup(db_session)
+    resp = await _checkout(
+        client,
+        ctx,
+        [
+            {
+                "amount": "50.00",
+                "currency": "USD",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "50.00"}],
+            },
+            {
+                "amount": "4000000",
+                "currency": "LBP",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "40.01"}],
+            },
+        ],
+    )
+    assert resp.status_code == 201, resp.text
+    payments = resp.json()["data"]["payments"]
+    usd_leg = next(p for p in payments if p["currency"] == "USD")
+    lbp_leg = next(p for p in payments if p["currency"] == "LBP")
+    assert await _allocation_amounts(db_session, usd_leg["id"]) == [Decimal("50.00")]
+    assert await _allocation_amounts(db_session, lbp_leg["id"]) == [Decimal("40.01")]
+
+
+async def test_mixed_currency_checkout_two_minor_units_net_difference_is_rejected(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """D7, two minor units of net difference, same direction on both
+    portions — each portion is individually within its own one-cent
+    tolerance (so the new per-portion check alone would not catch
+    this), but the *aggregate* exceeds the tolerance and must still be
+    rejected. No payment rows may be created on rejection."""
+    ctx = await _setup(db_session)
+    resp = await _checkout(
+        client,
+        ctx,
+        [
+            {
+                "amount": "50.00",
+                "currency": "USD",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "50.01"}],
+            },
+            {
+                "amount": "4000000",
+                "currency": "LBP",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "40.01"}],
+            },
+        ],
+    )
+    assert resp.status_code == 422, resp.text
+
+    from app.modules.payments.models import Payment
+
+    rows = (
+        (await db_session.execute(select(Payment).where(Payment.patient_id == ctx["patient_id"])))
+        .scalars()
+        .all()
+    )
+    assert rows == []
+
+
+async def test_mixed_currency_checkout_rejects_offsetting_portion_errors(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """DF-02 (GitHub #3): a large excess on one portion and an equally
+    large shortfall on another used to cancel out in the aggregate
+    check and pass with zero complaint, silently attributing the wrong
+    amount to each individual payment. The new per-portion bound must
+    reject this before the aggregate check is even reached."""
+    ctx = await _setup(db_session)
+    resp = await _checkout(
+        client,
+        ctx,
+        [
+            {
+                "amount": "50.00",
+                "currency": "USD",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "60.00"}],
+            },
+            {
+                "amount": "4000000",
+                "currency": "LBP",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "30.00"}],
+            },
+        ],
+    )
+    assert resp.status_code == 422, resp.text
+    assert "base-currency equivalent" in resp.text
 
 
 async def test_mixed_currency_checkout_rejects_a_remainder_beyond_tolerance(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:
     ctx = await _setup(db_session)
-    resp = await client.post(
-        f"/api/v1/payments/checkout?clinic_id={ctx['clinic_id']}",
-        headers=ctx["headers"],
-        json={
-            "patient_id": ctx["patient_id"],
-            "payment_date": "2026-12-17",
-            "portions": [
-                {
-                    "amount": "50.00",
-                    "currency": "USD",
-                    "method": "cash",
-                    "allocations": [{"target_type": "on_account", "amount": "40.00"}],
-                },
-                {
-                    "amount": "4000000",
-                    "currency": "LBP",
-                    "method": "cash",
-                    "allocations": [{"target_type": "on_account", "amount": "40.00"}],
-                },
-            ],
-        },
+    resp = await _checkout(
+        client,
+        ctx,
+        [
+            {
+                "amount": "50.00",
+                "currency": "USD",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+            },
+            {
+                "amount": "4000000",
+                "currency": "LBP",
+                "method": "cash",
+                "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+            },
+        ],
     )
     assert resp.status_code == 422, resp.text

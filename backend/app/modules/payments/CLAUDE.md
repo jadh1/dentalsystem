@@ -232,14 +232,20 @@ the public endpoints.
   key) is generated in the **handler**, not inside `record_payment` itself — kept off the
   payment-recording request's hot path, same reasoning as why sending itself is queued (see
   `notifications/CLAUDE.md`'s "No outbound network calls during a request").
-- **`record_mixed_currency_checkout`'s per-portion exactness vs. aggregate tolerance (D7) is
-  deliberate, not an inconsistency.** Each portion's own allocations must still sum exactly to
-  that portion's own `base_currency_equivalent` — no per-portion slack. Only the checkout's
-  total declared allocations vs. the total base-currency equivalent across every portion gets
-  D7's one-minor-unit tolerance, because a clean per-portion conversion can still leave a tiny
-  aggregate remainder when an exchange rate doesn't divide evenly. Don't move the tolerance
-  check to the per-portion loop — it would reject a portion a human would consider obviously
-  correct, or (worse) silently accept a real per-portion mis-entry by hiding it in the slack.
+- **`record_mixed_currency_checkout` checks D7's tolerance twice — per portion *and* in
+  aggregate (fixed 2026-12-18, GitHub #3/DF-02).** The prior revision of this note claimed
+  per-portion allocations had to match `base_currency_equivalent` *exactly*, with only the
+  aggregate carrying D7's one-minor-unit slack — but the code never actually enforced that
+  per-portion exactness (`record_payment` itself skips its own equality check whenever a
+  pre-resolved `base_currency_equivalent` is passed in). The real defect this hid: an
+  arbitrarily large excess on one portion and an equally large shortfall on another could
+  cancel out in the aggregate and sail through with zero complaint, silently attributing the
+  wrong amount to each individual payment. Fixed by bounding *each portion* to D7's own
+  minor-unit tolerance against its own `base_currency_equivalent`, **in addition to** (not
+  instead of) the existing aggregate check — a single portion's own legitimate one-cent
+  rounding remainder is still accepted, but two portions can no longer offset arbitrarily large
+  errors against each other. See `tests/modules/payments/test_currency_selection.py`'s
+  zero/one/two-minor-unit boundary tests.
 
 ## Related ADRs
 
