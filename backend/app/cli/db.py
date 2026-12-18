@@ -316,21 +316,26 @@ def snapshot_s3_storage(
     partial file behind, same contract as :func:`snapshot_storage`."""
     try:
         import boto3
-        from botocore.exceptions import ClientError
+        from botocore.exceptions import BotoCoreError, ClientError
     except ImportError:
         return "boto3 not installed; cannot back up S3 storage"
 
-    session = boto3.Session(
-        region_name=region or None,
-        aws_access_key_id=access_key_id or None,
-        aws_secret_access_key=secret_access_key or None,
-    )
-    client_kwargs: dict[str, object] = {}
-    if endpoint_url:
-        client_kwargs["endpoint_url"] = endpoint_url
-    client = session.client("s3", **client_kwargs)
-
+    # GitHub #42 (DF-41, B13-T): session/client construction used to sit
+    # outside this try block, so a BotoCoreError there (e.g.
+    # NoCredentialsError, NoRegionError) propagated uncaught instead of
+    # degrading to a clean error string — exactly the "initialization
+    # error" half of this function's own "never raises" contract.
     try:
+        session = boto3.Session(
+            region_name=region or None,
+            aws_access_key_id=access_key_id or None,
+            aws_secret_access_key=secret_access_key or None,
+        )
+        client_kwargs: dict[str, object] = {}
+        if endpoint_url:
+            client_kwargs["endpoint_url"] = endpoint_url
+        client = session.client("s3", **client_kwargs)
+
         with tarfile.open(target, "w:gz") as tar:
             paginator = client.get_paginator("list_objects_v2")
             object_count = 0
@@ -343,7 +348,7 @@ def snapshot_s3_storage(
                     info.mtime = int(obj["LastModified"].timestamp())
                     tar.addfile(info, io.BytesIO(body))
                     object_count += 1
-    except ClientError as exc:
+    except (ClientError, BotoCoreError) as exc:
         target.unlink(missing_ok=True)
         return f"S3 storage snapshot failed: {exc}"
     except OSError as exc:

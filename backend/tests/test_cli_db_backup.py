@@ -14,8 +14,6 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-import pytest
-
 from app.cli import db as db_cli
 
 
@@ -303,6 +301,15 @@ def test_cmd_backup_s3_mode_still_tars_with_skip_storage(monkeypatch, tmp_path: 
 
 
 def test_cmd_backup_s3_failure_exits_five(monkeypatch, tmp_path: Path, capsys) -> None:
+    """GitHub #42 (DF-41, B13-T): the name promised exit code 5, but the
+    body only asserted that an unhandled RuntimeError propagated — the
+    operational error-reporting contract (clean exit code, a failure
+    marker a monitor can read, no incomplete S3 artifact left behind,
+    the already-completed DB dump preserved) was never actually
+    checked. The injected failure is also now a real botocore
+    exception (``NoCredentialsError``), the realistic shape of an
+    S3-client construction failure, not an arbitrary ``RuntimeError``.
+    """
     monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/pg_dump")
 
     def _ok(*a, **k):
@@ -312,17 +319,33 @@ def test_cmd_backup_s3_failure_exits_five(monkeypatch, tmp_path: Path, capsys) -
     monkeypatch.setattr("subprocess.run", _ok)
 
     import boto3
+    from botocore.exceptions import NoCredentialsError
 
     class _BrokenSession:
         def client(self, *_a, **_k):
-            raise RuntimeError("no credentials")
+            raise NoCredentialsError()
 
     monkeypatch.setattr(boto3, "Session", lambda **_kw: _BrokenSession())
     storage = tmp_path / "storage"
     (storage / "documents").mkdir(parents=True)
     monkeypatch.setattr("app.cli.db.settings", _S3Settings(storage))
-    with pytest.raises(RuntimeError):
-        db_cli._cmd_backup(_args())
+
+    code = db_cli._cmd_backup(_args())
+
+    assert code == 5
+    backups = storage / "backups"
+    # The DB dump completed before the S3 step ran — it and its checksum
+    # must survive a later S3 failure, not be rolled back.
+    dumps = list(backups.glob("full_*.dump"))
+    assert len(dumps) == 1
+    assert dumps[0].with_name(dumps[0].name + ".sha256").exists()
+    # The S3 step never got far enough to write a tarball at all — no
+    # partial/incomplete artifact left on disk.
+    assert list(backups.glob("s3_*.tar.gz")) == []
+    status = json.loads((backups / "last_backup_status.json").read_text())
+    assert status["ok"] is False
+    assert "credentials" in status["detail"].lower()
+    assert status["artifacts"] == [dumps[0].name]
 
 
 def test_cmd_backup_local_mode_writes_no_s3_tarball(monkeypatch, tmp_path: Path) -> None:
