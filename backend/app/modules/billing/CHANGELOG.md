@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- feat(FIN-06, financial architecture program F5): credit notes now settle via one or more
+  typed portions (`reduction`/`refund`/`credit`/`reapplication`/`pending`, new
+  `credit_note_settlement_portions` table, migration `bil_0011`) — see `settlement.py`'s own
+  module docstring and `models.CreditNoteSettlementPortion`'s docstring for what each type
+  means and which three have a real, immediate consequence this pass:
+  - `reduction` lowers the *original* invoice's open balance — `compute_paid_summary`/
+    `compute_paid_summaries_for_invoices` both subtract executed reduction portions via a new
+    shared `_reduction_totals_for_invoices` helper.
+  - `refund` creates a real `payments.Refund` via the existing, proven
+    `payments.workflow.refund_payment` (never duplicates its per-payment cap).
+  - `credit` adds to `PatientReceivableService.get_patient_receivable`'s `available_credit`
+    directly — deliberately **not** via a synthetic `Payment` row, which would contaminate
+    every collections/revenue report that sums `Payment`/`PaymentAllocation` amounts (no money
+    was actually collected).
+  - `pending` is recorded now (`execute_pending_settlement` disburses it later, behaving
+    exactly like `refund` at that point) and surfaces in the receivable summary's new
+    `pending_refund_obligation` field (§2's fourth number).
+  - `reapplication` is recorded with the same caps as the others, but the actual "spend it
+    against a future invoice" workflow is **not yet built** — an explicitly scoped, documented
+    gap, not silently assumed done.
+
+  Two caps enforced at settlement creation: portions must sum exactly to the credit note's own
+  total; Σ refund/pending portions across every credit note of one original invoice must never
+  exceed Σ actually collected on it. Settle-once (a credit note can't be settled twice). New
+  endpoints: `POST/GET /invoices/{credit_note_id}/settlement`,
+  `POST /settlement-portions/{id}/execute`.
+
+  Tests: `tests/modules/billing/test_credit_note_settlement.py` (7 tests, including §2's own
+  F1/F2/F3 worked examples — confirmed 3 to genuinely fail against a revert of the
+  reduction/credit consequences).
+
 - feat(SET-01, financial architecture program F4): `PatientReceivableService
   .get_patient_receivable`'s `available_credit` now nets out `reserved_advance` (on-account
   money earmarked for a specific future budget via payments' new

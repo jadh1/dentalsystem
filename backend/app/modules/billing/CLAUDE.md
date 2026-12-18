@@ -139,6 +139,22 @@ that event was never published.
   pick it up. This is the only place a reservation's "applies only when its named target is
   actually billed" rule is enforced; don't duplicate it elsewhere — a reservation for budget A
   must never be touched while issuing an invoice for budget B.
+- **FIN-06's `credit` settlement type deliberately never creates a `Payment` row.** Every
+  other source of patient credit in this codebase (`on_account` allocations, SET-01 reserved
+  advances) is tied to real money collected via a `Payment`. A credit note's `credit` portion
+  is new credit created by a correction, with no originating payment — `settlement.py`'s own
+  module docstring explains why a synthetic `Payment` was rejected (it would contaminate every
+  collections/revenue report summing `Payment`/`PaymentAllocation` amounts). It lives in its
+  own table (`credit_note_settlement_portions`) and is summed directly into `available_credit`
+  — never touch `Payment`/`PaymentAllocation` to represent it, no matter how tempting it looks
+  to reuse the existing on-account machinery.
+- **`compute_paid_summary`'s `reduction` subtraction is keyed off the *original* invoice, not
+  the credit note.** `_reduction_totals_for_invoices` joins through
+  `CreditNoteSettlementPortion.credit_note_id -> Invoice.credit_note_for_id` — querying by
+  `credit_note_id` directly would return the credit note's own (always-zero-balance) summary,
+  not the original invoice's reduced one. Both `compute_paid_summary` and
+  `compute_paid_summaries_for_invoices` must stay in sync on this join shape — they're the only
+  two places that read it.
 - **`compute_paid_summary` is the only paid arithmetic.** Refunds are
   subtracted proportionally there; any other surface (reports' patient
   summary, lists) must reuse it / `compute_paid_summaries_for_invoices`

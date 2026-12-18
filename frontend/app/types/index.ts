@@ -1759,8 +1759,41 @@ export interface PatientReceivableSummary {
   // excluded from available_credit, applies only once that budget is
   // actually billed.
   reserved_advance: number
+  // FIN-06: money owed to the patient via a credit-note settlement not
+  // yet executed -- opposite sign from receivable, never merged into
+  // either receivable or available_credit.
+  pending_refund_obligation: number
   net_due: number
   credit_surplus: number
+}
+
+// FIN-06 (financial architecture program F5): credit-note settlement.
+export type SettlementType = 'reduction' | 'refund' | 'credit' | 'reapplication' | 'pending'
+
+export interface SettlementPortionCreate {
+  settlement_type: SettlementType
+  amount: number
+  // Required for settlement_type in ('refund', 'pending').
+  payment_id?: string
+  // Disbursement method for settlement_type='refund' -- defaults to the
+  // original payment's own method when omitted.
+  method?: string
+}
+
+export interface CreditNoteSettlementCreate {
+  portions: SettlementPortionCreate[]
+}
+
+export interface SettlementPortionResponse {
+  id: string
+  credit_note_id: string
+  settlement_type: SettlementType
+  amount: number
+  status: 'pending' | 'executed'
+  payment_id?: string | null
+  refund_id?: string | null
+  created_at: string
+  executed_at?: string | null
 }
 
 export interface InvoiceDetail extends Invoice {

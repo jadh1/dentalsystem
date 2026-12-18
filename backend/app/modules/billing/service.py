@@ -19,6 +19,7 @@ from app.modules.payments.models import Refund as RefundModel
 
 from .hooks import BillingHookRegistry
 from .models import (
+    CreditNoteSettlementPortion,
     Invoice,
     InvoiceHistory,
     InvoiceItem,
@@ -73,6 +74,30 @@ async def vat_legal_notes_for_invoice(
 # --- Invoice ↔ Payment computed summary -----------------------------------
 
 
+async def _reduction_totals_for_invoices(
+    db: AsyncSession, clinic_id: UUID, invoice_ids: list[UUID]
+) -> dict[UUID, Decimal]:
+    """FIN-06: Σ executed ``reduction``-type credit-note settlement
+    portions per *original* invoice id — the one settlement type with a
+    direct effect on ``balance_due`` (it lowers what's still owed,
+    distinct from a payment, which is why it's never added to
+    ``total_paid``/``net_paid`` itself).
+    """
+    if not invoice_ids:
+        return {}
+    rows = await db.execute(
+        select(Invoice.credit_note_for_id, func.sum(CreditNoteSettlementPortion.amount))
+        .join(Invoice, Invoice.id == CreditNoteSettlementPortion.credit_note_id)
+        .where(
+            CreditNoteSettlementPortion.clinic_id == clinic_id,
+            CreditNoteSettlementPortion.settlement_type == "reduction",
+            Invoice.credit_note_for_id.in_(invoice_ids),
+        )
+        .group_by(Invoice.credit_note_for_id)
+    )
+    return {row[0]: row[1] for row in rows.all()}
+
+
 async def compute_paid_summary(
     db: AsyncSession, clinic_id: UUID, invoice_id: UUID
 ) -> tuple[Decimal, Decimal]:
@@ -82,8 +107,15 @@ async def compute_paid_summary(
     invoice minus the proportional share of any refunds on the linked
     payments. The proportional share is
     ``refund.amount * imputed_amount / payment.amount`` summed across
-    refunds and invoice-payment links.
+    refunds and invoice-payment links. ``balance_due`` additionally
+    subtracts any executed ``reduction``-type credit-note settlement
+    against this invoice (FIN-06) — a write-down of what's owed, never
+    counted as if it were a payment.
     """
+    reduction = (await _reduction_totals_for_invoices(db, clinic_id, [invoice_id])).get(
+        invoice_id, Decimal("0")
+    )
+
     # Sum of imputed amounts per linked payment for this invoice.
     rows = await db.execute(
         select(InvoicePayment.payment_id, func.sum(InvoicePayment.amount))
@@ -101,7 +133,7 @@ async def compute_paid_summary(
             select(Invoice.total).where(Invoice.id == invoice_id, Invoice.clinic_id == clinic_id)
         )
         total = total_row.scalar_one_or_none() or Decimal("0.00")
-        return Decimal("0.00"), total
+        return Decimal("0.00"), total - reduction
 
     payment_ids = list(imputed_per_payment.keys())
 
@@ -132,7 +164,7 @@ async def compute_paid_summary(
         select(Invoice.total).where(Invoice.id == invoice_id, Invoice.clinic_id == clinic_id)
     )
     invoice_total = total_row.scalar_one_or_none() or Decimal("0.00")
-    return net_paid, invoice_total - net_paid
+    return net_paid, invoice_total - net_paid - reduction
 
 
 class InvoiceNumberService:
@@ -899,10 +931,47 @@ class PatientReceivableService:
         )
         reserved_advance: Decimal = reserved_advance_row.scalar_one()
 
+        # FIN-06 (financial architecture program F5): a credit note's
+        # 'credit' settlement portions add to Available Unrestricted
+        # Credit directly — never via a synthetic Payment row, which
+        # would contaminate every collections/revenue report that sums
+        # Payment/PaymentAllocation amounts (no money was actually
+        # collected). Not yet decrementable by a future "spend it"
+        # action — that's 'reapplication', explicitly not built this
+        # pass (see settlement.py's module docstring).
+        credit_note_credit_row = await db.execute(
+            select(func.coalesce(func.sum(CreditNoteSettlementPortion.amount), Decimal("0")))
+            .join(Invoice, Invoice.id == CreditNoteSettlementPortion.credit_note_id)
+            .where(
+                Invoice.clinic_id == clinic_id,
+                Invoice.patient_id == patient_id,
+                CreditNoteSettlementPortion.settlement_type == "credit",
+            )
+        )
+        credit_note_credit: Decimal = credit_note_credit_row.scalar_one()
+
         available_credit = max(
             Decimal("0"),
-            on_account_total - invoice_linked_from_on_account - reserved_advance,
+            on_account_total
+            - invoice_linked_from_on_account
+            - reserved_advance
+            + credit_note_credit,
         )
+
+        # §2's fourth number: money the clinic owes the patient via a
+        # credit-note settlement not yet executed (opposite sign from
+        # Receivable; never merged into either Receivable or Credit).
+        pending_refund_row = await db.execute(
+            select(func.coalesce(func.sum(CreditNoteSettlementPortion.amount), Decimal("0")))
+            .join(Invoice, Invoice.id == CreditNoteSettlementPortion.credit_note_id)
+            .where(
+                Invoice.clinic_id == clinic_id,
+                Invoice.patient_id == patient_id,
+                CreditNoteSettlementPortion.settlement_type == "pending",
+                CreditNoteSettlementPortion.status == "pending",
+            )
+        )
+        pending_refund_obligation: Decimal = pending_refund_row.scalar_one()
 
         return {
             "patient_id": patient_id,
@@ -911,6 +980,7 @@ class PatientReceivableService:
             "receivable": receivable,
             "available_credit": available_credit,
             "reserved_advance": reserved_advance,
+            "pending_refund_obligation": pending_refund_obligation,
             "net_due": max(Decimal("0"), receivable - available_credit),
             "credit_surplus": max(Decimal("0"), available_credit - receivable),
         }
@@ -1634,6 +1704,9 @@ async def compute_paid_summaries_for_invoices(
     )
     totals: dict[UUID, Decimal] = {row[0]: row[1] for row in totals_rows.all()}
 
+    # FIN-06: see compute_paid_summary's own docstring.
+    reductions = await _reduction_totals_for_invoices(db, clinic_id, invoice_ids)
+
     out: dict[UUID, tuple[Decimal, Decimal]] = {}
     for invoice_id in invoice_ids:
         net_paid = Decimal("0")
@@ -1643,7 +1716,8 @@ async def compute_paid_summaries_for_invoices(
             adjustment = refunded * (imputed / full) if full > 0 else Decimal("0")
             net_paid += imputed - adjustment
         total = totals.get(invoice_id, Decimal("0"))
-        out[invoice_id] = (net_paid, total - net_paid)
+        reduction = reductions.get(invoice_id, Decimal("0"))
+        out[invoice_id] = (net_paid, total - net_paid - reduction)
     return out
 
 

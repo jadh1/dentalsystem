@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ============================================================================
 # Invoice Status and Payment Types
@@ -577,6 +577,10 @@ class PatientReceivableResponse(BaseModel):
     # excluded from available_credit, applies only once that budget is
     # actually billed.
     reserved_advance: Decimal = Decimal("0")
+    # FIN-06: §2's fourth number — money owed to the patient via a
+    # credit-note settlement not yet executed. Opposite sign from
+    # receivable; never merged into either receivable or available_credit.
+    pending_refund_obligation: Decimal = Decimal("0")
     net_due: Decimal  # max(0, receivable − available_credit) — collect this today
     credit_surplus: Decimal  # max(0, available_credit − receivable)
 
@@ -612,6 +616,50 @@ class CreditNoteCreate(BaseModel):
     # Notes
     internal_notes: str | None = None
     public_notes: str | None = None
+
+
+SettlementType = Literal["reduction", "refund", "credit", "reapplication", "pending"]
+
+
+class SettlementPortionCreate(BaseModel):
+    """FIN-06 (financial architecture program F5): one typed portion of a
+    credit note's settlement."""
+
+    settlement_type: SettlementType
+    amount: Decimal = Field(gt=0)
+    # Required for settlement_type in ('refund', 'pending').
+    payment_id: UUID | None = None
+    # Disbursement method for settlement_type='refund' — defaults to the
+    # original payment's own method when omitted.
+    method: str | None = None
+
+    @model_validator(mode="after")
+    def _check_payment_id(self) -> "SettlementPortionCreate":
+        if self.settlement_type in ("refund", "pending") and self.payment_id is None:
+            raise ValueError(f"payment_id is required for settlement_type='{self.settlement_type}'")
+        return self
+
+
+class CreditNoteSettlementCreate(BaseModel):
+    portions: list[SettlementPortionCreate] = Field(min_length=1)
+
+
+class SettlementPortionResponse(BaseModel):
+    id: UUID
+    credit_note_id: UUID
+    settlement_type: SettlementType
+    amount: Decimal
+    status: Literal["pending", "executed"]
+    payment_id: UUID | None = None
+    refund_id: UUID | None = None
+    created_at: datetime
+    executed_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ExecutePendingSettlementRequest(BaseModel):
+    method: str = Field(min_length=1, max_length=30)
 
 
 class InvoiceSendRequest(BaseModel):

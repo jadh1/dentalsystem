@@ -20,12 +20,14 @@ from app.modules.budget.service import lookup_linked_plan
 from app.modules.payments.schemas import PaymentResponse
 
 from .hooks import BillingHookRegistry
-from .models import Invoice
+from .models import CreditNoteSettlementPortion, Invoice
 from .schemas import (
     BillingPartyUpdate,
     BillingSettingsResponse,
     BillingSettingsUpdate,
     CreditNoteCreate,
+    CreditNoteSettlementCreate,
+    ExecutePendingSettlementRequest,
     InvoiceCreate,
     InvoiceDetailResponse,
     InvoiceFromBudgetCreate,
@@ -48,6 +50,7 @@ from .schemas import (
     PatientBillingSummary,
     PatientReceivableResponse,
     SeriesResetRequest,
+    SettlementPortionResponse,
     UninvoicedEarnedEntryResponse,
 )
 from .service import (
@@ -61,6 +64,7 @@ from .service import (
     compute_paid_summary,
     vat_legal_notes_for_invoice,
 )
+from .settlement import CreditNoteSettlementError, create_settlement, execute_pending_settlement
 from .workflow import InvoiceWorkflowError, InvoiceWorkflowService
 
 
@@ -880,6 +884,114 @@ async def create_credit_note(
         return ApiResponse(data=InvoiceResponse.model_validate(credit_note))
     except InvoiceWorkflowError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post(
+    "/invoices/{credit_note_id}/settlement",
+    response_model=ApiResponse[list[SettlementPortionResponse]],
+    status_code=201,
+)
+async def create_credit_note_settlement(
+    credit_note_id: UUID,
+    data: CreditNoteSettlementCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("billing.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[SettlementPortionResponse]]:
+    """FIN-06 (financial architecture program F5): settle an issued
+    credit note via one or more typed portions. See
+    ``settlement.create_settlement``'s own docstring for the five
+    settlement types and the two caps enforced."""
+    from sqlalchemy import select
+
+    credit_note = (
+        await db.execute(
+            select(Invoice).where(Invoice.id == credit_note_id, Invoice.clinic_id == ctx.clinic_id)
+        )
+    ).scalar_one_or_none()
+    if credit_note is None:
+        raise HTTPException(status_code=404, detail="Credit note not found")
+
+    try:
+        portions = await create_settlement(
+            db,
+            clinic_id=ctx.clinic_id,
+            credit_note=credit_note,
+            portions=[p.model_dump() for p in data.portions],
+            created_by=ctx.user_id,
+        )
+        await db.commit()
+    except CreditNoteSettlementError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return ApiResponse(data=[SettlementPortionResponse.model_validate(p) for p in portions])
+
+
+@router.get(
+    "/invoices/{credit_note_id}/settlement",
+    response_model=ApiResponse[list[SettlementPortionResponse]],
+)
+async def get_credit_note_settlement(
+    credit_note_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("billing.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[SettlementPortionResponse]]:
+    from sqlalchemy import select
+
+    rows = (
+        (
+            await db.execute(
+                select(CreditNoteSettlementPortion).where(
+                    CreditNoteSettlementPortion.clinic_id == ctx.clinic_id,
+                    CreditNoteSettlementPortion.credit_note_id == credit_note_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return ApiResponse(data=[SettlementPortionResponse.model_validate(p) for p in rows])
+
+
+@router.post(
+    "/settlement-portions/{portion_id}/execute",
+    response_model=ApiResponse[SettlementPortionResponse],
+)
+async def execute_credit_note_settlement_portion(
+    portion_id: UUID,
+    data: ExecutePendingSettlementRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("billing.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SettlementPortionResponse]:
+    """Actually disburse a 'pending' settlement portion's intended refund."""
+    from sqlalchemy import select
+
+    portion = (
+        await db.execute(
+            select(CreditNoteSettlementPortion).where(
+                CreditNoteSettlementPortion.id == portion_id,
+                CreditNoteSettlementPortion.clinic_id == ctx.clinic_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if portion is None:
+        raise HTTPException(status_code=404, detail="Settlement portion not found")
+
+    try:
+        portion = await execute_pending_settlement(
+            db,
+            clinic_id=ctx.clinic_id,
+            portion=portion,
+            method=data.method,
+            executed_by=ctx.user_id,
+        )
+        await db.commit()
+    except CreditNoteSettlementError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return ApiResponse(data=SettlementPortionResponse.model_validate(portion))
 
 
 # ============================================================================

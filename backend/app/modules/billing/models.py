@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -436,4 +437,108 @@ class InvoiceSeriesHistory(Base):
         Index("idx_invoice_series_history_series", "series_id"),
         Index("idx_invoice_series_history_clinic", "clinic_id"),
         Index("idx_invoice_series_history_changed_at", "changed_at"),
+    )
+
+
+SETTLEMENT_TYPES = ("reduction", "refund", "credit", "reapplication", "pending")
+
+
+class CreditNoteSettlementPortion(Base, TimestampMixin):
+    """One portion of how a credit note's value is settled (FIN-06,
+    financial architecture program F5, §5).
+
+    A credit note settles via one or more portions, each independently
+    typed and summing exactly to the credit note's own total:
+
+    - ``reduction`` — lowers the *original* invoice's still-open, unpaid
+      balance. Executed immediately (no further action). See
+      ``service.compute_paid_summary``'s own FIN-06 note for how this
+      is folded into ``balance_due``.
+    - ``refund`` — the clinic pays the patient back now. References one
+      specific original ``Payment`` row (``payment_id``, §11) and
+      creates a real ``payments.Refund`` via the existing, proven
+      ``payments.workflow.refund_payment`` — this table never
+      duplicates that validation (the per-payment refund cap), it only
+      records which credit note drove it.
+    - ``credit`` — adds to the patient's Available Unrestricted Credit
+      (``billing.PatientReceivableService.get_patient_receivable`` sums
+      executed ``credit`` portions directly) without going through a
+      ``Payment`` row at all — deliberately: a synthetic ``Payment``
+      would contaminate every collections/revenue report that sums
+      ``Payment``/``PaymentAllocation`` amounts, since no money was
+      actually collected. Executed immediately.
+    - ``reapplication`` — recorded as a settlement portion with the same
+      caps as the other types, but the actual "spend it against a
+      future invoice" workflow is not yet built (F5 scope was credit-
+      note settlement itself; a dedicated reapplication-spend mechanism
+      is a genuinely separate follow-up, not silently assumed done).
+    - ``pending`` — a refund is intended but not yet executed (same
+      ``payment_id`` requirement as ``refund``, since the eventual
+      target is already known). Counted in §2's Pending Refund
+      Obligation until ``execute_pending_settlement`` actually disburses
+      it, at which point it behaves exactly like a ``refund``.
+
+    Two independent caps enforced at creation (``settlement.py`` —
+    Σ-equals-total and both §5 caps), not here: this model only stores
+    the already-validated result.
+    """
+
+    __tablename__ = "credit_note_settlement_portions"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    credit_note_id: Mapped[UUID] = mapped_column(
+        ForeignKey("invoices.id", ondelete="RESTRICT"), index=True
+    )
+
+    settlement_type: Mapped[str] = mapped_column(String(20))
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | executed
+
+    # §11 — required for settlement_type in ('refund', 'pending'); the
+    # payment this portion refunds money from/against.
+    payment_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("payments.id", ondelete="RESTRICT"), index=True, default=None
+    )
+    # Set once a 'refund' or 'pending' portion is actually executed.
+    refund_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("refunds.id", ondelete="RESTRICT"), default=None
+    )
+
+    # §11 structured disbursement fields — only meaningful when the
+    # clinic physically disburses in a different currency than the
+    # original payment. Null otherwise.
+    disbursement_currency: Mapped[str | None] = mapped_column(String(3), default=None)
+    disbursement_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), default=None)
+    disbursement_fx_rate_applied: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 6), default=None
+    )
+
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    executed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    # Relationships
+    clinic: Mapped["Clinic"] = relationship()
+    credit_note: Mapped["Invoice"] = relationship(foreign_keys=[credit_note_id])
+    payment: Mapped["Payment | None"] = relationship(foreign_keys=[payment_id])
+    creator: Mapped["User"] = relationship(foreign_keys=[created_by])
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_settlement_amount_positive"),
+        CheckConstraint(
+            "settlement_type IN ('reduction', 'refund', 'credit', 'reapplication', 'pending')",
+            name="ck_settlement_type_valid",
+        ),
+        CheckConstraint("status IN ('pending', 'executed')", name="ck_settlement_status_valid"),
+        CheckConstraint(
+            "(settlement_type NOT IN ('refund', 'pending')) OR (payment_id IS NOT NULL)",
+            name="ck_settlement_refund_needs_payment",
+        ),
+        CheckConstraint(
+            "settlement_type = 'pending' OR status = 'executed'",
+            name="ck_settlement_pending_status_consistency",
+        ),
+        Index("idx_settlement_clinic_credit_note", "clinic_id", "credit_note_id"),
+        Index("idx_settlement_payment", "payment_id"),
     )

@@ -839,11 +839,18 @@ have silently corrupted for any clinic actually collecting in both currencies �
 `base_currency_equivalent`, refunds converted via each payment's own ratio. A dozen-odd report
 aggregates (summary/trends/by-method/by-professional/aging-receivables/refunds) were deliberately
 **not** converted given the size of that surface and the time available — tracked as an explicit,
-documented limitation in `payments/CHANGELOG.md`, not silently left broken. **F5 through F9 — not
-started.** FIN-06/10, GAP-01, FIN-13's remaining two cases (F5); FIN-07, CUR-05, SET-02, treasury
-two-state-machine design, expense/treasury currency linkage (F6); unified workflow, FIN-12
-cleanup, full currency-display adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run
-(F8); full regression + manual acceptance (F9).
+documented limitation in `payments/CHANGELOG.md`, not silently left broken.
+
+**F5 — in progress, 2026-12-18.** Done: FIN-06 (credit-note settlement — new
+`credit_note_settlement_portions` table, five types per §5; `reduction`/`refund`/`credit` have
+a real, immediate consequence, `reapplication`'s spend workflow and `pending`'s own execution
+path are built, only the "spend reapplied credit against a future invoice" mechanism stays
+explicitly deferred). Remaining F5 work: FIN-10 (VAT exemption snapshot), GAP-01 (payment
+receipts), FIN-13's remaining two cases (issued-unpaid, issued-paid reversal — now unblocked,
+since the settlement mechanism they depend on is done). **F6 through F9 — not started.** FIN-07,
+CUR-05, SET-02, treasury two-state-machine design, expense/treasury currency linkage (F6);
+unified workflow, FIN-12 cleanup, full currency-display adoption (F7); FIN-04/GAP-03, historical
+reconciliation dry-run (F8); full regression + manual acceptance (F9).
 
 **Environment/test findings tracked separately, not silently resolved, not fixed inside financial
 commits**: WhatsApp concurrent-load-test Postgres recovery; `EmailService` singleton test
