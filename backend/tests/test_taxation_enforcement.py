@@ -232,6 +232,51 @@ async def test_re_enabling_taxation_does_not_retroactively_change_an_already_pri
     assert Decimal(item["line_tax"]) == Decimal("0.00")  # unchanged, not retroactively taxed
 
 
+async def test_header_recalculation_does_not_retax_an_already_priced_line(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """DF-19 (GitHub #20): ``BudgetService._recalculate_totals`` (run
+    whenever items change — adding a second line, here) must not
+    re-derive VAT for *every* line using the organization's *current*
+    taxation_enabled flag. A line priced while taxation was enabled
+    keeps its own frozen 21.00 tax even after the flag flips off and a
+    second, genuinely untaxed line is added — the header's own
+    total_tax must be the sum of each line's own frozen tax, not a
+    uniform re-application of today's flag to yesterday's lines."""
+    ctx = await _setup(db_session)
+    await _set_taxation_enabled(client, ctx["headers"], True)
+
+    budget_id = await _create_budget(client, ctx)
+    first = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/items",
+        headers=ctx["headers"],
+        json={"catalog_item_id": ctx["catalog_item_id"], "quantity": 1},
+    )
+    assert Decimal(first.json()["data"]["line_tax"]) == Decimal("21.00")
+
+    await _set_taxation_enabled(client, ctx["headers"], False)
+
+    second = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/items",
+        headers=ctx["headers"],
+        json={"catalog_item_id": ctx["catalog_item_id"], "quantity": 1},
+    )
+    assert second.status_code == 201, second.text
+    assert Decimal(second.json()["data"]["line_tax"]) == Decimal("0.00")
+
+    refetched = await client.get(f"/api/v1/budget/budgets/{budget_id}", headers=ctx["headers"])
+    budget = refetched.json()["data"]
+    first_item = next(i for i in budget["items"] if i["id"] == first.json()["data"]["id"])
+    second_item = next(i for i in budget["items"] if i["id"] == second.json()["data"]["id"])
+    # Neither line was retroactively touched by the header recalculation.
+    assert Decimal(first_item["line_tax"]) == Decimal("21.00")
+    assert Decimal(second_item["line_tax"]) == Decimal("0.00")
+    # The header's own total_tax is the sum of each line's own frozen
+    # tax (21.00 + 0.00), never 0.00 (today's flag applied to both).
+    assert Decimal(budget["total_tax"]) == Decimal("21.00")
+    assert Decimal(budget["total"]) == Decimal("221.00")
+
+
 async def test_invoice_item_tax_is_zero_while_taxation_disabled(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:

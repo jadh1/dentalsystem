@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #20, DF-19 · F2-A): `BudgetService._recalculate_totals` (run whenever a budget's
+  items change — add/remove a line, edit a discount) re-fetched the organization's *current*
+  `taxation_enabled` flag and applied it uniformly to every line when rebuilding the header
+  totals, instead of using each line's own already-frozen effective rate. A line priced while
+  taxation was enabled, followed by the flag flipping off and a second line being added,
+  silently lost its own 21.00 tax from the budget's `total_tax`/`total` — while the line's own
+  stored `line_tax` stayed correctly frozen, so the header and the line actively disagreed.
+  `pricing.EffectiveRateView` already exists for exactly this (`schemas.py`/`pdf.py`/
+  `workflow.py` already use it) — `_recalculate_totals` was the one call site that still
+  re-derived the rate live instead of using it. New test
+  `test_header_recalculation_does_not_retax_an_already_priced_line` in
+  `tests/test_taxation_enforcement.py` — confirmed to fail against the reverted fix. Full
+  regression (`test_taxation_enforcement.py` + `test_budget.py` +
+  `test_plan_budget_lifecycle.py` + `tests/modules/billing/test_invoice_from_budget.py`): 75
+  passed.
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `BudgetItem.vat_rate` widened from `Numeric(5, 3)`
   to `Numeric(6, 3)` (migration `bud_0007_vat_rate_widen.py`), matching catalog's `VatType.rate`
   widening — see catalog's CHANGELOG/CLAUDE.md for why `(5, 3)` couldn't hold exactly 100.

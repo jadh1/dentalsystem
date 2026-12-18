@@ -173,7 +173,19 @@ contract.
   helper. Don't re-derive it — the invoice wizard and the plan sessions
   must land on the same cents. `net_line_total` (VAT-inclusive, after
   both discounts) is the figure every price surface shows; `line_total`
-  is the pre-global gross, shown struck through.
+  is the pre-global gross, shown struck through. **Every call into
+  `allocate_global_discount`/`net_line_total` from anything *other than*
+  `BudgetItemService`'s own first-time pricing must wrap each item in
+  `pricing.EffectiveRateView` first (GitHub #20, DF-19, closed
+  2026-12-18)** — passing raw `BudgetItem` rows plus a freshly-resolved
+  `taxation_enabled` flag applies *today's* org-wide setting uniformly
+  to every line, even ones correctly priced under a *different* flag
+  state earlier. `_recalculate_totals` was the one call site that still
+  did this — silently dropped an already-taxed line's tax from the
+  budget's own header total the moment any OTHER line changed after the
+  flag flipped, while that line's own `line_tax` stayed correctly
+  frozen. `schemas.py`/`pdf.py`/`workflow.py` already wrap with
+  `EffectiveRateView`; any new consumer must too.
 - **Budget versioning** keeps every prior version — never overwrite.
 - **Public-link sessions are per-token** (cookie path scoped to
   `/api/v1/budget/public/budgets/{token}`) so a stolen cookie from one

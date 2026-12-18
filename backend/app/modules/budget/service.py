@@ -15,7 +15,7 @@ from app.core.utils.taxation import taxation_enabled_for_clinic
 from app.modules.catalog.models import TreatmentCatalogItem, VatType
 
 from .models import Budget, BudgetHistory, BudgetItem
-from .pricing import allocate_global_discount, net_line_total
+from .pricing import EffectiveRateView, allocate_global_discount, net_line_total
 from .schemas import TreatmentPlanBrief
 
 
@@ -971,12 +971,25 @@ class BudgetService:
         # consumer uses) and VAT is charged on the discounted base, so the
         # quote's discount/VAT split matches the invoice built from it and
         # Σ net_line_total == total (issue #181).
-        taxation_enabled = await taxation_enabled_for_clinic(db, budget.clinic_id)
+        #
+        # DF-19 (GitHub #20): this recalculates totals from *already-priced*
+        # items, not pricing a new one for the first time — each item's own
+        # line_tax already encodes whatever taxation_enabled was true when
+        # IT was priced, which can differ line to line if the org-wide flag
+        # was toggled between additions. Re-fetching the *current* flag and
+        # applying it uniformly to every item (the previous version here)
+        # could silently re-tax or un-tax an untouched line purely because
+        # of a later header recalculation, disagreeing with that line's own
+        # already-computed line_tax and with whatever billing later derives
+        # from it. EffectiveRateView is the shared fix for exactly this
+        # (schemas.py/pdf.py/workflow.py already use it) — substitutes each
+        # item's own frozen effective rate, so no live resolver call is
+        # needed here at all.
+        effective_items = [EffectiveRateView(item) for item in items]
         shares = allocate_global_discount(
             budget.global_discount_type,
             budget.global_discount_value,
-            items,
-            taxation_enabled=taxation_enabled,
+            effective_items,
         )
         subtotal = sum((item.line_subtotal for item in items), Decimal("0.00"))
         total_discount = sum((item.line_discount for item in items), Decimal("0.00")) + sum(
@@ -984,8 +997,8 @@ class BudgetService:
         )
         total = sum(
             (
-                net_line_total(item, share, taxation_enabled=taxation_enabled)
-                for item, share in zip(items, shares, strict=True)
+                net_line_total(effective_item, share)
+                for effective_item, share in zip(effective_items, shares, strict=True)
             ),
             Decimal("0.00"),
         )
