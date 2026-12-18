@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- fix(GitHub #21, DF-20 · FIN-16 follow-up): `on_treatment_performed` subtracted what sessions
+  already booked from the treatment event's own raw, undiscounted `price_snapshot` — but
+  sessions book the *discounted* accepted total (`treatment_plan._reprice_sessions` scales them
+  to it at acceptance), so a direct odontogram completion landing after a partially-sessioned,
+  discounted item overbooked revenue by the discount amount (an 800 line discounted to 576,
+  with 144 already earned via sessions, booked `800 - 144 = 656` instead of the correct
+  `576 - 144 = 432`). New `_accepted_budget_item_total` recomputes the item's real accepted
+  total from `budget`'s own exposed pricing primitives (`allocate_global_discount`/
+  `net_line_amount`/`EffectiveRateView`, same formula `_reprice_sessions` uses, payments is
+  already allowed to import from budget), looked up via `BudgetItem.treatment_id` — not the
+  event's own `budget_item_id` field, which is only ever populated for a treatment created
+  directly from a budget line, not one added to a plan (the far more common real path and
+  exactly this finding's own scenario). Falls back to the event's own price when there is no
+  budget item at all (a direct, no-budget completion — DIR-02, unaffected). New test
+  `test_fin16_direct_perform_on_a_discounted_item_books_the_accepted_total` in
+  `tests/test_treatment_plan.py` — confirmed to fail against the reverted fix (booked 800
+  instead of 576). Regression: `tests/test_treatment_plan.py` + `test_treatment_reversal.py` +
+  `test_direct_treatment_invoicing.py` + `tests/modules/billing/test_invoice_from_budget.py` +
+  `tests/modules/payments` + `test_patient_receivable.py` — 110 passed.
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `PatientEarnedEntry.vat_rate` widened from
   `Numeric(5, 3)` to `Numeric(6, 3)` (migration `pay_0011_earned_entry_vat_rate_widen.py`),
   matching catalog's `VatType.rate` widening — see catalog's CHANGELOG/CLAUDE.md for why

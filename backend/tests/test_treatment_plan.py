@@ -1916,6 +1916,80 @@ async def test_accepting_discounted_quote_reprices_pending_sessions(
     assert [e["amount"] for e in events] == ["144.00"]
 
 
+@pytest.mark.asyncio
+async def test_fin16_direct_perform_on_a_discounted_item_books_the_accepted_total(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, setup_multi_session: dict
+):
+    """GitHub #21 (DF-20, FIN-16 follow-up): the same line 20% + global
+    10% discount as test_accepting_discounted_quote_reprices_pending_
+    sessions (800 -> 576), but one session completes normally and the
+    *other* is finished via a direct odontogram perform instead of its
+    own session-complete endpoint. The direct path's event only ever
+    carries the raw 800 price_snapshot -- before the fix, subtracting
+    the 144 already booked from 800 overbooked 656 (900 total earned
+    against a 576 accepted treatment). The fix resolves the item's
+    actual accepted total (576) first, booking exactly 432 remaining.
+    """
+    plan_id, item_id, _ = await _add_multi_session_item(
+        client, auth_headers, db_session, setup_multi_session, activate=False
+    )
+    r = await client.post(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/confirm", headers=auth_headers, json={}
+    )
+    budget_id = r.json()["data"]["budget_id"]
+    budget = (await client.get(f"/api/v1/budget/budgets/{budget_id}", headers=auth_headers)).json()[
+        "data"
+    ]
+    line = budget["items"][0]
+    r = await client.put(
+        f"/api/v1/budget/budgets/{budget_id}/items/{line['id']}",
+        headers=auth_headers,
+        json={"discount_type": "percentage", "discount_value": 20},
+    )
+    assert r.status_code == 200, r.text
+    r = await client.put(
+        f"/api/v1/budget/budgets/{budget_id}",
+        headers=auth_headers,
+        json={"global_discount_type": "percentage", "global_discount_value": 10},
+    )
+    assert r.status_code == 200, r.text
+    await _sync(db_session)
+    r = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/accept",
+        headers=auth_headers,
+        json={"signature": {"signed_by_name": "Rosa Vega", "relationship_to_patient": "patient"}},
+    )
+    assert r.status_code == 200, r.text
+    await _sync(db_session)
+
+    plan = (
+        await client.get(f"/api/v1/treatment_plan/treatment-plans/{plan_id}", headers=auth_headers)
+    ).json()["data"]
+    treatment_id = plan["items"][0]["treatment_id"]
+    sessions = sorted(plan["items"][0]["sessions"], key=lambda s: s["sequence"])
+    assert [Decimal(s["amount"]) for s in sessions] == [Decimal("144.00"), Decimal("432.00")]
+
+    r = await client.patch(
+        f"/api/v1/treatment_plan/treatment-plans/{plan_id}/items/{item_id}"
+        f"/sessions/{sessions[0]['id']}/complete",
+        headers=auth_headers,
+        json={},
+    )
+    assert r.status_code == 200, r.text
+    assert await _earned_total(db_session, treatment_id) == Decimal("144.00")
+
+    perform = await client.patch(
+        f"/api/v1/odontogram/treatments/{treatment_id}/perform",
+        headers=auth_headers,
+        json={},
+    )
+    assert perform.status_code == 200, perform.text
+
+    # 144 + 432 == 576 (the accepted, discounted total) -- not
+    # 144 + 656 == 800 (the raw, undiscounted catalog price).
+    assert await _earned_total(db_session, treatment_id) == Decimal("576.00")
+
+
 def test_reprice_sessions_keeps_completed_amounts() -> None:
     """Revive path: a session already booked keeps its amount; the pending
     remainder absorbs the new target (clamped at zero)."""

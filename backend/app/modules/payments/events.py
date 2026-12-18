@@ -39,6 +39,9 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.budget.models import Budget, BudgetItem
+from app.modules.budget.pricing import EffectiveRateView, allocate_global_discount, net_line_amount
+
 from .models import PatientEarnedEntry
 
 logger = logging.getLogger(__name__)
@@ -82,6 +85,63 @@ async def _sum_existing_earned(db: AsyncSession, treatment_id: UUID) -> Decimal:
         )
     )
     return Decimal(result.scalar_one())
+
+
+async def _accepted_budget_item_total(db: AsyncSession, treatment_id: UUID) -> Decimal | None:
+    """The ex-tax total this treatment's own budget line + prorated
+    global discount resolve to right now (GitHub #21, DF-20 · FIN-16
+    follow-up).
+
+    ``treatment_plan._reprice_sessions`` scales a plan item's pending
+    *sessions* to sum to exactly this figure the moment a budget is
+    accepted — but a treatment can also be completed directly through
+    the odontogram, whose own event only ever carries the treatment's
+    raw, undiscounted ``price_snapshot``. Subtracting what sessions
+    already booked (correctly discounted) from that undiscounted total
+    overbooks revenue by however much the line was discounted: a 800
+    line discounted to 576 with 144 already earned via sessions would
+    book ``800 - 144 = 656`` instead of the patient's actually-agreed
+    ``576 - 144 = 432``.
+
+    Looked up by ``BudgetItem.treatment_id`` — the payload's own
+    ``budget_item_id`` field (``Treatment.budget_item_id``) is only
+    ever populated for a treatment *created directly from* a budget
+    line; a treatment added to a plan gets its budget line the other
+    way around (the plan's own ``treatment_added`` event creates a
+    ``BudgetItem`` whose ``treatment_id`` points back at it), which is
+    the far more common real path and exactly this finding's own
+    scenario. Recomputed here from ``budget``'s own exposed pricing
+    primitives (``allocate_global_discount``/``net_line_amount``/
+    ``EffectiveRateView``, payments is allowed to import from budget —
+    it's a declared dependency) rather than read from
+    ``treatment_plan`` (not a dependency, and this module must not
+    import it) — same formula, no new persisted column needed. Returns
+    ``None`` when the treatment has no budget item at all (a direct,
+    no-budget completion — DIR-02's scope, unaffected).
+    """
+    item = (
+        await db.execute(select(BudgetItem).where(BudgetItem.treatment_id == treatment_id))
+    ).scalar_one_or_none()
+    if item is None:
+        return None
+    siblings = (
+        (await db.execute(select(BudgetItem).where(BudgetItem.budget_id == item.budget_id)))
+        .scalars()
+        .all()
+    )
+    budget_row = (
+        await db.execute(
+            select(Budget.global_discount_type, Budget.global_discount_value).where(
+                Budget.id == item.budget_id
+            )
+        )
+    ).one()
+    effective_items = [EffectiveRateView(i) for i in siblings]
+    shares = allocate_global_discount(
+        budget_row.global_discount_type, budget_row.global_discount_value, effective_items
+    )
+    index = next(i for i, s in enumerate(siblings) if s.id == item.id)
+    return net_line_amount(effective_items[index], shares[index])
 
 
 async def _upsert_earned_entry(
@@ -168,6 +228,18 @@ async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> N
     the remainder still owed against ``price_snapshot`` — never
     re-booking what's already there, and never going negative.
 
+    GitHub #21 (DF-20, FIN-16 follow-up): when the treatment belongs to
+    a budget item, ``price_snapshot`` is the raw, undiscounted catalog
+    price — not what the patient actually agreed to pay after line and
+    global discounts. Sessions already book the *discounted* share
+    (``treatment_plan._reprice_sessions`` scales them to the accepted
+    total), so comparing against the undiscounted catalog price here
+    would overbook the discount's own amount as "remaining". Resolves
+    the item's current accepted total via ``_accepted_budget_item_total``
+    and uses that as ``total`` instead, falling back to the event's own
+    price only when there is no budget item at all (a direct, no-budget
+    completion).
+
     Concurrency: the read below is safe against a genuinely concurrent
     session-completion for the same treatment because the *publisher*
     of this event already serializes against it — ``treatment_plan``'s
@@ -181,6 +253,10 @@ async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> N
     """
     treatment_id = _parse_uuid(data.get("treatment_id"))
     total = _parse_amount(data.get("unit_price") or data.get("price_snapshot"))
+    if treatment_id is not None:
+        accepted_total = await _accepted_budget_item_total(db, treatment_id)
+        if accepted_total is not None:
+            total = accepted_total
     if treatment_id is not None and total is not None:
         already_booked = await _sum_existing_earned(db, treatment_id)
         remaining = total - already_booked

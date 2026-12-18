@@ -171,12 +171,26 @@ the public endpoints.
   own share via `on_session_completed` (the plan item stays `pending`
   until every session is terminal). The handler sums existing
   `PatientEarnedEntry` rows for the treatment and books only
-  `unit_price − already_booked`, skipping entirely if that's ≤0. This
+  `total − already_booked`, skipping entirely if that's ≤0. This
   module declares **no lock of its own** for the read-then-book — it
   relies entirely on `treatment_plan` serializing the two completion paths
   on the same `PlannedTreatmentItem`/`Treatment` row locks (see that
   module's CLAUDE.md gotcha). Don't add a second, independent lock here;
   two separate locks for the same invariant can drift out of sync.
+  **`total` is never just `unit_price`/`price_snapshot` (GitHub #21,
+  DF-20, closed 2026-12-18).** That field is the treatment's raw,
+  undiscounted catalog snapshot — sessions book the *discounted*
+  accepted total instead (`treatment_plan._reprice_sessions` scales
+  them to it at acceptance), so comparing against the undiscounted
+  price here overbooked revenue by the discount amount whenever a
+  direct completion landed on a budget-linked, discounted item.
+  `_accepted_budget_item_total` recomputes the real accepted total
+  from `budget`'s own pricing primitives when a `BudgetItem` exists
+  for the treatment (looked up by `BudgetItem.treatment_id` — the
+  event's own `budget_item_id` field is only ever populated for a
+  treatment created *directly from* a budget line, never one added to
+  a plan, which is the common real path); falls back to the event's
+  own price otherwise.
 - **`PatientEarnedEntry.reverses_entry_id` (FIN-13, closed 2026-12-17) narrows both idempotency
   guards to original entries only.** A compensating entry deliberately shares its original's
   `treatment_id`/`source_session_id` — `uq_earned_treatment_session` and
