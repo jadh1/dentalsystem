@@ -18,7 +18,10 @@ export default defineConfig({
   fullyParallel: false,
   retries: 0,
   workers: 1,
-  reporter: [['list']],
+  // The json reporter feeds scripts/qa/aggregate_execution_report.py —
+  // list stays the default for local runs, json is additive and silent
+  // on a terminal.
+  reporter: [['list'], ['json', { outputFile: 'playwright-report.json' }]],
 
   use: {
     baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000',

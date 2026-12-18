@@ -226,7 +226,8 @@ jobs:
         run: |
           python -m pytest -p ci_shard -v --tb=short \
             --ci-shard-count=2 --ci-shard-index=${{ matrix.shard }} \
-            --cov=app --cov-report=
+            --cov=app --cov-report= \
+            --junitxml=junit-shard-${{ matrix.shard }}.xml
 
       - name: Upload coverage data (shard ${{ matrix.shard }})
         # Informational only — no threshold gate yet (QA Assessment
@@ -237,6 +238,17 @@ jobs:
           name: coverage-data-shard-${{ matrix.shard }}
           path: backend/.coverage.${{ matrix.shard }}
           include-hidden-files: true
+          retention-days: 14
+
+      - name: Upload JUnit report (shard ${{ matrix.shard }})
+        # Feeds the qa-report aggregation job — unconditional, not just
+        # on failure, since the aggregator records passes too.
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-shard-${{ matrix.shard }}
+          path: backend/junit-shard-${{ matrix.shard }}.xml
           retention-days: 14
 
   backend-test-migrations:
@@ -745,6 +757,23 @@ jobs:
           path: frontend/coverage/
           retention-days: 14
 
+      - name: Run tests (JSON for aggregation)
+        # A third run, deliberately plain (no coverage instrumentation) —
+        # feeds the qa-report job below. Same "no run-once-report-twice
+        # mode" constraint as the coverage step above.
+        working-directory: frontend
+        continue-on-error: true
+        run: npx vitest run --reporter=json --outputFile=vitest-report.json
+
+      - name: Upload vitest JSON report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-json-report
+          path: frontend/vitest-report.json
+          retention-days: 14
+
   e2e:
     # Browser E2E smoke. Boots db + backend via docker compose, builds
     # the frontend for production and serves the .output bundle on the
@@ -927,7 +956,19 @@ jobs:
 
       - name: Run E2E
         working-directory: frontend
-        run: npx playwright test --reporter=list --grep-invert "@a11y"
+        # Config's reporter array already includes `list` — no --reporter
+        # override here, since that would replace the array instead of
+        # extending it and silently drop the json reporter the aggregator
+        # (scripts/qa/aggregate_execution_report.py) depends on.
+        # PLAYWRIGHT_JSON_OUTPUT_FILE overrides the config's outputFile
+        # per-invocation (verified: it's checked before options.outputFile
+        # in Playwright's own resolveOutputFile — the _NAME-only variant is
+        # never consulted once a config outputFile is set, so this must be
+        # the full-path env var) so this step and the a11y step below don't
+        # clobber each other's report.
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: playwright-report-e2e.json
+        run: npx playwright test --grep-invert "@a11y"
 
       - name: Run accessibility audit (B46, axe-core)
         # Same `continue-on-error: true` posture as the dependency-audit
@@ -938,7 +979,9 @@ jobs:
         # required e2e job above.
         working-directory: frontend
         continue-on-error: true
-        run: npx playwright test accessibility --reporter=list
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: playwright-report-a11y.json
+        run: npx playwright test accessibility
 
       - name: Upload Nuxt log on failure
         if: failure()
@@ -963,3 +1006,73 @@ jobs:
           name: playwright-test-results
           path: frontend/test-results
           retention-days: 7
+
+      - name: Upload JSON reports for aggregation
+        # Informational input to the qa-report job below — unconditional
+        # (not just on failure) since the aggregator records passes too.
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-json-reports
+          path: |
+            frontend/playwright-report-e2e.json
+            frontend/playwright-report-a11y.json
+          retention-days: 14
+
+  qa-report:
+    # QA Assessment §5.1/5.2 — the one new artifact the whole reporting
+    # layer depends on. Reads whatever the three suites above actually
+    # produced (each upload above is continue-on-error, so a suite that
+    # failed before writing its report simply isn't included — see the
+    # script's own docstring) and merges them into one execution.json,
+    # entirely informational, never gating.
+    if: always()
+    needs: [backend-test-shards, frontend-test, e2e]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Download backend JUnit reports
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: junit-shard-*
+          path: reports/
+          merge-multiple: true
+
+      - name: Download vitest JSON report
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: vitest-json-report
+          path: reports/
+
+      - name: Download Playwright JSON reports
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: playwright-json-reports
+          path: reports/
+
+      - name: Aggregate into execution.json
+        run: |
+          python scripts/qa/aggregate_execution_report.py \
+            --junit reports/junit-shard-0.xml --junit reports/junit-shard-1.xml \
+            --vitest reports/vitest-report.json \
+            --playwright reports/playwright-report-e2e.json \
+            --out execution.json
+          cat execution.json
+
+      - name: Upload execution.json
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: execution-report
+          path: execution.json
+          retention-days: 90
