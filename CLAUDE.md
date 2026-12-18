@@ -337,6 +337,27 @@ sibling `UInput`s in a form grid.
   §SPEC C (the original `USelect` bug);
   master ledger §Q.41 (the `UInput` extension of the same root cause).
 
+### Currency decimal-precision convention (never hardcode 2 decimals / `0.01`)
+
+**Fixed 2026-12-18 (GitHub #7, DF-06 · CUR-UI):** `CollectAmountModal.vue` rounded split-payment
+shortcuts with `.toFixed(2)` and hardcoded the numeric `<input step="0.01">`, assuming every
+currency has two decimal places. That's wrong for LBP (0 decimals — the shortcut could propose a
+fractional amount the currency can't represent) and for three-decimal currencies like KWD/BHD/OMR
+(the fixed step silently discards a valid minor unit).
+
+- **Never hardcode `.toFixed(2)`, `step="0.01"`, or any other two-decimal assumption on a money
+  amount.** Use `useCurrency()`'s `decimals()` (the real `maximumFractionDigits` for the active
+  clinic's currency, read from `Intl.NumberFormat(...).resolvedOptions()` — the same source
+  `format()` itself uses) and `step()` (`1 / 10 ** decimals()`, the right value for a numeric
+  `<input step>` or for rounding a computed amount like a percentage shortcut before offering it
+  back).
+- Applies anywhere a UI computes or rounds a monetary amount for display/input, not just
+  `CollectAmountModal.vue` — split-payment shortcuts, quick-amount buttons, any numeric `<input>`
+  bound to a money value.
+- **Regression guard**: `frontend/tests/composables/useCurrency.test.ts` asserts `decimals()`/
+  `step()` for USD (2 / `0.01`), LBP (0 / `1`), and KWD (3 / `0.001`). Adding a new money-rounding
+  or money-input call site? Route it through `decimals()`/`step()`, not a new literal.
+
 ---
 
 ## Backend patterns

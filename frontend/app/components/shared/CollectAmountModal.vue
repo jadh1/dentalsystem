@@ -44,7 +44,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { format: formatCurrency } = useCurrency()
+const { format: formatCurrency, decimals: currencyDecimals, step: currencyStep } = useCurrency()
 
 interface MethodOption {
   value: PaymentMethod
@@ -110,7 +110,7 @@ function fmt(value: number | string) {
 }
 
 function setAmount(v: number) {
-  form.value.amount = Number(v.toFixed(2))
+  form.value.amount = Number(v.toFixed(currencyDecimals()))
 }
 
 function close() {
@@ -159,7 +159,7 @@ const submitText = computed(() => props.submitLabel ?? t('shared.collect.submit'
               v-model.number="form.amount"
               type="number"
               inputmode="decimal"
-              step="0.01"
+              :step="currencyStep()"
               min="0"
               class="w-full rounded-md border border-default bg-elevated py-3 ps-10 pe-3 text-2xl font-semibold text-default focus:border-primary-accent focus:outline-none focus:ring-1 focus:ring-primary-accent"
             >

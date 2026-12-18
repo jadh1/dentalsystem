@@ -34,9 +34,35 @@ export function useCurrency() {
     return parts.find(p => p.type === 'currency')?.value ?? currency
   }
 
+  // DF-06 (GitHub #7): the number of fraction digits a currency
+  // actually has — 0 for LBP, 2 for USD/EUR, 3 for currencies like
+  // KWD/BHD/OMR. Read from Intl's own resolved options (same source
+  // `format()` itself uses), never hardcoded — a shortcut/step/rounding
+  // computation that assumes two decimals silently proposes fractional
+  // amounts for whole-unit currencies and truncates a real third decimal
+  // elsewhere.
+  function decimals(): number {
+    const currency = currentClinic.value?.currency ?? 'USD'
+    try {
+      return new Intl.NumberFormat(currentLocale.value, { style: 'currency', currency })
+        .resolvedOptions().maximumFractionDigits
+    } catch {
+      return 2
+    }
+  }
+
+  // The smallest representable increment for the current currency —
+  // the right value for a numeric `<input step>` and for rounding a
+  // computed amount (e.g. a 50% shortcut) before it's offered back.
+  function step(): number {
+    return 1 / 10 ** decimals()
+  }
+
   return {
     format,
     symbol,
+    decimals,
+    step,
     currency: computed(() => currentClinic.value?.currency ?? 'USD')
   }
 }
