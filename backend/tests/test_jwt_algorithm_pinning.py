@@ -21,6 +21,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import jwt
+import pytest
+
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
 _DECODE_CALL = re.compile(r"\bjwt\.decode\(")
@@ -64,3 +67,63 @@ def test_this_guard_actually_has_call_sites_to_check() -> None:
     that stopped checking anything — fail loudly instead (mirrors the
     "legacy allowlist is not stale" pattern in test_migration_depends_on.py)."""
     assert len(_call_sites()) >= 4
+
+
+# GitHub #43 (DF-42, AUD-010): the structural check above only proves the
+# literal text "algorithms=" appears near a jwt.decode() call — it says
+# nothing about which value is actually passed, or whether that value is
+# ever enforced at runtime (a call site could pin
+# ``algorithms=["HS256", "none"]`` or read the list from attacker-
+# controlled input and still satisfy the regex). These tests exercise
+# the real, shared trust anchor every call site pins to
+# (``settings.ALGORITHM`` == "HS256") through ``core.auth.service``'s
+# own ``decode_token``/token-issuing functions, proving the policy is
+# actually enforced, not merely textually present.
+class TestAlgorithmPolicyIsActuallyEnforced:
+    def test_a_token_signed_with_the_real_secret_and_algorithm_decodes(self) -> None:
+        from app.config import settings
+        from app.core.auth.service import decode_token
+
+        token = jwt.encode({"sub": "user-1"}, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+        assert decode_token(token)["sub"] == "user-1"
+
+    def test_a_token_signed_with_a_different_algorithm_is_rejected(self) -> None:
+        """The core of the algorithm-confusion attack this guard exists
+        for: a token whose own ``alg`` header claims something other
+        than the pinned policy must never verify, even against the
+        correct secret."""
+        from app.config import settings
+        from app.core.auth.service import decode_token
+
+        assert settings.ALGORITHM == "HS256"
+        token = jwt.encode({"sub": "user-1"}, settings.SECRET_KEY, algorithm="HS384")
+        with pytest.raises(jwt.InvalidAlgorithmError):
+            decode_token(token)
+
+    def test_the_none_algorithm_attack_is_rejected(self) -> None:
+        """The classic JWT bypass: a token with ``alg: none`` and no
+        signature at all. Encoding it doesn't require knowing any
+        secret — if a verifier ever accepted it, every token in this
+        app could be forged. ``decode_token`` must reject it exactly
+        like any other disallowed algorithm."""
+        from app.core.auth.service import decode_token
+
+        forged = jwt.encode({"sub": "attacker", "is_admin": True}, "", algorithm="none")
+        with pytest.raises(jwt.InvalidAlgorithmError):
+            decode_token(forged)
+
+    def test_a_token_signed_with_the_wrong_secret_is_rejected(self) -> None:
+        """Pinning the algorithm alone isn't the whole policy — the
+        secret must verify too. Guards against a regression that
+        swaps out ``settings.SECRET_KEY`` for something derived from
+        attacker-reachable input."""
+        from app.config import settings
+        from app.core.auth.service import decode_token
+
+        token = jwt.encode(
+            {"sub": "user-1"},
+            "wrong-secret-wrong-secret-wrong-secret",
+            algorithm=settings.ALGORITHM,
+        )
+        with pytest.raises(jwt.InvalidSignatureError):
+            decode_token(token)
