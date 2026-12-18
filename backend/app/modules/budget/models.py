@@ -213,7 +213,9 @@ class BudgetItem(Base, TimestampMixin):
     # precision reasoning as catalog's own column and billing's
     # InvoiceItem.vat_rate; missed by FIN-14's original audit, found
     # while wiring §10's taxation enforcement.
-    vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))
+    # Numeric(6, 3), not (5, 3) (GitHub #9, DF-08 FIN-14 follow-up): see
+    # catalog's CLAUDE.md for why 100 didn't fit the narrower precision.
+    vat_rate: Mapped[Decimal] = mapped_column(Numeric(6, 3), default=Decimal("0"))
     # FIN-10 (financial architecture program F5): the chosen VatType's own
     # `legal_note` (e.g. the Spanish dental exemption "art. 20.Uno.5º
     # LIVA"), snapshotted at the same moment as `vat_rate` above — never

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- fix(GitHub #9, DF-08 · FIN-14 follow-up): `BudgetItem.vat_rate` widened from `Numeric(5, 3)`
+  to `Numeric(6, 3)` (migration `bud_0007_vat_rate_widen.py`), matching catalog's `VatType.rate`
+  widening — see catalog's CHANGELOG/CLAUDE.md for why `(5, 3)` couldn't hold exactly 100.
+
 - feat(FIN-10, financial architecture program F5): `BudgetItem` gains `vat_exempt_reason`
   (nullable, migration `bud_0006`) — the chosen `VatType.legal_note` (e.g. the Spanish dental
   exemption "art. 20.Uno.5º LIVA"), snapshotted at the same moment as the existing `vat_rate`,

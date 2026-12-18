@@ -47,9 +47,12 @@ class VatType(Base, TimestampMixin):
     # VAT rate percentage (0-100). Numeric, not Float (FIN-14): a double
     # column round-trips VAT rates like 7.7%/5.5% through binary
     # floating-point before every computation downstream, which can drift
-    # at the 3rd decimal under repeated arithmetic — Numeric(5, 3) stores
-    # the exact decimal value instead.
-    rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))
+    # at the 3rd decimal under repeated arithmetic — Numeric(6, 3) stores
+    # the exact decimal value instead. Widened from Numeric(5, 3) to
+    # Numeric(6, 3) (GitHub #9, DF-08 FIN-14 follow-up): 5 digits/3
+    # decimals only fits up to 99.999, so the documented upper boundary
+    # of exactly 100 couldn't be stored.
+    rate: Mapped[Decimal] = mapped_column(Numeric(6, 3), default=Decimal("0"))
 
     # Statutory clause invoices must print when a line uses this VAT type
     # (e.g. the Spanish exemption "art. 20.Uno.5º LIVA" for dental care).

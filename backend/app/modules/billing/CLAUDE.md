@@ -172,13 +172,16 @@ that event was never published.
   subtracted proportionally there; any other surface (reports' patient
   summary, lists) must reuse it / `compute_paid_summaries_for_invoices`
   instead of summing `invoice_payments.amount` raw.
-- **`InvoiceItem.vat_rate` is `Numeric(5, 3)`, not Float (FIN-14, closed
-  2026-12-16)** — the snapshot of `catalog.VatType.rate` at the moment
-  this line was priced, same precision reasoning as that column (see
-  catalog's CLAUDE.md). Migration `bil_0007_vat_rate_numeric.py`. The
-  `VatTypeBrief`/`InvoiceItemResponse` schemas are `Decimal` too; don't
-  reintroduce a `float` annotation anywhere on this field — that would
-  put the drift back one layer earlier, before the DB write.
+- **`InvoiceItem.vat_rate` is `Numeric(6, 3)`, not Float (FIN-14, closed
+  2026-12-16; widened from `Numeric(5, 3)` — GitHub #9, DF-08, closed
+  2026-12-18)** — the snapshot of `catalog.VatType.rate` at the moment
+  this line was priced, same precision reasoning and same widening as
+  that column (see catalog's CLAUDE.md for why `(5, 3)` couldn't hold
+  exactly 100). Migrations `bil_0007_vat_rate_numeric.py`,
+  `bil_0012_vat_rate_widen.py`. The `VatTypeBrief`/`InvoiceItemResponse`
+  schemas are `Decimal` too; don't reintroduce a `float` annotation
+  anywhere on this field — that would put the drift back one layer
+  earlier, before the DB write.
 
 - **`GET /patients/{id}/receivable-summary` (FIN-01/FIN-15, financial architecture program F4)
   is the authoritative "what does this patient actually owe right now" figure — lives here, not

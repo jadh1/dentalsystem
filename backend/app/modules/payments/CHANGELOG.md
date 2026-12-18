@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- fix(GitHub #9, DF-08 · FIN-14 follow-up): `PatientEarnedEntry.vat_rate` widened from
+  `Numeric(5, 3)` to `Numeric(6, 3)` (migration `pay_0011_earned_entry_vat_rate_widen.py`),
+  matching catalog's `VatType.rate` widening — see catalog's CHANGELOG/CLAUDE.md for why
+  `(5, 3)` couldn't hold exactly 100.
+
 - fix(GitHub #3/#4, DF-02/DF-03 · D7): `record_mixed_currency_checkout` only ever checked the
   *aggregate* across every portion against D7's rounding tolerance — it never bounded any
   individual portion. `record_payment`'s own per-payment equality check is skipped whenever a

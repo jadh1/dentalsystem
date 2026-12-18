@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #9, DF-08 · FIN-14 follow-up): `InvoiceItem.vat_rate` widened from `Numeric(5, 3)`
+  to `Numeric(6, 3)` (migration `bil_0012_vat_rate_widen.py`), matching catalog's `VatType.rate`
+  widening — see catalog's CHANGELOG/CLAUDE.md for why `(5, 3)` couldn't hold exactly 100. New
+  regression: `tests/modules/billing/test_invoice_foreign_ids.py::test_invoice_line_snapshots_
+  the_full_documented_vat_range` (0, 19.123, 99.999, 100 through real invoice-item creation).
+
 - feat(FIN-10, financial architecture program F5): `InvoiceItem.vat_exempt_reason` (already
   existed) now has two real structural sources instead of needing manual entry on every line.
   `create_from_budget` copies `BudgetItem.vat_exempt_reason` (budget's own new frozen

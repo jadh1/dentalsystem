@@ -28,7 +28,10 @@ class VatTypeCreate(BaseModel):
     """Schema for creating a VAT type."""
 
     names: dict[str, str] = Field(default_factory=dict)  # {"es": "Nombre", "en": "Name"}
-    rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=5, decimal_places=3)
+    # max_digits=6 (FIN-14 follow-up, GitHub #9): the documented upper
+    # boundary is 100 — a 5-digit/3-decimal budget only fits up to
+    # 99.999, so the otherwise-permitted le=100 rejected exactly 100.
+    rate: Decimal = Field(default=Decimal("0"), ge=0, le=100, max_digits=6, decimal_places=3)
     legal_note: str | None = Field(default=None, max_length=300)
     is_default: bool = False
 
@@ -37,7 +40,7 @@ class VatTypeUpdate(BaseModel):
     """Schema for updating a VAT type."""
 
     names: dict[str, str] | None = None
-    rate: Decimal | None = Field(default=None, ge=0, le=100, max_digits=5, decimal_places=3)
+    rate: Decimal | None = Field(default=None, ge=0, le=100, max_digits=6, decimal_places=3)
     legal_note: str | None = Field(default=None, max_length=300)
     is_default: bool | None = None
     is_active: bool | None = None

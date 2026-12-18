@@ -80,19 +80,32 @@ None.
 - **Categories are mandatory on items** (`category_id` NOT NULL). Anything
   that can leave a clinic with zero categories blocks treatment creation —
   keep the seed endpoint and the categories UI working.
-- **`VatType.rate` is `Numeric(5, 3)`, not Float (FIN-14, closed
-  2026-12-16).** A double-precision column round-trips rates like
-  7.7%/5.5% through binary floating-point before every downstream
-  computation — a real, demonstrated drift, not theoretical: see
-  `tests/test_catalog.py::test_vat_rate_precise_at_three_decimals`,
+- **`VatType.rate` is `Numeric(6, 3)`, not Float (FIN-14, closed
+  2026-12-16; widened from `Numeric(5, 3)` to `(6, 3)` — GitHub #9,
+  DF-08, closed 2026-12-18).** A double-precision column round-trips
+  rates like 7.7%/5.5% through binary floating-point before every
+  downstream computation — a real, demonstrated drift, not theoretical:
+  see `tests/test_catalog.py::test_vat_rate_precise_at_three_decimals`,
   confirmed to fail against the old `Float` column (`19.123` read back
   as the raw IEEE-754 double, not the clean decimal). The Pydantic
   schemas (`VatTypeCreate`/`Update`/`Response`/`Brief`) are `Decimal`
   too — a `float`-typed request schema would reintroduce the exact same
   drift one layer earlier, before the value ever reaches the DB.
-  Migration `cat_0006_vat_rate_numeric.py`. The matching snapshot field
-  (`InvoiceItem.vat_rate` in billing) was fixed in the same pass —
-  keep both in sync if either ever changes precision.
+  **5 digits/3 decimals only fits up to 99.999** — the documented upper
+  boundary of exactly 100 was `le=100`-permitted at the schema layer but
+  couldn't actually be persisted; `max_digits` must stay in lockstep
+  with the column's own precision (`6, 3` → `max_digits=6` in
+  `VatTypeCreate`/`Update`), not just with `le=100`, or the schema will
+  silently re-narrow the range the column was just widened to accept.
+  Migrations `cat_0006_vat_rate_numeric.py` (Float → Numeric),
+  `cat_0007_vat_rate_widen.py` ((5,3) → (6,3)). Every snapshot field
+  that copies this rate (`billing.InvoiceItem.vat_rate`,
+  `budget.BudgetItem.vat_rate`, `payments.PatientEarnedEntry.vat_rate`)
+  must stay on the same precision — all three were widened in the same
+  pass. Regression: `tests/test_catalog.py::test_vat_rate_accepts_the_
+  full_documented_range` (0, 19.123, 99.999, 100) and
+  `tests/modules/billing/test_invoice_foreign_ids.py::test_invoice_
+  line_snapshots_the_full_documented_vat_range`.
 
 ## Related ADRs
 

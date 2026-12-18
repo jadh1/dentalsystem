@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix(GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` was `Numeric(5, 3)`, which only fits
+  up to 99.999 — the documented upper boundary of exactly 100 was `le=100`-permitted at the
+  schema layer but couldn't actually be stored. Widened to `Numeric(6, 3)` (migration
+  `cat_0007_vat_rate_widen.py`), `max_digits` bumped to 6 in `VatTypeCreate`/`Update`. The three
+  snapshot columns copying this rate (`billing.InvoiceItem.vat_rate`, `budget.BudgetItem
+  .vat_rate`, `payments.PatientEarnedEntry.vat_rate`) were widened in the same pass — see each
+  module's own CHANGELOG. New regression:
+  `test_vat_rate_accepts_the_full_documented_range` (0, 19.123, 99.999, 100).
+
 - fix(FIN-14, financial architecture program F1): `VatType.rate` was a Float
   column — a double-precision round-trip through binary floating-point before
   every downstream VAT computation, with a real, demonstrated drift at the

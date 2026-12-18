@@ -287,7 +287,9 @@ class InvoiceItem(Base, TimestampMixin):
         ForeignKey("vat_types.id"), index=True, default=None
     )
     # Numeric, not Float (FIN-14) — same reasoning as VatType.rate in catalog.
-    vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))  # Snapshotted
+    # Numeric(6, 3), not (5, 3) (GitHub #9, DF-08 FIN-14 follow-up): see
+    # catalog's CLAUDE.md for why 100 didn't fit the narrower precision.
+    vat_rate: Mapped[Decimal] = mapped_column(Numeric(6, 3), default=Decimal("0"))  # Snapshotted
     vat_exempt_reason: Mapped[str | None] = mapped_column(
         String(200), default=None
     )  # For exemptions

@@ -108,3 +108,27 @@ async def test_line_edit_rejects_another_clinics_vat_type_and_keeps_the_rate(
     line = invoice.json()["data"]["items"][0]
     assert line["vat_type_id"] == own_vat
     assert Decimal(line["vat_rate"]) == Decimal("21")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rate", ["0", "19.123", "99.999", "100"])
+async def test_invoice_line_snapshots_the_full_documented_vat_range(
+    client: AsyncClient, auth_headers, test_patient, test_clinic: Clinic, db_session: AsyncSession, rate: str
+) -> None:
+    """GitHub #9 (DF-08, FIN-14 follow-up): InvoiceItem.vat_rate was
+    Numeric(5, 3), the same narrow precision as VatType.rate — exactly
+    100 couldn't be snapshotted onto an invoice line either. Widened to
+    Numeric(6, 3) alongside the source column.
+    """
+    vat = VatType(clinic_id=test_clinic.id, names={"es": "Límite"}, rate=Decimal(rate))
+    db_session.add(vat)
+    await db_session.commit()
+
+    invoice_id = await _draft(client, auth_headers, test_patient.id)
+    created = await client.post(
+        f"{BASE}/{invoice_id}/items",
+        json={"description": "Scaling", "unit_price": "100", "vat_type_id": str(vat.id)},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    assert Decimal(created.json()["data"]["vat_rate"]) == Decimal(rate)

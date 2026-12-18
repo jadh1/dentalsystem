@@ -468,6 +468,22 @@ architecture program's F2 phase (2026-12-16): `Organization.base_currency`'s `se
 to `"USD"`. Before adding any new currency default/fallback anywhere in the codebase, use `"USD"`
 — never reach for `"EUR"` out of habit.
 
+**A `Numeric(precision, scale)` column's digit budget must actually fit its own documented
+boundary — and every Pydantic `Field` validating it must be widened in lockstep.** Fixed
+2026-12-18 (GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` and its three cross-module
+snapshot copies (`InvoiceItem.vat_rate`, `BudgetItem.vat_rate`, `PatientEarnedEntry.vat_rate`)
+were all `Numeric(5, 3)` — 5 total digits, 3 of them fractional, leaves only 2 integer digits, so
+the largest value is 99.999. The documented range was "0-100," and the Pydantic schema even said
+`le=100` — but `max_digits=5` silently re-narrowed that to 99.999 one layer above the DB, so a
+genuinely valid 100 was rejected despite passing its own stated `le` bound. When a column's
+documented upper boundary includes a round number at a power of ten (100, 1000, …), count digits
+explicitly — `scale` decimals + enough integer digits to hold the boundary itself, not one digit
+short of it — and widen `max_digits` to match `precision` exactly, not just `le`/`ge`. If the
+column is copied into other modules as a point-in-time snapshot (the pattern this codebase uses
+for VAT rates, prices, exchange rates, …), grep for every sibling column sharing the same
+original source and widen all of them together — a precision mismatch between a source and its
+own snapshot is itself a latent bug even before any boundary is hit.
+
 ---
 
 ## API conventions

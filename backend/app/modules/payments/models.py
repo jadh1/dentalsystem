@@ -332,7 +332,9 @@ class PatientEarnedEntry(Base, TimestampMixin):
     # `catalog_item_id`/VatType on purpose, same reasoning as
     # `treatment_id`/`catalog_item_id` above — payments must not
     # depend on catalog.
-    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 3), default=None)
+    # Numeric(6, 3), not (5, 3) (GitHub #9, DF-08 FIN-14 follow-up): see
+    # catalog's CLAUDE.md for why 100 didn't fit the narrower precision.
+    vat_rate: Mapped[Decimal | None] = mapped_column(Numeric(6, 3), default=None)
     performed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     professional_id: Mapped[UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
     source_event: Mapped[str] = mapped_column(String(50))
