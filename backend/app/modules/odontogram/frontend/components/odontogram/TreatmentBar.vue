@@ -51,6 +51,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const { format: formatCurrency } = useCurrency()
 
 // Catalog integration - fetch treatments from catalog with fallback to constants
 const treatmentCatalog = useTreatmentCatalog()
@@ -181,10 +182,10 @@ function formatSurfaceRangeLabel(
   if (values.length === 0) return null
   const min = Math.min(...values)
   const max = Math.max(...values)
-  // Pricing-tier hint is purely numeric — full localized formatting
-  // happens in <Money> elsewhere. We just want a compact range label.
-  const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
-  return min === max ? fmt(min) : `${fmt(min)}–${fmt(max)}`
+  // DF-11 (GitHub #12): decimal precision must follow the clinic's actual
+  // currency (0 for LBP, 3 for KWD, ...), not an integer/two-decimal
+  // guess — same reasoning as useCurrency()'s decimals()/step().
+  return min === max ? formatCurrency(min) : `${formatCurrency(min)}–${formatCurrency(max)}`
 }
 
 // One button per catalog item (no dedupe by type — Metal-cerámica vs Zirconio bridges
@@ -205,8 +206,10 @@ function globalItemToBarItem(
   const oType = c.odontogram_treatment_type ?? 'other'
   const label = c.names[locale.value] || c.names.es || c.names.en || c.internal_code
   const price = c.default_price != null ? Number(c.default_price) : Number.NaN
+  // DF-11 (GitHub #12): same precision fix as formatSurfaceRangeLabel above —
+  // route through the clinic's real currency/decimals, not an integer guess.
   const tooltip = Number.isFinite(price)
-    ? `${label}  •  ${Number.isInteger(price) ? String(price) : price.toFixed(2)}`
+    ? `${label}  •  ${formatCurrency(price)}`
     : label
   return {
     key: c.id,

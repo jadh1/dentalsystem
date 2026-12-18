@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- fix(GitHub #12, DF-11 · CUR-CHART): `TreatmentBar.vue` formatted tooth-chart prices with an
+  ad-hoc `Number.isInteger(n) ? String(n) : n.toFixed(2)` rule instead of the clinic's real
+  currency precision — a three-decimal currency (KWD) lost its third digit and a whole-unit
+  currency (LBP) could show a fractional value, so the clinical chart could visually disagree
+  with the financial views for the same price. Both spots (`formatSurfaceRangeLabel`'s tier-range
+  hint and the global-item tooltip) now call `useCurrency().format()`. Same root cause and
+  convention as DF-06/DF-10 (see root `CLAUDE.md`).
+
 - feat(FIN-13, financial architecture program F5/§4): `TreatmentService.reverse()` gains
   `settlement_preference: Literal["credit", "refund"] = "credit"` (new `TreatmentReverse.
   settlement_preference` request field) — the one choice left to the authorized user when a
