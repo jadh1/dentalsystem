@@ -252,6 +252,37 @@ async def test_put_financial_settings_rejects_secondary_equal_to_base(
     assert response.status_code == 422, response.text
 
 
+async def test_put_financial_settings_rejects_base_only_change_that_duplicates_secondary(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """DF-04 (GitHub #5): a request that only sends ``base_currency``
+    must still be validated against the organization's existing,
+    untouched ``secondary_currency`` — not just against whatever this
+    same request happens to also send for ``secondary_currency``."""
+    org = await _org(db_session)
+    user = await _org_admin(db_session, org, "fin-admin-dup-pair@test.clinic")
+    headers = _headers(user)
+
+    setup = await client.put(
+        "/api/v1/organizations/financial-settings",
+        json={"secondary_currency": "LBP"},
+        headers=headers,
+    )
+    assert setup.status_code == 200, setup.text
+
+    response = await client.put(
+        "/api/v1/organizations/financial-settings",
+        json={"base_currency": "LBP"},
+        headers=headers,
+    )
+    assert response.status_code == 422, response.text
+
+    unchanged = await client.get("/api/v1/organizations/financial-settings", headers=headers)
+    data = unchanged.json()["data"]
+    assert data["base_currency"] == "USD"
+    assert data["secondary_currency"] == "LBP"
+
+
 # ---------------------------------------------------------------------------
 # PUT /financial-settings — currency_display_mode (2026-12-17 correction):
 # a display preference, independent of which currencies are accepted at
@@ -265,9 +296,7 @@ async def test_get_financial_settings_defaults_display_mode_to_single(
     org = await _org(db_session)
     user = await _org_admin(db_session, org, "fin-admin-display-1@test.clinic")
 
-    response = await client.get(
-        "/api/v1/organizations/financial-settings", headers=_headers(user)
-    )
+    response = await client.get("/api/v1/organizations/financial-settings", headers=_headers(user))
     assert response.status_code == 200, response.text
     assert response.json()["data"]["currency_display_mode"] == "single"
 

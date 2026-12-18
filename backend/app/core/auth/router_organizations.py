@@ -372,6 +372,31 @@ async def update_organization_financial_settings(
     org = ctx.organization
     settings = await _get_or_create_financial_settings(db, ctx.organization_id)
 
+    secondary = data.secondary_currency
+    # "clear" is represented as the validator normalizing "" to None, but
+    # OrganizationFinancialSettingsUpdate has no way to distinguish
+    # "field omitted" from "field explicitly cleared" once both are
+    # None — model_dump(exclude_unset=True) below resolves that.
+    update_fields = data.model_dump(exclude_unset=True)
+
+    # DF-04 (GitHub #5): validate the *resulting* pair — merging this
+    # request's partial update against whatever wasn't touched — before
+    # mutating anything. A base-only request (secondary_currency simply
+    # absent from the body) used to skip this entirely: the equality
+    # check below only ran "if secondary_currency in update_fields",
+    # so changing base_currency to equal the organization's existing,
+    # untouched secondary_currency went through uncaught, leaving both
+    # display slots pointing at the same currency.
+    effective_base = data.base_currency if data.base_currency is not None else org.base_currency
+    effective_secondary = (
+        secondary if "secondary_currency" in update_fields else org.secondary_currency
+    )
+    if effective_secondary is not None and effective_secondary == effective_base:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="secondary_currency cannot equal base_currency",
+        )
+
     if data.base_currency is not None and data.base_currency != org.base_currency:
         await lock_organization_currency_change(db, ctx.organization_id)
         if await organization_has_financial_activity(db, ctx.organization_id):
@@ -386,19 +411,7 @@ async def update_organization_financial_settings(
             )
         org.base_currency = data.base_currency
 
-    secondary = data.secondary_currency
-    # "clear" is represented as the validator normalizing "" to None, but
-    # OrganizationFinancialSettingsUpdate has no way to distinguish
-    # "field omitted" from "field explicitly cleared" once both are
-    # None — model_dump(exclude_unset=True) below resolves that.
-    update_fields = data.model_dump(exclude_unset=True)
     if "secondary_currency" in update_fields:
-        effective_base = data.base_currency or org.base_currency
-        if secondary is not None and secondary == effective_base:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="secondary_currency cannot equal base_currency",
-            )
         org.secondary_currency = secondary
         # Clearing the secondary currency while display mode is "dual"
         # (or being set to "dual" in this same request) would otherwise
