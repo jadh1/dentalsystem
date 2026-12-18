@@ -57,6 +57,11 @@ Thumbs.db
 .coverage
 .coverage.*
 coverage.xml
+junit*.xml
+semgrep*.sarif
+execution.json
+defects.json
+qa-dashboard.html
 htmlcov/
 .pytest_cache/
 .tox/
