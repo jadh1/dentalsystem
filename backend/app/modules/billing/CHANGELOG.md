@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- feat(FIN-10, financial architecture program F5): `InvoiceItem.vat_exempt_reason` (already
+  existed) now has two real structural sources instead of needing manual entry on every line.
+  `create_from_budget` copies `BudgetItem.vat_exempt_reason` (budget's own new frozen
+  snapshot — see budget's CHANGELOG) across to the invoice line unchanged. `InvoiceItemService
+  .create_item`/`update_item` (the manual/direct-line path) auto-fill from the chosen
+  `VatType.legal_note` whenever the caller doesn't supply a real value of their own — an
+  explicit value always wins, never overridden. New `_clinic_vat_type_fields` helper
+  (`(rate, legal_note)` in one query) replaces the narrower `_clinic_vat_rate` at both call
+  sites. The credit-note leg was already correct (confirmed, not changed) — a credit note
+  already copies its original line's `vat_exempt_reason` verbatim. Scoped out, not silently
+  left broken: a *direct*-completion treatment (no budget) has no VAT-type-snapshot path at
+  all today (`PatientEarnedEntry` only carries a numeric `vat_rate`, no exemption text, and
+  extending it needs odontogram to publish it, a cross-module change this pass didn't attempt)
+  — tracked as a known follow-up. Tests:
+  `tests/modules/billing/test_vat_exemption_snapshot.py`.
+
 - feat(FIN-06, financial architecture program F5): credit notes now settle via one or more
   typed portions (`reduction`/`refund`/`credit`/`reapplication`/`pending`, new
   `credit_note_settlement_portions` table, migration `bil_0011`) — see `settlement.py`'s own

@@ -158,6 +158,9 @@ class BudgetItemResponse(BaseModel):
     # VAT
     vat_type_id: UUID | None
     vat_rate: Decimal
+    # FIN-10: the VAT type's own legal_note, snapshotted at the same
+    # moment as vat_rate — see BudgetItem.vat_exempt_reason's docstring.
+    vat_exempt_reason: str | None = None
 
     # Calculated totals
     line_subtotal: Decimal

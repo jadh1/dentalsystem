@@ -214,6 +214,15 @@ class BudgetItem(Base, TimestampMixin):
     # InvoiceItem.vat_rate; missed by FIN-14's original audit, found
     # while wiring §10's taxation enforcement.
     vat_rate: Mapped[Decimal] = mapped_column(Numeric(5, 3), default=Decimal("0"))
+    # FIN-10 (financial architecture program F5): the chosen VatType's own
+    # `legal_note` (e.g. the Spanish dental exemption "art. 20.Uno.5º
+    # LIVA"), snapshotted at the same moment as `vat_rate` above — never
+    # re-derived live from the catalog later, so a later change to the
+    # VAT type's note text never retroactively rewrites an already-priced
+    # line. `InvoiceItem.vat_exempt_reason` already existed but had no
+    # structural source feeding it for a from-budget invoice line before
+    # this; `create_from_budget` now copies this field across.
+    vat_exempt_reason: Mapped[str | None] = mapped_column(String(300), default=None)
 
     # Calculated line totals
     line_subtotal: Mapped[Decimal] = mapped_column(

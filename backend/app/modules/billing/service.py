@@ -525,14 +525,31 @@ async def _clinic_vat_rate(db: AsyncSession, clinic_id: UUID, vat_type_id: UUID)
     An id that isn't the clinic's used to be stored with a silent 0 % rate
     when it named another clinic's type, or fail as a 500 (FK) when unknown.
     """
+    rate, _legal_note = await _clinic_vat_type_fields(db, clinic_id, vat_type_id)
+    return rate
+
+
+async def _clinic_vat_type_fields(
+    db: AsyncSession, clinic_id: UUID, vat_type_id: UUID
+) -> tuple[Decimal, str | None]:
+    """``(rate, legal_note)`` of one of this clinic's VAT types (FIN-10).
+
+    ``legal_note`` is the structural exemption-reason source for
+    ``InvoiceItem.vat_exempt_reason`` on a direct/manual line — snapshotted
+    here, same moment as ``vat_rate``, never re-derived live later.
+    """
     from app.modules.catalog.models import VatType
 
-    rate = await db.scalar(
-        select(VatType.rate).where(VatType.id == vat_type_id, VatType.clinic_id == clinic_id)
-    )
-    if rate is None:
+    row = (
+        await db.execute(
+            select(VatType.rate, VatType.legal_note).where(
+                VatType.id == vat_type_id, VatType.clinic_id == clinic_id
+            )
+        )
+    ).first()
+    if row is None:
         raise ValueError("VAT type not found")
-    return rate
+    return row[0], row[1]
 
 
 async def _check_clinic_catalog_item(db: AsyncSession, clinic_id: UUID, item_id: UUID) -> None:
@@ -563,8 +580,16 @@ class InvoiceItemService:
         # org's taxation_enabled flag (§10) — only calculate_item_totals
         # below respects that flag, never this snapshot.
         vat_rate = Decimal("0")
+        # FIN-10: callers always pass this key (routers call
+        # `.model_dump()` without `exclude_unset`), so "key present" can't
+        # distinguish "explicitly blank" from "never set" — auto-fill
+        # from the VAT type's own legal_note whenever the caller didn't
+        # supply a real (non-empty) value of their own.
+        vat_exempt_reason = data.get("vat_exempt_reason") or None
         if data.get("vat_type_id"):
-            vat_rate = await _clinic_vat_rate(db, clinic_id, data["vat_type_id"])
+            vat_rate, legal_note = await _clinic_vat_type_fields(db, clinic_id, data["vat_type_id"])
+            if not vat_exempt_reason:
+                vat_exempt_reason = legal_note
         if data.get("catalog_item_id"):
             await _check_clinic_catalog_item(db, clinic_id, data["catalog_item_id"])
 
@@ -582,7 +607,7 @@ class InvoiceItemService:
             else None,
             vat_type_id=data.get("vat_type_id"),
             vat_rate=vat_rate,
-            vat_exempt_reason=data.get("vat_exempt_reason"),
+            vat_exempt_reason=vat_exempt_reason,
             tooth_number=data.get("tooth_number"),
             surfaces=data.get("surfaces"),
             display_order=data.get("display_order", 0),
@@ -737,7 +762,15 @@ class InvoiceItemService:
         if "vat_type_id" in data:
             # Update VAT rate
             if data["vat_type_id"]:
-                item.vat_rate = await _clinic_vat_rate(db, clinic_id, data["vat_type_id"])
+                vat_rate, legal_note = await _clinic_vat_type_fields(
+                    db, clinic_id, data["vat_type_id"]
+                )
+                item.vat_rate = vat_rate
+                # FIN-10: auto-fill from the new VAT type's own legal_note
+                # unless this same request also sets vat_exempt_reason
+                # explicitly (checked below, exclude_unset convention).
+                if "vat_exempt_reason" not in data:
+                    item.vat_exempt_reason = legal_note
             else:
                 item.vat_rate = Decimal("0")
             item.vat_type_id = data["vat_type_id"]
@@ -1576,6 +1609,10 @@ class InvoiceService:
                 discount_value=discount_value,
                 vat_type_id=budget_item.vat_type_id,
                 vat_rate=budget_item.vat_rate,
+                # FIN-10: the budget item's own frozen snapshot, not a
+                # live re-derivation from the catalog item at invoicing
+                # time — see BudgetItem.vat_exempt_reason's docstring.
+                vat_exempt_reason=budget_item.vat_exempt_reason,
                 tooth_number=budget_item.tooth_number,
                 surfaces=budget_item.surfaces,
                 display_order=budget_item.display_order,

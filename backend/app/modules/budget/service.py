@@ -165,11 +165,16 @@ class BudgetItemService:
         # calculation below respects that flag, never this snapshot.
         vat_type_id = None
         vat_rate = Decimal("0")
+        vat_exempt_reason = None
         if catalog_item.vat_type_id:
             vat_type = await db.get(VatType, catalog_item.vat_type_id)
             if vat_type:
                 vat_type_id = vat_type.id
                 vat_rate = vat_type.rate
+                # FIN-10: snapshotted here alongside vat_rate, not
+                # re-derived live later — see BudgetItem.vat_exempt_reason's
+                # own docstring.
+                vat_exempt_reason = vat_type.legal_note
 
         # Create item
         item = BudgetItem(
@@ -182,6 +187,7 @@ class BudgetItemService:
             discount_value=data.get("discount_value"),
             vat_type_id=vat_type_id,
             vat_rate=vat_rate,
+            vat_exempt_reason=vat_exempt_reason,
             tooth_number=data.get("tooth_number"),
             surfaces=data.get("surfaces"),
             treatment_id=data.get("treatment_id"),
@@ -900,6 +906,7 @@ class BudgetService:
                 discount_value=source_item.discount_value,
                 vat_type_id=source_item.vat_type_id,
                 vat_rate=source_item.vat_rate,
+                vat_exempt_reason=source_item.vat_exempt_reason,
                 line_subtotal=source_item.line_subtotal,
                 line_discount=source_item.line_discount,
                 line_tax=source_item.line_tax,

@@ -851,7 +851,12 @@ now also done — `TreatmentService.reverse()` gained `settlement_preference`
 .reversed` event to billing's own subscriber, which now raises+issues+settles a credit note
 per affected invoice instead of rejecting with a 409. **FIN-13 is closed in full** — all four
 cases from §4's table are implemented and tested (`tests/test_treatment_reversal.py`, 10
-tests). Remaining F5 work: FIN-10 (VAT exemption snapshot), GAP-01 (payment receipts). **F6
+tests). FIN-10 (VAT exemption snapshot) is also done — `BudgetItem.vat_exempt_reason` (new,
+migration `bud_0006`) snapshots the chosen VAT type's own `legal_note` alongside the existing
+`vat_rate`, flowing through `create_from_budget` into the invoice line; the manual/direct
+invoice-item path auto-fills the same way. The direct-completion (no-budget) path is explicitly
+scoped out — `PatientEarnedEntry` has no VAT-type-snapshot mechanism at all yet, tracked as a
+follow-up. Remaining F5 work: GAP-01 (payment receipts). **F6
 through F9 — not started.** FIN-07, CUR-05, SET-02, treasury two-state-machine design,
 expense/treasury currency linkage (F6); unified workflow, FIN-12 cleanup, full
 currency-display adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full

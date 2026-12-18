@@ -921,6 +921,9 @@ export interface BudgetItem {
   // VAT
   vat_type_id?: string
   vat_rate: string
+  // FIN-10: the VAT type's own legal_note, snapshotted at the same
+  // moment as vat_rate (e.g. the Spanish dental exemption).
+  vat_exempt_reason?: string
   // Calculated totals
   line_subtotal: number
   line_discount: number

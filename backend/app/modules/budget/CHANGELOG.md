@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- feat(FIN-10, financial architecture program F5): `BudgetItem` gains `vat_exempt_reason`
+  (nullable, migration `bud_0006`) — the chosen `VatType.legal_note` (e.g. the Spanish dental
+  exemption "art. 20.Uno.5º LIVA"), snapshotted at the same moment as the existing `vat_rate`,
+  never re-derived live from the catalog later. `BudgetItemService.create_item` populates it
+  from the catalog item's own VAT type; `duplicate_budget` copies it across like every other
+  frozen field. `InvoiceItem.vat_exempt_reason` already existed but had no structural source
+  feeding it for a from-budget invoice line before this — billing's `create_from_budget` now
+  copies this field across (see billing's own CHANGELOG). Tests:
+  `tests/modules/billing/test_vat_exemption_snapshot.py` (4 tests, confirmed 3 to genuinely
+  fail against a revert of the snapshot/auto-fill logic).
+
 - feat: financial architecture program F2 §10 — `taxation_enabled`
   (`OrganizationFinancialSettings`) is now enforced at calculation
   time in `create_item`/`update_item`/`_recalculate_totals`
