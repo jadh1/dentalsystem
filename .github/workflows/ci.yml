@@ -26,6 +26,54 @@ jobs:
       - name: Run ruff format check
         run: ruff format --check backend/
 
+  semgrep:
+    # SAST (QA Assessment §4.2). Informational only, like the coverage
+    # jobs above — no PR has ever been triaged against this scanner
+    # before, so failing the build on day one would gate on an unreviewed
+    # baseline rather than a real regression. Baseline run (2026-12-18,
+    # p/python + p/typescript + p/security-audit + p/secrets): 12
+    # findings, all in backend/, mostly pattern-matches that read as
+    # false positives on inspection (sqlalchemy.text() used with bound
+    # parameters; xml.sax.saxutils.escape — which only escapes, never
+    # parses — flagged by a rule aimed at XML *parsing*; log lines naming
+    # "password reset" without logging an actual secret value) — except
+    # one in treatment_plan/service.py:1673-1682 that f-string-interpolates
+    # an `order_by` column name into raw SQL and is worth a dedicated,
+    # separate look at whether that value is allowlisted before being
+    # trusted as clean. None of the 12 were fixed here — this job's job
+    # is to surface findings on every PR going forward, not retroactively
+    # triage the first batch.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install semgrep
+        run: pip install semgrep
+
+      - name: Run semgrep
+        continue-on-error: true
+        run: |
+          semgrep \
+            --config=p/python --config=p/typescript \
+            --config=p/security-audit --config=p/secrets \
+            --metrics=off \
+            --sarif --output=semgrep.sarif \
+            backend/app frontend/app
+
+      - name: Upload SARIF
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          retention-days: 14
+
   python-lock-freshness:
     # backend/uv.lock is the reproducible-build contract (#356): the
     # Dockerfile installs with `uv sync --frozen`, so a pyproject.toml
