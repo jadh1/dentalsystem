@@ -17,6 +17,7 @@ Every handler follows the same contract:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -28,6 +29,18 @@ from app.database import async_session_maker
 from .service import TimelineService
 
 logger = logging.getLogger(__name__)
+
+# GitHub #23 (DF-22/CL-02): the enqueue commit below is the only place an
+# event's existence on the timeline is ever durably recorded. A transient
+# failure here (pool exhaustion, a momentary connection drop, a deadlock)
+# previously meant the row was simply never written — the retry sweep
+# (``TimelineService.process_outbox``) has nothing to retrieve because
+# nothing was ever enqueued. A few bounded, fresh-session retries turn a
+# transient failure into a successful enqueue without changing the
+# "never fail the thing being logged" contract: only a late event, not a
+# lost one.
+_ENQUEUE_MAX_ATTEMPTS = 3
+_ENQUEUE_RETRY_DELAY_SECONDS = 0.1
 
 
 # ---------------------------------------------------------------------------
@@ -98,29 +111,43 @@ async def _record(
         except (TypeError, ValueError):
             created_by = None
 
-    async with async_session_maker() as db:
-        try:
-            await TimelineService.enqueue_outbox(
-                db=db,
-                clinic_id=clinic_id,
-                event_type=event_type,
-                payload={
-                    "clinic_id": str(clinic_id),
-                    "patient_id": str(patient_id),
-                    "source_id": str(source_id),
-                    "event_category": event_category,
-                    "source_table": source_table,
-                    "title": title,
-                    "description": description,
-                    "event_data": event_data,
-                    "occurred_at": _parse_dt(data.get(occurred_at_key)).isoformat(),
-                    "created_by": str(created_by) if created_by else None,
-                },
-            )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            logger.exception("patient_timeline: failed to enqueue %s", event_type)
+    payload = {
+        "clinic_id": str(clinic_id),
+        "patient_id": str(patient_id),
+        "source_id": str(source_id),
+        "event_category": event_category,
+        "source_table": source_table,
+        "title": title,
+        "description": description,
+        "event_data": event_data,
+        "occurred_at": _parse_dt(data.get(occurred_at_key)).isoformat(),
+        "created_by": str(created_by) if created_by else None,
+    }
+
+    last_exc: Exception | None = None
+    for attempt in range(1, _ENQUEUE_MAX_ATTEMPTS + 1):
+        async with async_session_maker() as db:
+            try:
+                await TimelineService.enqueue_outbox(
+                    db=db,
+                    clinic_id=clinic_id,
+                    event_type=event_type,
+                    payload=payload,
+                )
+                await db.commit()
+                return
+            except Exception as exc:  # noqa: BLE001 — retried below, logged if exhausted
+                await db.rollback()
+                last_exc = exc
+                if attempt < _ENQUEUE_MAX_ATTEMPTS:
+                    await asyncio.sleep(_ENQUEUE_RETRY_DELAY_SECONDS * attempt)
+
+    logger.exception(
+        "patient_timeline: failed to enqueue %s after %d attempts",
+        event_type,
+        _ENQUEUE_MAX_ATTEMPTS,
+        exc_info=last_exc,
+    )
 
 
 # ---------------------------------------------------------------------------

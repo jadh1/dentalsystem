@@ -60,6 +60,20 @@ updates. See `docs/events-catalog.md` for the full list.
 - **Append-only.** Timeline entries are never edited or deleted, only
   archived. Reactions to delete events log a "removed" entry rather
   than deleting the original.
+- **The enqueue commit itself retries, the apply sweep always did
+  (GitHub #23, DF-22/CL-02, closed 2026-12-18).** B15's outbox design
+  below made `process_outbox` (the *apply* step) robust against a
+  poisoned row, but originally gave the *enqueue* commit in `_record()`
+  zero retries — one transient failure there (pool exhaustion, a
+  dropped connection, a deadlock) meant nothing was ever durably
+  written, so the apply sweep had no row to retrieve and the event was
+  gone for good. `_record()` now retries the enqueue commit up to
+  `_ENQUEUE_MAX_ATTEMPTS` (3), each attempt on a **fresh**
+  `async_session_maker()` session — reusing the same session after a
+  rollback is unsafe, the same lesson the identity-map gotchas
+  elsewhere in this codebase reach for a different reason. Only after
+  every attempt fails does it log and return — still never raises into
+  the publisher.
 - **Durable dispatch (B15).** Handlers no longer insert into
   `patient_timeline` directly — `_record()` (`events.py`) enqueues a
   `patient_timeline_outbox` row (fast, own-session, same reliability

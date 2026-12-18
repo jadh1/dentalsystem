@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- fix(GitHub #23, DF-22/CL-02): the B15 outbox design (below) already
+  made the *apply* sweep robust, but the *enqueue* commit in
+  `events._record()` had no retry at all — a single transient failure
+  there (pool exhaustion, a dropped connection, a momentary deadlock)
+  meant the handler logged and returned with nothing durably written
+  anywhere. The retry sweep (`process_outbox`) had no row to retrieve,
+  because none was ever created — the timeline entry was permanently
+  lost, with only a log line as evidence. `_record()` now retries the
+  enqueue commit up to `_ENQUEUE_MAX_ATTEMPTS` (3) times, each attempt
+  on a fresh session (the previous one may be poisoned after a
+  rollback), with a short backoff between attempts; only after every
+  attempt fails does it log and return, preserving the "the timeline
+  must never fail the thing it is logging" contract. Two new tests
+  (`test_patient_timeline_enqueue_retry.py`) confirmed to fail against
+  the un-retried code (first simulated failure was fatal, no outbox row
+  ever created) and pass with the fix: one single transient failure now
+  recovers on the next attempt (exactly one outbox row, no duplicate);
+  exhausting every attempt still returns cleanly with no half-written
+  row left behind.
+
 - feat(B15, Revised Phase 3): durable-dispatch outbox. Handlers now
   enqueue a `patient_timeline_outbox` row (migration `pt_0002`) instead
   of inserting directly; a scheduled sweep (`process_outbox`, every
