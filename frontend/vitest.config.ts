@@ -23,6 +23,16 @@ export default defineVitestConfig({
     // "Playwright Test did not expect test.describe() to be called here".
     exclude: ['**/node_modules/**', '**/dist/**', 'tests/e2e/**'],
     setupFiles: ['./tests/setup.ts'],
+    // Informational only (QA Assessment Decision D7 is still open on a
+    // threshold) — `npm run test` stays uninstrumented and fast; coverage
+    // only collects under the dedicated `test:coverage` script / CI step.
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json', 'html'],
+      reportsDirectory: './coverage',
+      include: ['app/**', 'module_layers/**'],
+      exclude: ['**/*.spec.ts', '**/tests/**', '**/*.d.ts']
+    },
     environmentOptions: {
       nuxt: {
         mock: {

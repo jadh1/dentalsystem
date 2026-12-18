@@ -142,6 +142,10 @@ jobs:
       MAILPIT_HOST: localhost
       MAILPIT_SMTP_PORT: "1025"
       MAILPIT_API_PORT: "8025"
+      # Unique per-shard coverage data file — two matrix jobs never share a
+      # workspace, but both artifact names and the combine step in
+      # backend-test need them distinguishable before download.
+      COVERAGE_FILE: .coverage.${{ matrix.shard }}
 
     steps:
       - uses: actions/checkout@v5
@@ -173,7 +177,19 @@ jobs:
         working-directory: backend
         run: |
           python -m pytest -p ci_shard -v --tb=short \
-            --ci-shard-count=2 --ci-shard-index=${{ matrix.shard }}
+            --ci-shard-count=2 --ci-shard-index=${{ matrix.shard }} \
+            --cov=app --cov-report=
+
+      - name: Upload coverage data (shard ${{ matrix.shard }})
+        # Informational only — no threshold gate yet (QA Assessment
+        # Decision D7 is still open). backend-test combines both shards'
+        # data files into one report.
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-data-shard-${{ matrix.shard }}
+          path: backend/.coverage.${{ matrix.shard }}
+          include-hidden-files: true
+          retention-days: 14
 
   backend-test-migrations:
     runs-on: ubuntu-latest
@@ -225,6 +241,58 @@ jobs:
         run: |
           test "${{ needs.backend-test-shards.result }}" = "success"
           test "${{ needs.backend-test-migrations.result }}" = "success"
+
+      # Everything below is informational coverage reporting — it never
+      # affects the pass/fail check above, and a failure here must not
+      # fail this job (hence `if: always()` + `continue-on-error` on the
+      # steps that touch artifacts that may not exist, e.g. a shard that
+      # itself failed before writing its coverage file).
+      - uses: actions/checkout@v5
+        if: always()
+
+      - name: Set up Python
+        if: always()
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install coverage
+        if: always()
+        run: pip install coverage
+
+      - name: Download shard 0 coverage data
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-data-shard-0
+          path: backend/
+
+      - name: Download shard 1 coverage data
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage-data-shard-1
+          path: backend/
+
+      - name: Combine shard coverage + render XML/terminal report
+        if: always()
+        continue-on-error: true
+        working-directory: backend
+        run: |
+          coverage combine .coverage.0 .coverage.1
+          coverage xml
+          coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || coverage report
+
+      - name: Upload combined coverage.xml
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-combined
+          path: backend/coverage.xml
+          retention-days: 14
 
   backend-test-east-of-utc:
     # CI runs in UTC, which hides a whole class of test bug: a test that
@@ -610,6 +678,24 @@ jobs:
       - name: Run tests
         working-directory: frontend
         run: npm run test
+
+      - name: Run tests with coverage
+        # Informational only — see vitest.config.ts's coverage block.
+        # A second full run (not derived from the one above) because
+        # instrumentation changes module transform output and vitest has
+        # no "run once, report twice" mode.
+        working-directory: frontend
+        continue-on-error: true
+        run: npm run test:coverage
+
+      - name: Upload frontend coverage
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-frontend
+          path: frontend/coverage/
+          retention-days: 14
 
   e2e:
     # Browser E2E smoke. Boots db + backend via docker compose, builds
