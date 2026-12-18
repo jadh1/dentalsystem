@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Role } from '~/composables/useRoles'
+import { PERMISSIONS } from '~/config/permissions'
 
 /**
  * B19 (Phase 1 reconciliation, Phase 6): the frontend half of
@@ -10,6 +11,13 @@ import type { Role } from '~/composables/useRoles'
  */
 
 const { t } = useI18n()
+// GitHub #36 (DF-35, C3): the page itself only checks admin.roles.read
+// (settings.registry.ts) — every mutation control (new/edit/delete/
+// overrides) needs its own visible admin.roles.write check, matching
+// what the API already enforces server-side (router_roles.py), or a
+// read-only user can start an operation the server silently rejects.
+const { can } = usePermissions()
+const canWrite = computed(() => can(PERMISSIONS.admin.rolesWrite))
 const {
   roles,
   catalogByModule,
@@ -186,6 +194,7 @@ async function saveOverrides() {
   >
     <template #actions>
       <UButton
+        v-if="canWrite"
         icon="i-lucide-plus"
         size="sm"
         @click="openCreate"
@@ -235,7 +244,7 @@ async function saveOverrides() {
             {{ departmentNameById.get(role.department_id) }}
           </UBadge>
           <UButton
-            v-if="role.is_system"
+            v-if="role.is_system && canWrite"
             size="sm"
             variant="ghost"
             icon="i-lucide-sliders-horizontal"
@@ -243,7 +252,7 @@ async function saveOverrides() {
           >
             {{ t('settings.roles.overrides') }}
           </UButton>
-          <template v-else>
+          <template v-else-if="!role.is_system && canWrite">
             <UButton
               size="sm"
               variant="ghost"
