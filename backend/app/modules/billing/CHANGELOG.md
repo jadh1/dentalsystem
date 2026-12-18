@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- fix(GitHub #14-#18, DF-13/14/15/16/17 · FIN-06 follow-up): five credit-note-settlement
+  concurrency/validation defects found by the engineering audit, all fixed together since they
+  share the same two functions.
+  - **#14/#18** (`create_settlement`'s settle-once race): the existing-portions count ran
+    *before* any lock, so two concurrent requests for the same credit note could both see zero
+    and both proceed, each inserting a full set of portions (the supporting index is
+    non-unique — nothing at the DB layer stopped this either). Now locks the credit note's own
+    row first.
+  - **#15** (`execute_pending_settlement`'s double-execution race): the payment-level lock
+    inside `refund_payment` only caps *cumulative* refunds against the payment's own amount —
+    it never claimed the specific pending portion exclusively, so two concurrent executions
+    with enough payment headroom could both succeed. Re-fetches the portion under
+    `FOR UPDATE`. **Found a second, more subtle bug while writing the regression test for
+    this one**: the row lock genuinely serialized the two attempts (proven in isolation with a
+    raw table), but the loser still read its own *stale* cached `status='pending'` from
+    SQLAlchemy's identity map and proceeded anyway — the lock worked, the ORM read didn't.
+    Fixed with `.execution_options(populate_existing=True)` on the locked re-fetch; confirmed
+    the race genuinely passes with it and genuinely fails without it.
+  - **#16** (unrelated-payment refund): a `refund`/`pending` portion's `payment_id` was never
+    checked against the credit note's own original invoice — only the *aggregate* refund cap
+    for that invoice was enforced, so a refund could be attributed to any payment in the same
+    clinic (even another patient's) as long as the aggregate still held. Now validates a real
+    `InvoicePayment` link exists and caps each payment's own contribution to that specific
+    invoice, not just the invoice-wide aggregate.
+  - **#17** (`reapplication` falsely marked `executed`): its "spend against a future invoice"
+    effect has never been built, but the row was still created with `status='executed'` — a
+    false claim. Now created `status='pending'`, same as a never-executed refund, via a widened
+    `ck_settlement_pending_status_consistency` CHECK constraint (migration `bil_0013`).
+  - 5 new tests in `tests/modules/billing/test_credit_note_settlement.py`, all confirmed to
+    fail against each fix's revert individually: two genuine two-connection races (same
+    `async_session_maker()` pattern as `test_treatment_reversal.py`'s own concurrency test),
+    an unrelated-payment rejection, a per-payment-contribution cap, and the reapplication
+    status check. Full regression: `tests/modules/billing` + `test_treatment_reversal.py` +
+    `test_patient_receivable.py` — 117 passed.
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `InvoiceItem.vat_rate` widened from `Numeric(5, 3)`
   to `Numeric(6, 3)` (migration `bil_0012_vat_rate_widen.py`), matching catalog's `VatType.rate`
   widening — see catalog's CHANGELOG/CLAUDE.md for why `(5, 3)` couldn't hold exactly 100. New

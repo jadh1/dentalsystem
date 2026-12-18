@@ -208,6 +208,21 @@ that event was never published.
   see `InvoicePayment` at all. Confirmed via `test_manual_invoice_payment_does_not_double_book_as_
   available_credit` (fails against the naive sum, passes after netting).
 
+- **`create_settlement`/`execute_pending_settlement` both re-fetch their own caller-loaded row
+  under `FOR UPDATE` before checking a settle-once/already-executed flag (GitHub #14/#15,
+  closed 2026-12-18) — the router loads the row once, unlocked, before either function runs.**
+  `execute_pending_settlement`'s re-fetch additionally needs `.execution_options(
+  populate_existing=True)` — found the hard way, not by inspection. The row lock genuinely
+  serializes two concurrent calls (proven directly with a raw table + real timestamps in
+  isolation), but without `populate_existing`, the *loser's* re-fetch — once unblocked — still
+  returns its own session's already-identity-mapped Python object with its original, now-stale
+  attributes, silently ignoring that the underlying row changed underneath it. A plain
+  `select(Model).where(pk == x)` against a primary key already loaded earlier in the *same*
+  session does not refresh that object's attributes by default; only `populate_existing()` (or
+  `Session.refresh()`) forces it. Any future "claim this row exclusively" lock in this codebase
+  that re-fetches a row the caller already loaded needs the same option — a lock that doesn't
+  actually change what the loser reads back is not a lock, from the caller's point of view.
+
 ## Related ADRs
 
 - `docs/adr/0001-modular-plugin-architecture.md`

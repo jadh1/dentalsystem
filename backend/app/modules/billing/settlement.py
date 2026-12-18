@@ -66,6 +66,16 @@ async def create_settlement(
     if not portions:
         raise CreditNoteSettlementError("At least one settlement portion required")
 
+    # DF-13 (GitHub #14): lock the credit note's own row *before* the
+    # settle-once check below — without this, two concurrent requests
+    # for the same credit note can both see zero existing portions and
+    # both proceed, each inserting its own full set of portions (the
+    # supporting index is non-unique, so nothing at the DB layer stops
+    # this either). Locking first serializes them: the loser blocks
+    # here until the winner commits, then its own count sees the
+    # winner's rows and correctly rejects as already settled.
+    await db.execute(select(Invoice.id).where(Invoice.id == credit_note.id).with_for_update())
+
     already_settled = await db.scalar(
         select(func.count())
         .select_from(CreditNoteSettlementPortion)
@@ -114,6 +124,55 @@ async def create_settlement(
             f"{original_invoice.id}"
         )
 
+    # DF-15 (GitHub #16): the cap above only bounds the *aggregate* of
+    # every refund/pending portion against what was collected on the
+    # original invoice as a whole — it never checks that the specific
+    # `payment_id` named by each portion actually funded *this* invoice
+    # at all. Without this, a refund could be attributed to any payment
+    # in the same clinic (another patient's, even), as long as the
+    # aggregate cap still holds. Validate clinic/invoice/payment
+    # together: each named payment must have a real `InvoicePayment`
+    # link to `original_invoice`, and the portions referencing it here
+    # (summed, in case more than one references the same payment) must
+    # not exceed what that payment actually contributed to this invoice.
+    # DF-15 (GitHub #16): the cap above only bounds the *aggregate* of
+    # every refund/pending portion against what was collected on the
+    # original invoice as a whole — it never checks that the specific
+    # `payment_id` named by each portion actually funded *this* invoice
+    # at all. Without this, a refund could be attributed to any payment
+    # in the same clinic (another patient's, even), as long as the
+    # aggregate cap still holds. Validate clinic/invoice/payment
+    # together: each named payment must have a real `InvoicePayment`
+    # link to `original_invoice`, and the portions referencing it here
+    # (summed, in case more than one references the same payment) must
+    # not exceed what that payment actually contributed to this invoice.
+    requested_by_payment: dict[UUID, Decimal] = {}
+    for p in portions:
+        if p["settlement_type"] in _REFUND_LIKE_TYPES:
+            pid = p["payment_id"]
+            requested_by_payment[pid] = requested_by_payment.get(pid, ZERO) + Decimal(
+                str(p["amount"])
+            )
+    for payment_id, requested in requested_by_payment.items():
+        funded = await db.scalar(
+            select(func.coalesce(func.sum(InvoicePayment.amount), ZERO)).where(
+                InvoicePayment.invoice_id == original_invoice.id,
+                InvoicePayment.payment_id == payment_id,
+                InvoicePayment.clinic_id == clinic_id,
+            )
+        )
+        if funded == ZERO:
+            raise CreditNoteSettlementError(
+                f"Payment {payment_id} never funded invoice {original_invoice.id} — "
+                "cannot refund against an unrelated payment"
+            )
+        if requested > funded:
+            raise CreditNoteSettlementError(
+                f"Refund/pending portions against payment {payment_id} total {requested}, "
+                f"more than the {funded} it actually contributed to invoice "
+                f"{original_invoice.id}"
+            )
+
     now = datetime.now(UTC)
     created: list[CreditNoteSettlementPortion] = []
     for spec in portions:
@@ -125,19 +184,25 @@ async def create_settlement(
                 f"payment_id is required for settlement_type={settlement_type!r}"
             )
 
+        # DF-16 (GitHub #17): 'reapplication' gets the same 'pending'
+        # status as a never-executed refund, and for the same reason —
+        # its "spend against a future invoice" effect doesn't exist yet
+        # (see this model's own docstring), so 'executed' would be a
+        # false claim that the value was actually applied somewhere.
+        is_unexecuted = settlement_type in ("pending", "reapplication")
         row = CreditNoteSettlementPortion(
             id=uuid4(),
             clinic_id=clinic_id,
             credit_note_id=credit_note.id,
             settlement_type=settlement_type,
             amount=amount,
-            status="pending" if settlement_type == "pending" else "executed",
+            status="pending" if is_unexecuted else "executed",
             payment_id=payment_id,
             created_by=created_by,
         )
         db.add(row)
         created.append(row)
-        if settlement_type != "pending":
+        if not is_unexecuted:
             row.executed_by = created_by
             row.executed_at = now
 
@@ -176,6 +241,32 @@ async def execute_pending_settlement(
     executed_by: UUID,
 ) -> CreditNoteSettlementPortion:
     """Actually disburse a ``pending`` portion's intended refund now."""
+    # DF-14 (GitHub #15): claim this specific portion exclusively before
+    # checking its status. The payment-level lock inside `refund_payment`
+    # below only caps *cumulative* refunds against the payment's own
+    # amount -- it does nothing to stop this same pending portion being
+    # executed twice when the payment has enough headroom for both to
+    # individually fit under that cap. Re-fetch under FOR UPDATE: the
+    # loser blocks here until the winner commits. `populate_existing()`
+    # is required, not optional -- the caller already loaded this exact
+    # row (router.py does, to 404 before calling this function at all),
+    # so it's already in this session's identity map; a plain `select()`
+    # against an already-identity-mapped primary key returns that same
+    # Python object *unrefreshed*, silently keeping its stale `status`
+    # attribute even though the row lock itself genuinely blocked and
+    # the underlying DB row really did change underneath it. Confirmed
+    # directly: without `populate_existing()`, the lock still serializes
+    # correctly (proved with a raw table in isolation) but the loser
+    # still reads its own stale cached `status='pending'` and proceeds
+    # to double-execute anyway.
+    portion = (
+        await db.execute(
+            select(CreditNoteSettlementPortion)
+            .where(CreditNoteSettlementPortion.id == portion.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     if portion.clinic_id != clinic_id:
         raise CreditNoteSettlementError(f"Settlement portion {portion.id} not found")
     if portion.settlement_type != "pending":

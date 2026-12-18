@@ -474,6 +474,12 @@ class CreditNoteSettlementPortion(Base, TimestampMixin):
       future invoice" workflow is not yet built (F5 scope was credit-
       note settlement itself; a dedicated reapplication-spend mechanism
       is a genuinely separate follow-up, not silently assumed done).
+      Created with ``status='pending'`` (GitHub #17, DF-16) — the same
+      status a never-executed ``pending`` refund gets, and for the same
+      reason: nothing has actually been applied yet, so ``'executed'``
+      would be a false claim. Unlike ``pending``, there is no execute
+      endpoint for this type yet; it stays pending until the spend
+      mechanism exists.
     - ``pending`` — a refund is intended but not yet executed (same
       ``payment_id`` requirement as ``refund``, since the eventual
       target is already known). Counted in §2's Pending Refund
@@ -538,7 +544,7 @@ class CreditNoteSettlementPortion(Base, TimestampMixin):
             name="ck_settlement_refund_needs_payment",
         ),
         CheckConstraint(
-            "settlement_type = 'pending' OR status = 'executed'",
+            "settlement_type IN ('pending', 'reapplication') OR status = 'executed'",
             name="ck_settlement_pending_status_consistency",
         ),
         Index("idx_settlement_clinic_credit_note", "clinic_id", "credit_note_id"),
