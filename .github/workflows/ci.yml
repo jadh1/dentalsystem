@@ -36,13 +36,15 @@ jobs:
     # false positives on inspection (sqlalchemy.text() used with bound
     # parameters; xml.sax.saxutils.escape — which only escapes, never
     # parses — flagged by a rule aimed at XML *parsing*; log lines naming
-    # "password reset" without logging an actual secret value) — except
-    # one in treatment_plan/service.py:1673-1682 that f-string-interpolates
-    # an `order_by` column name into raw SQL and is worth a dedicated,
-    # separate look at whether that value is allowlisted before being
-    # trusted as clean. None of the 12 were fixed here — this job's job
-    # is to surface findings on every PR going forward, not retroactively
-    # triage the first batch.
+    # "password reset" without logging an actual secret value; and the
+    # treatment_plan/service.py:1673-1682 ORDER BY f-string — investigated
+    # and closed as a false positive, docs/qa/semgrep-baseline-investigation.md:
+    # `order_by` is one of 5 hardcoded literals selected by an if/elif
+    # chain, and the `tab` value it branches on is independently
+    # allowlist-checked by the router before this code runs; no path from
+    # request input to the interpolated string exists). None of the 12
+    # were fixed here — this job's job is to surface findings on every PR
+    # going forward, not retroactively triage the first batch.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
