@@ -7,6 +7,7 @@
     "correct": "Helyesbít",
     "correctionDirection": "Irány",
     "accounts": "Számlák",
+    "balanceScopeNote": "Csak kézi átutalások és korrekciók — nem tartalmazza a kifizetések vagy kiadások automatikus könyvelését.",
     "noAccounts": "Még nincsenek számlák.",
     "statement": "Mozgások",
     "noEntries": "Még nincsenek mozgások.",

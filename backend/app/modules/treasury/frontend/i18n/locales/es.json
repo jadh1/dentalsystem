@@ -7,6 +7,7 @@
     "correct": "Corregir",
     "correctionDirection": "Dirección",
     "accounts": "Cuentas",
+    "balanceScopeNote": "Solo transferencias y correcciones manuales — no incluye el registro automático de pagos o gastos.",
     "noAccounts": "Aún no hay cuentas.",
     "statement": "Movimientos",
     "noEntries": "Aún no hay movimientos.",

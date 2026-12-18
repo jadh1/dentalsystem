@@ -176,6 +176,15 @@ watch(selectedId, async () => {
         <template #header>
           {{ t('treasury.accounts') }}
         </template>
+        <!-- FIN-07 (GitHub #13, DF-12): these balances are opening
+             balance + manual transfer/correction entries only —
+             automatic posting from payments/expenses is a deliberate,
+             not-yet-built scope boundary (see this module's own
+             CLAUDE.md, "Later"). Staff must not read this as a
+             complete cash position. -->
+        <p class="mb-2 text-xs text-muted">
+          {{ t('treasury.balanceScopeNote') }}
+        </p>
         <USkeleton
           v-if="isLoading"
           class="h-24"

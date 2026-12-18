@@ -7,6 +7,7 @@
     "correct": "Koryguj",
     "correctionDirection": "Kierunek",
     "accounts": "Konta",
+    "balanceScopeNote": "Tylko ręczne przelewy i korekty — nie obejmuje automatycznego księgowania płatności ani wydatków.",
     "noAccounts": "Brak kont.",
     "statement": "Operacje",
     "noEntries": "Brak ruchów.",

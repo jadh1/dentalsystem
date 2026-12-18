@@ -9,6 +9,7 @@
     "correct": "सुधार",
     "correctionDirection": "दिशा",
     "accounts": "खाते",
+    "balanceScopeNote": "केवल मैन्युअल ट्रांसफर और सुधार — भुगतान या खर्च की स्वचालित प्रविष्टि शामिल नहीं है।",
     "noAccounts": "अभी कोई खाता नहीं।",
     "statement": "विवरण",
     "noEntries": "अभी कोई लेन-देन नहीं।",

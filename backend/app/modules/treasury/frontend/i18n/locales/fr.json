@@ -7,6 +7,7 @@
     "correct": "Corriger",
     "correctionDirection": "Direction",
     "accounts": "Comptes",
+    "balanceScopeNote": "Virements et corrections manuels uniquement — n'inclut pas l'enregistrement automatique des paiements ou des dépenses.",
     "noAccounts": "Aucun compte pour le moment.",
     "statement": "Relevé",
     "noEntries": "Aucun mouvement pour le moment.",

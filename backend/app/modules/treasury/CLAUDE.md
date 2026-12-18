@@ -50,7 +50,14 @@ None (core only). Payment/expense auto-posting explicitly Later.
 
 ## Later (out of scope, needs its own design)
 
-- Payment/expense auto-posting (touches money write paths).
+- **Payment/expense auto-posting (touches money write paths).** Re-confirmed as a deliberate,
+  not-yet-authorized scope boundary 2026-12-18 (GitHub #13, DF-12/FIN-07) — the audit finding
+  is correct that a transfer-only balance isn't a complete cash position, but building the real
+  mechanism (event-driven posting from `payment.recorded`/a new expense event, a card-clearing
+  pending/confirmed state machine per the financial architecture program's own §6 design) is a
+  substantial feature, not a bug fix, and stays gated behind that program's own F6 phase. Closed
+  the user-facing half only: `pages/treasury/index.vue` now shows an explicit `balanceScopeNote`
+  caption under the accounts list so staff don't mistake this balance for complete cash on hand.
 - Overdraft guard (negative balances show a red warning in v1, never block).
 - Multi-currency accounts.
 - Recurring transfers.
