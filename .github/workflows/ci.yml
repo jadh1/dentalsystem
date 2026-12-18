@@ -26,6 +26,61 @@ jobs:
       - name: Run ruff format check
         run: ruff format --check backend/
 
+  trivy:
+    # Container image vulnerability scanning (QA Assessment §4.2). Catches
+    # OS-package CVEs inside the actual Docker images — a different layer
+    # than pip-audit/npm-audit above, which only see Python/npm-level
+    # dependencies, not the base image's own packages.
+    #
+    # Uses the upstream aquasecurity/trivy-action rather than a raw
+    # `pip install`/binary-download step: it caches the ~150MB vulnerability
+    # DB across runs via actions/cache internally, which matters because a
+    # cold DB pull was independently measured (this QA program's own dev
+    # sandbox investigation) to take 15-20+ minutes depending on registry
+    # throughput — a cost worth avoiding on every PR once it's cached once.
+    # Informational only, same posture as semgrep/coverage above — this is
+    # a new scan category with no existing baseline to gate on yet.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build backend image
+        run: docker build -t dentalpin-backend:ci ./backend
+
+      - name: Build frontend image
+        run: docker build -t dentalpin-frontend:ci ./frontend
+
+      - name: Scan backend image
+        uses: aquasecurity/trivy-action@v0.36.0
+        continue-on-error: true
+        with:
+          image-ref: dentalpin-backend:ci
+          format: sarif
+          output: trivy-backend.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+      - name: Scan frontend image
+        uses: aquasecurity/trivy-action@v0.36.0
+        continue-on-error: true
+        with:
+          image-ref: dentalpin-frontend:ci
+          format: sarif
+          output: trivy-frontend.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF reports
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v5
+        with:
+          name: trivy-sarif
+          path: |
+            trivy-backend.sarif
+            trivy-frontend.sarif
+          retention-days: 14
+
   semgrep:
     # SAST (QA Assessment §4.2). Informational only, like the coverage
     # jobs above — no PR has ever been triaged against this scanner
