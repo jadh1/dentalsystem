@@ -338,15 +338,24 @@ async def reallocate_payment(
 ) -> Payment:
     """Replace a payment's allocations atomically.
 
-    New allocations must sum to ``payment.amount``. Previous allocation
-    rows are deleted; new rows are created. One ``payment.allocated``
-    event per new row carries the previous target so subscribers can
-    reconcile budget/on_account/invoice balances.
+    New allocations must sum to ``payment.base_currency_equivalent`` —
+    the same invariant ``record_payment`` enforces (CUR-04; see this
+    module's own docstring). ``payment.amount`` is the *nominal* figure
+    in whatever currency the payment was collected in — for a payment
+    in the organization's secondary currency, comparing against it
+    directly rejects a perfectly valid same-value reallocation (DF-01,
+    GitHub #2): a receptionist moving a 4,000,000 LBP (USD 40)
+    allocation would need to re-enter 4,000,000 as the "amount", not
+    USD 40, and a stale rate at reallocation time would silently shift
+    the required total. Previous allocation rows are deleted; new rows
+    are created. One ``payment.allocated`` event per new row carries
+    the previous target so subscribers can reconcile budget/on_account/
+    invoice balances.
     """
     if not new_allocations:
         raise PaymentWorkflowError("At least one allocation required")
-    if _allocations_sum(new_allocations) != payment.amount:
-        raise PaymentWorkflowError("New allocations must sum to payment.amount")
+    if _allocations_sum(new_allocations) != payment.base_currency_equivalent:
+        raise PaymentWorkflowError("New allocations must sum to payment.base_currency_equivalent")
 
     await _validate_allocations_for_clinic(db, clinic_id, new_allocations)
 

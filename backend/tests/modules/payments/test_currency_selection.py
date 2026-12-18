@@ -186,6 +186,60 @@ async def test_payment_in_secondary_currency_without_a_configured_rate_rejected(
     assert resp.status_code == 422, resp.text
 
 
+async def test_reallocate_a_secondary_currency_payment_uses_base_equivalent(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """DF-01 (GitHub #2): reallocation must validate against
+    ``base_currency_equivalent``, never the nominal foreign amount —
+    4,000,000 LBP is USD 40, and a receptionist moving that same USD 40
+    must not have to re-enter 4,000,000."""
+    ctx = await _setup(db_session)
+    created = await _pay(
+        client,
+        ctx,
+        {
+            "amount": "4000000",
+            "currency": "LBP",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    payment_id = created.json()["data"]["id"]
+
+    # The correct reallocation: new allocations sum to the base
+    # equivalent (40.00), not the nominal LBP amount.
+    ok = await client.post(
+        f"/api/v1/payments/{payment_id}/reallocate?clinic_id={ctx['clinic_id']}",
+        headers=ctx["headers"],
+        json={"allocations": [{"target_type": "on_account", "amount": "40.00"}]},
+    )
+    assert ok.status_code == 200, ok.text
+
+    # The foreign nominal total must be rejected, and must not touch
+    # the existing allocations.
+    rejected = await client.post(
+        f"/api/v1/payments/{payment_id}/reallocate?clinic_id={ctx['clinic_id']}",
+        headers=ctx["headers"],
+        json={"allocations": [{"target_type": "on_account", "amount": "4000000"}]},
+    )
+    assert rejected.status_code == 422, rejected.text
+
+    from app.modules.payments.models import PaymentAllocation
+
+    rows = (
+        (
+            await db_session.execute(
+                select(PaymentAllocation).where(PaymentAllocation.payment_id == payment_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("40.00")
+
+
 async def test_default_payment_currency_unaffected_by_cur04(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:

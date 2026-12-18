@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(GitHub #2, DF-01 · CUR-04): `reallocate_payment` validated new allocations against
+  `payment.amount` (the nominal figure in whatever currency the payment was collected in)
+  instead of `payment.base_currency_equivalent` — the invariant `record_payment` itself already
+  enforces. A payment collected in the organization's secondary currency (e.g. 4,000,000 LBP =
+  USD 40 at a 100,000 rate) could not be reallocated for the same real value without the
+  caller re-entering the foreign nominal total, and a rate change between collection and
+  reallocation would have silently shifted what total was required. Fixed to compare against
+  `base_currency_equivalent`, matching `record_payment`'s own check and this module's own
+  documented invariant. New test:
+  `tests/modules/payments/test_currency_selection.py::test_reallocate_a_secondary_currency_payment_uses_base_equivalent`
+  (confirmed to fail against the reverted comparison).
+
 - feat(GAP-01, financial architecture program F5): payment receipts. New
   `payments/receipt.py` (`PaymentReceiptService.generate_pdf`, WeasyPrint-via-HTML, same shape
   as billing's `InvoicePDFService`) renders a one-page, non-fiscal proof-of-payment PDF
