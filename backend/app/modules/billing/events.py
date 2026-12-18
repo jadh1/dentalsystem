@@ -24,12 +24,14 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.database import async_session_maker
 from app.modules.payments.models import PatientEarnedEntry
 
 from .models import Invoice, InvoiceItem, InvoicePayment
 from .service import InvoiceItemService, InvoiceSeriesService
+from .settlement import build_reversal_settlement_portions, create_settlement
 from .workflow import InvoiceWorkflowService
 
 logger = logging.getLogger(__name__)
@@ -97,7 +99,7 @@ async def on_payment_refunded(data: dict[str, Any], *, db: AsyncSession) -> None
 
 async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> None:
     """Handler for ``odontogram.treatment.reversed`` (FIN-13, financial
-    architecture program F3/§4).
+    architecture program F3/F5/§4).
 
     A staged/plan-linked treatment can have earned entries across
     *several* invoice lines (one per completed session, each invoiced
@@ -105,33 +107,41 @@ async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> No
     together, not just a single direct-completion entry, or a
     multi-session treatment's issued lines would be silently left
     untouched (see payments' own ``on_treatment_reversed`` docstring
-    for the full reasoning).
+    for the full reasoning). Lines are grouped by their invoice first —
+    §4's corrected design creates at most one credit note per original
+    invoice touched, never one per line.
 
-    Scoped to F3's two simplest cases, now applied per affected line:
+    All four of §4's cases, per affected invoice:
 
     * No invoice line was ever linked to one of the treatment's earned
-      entries — nothing to do for that entry; payments' own subscriber
-      already compensated the ledger.
-    * An entry is linked to a still-**draft** invoice line — remove it
-      (safe, not yet fiscal) via the same ``InvoiceItemService.
-      delete_item`` the manual delete endpoint uses, so hooks/
-      recalculation/`invoiced_quantity` resync all run identically.
+      entries — nothing to do; payments' own subscriber already
+      compensated the ledger.
+    * Every reversed line on this invoice is still **draft** — remove
+      them (safe, not yet fiscal) via the same
+      ``InvoiceItemService.delete_item`` the manual delete endpoint
+      uses, so hooks/recalculation/`invoiced_quantity` resync all run
+      identically.
+    * The invoice is **issued/partial/paid** — raise a credit note
+      covering exactly the reversed lines, issue it immediately, and
+      settle it automatically (F5): the unpaid share of the invoice
+      becomes a ``reduction``, the paid share becomes ``credit`` or a
+      real ``refund`` per the reversal's own ``settlement_preference``
+      (see ``settlement.build_reversal_settlement_portions``).
 
-    An entry linked to an **issued** invoice line needs credit-note
-    settlement (§5), which doesn't exist yet (F5) — odontogram cannot
-    check this itself (it does not depend on billing), so this handler
-    raises here instead, deliberately an ``HTTPException`` rather than
-    this module's usual ``ValueError``: it is transactional (ADR 0019),
-    so raising rolls back the *entire* reversal — including
-    odontogram's own status flip and payments' compensating entries —
-    not just this module's own (non-)action. Checked across *every*
-    affected line before deleting any of them, so a reversal spanning
-    several invoices never partially applies (deleting one draft line
-    and then discovering a sibling line is issued).
+    Any other invoice status (``voided``/``cancelled``) is a genuinely
+    unexpected state this handler does not know how to correct — it
+    raises (``HTTPException``, not this module's usual ``ValueError``:
+    it is transactional, ADR 0019, so raising rolls back the *entire*
+    reversal, including odontogram's own status flip and payments'
+    compensating entries, not just this module's own action). Checked
+    across *every* affected invoice before mutating any of them, so a
+    reversal spanning several invoices never partially applies.
     """
     treatment_id = _uuid(data.get("treatment_id"))
     if treatment_id is None:
         raise ValueError("odontogram.treatment.reversed payload missing treatment_id")
+    authorized_by = _uuid(data.get("authorized_by"))
+    settlement_preference = data.get("settlement_preference", "credit")
 
     original_ids = (
         (
@@ -152,25 +162,60 @@ async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> No
         await db.execute(
             select(InvoiceItem, Invoice)
             .join(Invoice, InvoiceItem.invoice_id == Invoice.id)
+            .options(selectinload(Invoice.items))
             .where(InvoiceItem.earned_entry_id.in_(original_ids))
         )
     ).all()
     if not rows:
         return
 
-    for _item, invoice in rows:
-        if not InvoiceWorkflowService.can_edit(invoice):
+    by_invoice: dict[UUID, tuple[Invoice, list[InvoiceItem]]] = {}
+    for item, invoice in rows:
+        by_invoice.setdefault(invoice.id, (invoice, []))[1].append(item)
+
+    for invoice, _items in by_invoice.values():
+        if not (
+            InvoiceWorkflowService.can_edit(invoice)
+            or invoice.status in ("issued", "partial", "paid")
+        ):
             raise HTTPException(
                 status_code=409,
                 detail=(
-                    "This treatment has a line on an invoice that was already "
-                    "issued — reversing it needs credit-note settlement, which "
-                    "is not yet built (F5). The reversal was not applied."
+                    f"Invoice {invoice.id} is in status {invoice.status!r} — this reversal "
+                    "does not know how to correct it. The reversal was not applied."
                 ),
             )
 
-    for item, invoice in rows:
-        await InvoiceItemService.delete_item(db, item, invoice)
+    for invoice, items in by_invoice.values():
+        if InvoiceWorkflowService.can_edit(invoice):
+            for item in items:
+                await InvoiceItemService.delete_item(db, item, invoice)
+            continue
+
+        credit_note = await InvoiceWorkflowService.create_credit_note(
+            db,
+            original_invoice=invoice,
+            created_by=authorized_by,
+            reason=f"Treatment reversal: {data.get('reason', '')}",
+            items=[{"invoice_item_id": item.id, "quantity": item.quantity} for item in items],
+        )
+        credit_note = await InvoiceWorkflowService.issue_invoice(db, credit_note, authorized_by)
+
+        portions = await build_reversal_settlement_portions(
+            db,
+            clinic_id=invoice.clinic_id,
+            original_invoice=invoice,
+            credit_note_value=-credit_note.total,
+            settlement_preference=settlement_preference,
+        )
+        if portions:
+            await create_settlement(
+                db,
+                clinic_id=invoice.clinic_id,
+                credit_note=credit_note,
+                portions=portions,
+                created_by=authorized_by,
+            )
 
 
 async def on_clinic_created(data: dict[str, Any]) -> None:

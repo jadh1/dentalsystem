@@ -22,13 +22,16 @@ Routes mounted at `/api/v1/odontogram/`.
 - `odontogram.treatment.status_changed`
 - `odontogram.treatment.performed`
 - `odontogram.treatment.deleted`
-- `odontogram.treatment.reversed` — FIN-13 (financial architecture program F3/§4). Published
+- `odontogram.treatment.reversed` — FIN-13 (financial architecture program F3/F5/§4). Published
   transactionally (`db=db`, ADR 0019) from `TreatmentService.reverse()`. Payload:
-  `{clinic_id, patient_id, treatment_id, reason, authorized_by, reversed_at}`. Payments'
-  `on_treatment_reversed` creates a compensating negative `PatientEarnedEntry`; billing's
-  `on_treatment_reversed` removes a still-draft invoice line, or **raises** (rolling back this
-  entire call, including the status flip and the compensating entry) if the entry is linked to
-  an already-issued invoice line — that case needs credit-note settlement, not yet built (F5).
+  `{clinic_id, patient_id, treatment_id, reason, authorized_by, reversed_at,
+  settlement_preference}`. Payments' `on_treatment_reversed` creates a compensating negative
+  `PatientEarnedEntry`; billing's `on_treatment_reversed` removes a still-draft invoice line,
+  or — for an issued/partial/paid line — raises a credit note covering it, issues it, and
+  settles it automatically using `settlement_preference` for however much was already paid
+  (F5, closed 2026-12-18). A genuinely unexpected invoice status (voided/cancelled) still
+  **raises** (rolling back this entire call, including the status flip and the compensating
+  entry).
 
 (Surface/tooth update events `odontogram.surface.updated`,
 `odontogram.tooth.updated`, `odontogram.condition.changed` are declared
@@ -82,11 +85,14 @@ None.
   it would silently erase both with no compensating record. Use `TreatmentService.reverse()`
   instead (status → `reversed`, never deleted; one `TreatmentReversal` audit row per treatment,
   exactly-once via `uq_treatment_reversal_treatment`). `delete()` is unchanged for a never-performed
-  `planned` treatment. Scoped to F3's two simplest cases only (no invoice line linked; linked to a
-  still-draft line) — an entry linked to an **issued** invoice line is rejected (409, via billing's
-  subscriber raising) until F5 builds credit-note settlement. Odontogram cannot tell the two cases
-  apart itself — it doesn't depend on billing or payments — so `reverse()` always publishes and lets
-  the reacting modules decide; see `payments/CLAUDE.md` and `billing/CLAUDE.md` for their halves.
+  `planned` treatment. All four cases from §4's table are handled (F5, closed 2026-12-18): no
+  invoice line linked; linked to a still-draft line; linked to an issued/unpaid line (credit
+  note settled via a `reduction`); linked to an issued/paid line (credit note settled via
+  `reduction` for the unpaid share + `credit`/`refund` for the paid share, per
+  `reverse()`'s own `settlement_preference` param). Odontogram cannot tell any of these cases
+  apart itself — it doesn't depend on billing or payments — so `reverse()` always publishes and
+  lets the reacting modules decide; see `payments/CLAUDE.md` and `billing/CLAUDE.md` for their
+  halves.
   **Known gap, not fixed here (out of F3's scope, flagged rather than silently left)**:
   `perform()` itself still has no guard against being called on an already-`reversed` treatment —
   it would silently flip the status back to `performed` and refire the event. Payments' insert

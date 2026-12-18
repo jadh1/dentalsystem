@@ -1,19 +1,19 @@
-"""FIN-13 (financial architecture program F3/§4): treatment reversal,
-scoped to its two simplest cases only.
+"""FIN-13 (financial architecture program F3/F5/§4): treatment
+reversal, all four cases.
 
 End-to-end through the real event chain:
 `POST /odontogram/treatments/{id}/reverse` ->
 `odontogram.treatment.reversed` -> payments' `on_treatment_reversed`
 (compensating negative `PatientEarnedEntry`) and billing's
-`on_treatment_reversed` (removes a still-draft invoice line, or
-rejects — rolling back the whole reversal — if the line was already
-issued).
+`on_treatment_reversed` (removes a still-draft invoice line; or, for
+an issued/partial/paid line, raises and issues a credit note covering
+it and settles it automatically — F5).
 
 Fixture setup mirrors `test_taxation_enforcement.py`'s own
 Organization/User/Clinic/Patient/InvoiceSeries recipe (not the shared
-`auth_headers` fixture) specifically because the issued-invoice
-rejection test needs a real `POST /invoices/{id}/issue` to succeed,
-which needs a patient with `billing_tax_id` and FAC/RECT series.
+`auth_headers` fixture) specifically because the issued-invoice cases
+need a real `POST /invoices/{id}/issue` to succeed, which needs a
+patient with `billing_tax_id` and FAC/RECT series.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from app.core.auth.models import (
     User,
 )
 from app.core.auth.service import create_access_token, hash_password
-from app.modules.billing.models import InvoiceSeries
+from app.modules.billing.models import CreditNoteSettlementPortion, Invoice, InvoiceSeries
 from app.modules.catalog.models import (
     CatalogItemSession,
     TreatmentCatalogItem,
@@ -264,13 +264,10 @@ async def test_reverse_treatment_with_draft_invoice_line_removes_it(
     assert compensating_count[0].amount == Decimal("-100.00")
 
 
-async def test_reverse_treatment_with_issued_invoice_line_is_rejected_and_rolled_back(
-    db_session: AsyncSession, client: AsyncClient
-) -> None:
-    ctx = await _setup(db_session)
-    treatment_id = await _perform_treatment(client, ctx)
+async def _issued_invoice_from_earned_entry(
+    client: AsyncClient, ctx: dict, treatment_id: str
+) -> str:
     earned_entry_id = await _earned_entry_id(client, ctx)
-
     invoice = await client.post(
         "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
     )
@@ -281,50 +278,184 @@ async def test_reverse_treatment_with_issued_invoice_line_is_rejected_and_rolled
         json={"earned_entry_id": earned_entry_id},
     )
     assert item.status_code == 201, item.text
-
     issued = await client.post(
         f"/api/v1/billing/invoices/{invoice_id}/issue", headers=ctx["headers"], json={}
     )
     assert issued.status_code == 200, issued.text
+    return invoice_id
+
+
+async def test_reverse_treatment_with_issued_unpaid_invoice_line_settles_via_reduction(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """FIN-13 Case 3 (financial architecture program F5, §4): an issued,
+    never-paid line — the whole credit note settles as a reduction,
+    nothing to refund or credit since nothing was ever collected."""
+    ctx = await _setup(db_session)
+    treatment_id = await _perform_treatment(client, ctx)
+    invoice_id = await _issued_invoice_from_earned_entry(client, ctx, treatment_id)
 
     response = await client.post(
         f"/api/v1/odontogram/treatments/{treatment_id}/reverse",
         headers=ctx["headers"],
-        json={"reason": "Should not be allowed yet"},
+        json={"reason": "Clinical error, already issued"},
     )
-    assert response.status_code == 409, response.text
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"] == "reversed"
 
-    # The test client's `get_db` override shares one session across the
-    # whole test (conftest.py) rather than committing/rolling back per
-    # request like production's real `get_db` does — so the flushed
-    # status flip is still visible to this same session until explicitly
-    # rolled back, exactly the pattern test_treatments.py's own
-    # rollback-verification tests use.
-    await db_session.rollback()
+    original = await client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=ctx["headers"])
+    assert original.status_code == 200, original.text
+    assert len(original.json()["data"]["items"]) == 1, "the issued line is never deleted"
+    assert Decimal(str(original.json()["data"]["balance_due"])) == Decimal("0.00")
 
-    # Nothing was left half-applied: the treatment is still performed,
-    # the invoice line is intact, and no compensating entry exists.
-    treatment = await client.get(
-        f"/api/v1/odontogram/treatments/{treatment_id}", headers=ctx["headers"]
-    )
-    assert treatment.json()["data"]["status"] == "performed"
-
-    after_invoice = await client.get(
-        f"/api/v1/billing/invoices/{invoice_id}", headers=ctx["headers"]
-    )
-    assert len(after_invoice.json()["data"]["items"]) == 1
-
-    entries = (
+    credit_notes = (
         (
             await db_session.execute(
-                select(PatientEarnedEntry).where(PatientEarnedEntry.treatment_id == treatment_id)
+                select(Invoice).where(Invoice.credit_note_for_id == UUID(invoice_id))
             )
         )
         .scalars()
         .all()
     )
-    assert len(entries) == 1
-    assert entries[0].reverses_entry_id is None
+    assert len(credit_notes) == 1
+    credit_note = credit_notes[0]
+    assert credit_note.status == "issued"
+    assert credit_note.total == Decimal("-100.00")
+
+    portions = (
+        (
+            await db_session.execute(
+                select(CreditNoteSettlementPortion).where(
+                    CreditNoteSettlementPortion.credit_note_id == credit_note.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(portions) == 1
+    assert portions[0].settlement_type == "reduction"
+    assert portions[0].amount == Decimal("100.00")
+    assert portions[0].status == "executed"
+
+    compensating = (
+        (
+            await db_session.execute(
+                select(PatientEarnedEntry).where(
+                    PatientEarnedEntry.treatment_id == UUID(treatment_id),
+                    PatientEarnedEntry.reverses_entry_id.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(compensating) == 1
+
+
+async def test_reverse_treatment_with_issued_paid_invoice_line_settles_as_credit_by_default(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """FIN-13 Case 4 (F5, §4): an issued, fully-paid line — the credit
+    note's whole value is the paid share, settled as patient credit by
+    default (never an automatic cash refund without an explicit
+    settlement_preference)."""
+    ctx = await _setup(db_session)
+    treatment_id = await _perform_treatment(client, ctx)
+    invoice_id = await _issued_invoice_from_earned_entry(client, ctx, treatment_id)
+
+    paid = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/payments",
+        headers=ctx["headers"],
+        json={"amount": "100.00", "method": "cash", "payment_date": "2026-12-18"},
+    )
+    assert paid.status_code == 201, paid.text
+
+    response = await client.post(
+        f"/api/v1/odontogram/treatments/{treatment_id}/reverse",
+        headers=ctx["headers"],
+        json={"reason": "Clinical error, already paid"},
+    )
+    assert response.status_code == 200, response.text
+
+    credit_note = (
+        await db_session.execute(
+            select(Invoice).where(Invoice.credit_note_for_id == UUID(invoice_id))
+        )
+    ).scalar_one()
+    portions = (
+        (
+            await db_session.execute(
+                select(CreditNoteSettlementPortion).where(
+                    CreditNoteSettlementPortion.credit_note_id == credit_note.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(portions) == 1
+    assert portions[0].settlement_type == "credit"
+    assert portions[0].amount == Decimal("100.00")
+
+    summary = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/receivable-summary",
+        headers=ctx["headers"],
+    )
+    assert Decimal(str(summary.json()["data"]["available_credit"])) == Decimal("100.00")
+
+
+async def test_reverse_treatment_with_issued_paid_invoice_line_refunds_when_requested(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """FIN-13 Case 4 (F5, §4): same as above, but the authorized user
+    explicitly asks for a real refund instead of patient credit."""
+    ctx = await _setup(db_session)
+    treatment_id = await _perform_treatment(client, ctx)
+    invoice_id = await _issued_invoice_from_earned_entry(client, ctx, treatment_id)
+
+    paid = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/payments",
+        headers=ctx["headers"],
+        json={"amount": "100.00", "method": "cash", "payment_date": "2026-12-18"},
+    )
+    assert paid.status_code == 201, paid.text
+    payment_id = paid.json()["data"]["payment_id"]
+
+    response = await client.post(
+        f"/api/v1/odontogram/treatments/{treatment_id}/reverse",
+        headers=ctx["headers"],
+        json={"reason": "Clinical error, refund requested", "settlement_preference": "refund"},
+    )
+    assert response.status_code == 200, response.text
+
+    credit_note = (
+        await db_session.execute(
+            select(Invoice).where(Invoice.credit_note_for_id == UUID(invoice_id))
+        )
+    ).scalar_one()
+    portions = (
+        (
+            await db_session.execute(
+                select(CreditNoteSettlementPortion).where(
+                    CreditNoteSettlementPortion.credit_note_id == credit_note.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(portions) == 1
+    assert portions[0].settlement_type == "refund"
+    assert portions[0].amount == Decimal("100.00")
+    assert portions[0].payment_id == UUID(payment_id)
+    assert portions[0].refund_id is not None
+
+    refunds = (
+        await client.get(f"/api/v1/payments/{payment_id}/refunds", headers=ctx["headers"])
+    ).json()["data"]
+    assert len(refunds) == 1
+    assert Decimal(str(refunds[0]["amount"])) == Decimal("100.00")
 
 
 async def test_delete_performed_treatment_is_rejected_directs_to_reverse(

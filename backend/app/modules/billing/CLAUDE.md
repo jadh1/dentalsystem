@@ -43,7 +43,7 @@ by tests in `tests/test_module_tools.py`.
 | `payment.allocated` | `events.py:on_payment_allocated` | transactional (ADR 0019) | `payment_bridge.reconcile_payment` — mirror the payment's budget allocations onto `invoice_payments` of that budget's open invoices (FIFO, preferred invoice first via `context.prefer_invoice_id`), unlink LIFO on reallocation, recompute status. Issue #178. |
 | `payment.refunded` | `events.py:on_payment_refunded` | transactional | Recompute status of invoices linked to the refunded payment. |
 | `clinic.created` | `events.py:on_clinic_created` | own session (published after setup commits) | Default `FAC` / `RECT` series. |
-| `odontogram.treatment.reversed` | `events.py:on_treatment_reversed` | transactional | FIN-13 (financial architecture program F3/§4). Finds **every** un-reversed earned entry for the treatment (via `payments.PatientEarnedEntry`, which billing already depends on — one for a direct completion, one per completed session for a staged treatment), then each one's linked `InvoiceItem` (if any). No entries or no linked items → no-op. Checks **every** linked line before deleting any: if any is on an **issued** invoice, **raises `HTTPException(409)`** — deliberately, not this module's usual `ValueError` — rolling back the *entire* reversal (odontogram's status flip, payments' compensating entries too), not just this module's own non-action, so a multi-line reversal never partially applies. Only once every line is confirmed draft-or-absent does it delete the draft ones via `InvoiceItemService.delete_item` (same path the manual delete endpoint uses). The issued/paid case needs credit-note settlement, not yet built (F5). |
+| `odontogram.treatment.reversed` | `events.py:on_treatment_reversed` | transactional | FIN-13 (financial architecture program F3/F5/§4). Finds **every** un-reversed earned entry for the treatment (via `payments.PatientEarnedEntry`, which billing already depends on — one for a direct completion, one per completed session for a staged treatment), then each one's linked `InvoiceItem` (if any), grouped by invoice (one credit note per original invoice touched, never one per line — §4's corrected design). No entries or no linked items → no-op. Checks **every** affected invoice before mutating any of them: a **draft** line is removed via `InvoiceItemService.delete_item`; an **issued/partial/paid** invoice gets a credit note covering exactly its reversed lines, issued immediately and settled automatically via `settlement.build_reversal_settlement_portions` + `create_settlement` (the unpaid share as a `reduction`, the paid share as `credit`/`refund` per the event payload's `settlement_preference`); anything else (voided/cancelled) still **raises `HTTPException(409)`** — deliberately, not this module's usual `ValueError` — rolling back the *entire* reversal (odontogram's status flip, payments' compensating entries too), so a multi-invoice reversal never partially applies. |
 
 The legacy ``budget.completed`` subscription was removed in 2026-04 —
 that event was never published.
@@ -155,6 +155,19 @@ that event was never published.
   not the original invoice's reduced one. Both `compute_paid_summary` and
   `compute_paid_summaries_for_invoices` must stay in sync on this join shape — they're the only
   two places that read it.
+- **FIN-13's automatic reversal settlement (`settlement.build_reversal_settlement_portions`)
+  splits the credit note's own value by the *whole original invoice's* paid fraction, not a
+  per-line one.** A line being reversed may share its invoice with other, untouched lines —
+  computing "how much of this specific reversed line was paid" would need a per-line payment
+  attribution this codebase doesn't track (payments are linked to invoices, not individual
+  lines). The proportional-whole-invoice approximation is the same idiom `compute_paid_summary`
+  already uses for refund netting, just applied one level up; it is exact when the reversed
+  line is the invoice's only line (the common case for a direct-completion treatment).
+- **`on_treatment_reversed`'s eager-load (`selectinload(Invoice.items)`) is required, not
+  optional.** `InvoiceWorkflowService.create_credit_note` reads `original_invoice.items`
+  synchronously; without eager-loading it here, SQLAlchemy's lazy-load mid-transactional-event
+  crashes with `MissingGreenlet` instead of a normal query — caught directly by running the new
+  Case 3/4 tests, not by inspection.
 - **`compute_paid_summary` is the only paid arithmetic.** Refunds are
   subtracted proportionally there; any other surface (reports' patient
   summary, lists) must reuse it / `compute_paid_summaries_for_invoices`

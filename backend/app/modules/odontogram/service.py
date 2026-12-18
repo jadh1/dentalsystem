@@ -928,20 +928,25 @@ class TreatmentService:
         treatment_id: UUID,
         user_id: UUID,
         reason: str,
+        settlement_preference: str = "credit",
     ) -> Treatment | None:
         """Reverse a performed treatment's financial consequences
-        (FIN-13, financial architecture program F3/§4).
+        (FIN-13, financial architecture program F3/F5/§4).
 
-        Scoped to F3's two simplest cases only — a treatment whose
-        earned entry has no invoice line linked, or is linked only to
-        a still-draft (unissued) invoice line. The issued/paid cases
-        need credit-note settlement, which doesn't exist yet (F5); this
-        method does not attempt to distinguish those cases itself —
+        Covers all four cases from §4's table — no invoice line linked;
+        linked to a still-draft line; linked to an issued, unpaid line
+        (credit note settled via a ``reduction``); linked to an issued,
+        paid line (credit note settled via ``reduction`` for the unpaid
+        share + ``credit``/``refund`` for the paid share, per
+        ``settlement_preference`` — see billing's own
+        ``settlement.build_reversal_settlement_portions``). Odontogram
+        does not attempt to distinguish those cases itself —
         it publishes ``odontogram.treatment.reversed`` transactionally
         (``db=db``, ADR 0019) and relies on billing's own subscriber to
-        reject (raising, which rolls back this entire call) if it finds
-        the entry linked to anything past a draft line. Odontogram
-        cannot check that itself — it does not depend on billing.
+        apply the right one of §4's four cases (or raise, rolling back
+        this entire call, if a genuinely unexpected state is found).
+        Odontogram cannot check that itself — it does not depend on
+        billing.
 
         The treatment is never deleted: only its status moves to
         ``reversed``. Clinical history (teeth, notes, odontogram
@@ -998,6 +1003,7 @@ class TreatmentService:
                 "reason": reason,
                 "authorized_by": str(user_id),
                 "reversed_at": now.isoformat(),
+                "settlement_preference": settlement_preference,
             },
             db=db,
         )

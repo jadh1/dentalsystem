@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat(FIN-13, financial architecture program F5/§4): `TreatmentService.reverse()` gains
+  `settlement_preference: Literal["credit", "refund"] = "credit"` (new `TreatmentReverse.
+  settlement_preference` request field) — the one choice left to the authorized user when a
+  reversed entry is linked to an issued invoice line with some amount already paid: whether
+  the already-collected money becomes patient credit (default — never hands back cash without
+  an explicit choice) or a real refund. Threaded into the `odontogram.treatment.reversed`
+  event payload; billing's own subscriber is what actually acts on it (see billing's
+  CHANGELOG/CLAUDE.md). This closes out FIN-13's remaining two cases (issued-unpaid,
+  issued-paid) — all four cases from §4's table are now implemented. Tests:
+  `tests/test_treatment_reversal.py` gained 3 new cases replacing the now-obsolete
+  rejection test (confirmed to fail against a revert of billing's new handler logic).
+
 - feat(FIN-13, financial architecture program F3/§4): `TreatmentService.reverse()` — reverses a
   performed treatment's financial consequences without ever deleting the clinical record.
   `TreatmentStatus.reversed` (additive); new `TreatmentReversal` audit table

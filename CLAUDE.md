@@ -845,12 +845,17 @@ documented limitation in `payments/CHANGELOG.md`, not silently left broken.
 `credit_note_settlement_portions` table, five types per §5; `reduction`/`refund`/`credit` have
 a real, immediate consequence, `reapplication`'s spend workflow and `pending`'s own execution
 path are built, only the "spend reapplied credit against a future invoice" mechanism stays
-explicitly deferred). Remaining F5 work: FIN-10 (VAT exemption snapshot), GAP-01 (payment
-receipts), FIN-13's remaining two cases (issued-unpaid, issued-paid reversal — now unblocked,
-since the settlement mechanism they depend on is done). **F6 through F9 — not started.** FIN-07,
-CUR-05, SET-02, treasury two-state-machine design, expense/treasury currency linkage (F6);
-unified workflow, FIN-12 cleanup, full currency-display adoption (F7); FIN-04/GAP-03, historical
-reconciliation dry-run (F8); full regression + manual acceptance (F9).
+explicitly deferred). FIN-13's remaining two cases (issued-unpaid, issued-paid reversal) are
+now also done — `TreatmentService.reverse()` gained `settlement_preference`
+(`"credit"`/`"refund"`, default `"credit"`), threaded through the `odontogram.treatment
+.reversed` event to billing's own subscriber, which now raises+issues+settles a credit note
+per affected invoice instead of rejecting with a 409. **FIN-13 is closed in full** — all four
+cases from §4's table are implemented and tested (`tests/test_treatment_reversal.py`, 10
+tests). Remaining F5 work: FIN-10 (VAT exemption snapshot), GAP-01 (payment receipts). **F6
+through F9 — not started.** FIN-07, CUR-05, SET-02, treasury two-state-machine design,
+expense/treasury currency linkage (F6); unified workflow, FIN-12 cleanup, full
+currency-display adoption (F7); FIN-04/GAP-03, historical reconciliation dry-run (F8); full
+regression + manual acceptance (F9).
 
 **Environment/test findings tracked separately, not silently resolved, not fixed inside financial
 commits**: WhatsApp concurrent-load-test Postgres recovery; `EmailService` singleton test

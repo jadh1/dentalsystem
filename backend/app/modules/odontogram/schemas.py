@@ -406,10 +406,19 @@ class TreatmentPerform(BaseModel):
 
 class TreatmentReverse(BaseModel):
     """Reverse a performed Treatment (FIN-13, financial architecture
-    program F3). ``reason`` is mandatory — this is an audited financial
-    correction, not a routine edit."""
+    program F3/F5). ``reason`` is mandatory — this is an audited
+    financial correction, not a routine edit.
+
+    ``settlement_preference`` (F5, §4) is the one choice genuinely left
+    to the authorized user when a reversed entry is linked to an
+    *issued* invoice line with some amount already paid on it: whether
+    that already-collected money becomes patient credit (the default —
+    never hands back cash without an explicit choice) or a real refund.
+    Has no effect when nothing was ever collected against the line.
+    """
 
     reason: str = Field(min_length=1, max_length=500)
+    settlement_preference: Literal["credit", "refund"] = "credit"
 
 
 class TreatmentListFilter(BaseModel):

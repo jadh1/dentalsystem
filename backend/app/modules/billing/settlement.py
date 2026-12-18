@@ -10,16 +10,17 @@ already-validated result.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.payments.models import Payment
+from app.modules.payments.models import Refund as RefundModel
 from app.modules.payments.workflow import PaymentWorkflowError, refund_payment
 
-from .models import CreditNoteSettlementPortion, Invoice
+from .models import CreditNoteSettlementPortion, Invoice, InvoicePayment
 from .service import compute_paid_summary
 
 ZERO = Decimal("0.00")
@@ -204,3 +205,99 @@ async def execute_pending_settlement(
     portion.executed_at = datetime.now(UTC)
     await db.flush()
     return portion
+
+
+async def build_reversal_settlement_portions(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    original_invoice: Invoice,
+    credit_note_value: Decimal,
+    settlement_preference: str,
+) -> list[dict]:
+    """FIN-13's remaining two cases (financial architecture program F5,
+    §4): the automatic settlement for a credit note raised by a
+    treatment reversal against an *issued* invoice line.
+
+    Splits ``credit_note_value`` proportionally by how much of the
+    whole original invoice has actually been paid (the same
+    proportional-coverage idiom ``compute_paid_summary`` already uses
+    for refund netting, applied here to reversal instead): the unpaid
+    share becomes a ``reduction`` (nothing to refund — it was never
+    collected); the paid share becomes either ``credit`` or ``refund``
+    per ``settlement_preference`` (the one choice genuinely left to the
+    authorized user triggering the reversal — §4's "chosen by the
+    authorized user", scoped to this one decision rather than a
+    per-line, per-portion picker, since a single reversal is one
+    authorized correction).
+
+    A ``refund`` preference FIFO-allocates across the original
+    invoice's own linked payments, each capped at that specific
+    payment's own remaining refundable amount (``refund_payment``'s own
+    per-payment cap) — any leftover that genuinely can't be refunded
+    (e.g. a payment already refunded elsewhere) falls back to ``credit``
+    rather than silently being dropped.
+    """
+    if credit_note_value <= ZERO:
+        return []
+
+    total_paid, _ = await compute_paid_summary(db, clinic_id, original_invoice.id)
+    paid_fraction = (
+        min(total_paid / original_invoice.total, Decimal("1"))
+        if original_invoice.total > ZERO
+        else ZERO
+    )
+    paid_portion = (credit_note_value * paid_fraction).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    unpaid_portion = credit_note_value - paid_portion
+
+    portions: list[dict] = []
+    if unpaid_portion > ZERO:
+        portions.append({"settlement_type": "reduction", "amount": unpaid_portion})
+    if paid_portion <= ZERO:
+        return portions
+
+    if settlement_preference != "refund":
+        portions.append({"settlement_type": "credit", "amount": paid_portion})
+        return portions
+
+    links = (
+        await db.execute(
+            select(InvoicePayment.payment_id, func.sum(InvoicePayment.amount))
+            .where(
+                InvoicePayment.clinic_id == clinic_id,
+                InvoicePayment.invoice_id == original_invoice.id,
+            )
+            .group_by(InvoicePayment.payment_id)
+            .order_by(func.min(InvoicePayment.created_at))
+        )
+    ).all()
+
+    remaining = paid_portion
+    for payment_id, imputed in links:
+        if remaining <= ZERO:
+            break
+        payment_amount, already_refunded = (
+            await db.execute(
+                select(
+                    Payment.amount,
+                    func.coalesce(
+                        select(func.sum(RefundModel.amount))
+                        .where(RefundModel.payment_id == payment_id)
+                        .scalar_subquery(),
+                        ZERO,
+                    ),
+                ).where(Payment.id == payment_id)
+            )
+        ).one()
+        refundable = min(imputed, payment_amount - already_refunded)
+        take = min(remaining, refundable)
+        if take > ZERO:
+            portions.append({"settlement_type": "refund", "amount": take, "payment_id": payment_id})
+            remaining -= take
+
+    if remaining > ZERO:
+        portions.append({"settlement_type": "credit", "amount": remaining})
+
+    return portions

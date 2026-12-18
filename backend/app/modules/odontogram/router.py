@@ -465,14 +465,9 @@ async def reverse_treatment(
     _: Annotated[None, Depends(require_permission("odontogram.treatments.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[TreatmentResponse]:
-    """Reverse a performed treatment's financial consequences (FIN-13).
-
-    Scoped to the two simplest cases only (no invoice line linked, or
-    linked to a still-draft invoice line) — see
-    ``TreatmentService.reverse()``. A 409 means the entry is linked to
-    an issued invoice, which needs credit-note settlement (not yet
-    built, F5).
-    """
+    """Reverse a performed treatment's financial consequences (FIN-13,
+    financial architecture program F3/F5). Covers all four cases from
+    §4's table — see ``TreatmentService.reverse()``."""
     try:
         treatment = await TreatmentService.reverse(
             db=db,
@@ -480,6 +475,7 @@ async def reverse_treatment(
             treatment_id=treatment_id,
             user_id=ctx.user_id,
             reason=data.reason,
+            settlement_preference=data.settlement_preference,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
