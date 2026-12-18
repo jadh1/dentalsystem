@@ -1120,6 +1120,18 @@ jobs:
           name: playwright-json-reports
           path: reports/
 
+      - name: Install pytest for the aggregator's own regression tests
+        run: pip install pytest
+
+      - name: Test the aggregator itself
+        # This DOES gate (no continue-on-error): unlike the test suites
+        # being aggregated, a broken aggregator can silently misreport
+        # every other suite's results — e.g. the duplicate-counting defect
+        # these tests were written to catch (46 reported vs 27 unique,
+        # traced to two shard inputs with identical content). If this
+        # script is wrong, nothing downstream can be trusted either.
+        run: python -m pytest scripts/qa/tests/ -v
+
       - name: Aggregate into execution.json
         run: |
           python scripts/qa/aggregate_execution_report.py \

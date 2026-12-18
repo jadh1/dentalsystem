@@ -151,9 +151,10 @@ PAGE_TEMPLATE = """<!doctype html>
 <body>
 <main>
   <h1>DentisFlow QA Dashboard</h1>
-  <p class="meta">Generated from $num_runs execution report(s). Latest: commit <code>$commit</code>, branch <code>$branch</code>, run <code>$run_id</code>.</p>
+  <p class="meta">Generated from $num_runs execution report(s). Latest: commit <code>$commit</code>, branch <code>$branch</code>, run <code>$run_id</code>, environment <code>$environment</code>, recorded <code>$timestamp</code>.</p>
 
   $error_banner
+  $integrity_banner
 
   <div class="summary">
     <div class="tile"><span class="n">$total</span><span class="l">Total tests</span></div>
@@ -176,12 +177,50 @@ PAGE_TEMPLATE = """<!doctype html>
 
 
 def render_suite_card(name: str, suite: dict[str, Any]) -> str:
+    status = suite.get("status", "ok" if suite.get("total", 0) else "empty")
+
+    # A suite that never ran, or whose report couldn't be read, is never
+    # rendered as if it passed — each gets its own unmistakable state,
+    # never folded into the passing-tests count or a green chip.
+    if status == "not_executed":
+        return f"""
+        <details class="suite-card">
+          <summary class="suite-head">
+            <h3>{name} &mdash; NOT EXECUTED</h3>
+            <span class="chip mute">not executed</span>
+          </summary>
+          <div class="empty-state">No report was provided for this suite in this run — it did not run, or its job failed before producing one. This is not the same as zero failures.</div>
+        </details>
+        """
+    if status == "error":
+        return f"""
+        <details class="suite-card" open>
+          <summary class="suite-head">
+            <h3>{name} &mdash; REPORT UNREADABLE</h3>
+            <span class="chip crit">error</span>
+          </summary>
+          <div class="empty-state">{suite.get("error", "unknown error")}</div>
+        </details>
+        """
+
     total, passed, failed, skipped = (
         suite.get("total", 0),
         suite.get("passed", 0),
         suite.get("failed", 0),
         suite.get("skipped", 0),
     )
+
+    if status == "empty":
+        return f"""
+        <details class="suite-card">
+          <summary class="suite-head">
+            <h3>{name} &mdash; ran, 0 tests recorded</h3>
+            <span class="chip mute">empty</span>
+          </summary>
+          <div class="empty-state">The suite's report was found and parsed successfully but contained no test records.</div>
+        </details>
+        """
+
     chip = (
         '<span class="chip crit">failing</span>' if failed else '<span class="chip good">passing</span>'
     )
@@ -191,8 +230,10 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         evidence_html = (
             "".join(f'<div class="evidence">{e}</div>' for e in evidence) if evidence else "&mdash;"
         )
+        retries = t.get("retries", 0)
+        retry_note = f' <span class="chip mute">retried {retries}x</span>' if retries else ""
         rows.append(
-            f'<tr><td><span class="status-dot {t["status"]}"></span>{t["name"]}</td>'
+            f'<tr><td><span class="status-dot {t["status"]}"></span>{t["name"]}{retry_note}</td>'
             f'<td>{t["status"]}</td><td>{t.get("duration_s", 0):.2f}s</td>'
             f"<td>{evidence_html}</td></tr>"
         )
@@ -278,7 +319,10 @@ def main() -> None:
             commit="n/a",
             branch="n/a",
             run_id="n/a",
+            environment="n/a",
+            timestamp="n/a",
             error_banner=error_banner,
+            integrity_banner="",
             total=0,
             passed=0,
             failed=0,
@@ -301,6 +345,16 @@ def main() -> None:
             + "</div>"
         )
 
+    integrity_warnings = latest.get("integrity_warnings", [])
+    integrity_banner = ""
+    if integrity_warnings:
+        items = "".join(f"<li>{w}</li>" for w in integrity_warnings)
+        integrity_banner = (
+            f'<div class="banner crit"><b>{len(integrity_warnings)} data-integrity warning(s)</b> '
+            f"— the totals below already account for these (each duplicate counted once), "
+            f"but the underlying report generation should be fixed:<ul>{items}</ul></div>"
+        )
+
     suite_cards = "".join(
         render_suite_card(name, suite) for name, suite in latest.get("suites", {}).items()
     )
@@ -313,7 +367,10 @@ def main() -> None:
         commit=latest.get("commit", "?"),
         branch=latest.get("branch", "?"),
         run_id=latest.get("run_id", "?"),
+        environment=latest.get("environment", "?"),
+        timestamp=latest.get("timestamp", "?"),
         error_banner=error_banner,
+        integrity_banner=integrity_banner,
         total=totals.get("total", 0),
         passed=totals.get("passed", 0),
         failed=totals.get("failed", 0),
