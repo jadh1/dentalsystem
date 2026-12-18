@@ -14,7 +14,7 @@ Covers PR-2 surface:
 
 from __future__ import annotations
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -234,3 +234,73 @@ async def test_snapshot_from_other_clinic_returns_404(
     )
     # Caller's clinic context never sees the foreign snapshot.
     assert response.status_code == 404
+
+
+async def test_close_is_exactly_once_under_concurrency(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session,
+) -> None:
+    """Genuine concurrency (GitHub #22, DF-21/CL-01): two independent
+    connections race closing the same draft. Without a lock, both can
+    read status == draft before either commits, so both compute indices,
+    flip to closed, and publish ``periodontogram.snapshot.closed`` —
+    subscribers see the completion twice. Exactly one must win; the
+    loser must see the already-closed row and get a clean 409, not a
+    second event.
+
+    Mirrors `test_treatment_reversal.py`'s
+    `test_reverse_is_exactly_once_under_concurrency`: real independent
+    connections via `async_session_maker()`, not the shared
+    single-connection `db_session`/`client` fixtures, so the DB's own
+    row lock — not test orchestration — is what serializes the race.
+    """
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.core.events import EventType, event_bus
+    from app.database import async_session_maker
+    from app.modules.periodontogram.service import PeriodontogramService
+
+    draft = await _open_draft(client, auth_headers, str(test_patient.id))
+    snapshot_id = UUID(draft["id"])
+    clinic_id = test_clinic.id
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    user_id = UUID(me.json()["data"]["user"]["id"])
+
+    published: list[str] = []
+
+    def _capture(payload: dict) -> None:
+        published.append(payload["snapshot_id"])
+
+    event_bus.subscribe(EventType.PERIODONTOGRAM_SNAPSHOT_CLOSED, _capture)
+
+    async def _close(label: str) -> str:
+        async with async_session_maker() as db:
+            try:
+                await PeriodontogramService.close_snapshot(db, clinic_id, snapshot_id, user_id)
+                await db.commit()
+                return "closed"
+            except HTTPException:
+                await db.rollback()
+                return "lost_race"
+
+    try:
+        results = await asyncio.gather(
+            _close("First racer"), _close("Second racer"), return_exceptions=True
+        )
+    finally:
+        event_bus.unsubscribe(EventType.PERIODONTOGRAM_SNAPSHOT_CLOSED, _capture)
+
+    for outcome in results:
+        assert not isinstance(outcome, Exception), outcome
+    assert sorted(results) == ["closed", "lost_race"]
+    assert published == [str(snapshot_id)]
+
+    async with async_session_maker() as verify_db:
+        snap = await PeriodontogramService.get_snapshot(verify_db, clinic_id, snapshot_id)
+    assert snap.status == "closed"

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(GitHub #22, DF-21/CL-01): `close_snapshot` had no lock — two
+  overlapping close requests on the same draft could both read
+  `status == draft` before either committed, so both computed indices,
+  flipped to `closed`, and published `periodontogram.snapshot.closed`,
+  giving subscribers two completion events for one real closure.
+  `get_snapshot` gained an opt-in `for_update` flag (`SELECT ... FOR
+  UPDATE OF` the snapshot row only — `selectinload`'s teeth/sites
+  queries are separate SELECTs, not locked, which is fine since
+  `close_snapshot` only reads them); `close_snapshot` now locks before
+  re-checking status, so the loser blocks until the winner commits and
+  then sees the already-closed row, getting a clean 409 instead of a
+  duplicate close. New concurrency test
+  (`test_close_is_exactly_once_under_concurrency`, two independent
+  `async_session_maker()` connections racing a real close) confirmed to
+  fail against the unlocked code (both racers' UPDATEs committed) and
+  pass with the fix.
+
 - feat(events, PR-3): `on_odontogram_treatment_performed` and
   `on_patient_archived` move from logging-only stubs to real,
   transactional (ADR 0019) work. A performed `implant` treatment now

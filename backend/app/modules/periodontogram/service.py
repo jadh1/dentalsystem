@@ -66,6 +66,8 @@ class PeriodontogramService:
         db: AsyncSession,
         clinic_id: UUID,
         snapshot_id: UUID,
+        *,
+        for_update: bool = False,
     ) -> PeriodontogramSnapshot:
         stmt = (
             select(PeriodontogramSnapshot)
@@ -77,6 +79,12 @@ class PeriodontogramService:
                 selectinload(PeriodontogramSnapshot.teeth).selectinload(PeriodontogramTooth.sites),
             )
         )
+        if for_update:
+            # Locks only the snapshot row itself — selectinload's
+            # teeth/sites queries are separate SELECTs, not covered by
+            # FOR UPDATE, which is fine since close_snapshot only reads
+            # them, never mutates them.
+            stmt = stmt.with_for_update(of=PeriodontogramSnapshot)
         snap = (await db.execute(stmt)).scalar_one_or_none()
         if snap is None:
             raise HTTPException(
@@ -351,7 +359,12 @@ class PeriodontogramService:
         user_id: UUID,
         notes: str | None = None,
     ) -> PeriodontogramSnapshot:
-        snap = await PeriodontogramService.get_snapshot(db, clinic_id, snapshot_id)
+        # FOR UPDATE serializes two overlapping close requests on the same
+        # draft (GitHub #22, DF-21/CL-01): the loser blocks until the
+        # winner commits, then re-reads the now-CLOSED row and hits the
+        # 409 below instead of re-running the close and double-publishing
+        # the event.
+        snap = await PeriodontogramService.get_snapshot(db, clinic_id, snapshot_id, for_update=True)
         if snap.status == SnapshotStatus.CLOSED.value:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

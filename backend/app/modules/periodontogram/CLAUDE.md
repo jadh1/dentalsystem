@@ -57,6 +57,16 @@ at draft creation to pre-fill `is_present` / `is_implant` per tooth.
   first closes or is discarded.
 - **Snapshots are immutable once closed.** No "reopen" in MVP; corrections
   require a new session.
+- **`close_snapshot` locks the row before re-checking status (GitHub
+  #22, DF-21/CL-01, closed 2026-12-18).** `get_snapshot(..., for_update=True)`
+  issues `SELECT ... FOR UPDATE OF` the snapshot row only; two
+  overlapping close requests now genuinely serialize — the loser blocks
+  until the winner commits, then sees the already-`closed` row and gets
+  the existing 409 instead of re-running the close and double-publishing
+  `periodontogram.snapshot.closed`. Without this lock both racers could
+  read `status == draft` before either committed. `for_update` defaults
+  to `False` so ordinary reads stay lock-free; only pass it from a
+  write path that conditions on current status before mutating.
 - **Index computation is the source of truth at close.** `snapshot.indices`
   is a JSONB cache populated on transition to `closed` — recompute via
   `indices.compute_indices(sites)` if you ever need to backfill.
