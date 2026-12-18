@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #11, DF-10 · CUR-LABEL): `ConfirmPlanModal.vue` and `PipelineTabPanel.vue` appended a
+  literal `€` to `.toFixed(2)` totals regardless of the clinic's actual currency — a USD or LBP
+  budget displayed as euros during plan confirmation and in the pipeline row. Both now call
+  `useCurrency().format()`, which also fixes the decimal precision for the same reason as DF-06
+  (see root CLAUDE.md's "Currency decimal-precision convention").
+
 - feat(FIN-13, financial architecture program F3/§4): new `on_treatment_reversed` handler for
   `odontogram.treatment.reversed` — mirrors the reversal onto the item's own
   `PlannedTreatmentItem.status` (→ `reversed`) when the treatment belongs to a plan item.

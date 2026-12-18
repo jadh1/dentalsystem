@@ -358,6 +358,28 @@ fractional amount the currency can't represent) and for three-decimal currencies
   `step()` for USD (2 / `0.01`), LBP (0 / `1`), and KWD (3 / `0.001`). Adding a new money-rounding
   or money-input call site? Route it through `decimals()`/`step()`, not a new literal.
 
+### Never hardcode a currency symbol (`€`, `$`, `EUR`, …) next to a money amount
+
+**Fixed 2026-12-18 (GitHub #11, DF-10 · CUR-LABEL):** `ConfirmPlanModal.vue` and
+`PipelineTabPanel.vue` (`treatment_plan` module) appended a literal `€` to a `.toFixed(2)` total,
+so a USD or LBP plan/budget displayed as euros during confirmation and in the pipeline row — the
+stored amount was correct, only the displayed unit was wrong.
+
+- **Any template expression that renders a money amount must go through `useCurrency().format()`
+  (or the `<Money>` component)** — never concatenate/append a currency literal (`€`, `$`, `£`,
+  `EUR`, …) next to a `.toFixed(n)` value. `format()` already resolves the clinic's real currency
+  and the correct decimal precision (see the convention above) in one call.
+  `useCurrency()`/`<Money>` auto-import into every module's Nuxt layer, not just the host
+  frontend — no explicit import needed (confirmed pattern: `billing`, `budget` module components
+  already do this).
+  - Also never hardcode `EUR`/`€` as a *fallback* for an unknown/missing currency — the
+    established fallback everywhere in this codebase is `USD` (see the Database-conventions
+    currency-fallback rule above); a hardcoded `€` repeats the same class of mistake one layer up
+    (a *display* literal instead of a *default* literal).
+- A quick audit grep for this class of bug: `grep -rn "toFixed(2).*€\|}} €\|€{{"` across
+  `frontend/app` and every module's `frontend/` tree — zero hits after this fix; re-run before
+  closing any new currency-display finding to confirm no sibling instance was missed.
+
 ---
 
 ## Backend patterns

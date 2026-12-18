@@ -19,6 +19,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const { format: formatCurrency } = useCurrency()
 </script>
 
 <template>
@@ -47,7 +48,7 @@ const { t } = useI18n()
               {{ t('treatmentPlans.itemCount', { count: itemCount }, itemCount) }}
             </div>
             <div v-if="totalEstimated !== null && totalEstimated !== undefined">
-              {{ totalEstimated.toFixed(2) }} €
+              {{ formatCurrency(totalEstimated) }}
             </div>
           </div>
         </div>
