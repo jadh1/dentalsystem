@@ -122,6 +122,74 @@ async def _credit_note(client: AsyncClient, headers: dict, invoice_id) -> dict:
     return await _issue(client, headers, credit_note["id"])
 
 
+async def _two_item_invoice(
+    db: AsyncSession, clinic: Clinic, patient: Patient, amount_a: str, amount_b: str
+) -> tuple[Invoice, tuple[InvoiceItem, InvoiceItem]]:
+    """Like ``_draft_invoice`` but with two independent line items, so
+    two separate credit notes can each target one item (GitHub #77/#102
+    need two live credit notes against the same original invoice)."""
+    if not (
+        await db.execute(select(InvoiceSeries.id).where(InvoiceSeries.clinic_id == clinic.id))
+    ).first():
+        for prefix, series_type in (("FAC", "invoice"), ("RECT", "credit_note")):
+            db.add(
+                InvoiceSeries(
+                    id=uuid4(),
+                    clinic_id=clinic.id,
+                    prefix=prefix,
+                    series_type=series_type,
+                    is_default=True,
+                )
+            )
+    total = Decimal(amount_a) + Decimal(amount_b)
+    inv = Invoice(
+        id=uuid4(),
+        clinic_id=clinic.id,
+        patient_id=patient.id,
+        status="draft",
+        billing_name="Cliente Test",
+        billing_tax_id="B12345678",
+        subtotal=total,
+        total=total,
+        created_by=await _user_id(db),
+        budget_id=None,
+    )
+    db.add(inv)
+    await db.flush()
+    items = []
+    for order, amount in enumerate((amount_a, amount_b)):
+        item = InvoiceItem(
+            id=uuid4(),
+            clinic_id=clinic.id,
+            invoice_id=inv.id,
+            description="Servicio",
+            unit_price=Decimal(amount),
+            quantity=1,
+            vat_rate=0.0,
+            line_subtotal=Decimal(amount),
+            line_tax=Decimal("0.00"),
+            line_total=Decimal(amount),
+            display_order=order,
+        )
+        db.add(item)
+        items.append(item)
+    await db.commit()
+    for item in items:
+        await db.refresh(item)
+    return inv, (items[0], items[1])
+
+
+async def _partial_credit_note(client: AsyncClient, headers: dict, invoice_id, item_id) -> dict:
+    r = await client.post(
+        f"{B}/{invoice_id}/credit-note",
+        json={"reason": "partial", "items": [{"invoice_item_id": str(item_id), "quantity": 1}]},
+        headers=headers,
+    )
+    assert r.status_code == 201, r.text
+    credit_note = r.json()["data"]
+    return await _issue(client, headers, credit_note["id"])
+
+
 async def _receivable(client: AsyncClient, headers: dict, patient_id) -> dict:
     r = await client.get(
         f"/api/v1/billing/patients/{patient_id}/receivable-summary", headers=headers
@@ -642,3 +710,148 @@ async def test_reapplication_settlement_is_recorded_pending_not_executed(
     portion = r.json()["data"][0]
     assert portion["status"] == "pending"
     assert portion["executed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_executed_refund_is_not_double_counted_against_the_aggregate_cap(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #77 (DF-76): the aggregate cap (§5 cap 2) summed every
+    refund/pending portion of every credit note against this invoice
+    unconditionally -- including ones already EXECUTED. `total_collected`
+    (`compute_paid_summary`) already nets out an executed refund by
+    reading the real `Refund` row it created, so re-summing it here
+    double-subtracted the same money. One payment (100.00) funds a
+    two-item invoice; a first, independent credit note refunds 50.00
+    (executed); a second, independent credit note for the OTHER item
+    then refunds the remaining 50.00 -- this must succeed, since the
+    payment contributed 100.00 in total and only 50.00 of it has
+    actually left so far. Before the fix, the second settlement was
+    wrongly rejected (50.00 double-counted + 50.00 new > 50.00 remaining
+    collected)."""
+    inv, (item_a, item_b) = await _two_item_invoice(
+        db_session, test_clinic, test_patient, "50.00", "50.00"
+    )
+    await _issue(client, auth_headers, inv.id)
+    payment = await _pay_invoice(client, auth_headers, inv.id, "100.00")
+
+    cn1 = await _partial_credit_note(client, auth_headers, inv.id, item_a.id)
+    r = await client.post(
+        f"{B}/{cn1['id']}/settlement",
+        json={
+            "portions": [
+                {
+                    "settlement_type": "refund",
+                    "amount": "50.00",
+                    "payment_id": payment["payment_id"],
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["data"][0]["status"] == "executed"
+
+    cn2 = await _partial_credit_note(client, auth_headers, inv.id, item_b.id)
+    r = await client.post(
+        f"{B}/{cn2['id']}/settlement",
+        json={
+            "portions": [
+                {
+                    "settlement_type": "refund",
+                    "amount": "50.00",
+                    "payment_id": payment["payment_id"],
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["data"][0]["status"] == "executed"
+
+
+@pytest.mark.asyncio
+async def test_per_payment_cap_accounts_for_other_credit_notes_against_the_same_payment(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #102 (DF-101): the per-payment cap (§5 cap 3) only ever
+    compared the CURRENT settlement request's own portions against what
+    the named payment contributed to the invoice -- a prior, separately
+    persisted credit note's commitment against the same `payment_id` was
+    invisible here. `payment_60` contributes exactly 60.00 to a
+    two-item (60.00 + 40.00), two-payment (60.00 + 40.00) invoice. A
+    first credit note (full value of the 60.00 item) refunds 60.00
+    against `payment_60` (its full contribution, executed) -- this
+    exhausts the AGGREGATE cap down to 40.00 remaining, which happens
+    to exactly match a second credit note's (full value of the 40.00
+    item) own 40.00 portion, so the aggregate cap alone would wrongly
+    allow attributing it to `payment_60` too. The per-payment cap must
+    still reject that, since `payment_60` has nothing left to refund;
+    the same 40.00 correctly attributed to the other payment must still
+    work."""
+    inv, (item_a, item_b) = await _two_item_invoice(
+        db_session, test_clinic, test_patient, "60.00", "40.00"
+    )
+    await _issue(client, auth_headers, inv.id)
+    payment_60 = await _pay_invoice(client, auth_headers, inv.id, "60.00")
+    payment_40 = await _pay_invoice(client, auth_headers, inv.id, "40.00")
+
+    cn1 = await _partial_credit_note(client, auth_headers, inv.id, item_a.id)
+    r = await client.post(
+        f"{B}/{cn1['id']}/settlement",
+        json={
+            "portions": [
+                {
+                    "settlement_type": "refund",
+                    "amount": "60.00",
+                    "payment_id": payment_60["payment_id"],
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["data"][0]["status"] == "executed"
+
+    cn2 = await _partial_credit_note(client, auth_headers, inv.id, item_b.id)
+    wrong_payment = await client.post(
+        f"{B}/{cn2['id']}/settlement",
+        json={
+            "portions": [
+                {
+                    "settlement_type": "refund",
+                    "amount": "40.00",
+                    "payment_id": payment_60["payment_id"],
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert wrong_payment.status_code == 400, wrong_payment.text
+    assert "already committed by other credit notes" in wrong_payment.text
+
+    # The same 40.00, correctly attributed to the payment that actually
+    # has headroom left, must still succeed.
+    right_payment = await client.post(
+        f"{B}/{cn2['id']}/settlement",
+        json={
+            "portions": [
+                {
+                    "settlement_type": "refund",
+                    "amount": "40.00",
+                    "payment_id": payment_40["payment_id"],
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert right_payment.status_code == 201, right_payment.text
+    assert right_payment.json()["data"][0]["status"] == "executed"

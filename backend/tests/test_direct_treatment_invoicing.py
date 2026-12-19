@@ -229,6 +229,117 @@ async def test_eligible_work_is_scoped_to_its_own_patient(
     assert response.json()["data"] == []
 
 
+async def test_linking_earned_entry_to_a_different_patients_invoice_is_rejected(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict
+) -> None:
+    """GitHub #79 (DF-78): a direct-treatment invoice line must stay
+    attributed to the same patient as the earned entry it links --
+    linking patient A's earned entry onto an invoice already addressed
+    to patient B would bill B for a treatment A actually received."""
+    ctx = await _setup(db_session, client, auth_headers)
+    await _perform_direct_treatment(client, auth_headers, ctx)
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=auth_headers,
+    )
+    earned_entry_id = eligible.json()["data"][0]["id"]
+
+    other_patient = await client.post(
+        "/api/v1/patients",
+        headers=auth_headers,
+        json={"first_name": "Other", "last_name": "Patient"},
+    )
+    other_patient_id = other_patient.json()["data"]["id"]
+
+    other_invoice = await client.post(
+        "/api/v1/billing/invoices",
+        headers=auth_headers,
+        json={"patient_id": other_patient_id},
+    )
+    assert other_invoice.status_code == 201, other_invoice.text
+    other_invoice_id = other_invoice.json()["data"]["id"]
+
+    link = await client.post(
+        f"/api/v1/billing/invoices/{other_invoice_id}/items/from-earned-entry",
+        headers=auth_headers,
+        json={"earned_entry_id": earned_entry_id},
+    )
+    assert link.status_code == 400, link.text
+    assert "different patient" in link.json()["message"].lower()
+
+    # The entry is still untouched and still eligible for its own patient.
+    still_eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=auth_headers,
+    )
+    assert len(still_eligible.json()["data"]) == 1
+
+
+async def test_reassigning_invoice_patient_is_rejected_once_a_direct_treatment_line_is_linked(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict
+) -> None:
+    """GitHub #79 (DF-78): the write-time half of the same invariant --
+    once a draft invoice carries an earned-linked line, reassigning the
+    invoice's own patient must be rejected (mirrors the existing
+    budget-link guard), since it would otherwise leave
+    `InvoiceItem.earned_entry_id` pointing at a `PatientEarnedEntry` for
+    the OLD patient while the invoice now bills a different one. A
+    truly unlinked draft must still allow the patient to be changed."""
+    ctx = await _setup(db_session, client, auth_headers)
+    await _perform_direct_treatment(client, auth_headers, ctx)
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=auth_headers,
+    )
+    earned_entry_id = eligible.json()["data"][0]["id"]
+
+    other_patient = await client.post(
+        "/api/v1/patients",
+        headers=auth_headers,
+        json={"first_name": "Other", "last_name": "Patient"},
+    )
+    other_patient_id = other_patient.json()["data"]["id"]
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices",
+        headers=auth_headers,
+        json={"patient_id": ctx["patient_id"]},
+    )
+    invoice_id = invoice.json()["data"]["id"]
+
+    link = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=auth_headers,
+        json={"earned_entry_id": earned_entry_id},
+    )
+    assert link.status_code == 201, link.text
+
+    reassign = await client.put(
+        f"/api/v1/billing/invoices/{invoice_id}",
+        headers=auth_headers,
+        json={"patient_id": other_patient_id},
+    )
+    assert reassign.status_code == 400, reassign.text
+    assert "direct treatment" in reassign.json()["message"].lower()
+
+    # A genuinely unlinked draft can still have its patient changed.
+    unlinked_invoice = await client.post(
+        "/api/v1/billing/invoices",
+        headers=auth_headers,
+        json={"patient_id": ctx["patient_id"]},
+    )
+    unlinked_invoice_id = unlinked_invoice.json()["data"]["id"]
+    reassign_unlinked = await client.put(
+        f"/api/v1/billing/invoices/{unlinked_invoice_id}",
+        headers=auth_headers,
+        json={"patient_id": other_patient_id},
+    )
+    assert reassign_unlinked.status_code == 200, reassign_unlinked.text
+    assert reassign_unlinked.json()["data"]["patient_id"] == other_patient_id
+
+
 # ---------------------------------------------------------------------------
 # DIR-02 / STG-01 verification (financial architecture program F3):
 # "no budget-free plan activation" and "staged billing without a

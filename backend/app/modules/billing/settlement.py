@@ -105,12 +105,23 @@ async def create_settlement(
     # §5 cap 2: Σ refund/pending portions across every credit note of this
     # original invoice ≤ Σ actually collected on it.
     total_collected, _ = await compute_paid_summary(db, clinic_id, original_invoice.id)
+    # GitHub #77 (DF-76): `total_collected` (compute_paid_summary) is
+    # already refund-adjusted — it nets out every EXECUTED refund by
+    # reading the real payments.Refund rows those create. Summing every
+    # refund-like portion here *without* a status filter counted an
+    # already-executed portion's amount a second time: once via the
+    # already-reduced total_collected, and again via this sum — halving
+    # the real remaining headroom. Only `pending` (not yet disbursed, so
+    # not yet reflected in total_collected) must additively reserve
+    # headroom here; an `executed` portion's money has already left and
+    # is already accounted for on the other side of the inequality.
     already_refund_committed = await db.scalar(
         select(func.coalesce(func.sum(CreditNoteSettlementPortion.amount), ZERO))
         .join(Invoice, Invoice.id == CreditNoteSettlementPortion.credit_note_id)
         .where(
             Invoice.credit_note_for_id == original_invoice.id,
             CreditNoteSettlementPortion.settlement_type.in_(_REFUND_LIKE_TYPES),
+            CreditNoteSettlementPortion.status == "pending",
         )
     )
     new_refund_total = sum(
@@ -166,9 +177,30 @@ async def create_settlement(
                 f"Payment {payment_id} never funded invoice {original_invoice.id} — "
                 "cannot refund against an unrelated payment"
             )
-        if requested > funded:
+        # GitHub #102 (DF-101): this cap only ever compared the CURRENT
+        # request's own portions against `funded` — a prior, separately
+        # persisted credit note's refund-like portions against the same
+        # payment_id were invisible here, so two sequential credit notes
+        # could each independently pass this check and jointly commit
+        # more of one payment's contribution than it actually funded.
+        # Both executed and still-pending prior portions count: unlike
+        # the aggregate cap above (where an executed portion is already
+        # reflected in total_collected), a single payment's own
+        # contribution ceiling never moves — every prior commitment
+        # against it, executed or not, permanently eats into it.
+        previously_committed = await db.scalar(
+            select(func.coalesce(func.sum(CreditNoteSettlementPortion.amount), ZERO))
+            .join(Invoice, Invoice.id == CreditNoteSettlementPortion.credit_note_id)
+            .where(
+                Invoice.credit_note_for_id == original_invoice.id,
+                CreditNoteSettlementPortion.settlement_type.in_(_REFUND_LIKE_TYPES),
+                CreditNoteSettlementPortion.payment_id == payment_id,
+            )
+        )
+        if previously_committed + requested > funded:
             raise CreditNoteSettlementError(
-                f"Refund/pending portions against payment {payment_id} total {requested}, "
+                f"Refund/pending portions against payment {payment_id} total {requested} "
+                f"(plus {previously_committed} already committed by other credit notes), "
                 f"more than the {funded} it actually contributed to invoice "
                 f"{original_invoice.id}"
             )

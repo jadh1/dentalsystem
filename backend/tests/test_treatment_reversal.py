@@ -771,3 +771,64 @@ async def test_reverse_multi_session_staged_treatment_compensates_every_entry(
     assert plan_item.status == "reversed", (
         "the plan item must mirror the treatment's reversal, not stay 'completed' forever"
     )
+
+
+async def test_reversed_original_entry_is_never_invoiceable_as_new_work(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #81 (DF-80): an uninvoiced treatment that gets reversed
+    before anyone invoices it must not become billable afterward — the
+    treatment it represents no longer stands, even though
+    `InvoiceItem.earned_entry_id` never pointed at it. And its
+    compensating entry (the negative correction row) must never surface
+    as billable work of its own either."""
+    ctx = await _setup(db_session)
+    treatment_id = await _perform_treatment(client, ctx)
+    original_entry_id = await _earned_entry_id(client, ctx)
+
+    response = await client.post(
+        f"/api/v1/odontogram/treatments/{treatment_id}/reverse",
+        headers=ctx["headers"],
+        json={"reason": "Charted before the patient actually consented"},
+    )
+    assert response.status_code == 200, response.text
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    assert eligible.status_code == 200, eligible.text
+    assert eligible.json()["data"] == [], (
+        "neither the reversed original nor its compensating entry may appear as billable work"
+    )
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    assert invoice.status_code == 201, invoice.text
+    invoice_id = invoice.json()["data"]["id"]
+
+    direct_link = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": original_entry_id},
+    )
+    assert direct_link.status_code == 400, direct_link.text
+    assert "reversed" in direct_link.json()["message"].lower()
+
+    compensating_entry_id = str(
+        (
+            await db_session.execute(
+                select(PatientEarnedEntry.id).where(
+                    PatientEarnedEntry.reverses_entry_id == UUID(original_entry_id)
+                )
+            )
+        ).scalar_one()
+    )
+    compensation_link = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": compensating_entry_id},
+    )
+    assert compensation_link.status_code == 400, compensation_link.text
+    assert "compensation" in compensation_link.json()["message"].lower()

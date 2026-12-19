@@ -665,6 +665,35 @@ class InvoiceItemService:
         if entry is None:
             raise ValueError("Earned entry not found")
 
+        # GitHub #81 (DF-80): a FIN-13 compensating entry
+        # (`reverses_entry_id` set) represents a reversal correction,
+        # not new billable work — invoicing it directly would bill a
+        # negative-amount line with no originating treatment of its
+        # own. And an original entry that has since been reversed (some
+        # *other* entry's `reverses_entry_id` points back at this one)
+        # must not be invoiced either — the treatment it represents no
+        # longer stands, even though it was never invoiced before the
+        # reversal landed.
+        if entry.reverses_entry_id is not None:
+            raise ValueError("Cannot invoice a reversal compensation entry directly")
+        reversed_by = (
+            await db.execute(
+                select(PatientEarnedEntry.id)
+                .where(PatientEarnedEntry.reverses_entry_id == entry.id)
+                .limit(1)
+            )
+        ).first()
+        if reversed_by is not None:
+            raise ValueError("This treatment has been reversed and can no longer be invoiced")
+
+        # GitHub #79 (DF-78): a direct-treatment invoice line must stay
+        # attributed to the same patient as the earned entry it links —
+        # without this check, linking an entry from patient A onto an
+        # invoice already addressed to patient B would bill B for a
+        # treatment A actually received.
+        if entry.patient_id != invoice.patient_id:
+            raise ValueError("Earned entry belongs to a different patient than this invoice")
+
         already_invoiced = (
             await db.execute(
                 select(InvoiceItem.id).where(InvoiceItem.earned_entry_id == entry.id).limit(1)
@@ -723,16 +752,30 @@ class InvoiceItemService:
         0010) — a clinic legitimately leaves some treatments off the
         books by patient preference, and this query exists to help bill
         the ones staff *do* want invoiced, not to audit the gap.
+
+        GitHub #81 (DF-80): excludes two shapes that are never new
+        billable work. A FIN-13 compensating entry (``reverses_entry_id``
+        set) is a reversal correction, not a treatment of its own — left
+        in, it would surface as an invoiceable negative-amount line with
+        no linked service. And an original entry some *other* entry's
+        ``reverses_entry_id`` points back at has been reversed — even if
+        it was never invoiced before the reversal landed, the treatment
+        it represents no longer stands and must not become billable.
         """
         invoiced_subquery = select(InvoiceItem.earned_entry_id).where(
             InvoiceItem.earned_entry_id.is_not(None)
+        )
+        reversed_subquery = select(PatientEarnedEntry.reverses_entry_id).where(
+            PatientEarnedEntry.reverses_entry_id.is_not(None)
         )
         result = await db.execute(
             select(PatientEarnedEntry)
             .where(
                 PatientEarnedEntry.clinic_id == clinic_id,
                 PatientEarnedEntry.patient_id == patient_id,
+                PatientEarnedEntry.reverses_entry_id.is_(None),
                 PatientEarnedEntry.id.not_in(invoiced_subquery),
+                PatientEarnedEntry.id.not_in(reversed_subquery),
             )
             .order_by(PatientEarnedEntry.performed_at.desc())
         )
@@ -833,11 +876,21 @@ class PatientReceivableService:
     - **Uninvoiced** bucket: Σ gross of every uninvoiced earned entry
       (``InvoiceItemService.list_uninvoiced_earned_entries`` — already
       patient-scoped, never a clinic-wide aggregate, same gotcha as that
-      method) *plus* Σ gross of every **draft** invoice's manual lines
-      (``earned_entry_id IS NULL`` and ``budget_item_id IS NULL`` — a
-      line with neither is the FIN-15 case: a charge that exists on an
-      invoice but nowhere in ``PatientEarnedEntry``, invisible to
-      payments' own ledger). A draft invoice's underlying charge must
+      method) *plus* Σ gross of every **draft** invoice's non-budget
+      lines (``budget_item_id IS NULL`` — a budget-linked draft line's
+      debt is tracked via its budget, out of this method's scope; this
+      includes both a manual line with no lineage at all, the FIN-15
+      case, and a line already linked to an earned entry via
+      ``InvoiceItem.earned_entry_id``). GitHub #78 (DF-77): that second
+      shape used to be excluded here on the assumption it was still
+      covered by the "uninvoiced earned entry" bucket above — but
+      ``list_uninvoiced_earned_entries`` excludes any entry referenced
+      by *any* invoice item, draft included, the instant
+      ``create_from_earned_entry`` links it. Left unincluded here, the
+      charge vanished from the patient's receivable the moment it was
+      linked to a draft, only to reappear once the invoice was issued
+      (at which point it is picked up by the invoiced bucket instead,
+      not double-counted). A draft invoice's underlying charge must
       never disappear from the patient's balance just because it hasn't
       been issued yet.
 
@@ -893,7 +946,6 @@ class PatientReceivableService:
                 Invoice.clinic_id == clinic_id,
                 Invoice.patient_id == patient_id,
                 Invoice.status == "draft",
-                InvoiceItem.earned_entry_id.is_(None),
                 InvoiceItem.budget_item_id.is_(None),
             )
         )
@@ -1389,6 +1441,27 @@ class InvoiceService:
                 # Can't change patient if linked to a budget
                 if invoice.budget_id:
                     raise ValueError("Cannot change patient for invoice linked to a budget")
+
+                # GitHub #79 (DF-78): same invariant as the budget guard
+                # just above, for a direct-treatment line — reassigning
+                # the invoice's patient would leave an
+                # `InvoiceItem.earned_entry_id` pointing at a
+                # `PatientEarnedEntry` for the OLD patient while the
+                # invoice itself now bills the new one.
+                has_earned_link = (
+                    await db.execute(
+                        select(InvoiceItem.id)
+                        .where(
+                            InvoiceItem.invoice_id == invoice.id,
+                            InvoiceItem.earned_entry_id.is_not(None),
+                        )
+                        .limit(1)
+                    )
+                ).first()
+                if has_earned_link is not None:
+                    raise ValueError(
+                        "Cannot change patient for invoice linked to a direct treatment entry"
+                    )
 
                 # Verify new patient exists
                 from app.modules.patients.models import Patient

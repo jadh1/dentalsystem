@@ -365,3 +365,63 @@ async def test_tax_inclusive_treatment_fully_paid_has_zero_net_due(
     assert Decimal(summary_after["receivable"]) == Decimal("0.00")
     assert Decimal(summary_after["net_due"]) == Decimal("0.00")
     _ = treatment_id
+
+
+async def test_earned_linked_draft_line_never_drops_out_of_receivable(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #78 (DF-77): linking a direct treatment's earned entry to
+    a still-draft invoice used to make the charge disappear from the
+    patient's receivable entirely. `list_uninvoiced_earned_entries`
+    excludes any entry referenced by *any* invoice item the instant
+    `create_from_earned_entry` links it to the draft -- but the draft-
+    manual-lines query only ever counted lines with no earned-entry
+    link at all, so the same charge was invisible in both buckets until
+    the invoice was actually issued. Receivable must stay at 90.00
+    throughout: before linking, right after linking to the draft, and
+    after issuing (just moving buckets, never changing the total)."""
+    ctx = await _setup(db_session)
+    await _perform_treatment(client, ctx)
+
+    before = await _receivable(client, ctx)
+    assert Decimal(before["uninvoiced_gross"]) == Decimal("90.00")
+    assert Decimal(before["receivable"]) == Decimal("90.00")
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    earned_entry_id = eligible.json()["data"][0]["id"]
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    assert invoice.status_code == 201, invoice.text
+    invoice_id = invoice.json()["data"]["id"]
+
+    link = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": earned_entry_id},
+    )
+    assert link.status_code == 201, link.text
+
+    # Still a draft -- the charge must not have vanished.
+    while_draft = await _receivable(client, ctx)
+    assert Decimal(while_draft["invoiced_open_balance"]) == Decimal("0.00")
+    assert Decimal(while_draft["uninvoiced_gross"]) == Decimal("90.00"), (
+        "an earned-linked draft line must still count toward receivable"
+    )
+    assert Decimal(while_draft["receivable"]) == Decimal("90.00")
+
+    issued = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/issue", headers=ctx["headers"], json={}
+    )
+    assert issued.status_code == 200, issued.text
+
+    after_issue = await _receivable(client, ctx)
+    assert Decimal(after_issue["uninvoiced_gross"]) == Decimal("0.00")
+    assert Decimal(after_issue["invoiced_open_balance"]) == Decimal("90.00")
+    assert Decimal(after_issue["receivable"]) == Decimal("90.00"), (
+        "issuing must only move the charge between buckets, never change the total"
+    )
