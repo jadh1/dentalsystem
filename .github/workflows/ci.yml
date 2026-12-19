@@ -52,7 +52,7 @@ jobs:
 
       - name: Scan backend image
         uses: aquasecurity/trivy-action@v0.36.0
-        continue-on-error: true
+        if: success() || failure()
         with:
           image-ref: dentalpin-backend:ci
           format: sarif
@@ -62,7 +62,7 @@ jobs:
 
       - name: Scan frontend image
         uses: aquasecurity/trivy-action@v0.36.0
-        continue-on-error: true
+        if: success() || failure()
         with:
           image-ref: dentalpin-frontend:ci
           format: sarif
@@ -70,9 +70,12 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: "0"
 
+      - name: Validate Trivy reports
+        if: always()
+        run: |
+          python -c 'import json; from pathlib import Path; files=[Path("trivy-backend.sarif"), Path("trivy-frontend.sarif")]; assert all(isinstance(json.loads(p.read_text())["runs"], list) for p in files)'
       - name: Upload Trivy SARIF reports
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v5
         with:
           name: trivy-sarif
@@ -113,7 +116,6 @@ jobs:
         run: pip install semgrep
 
       - name: Run semgrep
-        continue-on-error: true
         run: |
           semgrep \
             --config=p/python --config=p/typescript \
@@ -122,9 +124,11 @@ jobs:
             --sarif --output=semgrep.sarif \
             backend/app frontend/app
 
+      - name: Validate Semgrep report
+        if: always()
+        run: python -c 'import json; assert isinstance(json.load(open("semgrep.sarif"))["runs"], list)'
       - name: Upload SARIF
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: semgrep-sarif
