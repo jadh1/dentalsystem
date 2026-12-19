@@ -412,3 +412,57 @@ async def test_ics_sequence_strictly_increases_across_successive_reschedules(
     assert first_sequence == 1
     assert second_sequence == 2
     assert second_sequence > first_sequence
+
+
+@pytest.mark.asyncio
+async def test_queueing_a_reminder_never_logs_the_raw_recipient_address(
+    db_session: AsyncSession, test_clinic: Clinic, caplog
+) -> None:
+    """GitHub #129 (DF-125): the reminder sweep used to log
+    ``f"... to {msg.to_address}"`` at info level — the patient's raw
+    email or phone, in plain operational logs. It must log only an
+    opaque message id + channel, same convention as
+    core/email/providers/smtp.py's own ``extra={"message_id": ...}``.
+    """
+    await _clinic_settings(db_session, test_clinic)
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    await _appointment(db_session, test_clinic, patient, start)
+
+    with caplog.at_level("INFO", logger="app.modules.notifications.tasks"):
+        await process_appointment_reminders()
+
+    # Scoped to this module's own logger — SQLAlchemy's query-echo logging
+    # is a different, pre-existing concern (it legitimately logs bound
+    # parameters, including the email, as part of the INSERT statement
+    # itself) and isn't what #129 is about.
+    task_records = [r for r in caplog.records if r.name == "app.modules.notifications.tasks"]
+    assert task_records, "expected at least one log record from the sweep"
+    for record in task_records:
+        rendered = record.getMessage()
+        assert patient.email not in rendered
+        assert patient.phone not in rendered
+
+    queued_record = next(r for r in task_records if r.getMessage() == "Queued appointment reminder")
+    assert hasattr(queued_record, "message_id")
+    assert hasattr(queued_record, "channel")
+
+
+@pytest.mark.asyncio
+async def test_reminder_job_summary_calls_it_queued_not_sent(
+    db_session: AsyncSession, test_clinic: Clinic, caplog
+) -> None:
+    """GitHub #129: the sweep only enqueues — dispatch happens later, in
+    a separate pass — so the summary line must say "queued", never
+    "sent" (which implies the provider already accepted it)."""
+    await _clinic_settings(db_session, test_clinic)
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    await _appointment(db_session, test_clinic, patient, start)
+
+    with caplog.at_level("INFO", logger="app.modules.notifications.tasks"):
+        await process_appointment_reminders()
+
+    summary = next(r for r in caplog.records if "Reminder job complete" in r.getMessage())
+    assert "queued" in summary.getMessage()
+    assert "sent" not in summary.getMessage()

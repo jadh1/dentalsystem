@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fix(#129): the appointment-reminder sweep (`tasks.py::process_appointment_reminders`) logged
+  the patient's raw recipient address (`f"... to {msg.to_address}"`) at info level, and counted
+  a message as `reminders_sent` the moment it was enqueued — before the outbox had dispatched it
+  or any provider had accepted it. Now logs only an opaque `message_id` + `channel` (same
+  convention as `core/email/providers/smtp.py`'s own logging), and the counter/summary line are
+  renamed `reminders_queued` throughout to describe what this function actually observes.
+
 - fix(GitHub #108, #104, #95 · logic-defect resolution program, Phase P6): three email-path
   defects sharing one evidence trail through `core/email/service.py` and this module's
   `integration_health.py`/`handlers.py`.

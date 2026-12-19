@@ -185,7 +185,11 @@ async def process_appointment_reminders() -> None:
     from app.modules.patients.models import Patient
 
     logger.debug("Processing appointment reminders...")
-    reminders_sent = 0
+    # GitHub #129 (DF-125): this sweep only enqueues — the outbox dispatches
+    # separately, so "sent" was never accurate (a queued row can still fail,
+    # be skipped at dispatch-time revalidation, or sit retrying). Renamed
+    # throughout to reflect what this function actually observes.
+    reminders_queued = 0
     reminders_skipped = 0
 
     try:
@@ -322,10 +326,13 @@ async def process_appointment_reminders() -> None:
                     if msg is None or msg.status == "skipped":
                         reminders_skipped += 1
                     else:
-                        reminders_sent += 1
+                        reminders_queued += 1
+                        # GitHub #129: never the raw recipient (email/phone) —
+                        # same convention as core/email/providers/smtp.py's
+                        # own logging, an opaque message id + channel only.
                         logger.info(
-                            f"Queued reminder for appointment {appointment.id} "
-                            f"via {msg.channel} to {msg.to_address}"
+                            "Queued appointment reminder",
+                            extra={"message_id": str(msg.id), "channel": msg.channel},
                         )
 
             # This job owns its session, so it commits what ``enqueue``
@@ -333,9 +340,9 @@ async def process_appointment_reminders() -> None:
             # re-run after a failure a no-op.
             await db.commit()
 
-        if reminders_sent > 0 or reminders_skipped > 0:
+        if reminders_queued > 0 or reminders_skipped > 0:
             logger.info(
-                f"Reminder job complete: {reminders_sent} sent, {reminders_skipped} skipped"
+                f"Reminder job complete: {reminders_queued} queued, {reminders_skipped} skipped"
             )
 
     except Exception as e:
