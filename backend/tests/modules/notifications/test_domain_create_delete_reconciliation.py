@@ -157,6 +157,98 @@ async def test_reconciliation_marks_create_failed_when_resend_has_no_matching_do
     assert stuck.status == "failed"
 
 
+async def _stuck_creating_row(db_session, org, hostname: str) -> OrganizationEmailDomain:
+    stuck = OrganizationEmailDomain(
+        organization_id=org.id,
+        hostname=hostname,
+        region="us-east-1",
+        status="creating",
+        dns_records={},
+    )
+    db_session.add(stuck)
+    await db_session.commit()
+    stale = datetime.now(UTC) - timedelta(minutes=60)
+    await db_session.execute(
+        OrganizationEmailDomain.__table__.update()
+        .where(OrganizationEmailDomain.id == stuck.id)
+        .values(updated_at=stale)
+    )
+    await db_session.commit()
+    return stuck
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_leaves_create_pending_when_list_call_fails(db_session, respx_mock):
+    """GitHub #99 (DF-98): a failed list() call (timeout, 5xx, etc.) used
+    to be treated as an empty inventory — every stuck row then failed to
+    match and was marked "failed" permanently, even though the real
+    reason was "couldn't check", not "confirmed this domain doesn't
+    exist at Resend". Authoritative absence (a real, successful response
+    with no matching hostname) is required before a terminal failure."""
+    org = await _org(db_session)
+    stuck = await _stuck_creating_row(db_session, org, "outage.example.com")
+
+    respx_mock.get(RESEND_DOMAINS_API_URL).mock(return_value=httpx.Response(503))
+
+    counts = await reconcile_stuck_domain_operations(db_session, stuck_after_minutes=30)
+
+    assert counts["failed"] == 0
+    assert counts["adopted"] == 0
+    assert counts["still_stuck"] == 1
+    await db_session.refresh(stuck)
+    assert stuck.status == "creating"
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_recovers_after_a_prior_list_outage(db_session, respx_mock):
+    """A row left pending by a failed sweep must still be adoptable once
+    the provider recovers on a later sweep — the outage must not have
+    consumed the row's only chance to match."""
+    org = await _org(db_session)
+    stuck = await _stuck_creating_row(db_session, org, "recovers.example.com")
+
+    respx_mock.get(RESEND_DOMAINS_API_URL).mock(return_value=httpx.Response(503))
+    await reconcile_stuck_domain_operations(db_session, stuck_after_minutes=30)
+    await db_session.refresh(stuck)
+    assert stuck.status == "creating"
+
+    respx_mock.get(RESEND_DOMAINS_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "domain_recovered", "name": "recovers.example.com", "status": "pending"}
+                ]
+            },
+        )
+    )
+    counts = await reconcile_stuck_domain_operations(db_session, stuck_after_minutes=30)
+
+    assert counts["adopted"] == 1
+    await db_session.refresh(stuck)
+    assert stuck.resend_domain_id == "domain_recovered"
+    assert stuck.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_successful_empty_inventory_still_fails_unmatched_rows(
+    db_session, respx_mock
+):
+    """A genuinely successful, empty inventory (the pre-existing case
+    this fix must not regress) must still terminally fail an unmatched
+    row — only an unsuccessful/incomplete read should hold it pending."""
+    org = await _org(db_session)
+    stuck = await _stuck_creating_row(db_session, org, "genuinely-absent.example.com")
+
+    respx_mock.get(RESEND_DOMAINS_API_URL).mock(return_value=httpx.Response(200, json={"data": []}))
+
+    counts = await reconcile_stuck_domain_operations(db_session, stuck_after_minutes=30)
+
+    assert counts["failed"] == 1
+    await db_session.refresh(stuck)
+    assert stuck.status == "failed"
+
+
 @pytest.mark.asyncio
 async def test_delete_retries_until_success_via_reconciliation(db_session, respx_mock):
     org = await _org(db_session)

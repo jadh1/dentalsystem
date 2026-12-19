@@ -20,6 +20,7 @@
     "viewPayload": "Voir les détails",
     "events": {
       "appointment_scheduled": "Rendez-vous planifié",
+      "appointment_updated": "Rendez-vous mis à jour",
       "appointment_confirmed": "Rendez-vous confirmé",
       "appointment_checked_in": "Rendez-vous enregistré (arrivée)",
       "appointment_in_treatment": "Rendez-vous en traitement",

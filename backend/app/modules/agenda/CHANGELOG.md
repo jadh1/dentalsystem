@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #82, DF-81): `update_appointment`'s generic-edit `appointment.updated` payload now
+  carries `changed_by` — it never did before, so a subscriber attributing an audit entry
+  (`activity_journal`) had no actor to record. Paired with GitHub #70 (DF-69), which made this
+  event's one publish site always pass `db=db`.
+
+- fix(GitHub #68, DF-67): `update_appointment` now rejects a `patient_id` change on an
+  appointment that still has planned-item links when `planned_item_ids` was not explicitly
+  provided in the same request — previously the links silently survived onto the new patient.
+  Atomic: the rejection happens before any mutation.
+
+- fix(GitHub #70, DF-69): `appointment.updated`/`appointment.status_changed` now publish with
+  `db=db` — a field change (e.g. a professional reassignment) is flushed but not committed when
+  published; an own-session subscriber raced the eventual commit and could read the PREVIOUS
+  value. See `calendar_sync/CHANGELOG.md` for the full mechanism and `activity_journal`'s matching
+  subscription fix (GitHub #82, DF-81) this unblocked.
+
 - fix(security): `checkin.py`'s QR check-in token encode/decode moved from
   `python-jose` to `PyJWT` — part of closing ADR 0053 (CVE-2026-85394/
   PYSEC-2026-4298 + the transitive `ecdsa`/PYSEC-2026-1325 finding)

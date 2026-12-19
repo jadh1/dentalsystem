@@ -29,6 +29,7 @@ export interface JournalListFilters {
 // the backend suite if this list and `_SUBSCRIBED` ever diverge again.
 export const JOURNAL_EVENT_TYPES = [
   'appointment.scheduled',
+  'appointment.updated',
   'appointment.confirmed',
   'appointment.checked_in',
   'appointment.in_treatment',

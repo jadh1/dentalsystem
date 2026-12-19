@@ -251,6 +251,82 @@ async def test_integration_health_degrades_an_otherwise_ok_clinic_with_dead_lett
 
 
 @pytest.mark.asyncio
+async def test_integration_health_reports_exhausted_organization_quota(db_session, test_clinic):
+    """GitHub #109 (DF-108): whatsapp_integration_health used to call
+    get_readiness with organization_id=None unconditionally, which skips
+    the organization-quota provider entirely (NOT_APPLICABLE) rather
+    than reporting it unavailable — so this unified view could report
+    "ok" for a clinic whose organization has fully exhausted its
+    centrally-managed WhatsApp allowance, while the dedicated
+    /whatsapp_kapso/readiness endpoint (which does resolve the real
+    organization) correctly reported the blocker. Every other gate here
+    is deliberately healthy, same setup as the dead-letter test above,
+    isolating the quota signal as the one and only difference."""
+    from uuid import uuid4
+
+    from app.core.auth.models import Organization
+    from app.modules.notifications.models import CommunicationMessage
+    from app.modules.whatsapp_kapso.models import WhatsappKapsoTemplate, WhatsappOrganizationQuota
+
+    org = Organization(id=uuid4(), name="Quota-Exhausted Org")
+    db_session.add(org)
+    await db_session.flush()
+    test_clinic.organization_id = org.id
+
+    db_session.add(
+        WhatsappKapsoSettings(
+            clinic_id=test_clinic.id,
+            # centrally_managed — a kapso_customer_id, never an
+            # api_key_encrypted, is what makes credential_mode
+            # "centrally_managed" (the only mode this quota gates).
+            kapso_customer_id="kapso_cust_109",
+            webhook_secret_encrypted=encrypt_password("s"),
+            phone_number_id="PNID-P109-IH",
+            connection_status="connected",
+            is_active=True,
+        )
+    )
+    db_session.add(
+        WhatsappKapsoTemplate(
+            clinic_id=test_clinic.id,
+            name="appt_reminder",
+            language="en_US",
+            category="UTILITY",
+            status="approved",
+            synced_at=datetime.now(UTC),
+        )
+    )
+    db_session.add(
+        CommunicationMessage(
+            clinic_id=test_clinic.id,
+            channel="whatsapp",
+            to_address="+15551234567",
+            template_key="appointment_reminder",
+            status="delivered",
+            provider="whatsapp_kapso",
+            provider_message_id=f"wamid.{uuid4()}",
+            sent_at=datetime.now(UTC),
+            delivered_at=datetime.now(UTC),
+        )
+    )
+    db_session.add(
+        WhatsappOrganizationQuota(
+            organization_id=org.id,
+            monthly_allowance_override=3,
+            centrally_managed_messages_used=3,
+            period_start=datetime.now(UTC).date().replace(day=1),
+        )
+    )
+    await db_session.commit()
+
+    health = await whatsapp_integration_health(db_session, test_clinic.id)
+
+    assert health.state == "degraded"
+    assert "organization_quota" in health.detail
+    assert "exhausted" in health.detail.lower()
+
+
+@pytest.mark.asyncio
 async def test_readiness_endpoint_exposes_event_processing_health(
     client, auth_headers, test_clinic, db_session
 ):

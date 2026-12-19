@@ -19,11 +19,10 @@ _This module does not publish any events._
 | `appointment.scheduled` | `calendar_sync.events.CalendarSyncHandlers.on_appointment_scheduled` | Transactional (`db=`) — the appointment row is new in the publisher's own transaction | Marks one pending `CalendarEventMapping` per active connection of the assigned professional. DB-only, no network I/O. |
 | `appointment.updated` | `calendar_sync.events.CalendarSyncHandlers.on_appointment_updated` | Own-session — published without `db=`; the appointment row already exists from an earlier, already-committed request | Same effect as above. |
 | `appointment.cancelled` | `calendar_sync.events.CalendarSyncHandlers.on_appointment_cancelled` | Transactional (`db=`) — the specific status-transition event | Same effect; the scheduled dispatcher re-reads `Appointment.status` and deletes the external event once it sees `cancelled`. |
+| `appointment.status_changed` | `calendar_sync.events.CalendarSyncHandlers.on_appointment_status_changed` | Own-session — published without `db=` | Added 2026-12-19 (GitHub #71, DF-70): a reschedule submitted together with a status change (e.g. confirmation) only ever publishes this generic event, never `appointment.updated` — same mark-pending effect as above. |
 
-Deliberately not subscribed: `appointment.status_changed` (every case this
-module needs is already covered by the specific events above) and
-`appointment.cabinet_changed` (no useful external-calendar projection in
-v1 — see the module `CLAUDE.md` Gotchas).
+Deliberately not subscribed: `appointment.cabinet_changed` (no useful
+external-calendar projection in v1 — see the module `CLAUDE.md` Gotchas).
 
 ## Adding a new event
 

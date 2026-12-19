@@ -20,6 +20,7 @@
     "viewPayload": "عرض التفاصيل",
     "events": {
       "appointment_scheduled": "تحديد موعد",
+      "appointment_updated": "تحديث الموعد",
       "appointment_confirmed": "تأكيد الموعد",
       "appointment_checked_in": "تسجيل الوصول للموعد",
       "appointment_in_treatment": "الموعد قيد العلاج",

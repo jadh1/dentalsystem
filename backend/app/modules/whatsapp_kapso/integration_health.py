@@ -17,8 +17,10 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth.models import Clinic
 from app.core.integrations.types import IntegrationHealthStatus
 from app.modules.notifications.service import NotificationService
 
@@ -39,12 +41,21 @@ async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> Inte
     }
     counts = {**counts, **dead_letter_counts}
     last_activity_at = await NotificationService.last_message_at(db, clinic_id, "whatsapp")
-    # organization_id isn't needed for this summary view (organization_quota
-    # only affects the ``operational`` rollup's own blockers list, already
-    # folded into ``operational_detail``), so it's left unresolved here
-    # rather than requiring a Clinic lookup this function never otherwise
-    # needed.
-    readiness = await get_readiness(db, clinic_id, organization_id=None)
+    # GitHub #109 (DF-108): the comment this replaced claimed
+    # organization_id "isn't needed... already folded into
+    # operational_detail" — wrong. readiness.py's quota provider is
+    # skipped entirely when organization_id is None (not merely
+    # reported as unavailable), so this view could report `operational`
+    # (and therefore "ok") while the real, organization-level quota was
+    # fully exhausted and router.py's own /readiness endpoint (which
+    # does resolve the real organization) correctly reported the
+    # blocker — the exact contradiction this unified view exists to
+    # prevent. Resolving it costs one indexed lookup on the clinic's own
+    # row, already loaded elsewhere in this same health-check pass.
+    organization_id = (
+        await db.execute(select(Clinic.organization_id).where(Clinic.id == clinic_id))
+    ).scalar_one_or_none()
+    readiness = await get_readiness(db, clinic_id, organization_id=organization_id)
 
     configured = readiness.connection.state not in (
         ReadinessState.UNKNOWN,

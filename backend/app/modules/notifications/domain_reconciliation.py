@@ -183,21 +183,36 @@ async def reconcile_stuck_domain_operations(
         try:
             resend_domains = await client.list()
         except ResendDomainsError:
+            # GitHub #99 (DF-98): a failed list() call used to be
+            # treated as an empty inventory — every stuck row then
+            # failed to match and was marked "failed" permanently,
+            # even though the real reason was "couldn't check", not
+            # "confirmed this domain was never created". A later sweep
+            # never got a second chance once the provider recovered,
+            # since "failed" rows aren't selected by this query at
+            # all. Authoritative absence (a real response whose data
+            # genuinely has no matching hostname) is required before a
+            # terminal failure — an unsuccessful or incomplete read
+            # must leave rows in "creating" for the next sweep.
             logger.error("Resend Domains API list() failed during reconciliation sweep")
-            resend_domains = []
-        by_name = {d.get("name"): d for d in resend_domains}
+            resend_domains = None
 
-        for row in stuck_creating:
-            match = by_name.get(row.hostname)
-            if match is not None:
-                row.resend_domain_id = match.get("id")
-                row.status = match.get("status", "not_started")
-                row.last_checked_at = datetime.now(UTC)
-                counts["adopted"] += 1
-            else:
-                row.status = "failed"
-                counts["failed"] += 1
-        await db.commit()
+        if resend_domains is not None:
+            by_name = {d.get("name"): d for d in resend_domains}
+
+            for row in stuck_creating:
+                match = by_name.get(row.hostname)
+                if match is not None:
+                    row.resend_domain_id = match.get("id")
+                    row.status = match.get("status", "not_started")
+                    row.last_checked_at = datetime.now(UTC)
+                    counts["adopted"] += 1
+                else:
+                    row.status = "failed"
+                    counts["failed"] += 1
+            await db.commit()
+        else:
+            counts["still_stuck"] += len(stuck_creating)
 
     stuck_deleting = (
         (

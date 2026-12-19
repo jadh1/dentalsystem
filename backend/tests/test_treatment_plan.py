@@ -2215,6 +2215,94 @@ async def test_appointment_update_with_empty_planned_items_unlinks_them(
     assert cleared.json()["data"]["treatments"] == []
 
 
+@pytest.mark.asyncio
+async def test_appointment_patient_change_with_linked_items_requires_explicit_planned_item_ids(
+    client: AsyncClient, auth_headers: dict, setup: dict
+):
+    """GitHub #68 (DF-67): changing `patient_id` while omitting
+    `planned_item_ids` used to leave the ORIGINAL patient's treatment-plan
+    links attached to a visit now billed/charted to a DIFFERENT patient.
+    Must be rejected atomically — the visit, its links and its patient all
+    stay unchanged — until the caller says what happens to the links."""
+    _, item_ids = await _create_plan_with_items(client, auth_headers, setup, [16])
+    created = await client.post(
+        "/api/v1/agenda/appointments",
+        headers=auth_headers,
+        json={
+            "patient_id": setup["patient_id"],
+            "professional_id": setup["user_id"],
+            "start_time": "2031-05-04T10:00:00Z",
+            "end_time": "2031-05-04T10:30:00Z",
+            "planned_item_ids": item_ids,
+        },
+    )
+    assert created.status_code == 201, created.text
+    appointment = created.json()["data"]
+    url = f"/api/v1/agenda/appointments/{appointment['id']}"
+
+    other_patient = await client.post(
+        "/api/v1/patients",
+        headers=auth_headers,
+        json={"first_name": "Otro", "last_name": "Paciente", "phone": "+34666111222"},
+    )
+    assert other_patient.status_code == 201, other_patient.text
+    other_patient_id = other_patient.json()["data"]["id"]
+
+    # Omitting planned_item_ids while reassigning the patient is rejected —
+    # not silently applied with the old items still attached.
+    rejected = await client.put(url, headers=auth_headers, json={"patient_id": other_patient_id})
+    assert rejected.status_code == 400, rejected.text
+    assert "planned_item_ids" in rejected.json()["message"]
+
+    unchanged = await client.get(url, headers=auth_headers)
+    assert unchanged.json()["data"]["patient_id"] == setup["patient_id"]
+    assert [t["planned_item_id"] for t in unchanged.json()["data"]["treatments"]] == item_ids
+
+    # Passing an explicit empty list alongside the reassignment is the
+    # correct way to detach the old patient's items.
+    accepted = await client.put(
+        url,
+        headers=auth_headers,
+        json={"patient_id": other_patient_id, "planned_item_ids": []},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["data"]["patient_id"] == other_patient_id
+    assert accepted.json()["data"]["treatments"] == []
+
+
+@pytest.mark.asyncio
+async def test_appointment_patient_change_without_linked_items_is_unaffected(
+    client: AsyncClient, auth_headers: dict, setup: dict
+):
+    """A patient reassignment on a visit with no planned-item links at all
+    must not be blocked by the new guard — there is nothing ambiguous to
+    reject."""
+    created = await client.post(
+        "/api/v1/agenda/appointments",
+        headers=auth_headers,
+        json={
+            "patient_id": setup["patient_id"],
+            "professional_id": setup["user_id"],
+            "start_time": "2031-05-05T10:00:00Z",
+            "end_time": "2031-05-05T10:30:00Z",
+        },
+    )
+    assert created.status_code == 201, created.text
+    url = f"/api/v1/agenda/appointments/{created.json()['data']['id']}"
+
+    other_patient = await client.post(
+        "/api/v1/patients",
+        headers=auth_headers,
+        json={"first_name": "Otra", "last_name": "Paciente", "phone": "+34666333555"},
+    )
+    assert other_patient.status_code == 201, other_patient.text
+    other_patient_id = other_patient.json()["data"]["id"]
+
+    updated = await client.put(url, headers=auth_headers, json={"patient_id": other_patient_id})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["data"]["patient_id"] == other_patient_id
+
+
 async def test_remove_booked_item_answers_409_until_the_appointment_is_cancelled(
     client: AsyncClient, auth_headers: dict, setup: dict
 ):

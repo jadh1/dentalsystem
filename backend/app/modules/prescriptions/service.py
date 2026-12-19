@@ -128,7 +128,14 @@ class PrescriptionService:
     async def update_draft(
         db: AsyncSession, clinic_id: UUID, prescription_id: UUID, data: dict
     ) -> Prescription:
-        row = await PrescriptionService._get(db, clinic_id, prescription_id)
+        # GitHub #67 (DF-66): used to read the row without locking, so an
+        # edit that read the draft before a concurrent issue() committed
+        # could still pass this status check on its stale copy and go on
+        # to replace medication rows on an already-issued, frozen
+        # prescription. issue()/cancel() already lock-and-refresh for
+        # exactly this reason (#774) — update_draft needs the identical
+        # guard, not a lighter one, since it also mutates child rows.
+        row = await PrescriptionService._get(db, clinic_id, prescription_id, for_update=True)
         await PrescriptionService._require_draft(row)
         if "notes" in data:
             row.notes = data["notes"]

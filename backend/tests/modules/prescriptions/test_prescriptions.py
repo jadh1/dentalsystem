@@ -443,3 +443,44 @@ async def test_issue_rechecks_a_concurrently_issued_prescription(
             await PrescriptionService.issue(second, test_clinic.id, row.id, doc.id)
         assert exc.value.status_code == 422
         assert stale.status == "issued"
+
+
+@pytest.mark.asyncio
+async def test_update_draft_rejects_a_stale_edit_against_a_concurrent_issue(
+    db_session: AsyncSession, test_clinic: Clinic, test_patient: Patient
+):
+    """GitHub #67 (DF-66): update_draft used an unlocked read, evaluating
+    draft status once before touching child rows. A concurrent issue()
+    that commits in between used to leave the issued, frozen
+    prescription's items silently replaced by the stale edit — the
+    issued record disagreeing with what was validated and notified at
+    issue time. update_draft must now lock-and-refresh exactly like
+    issue()/cancel() (#774) and reject the stale edit instead."""
+    from app.database import async_session_maker
+    from app.modules.prescriptions.models import Prescription
+
+    doc = await _prescriber(db_session, test_clinic.id)
+    row = await PrescriptionService.create_draft(
+        db_session, test_clinic.id, doc.id, test_patient.id, notes="n", locale="es", items=_items()
+    )
+    await db_session.commit()
+
+    async with async_session_maker() as first, async_session_maker() as second:
+        # "second" simulates a request that loaded the draft (and the edit
+        # form) before "first" issues it.
+        await second.get(Prescription, row.id)
+        await PrescriptionService.issue(first, test_clinic.id, row.id, doc.id)
+        await first.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            await PrescriptionService.update_draft(
+                second, test_clinic.id, row.id, {"items": [_items()[0]]}
+            )
+        assert exc.value.status_code == 422
+
+    # The issued prescription keeps every item it was issued with — the
+    # stale edit never touched the child rows.
+    items = await PrescriptionService._items(db_session, test_clinic.id, row.id)
+    assert len(items) == len(_items())
+    await db_session.refresh(row)
+    assert row.status == "issued"

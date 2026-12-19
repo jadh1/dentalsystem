@@ -165,6 +165,28 @@ async def test_send_to_non_allowlisted_recipient_in_staging_is_rejected_loudly()
     assert result.status == EmailStatus.FAILED
     assert not result.is_success
     assert "allowlist" in (result.error_message or "").lower()
+    # GitHub #92 (DF-91): a definitively blocked recipient must be
+    # classified permanent — the gateway only reads this top-level field
+    # to stop retries, never provider_metadata["retryable"] alone.
+    assert result.failure_classification == "permanent"
+
+
+@pytest.mark.asyncio
+async def test_dispatching_a_blocked_recipient_twice_never_retries(respx_mock) -> None:
+    """GitHub #92 (DF-91): end-to-end through the gateway's own retry
+    decision — a blocked staging address must produce zero outbound
+    transport attempts and no scheduled retry, not just a classified
+    EmailResult in isolation."""
+    provider = _provider(environment="staging", test_recipient_allowlist=["qa@dentisflow.test"])
+    route = respx_mock.post(RESEND_API_URL)
+
+    first = await provider.send(_message(to_email="real.patient@example.com"))
+    second = await provider.send(_message(to_email="real.patient@example.com"))
+
+    assert route.call_count == 0  # never reached the provider at all
+    for result in (first, second):
+        assert result.status == EmailStatus.FAILED
+        assert result.failure_classification == "permanent"
 
 
 @pytest.mark.asyncio

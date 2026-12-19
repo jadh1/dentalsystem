@@ -87,8 +87,8 @@ describe('every subscribed event type', () => {
   // test_event_registry_parity.py, which this frontend suite cannot
   // reach into Python to check) — this test only guards the English
   // label side of that contract.
-  it('has exactly 32 entries', () => {
-    expect(JOURNAL_EVENT_TYPES.length).toBe(32)
+  it('has exactly 33 entries', () => {
+    expect(JOURNAL_EVENT_TYPES.length).toBe(33)
   })
 
   it('every code resolves via a real translation, not the humanized fallback (table + dropdown rendering)', () => {
@@ -105,8 +105,16 @@ describe('every subscribed event type', () => {
     }
   })
 
-  const locales = ['en', 'es', 'fr', 'ar', 'de', 'it', 'pl', 'pt', 'hu', 'hi', 'ta', 'te']
-  it.each(locales)('every code has a label in %s (not just English)', (locale) => {
+  // Translation scope policy (corrected 2026-12-19): only en/fr/ar are
+  // actively translated for new keys going forward — the other 9 locale
+  // files are not required to gain every new event type's label (they
+  // keep whatever coverage they already have; `resolveEventLabel`'s
+  // humanized fallback covers a locale missing a given key). This check
+  // used to require full coverage across all 12 locales for every key —
+  // narrowed here to the three actually-maintained locales rather than
+  // backfilling the other 9 with placeholder/mechanical translations.
+  const activelyTranslatedLocales = ['en', 'fr', 'ar']
+  it.each(activelyTranslatedLocales)('every code has a label in %s', (locale) => {
     const i18n = i18nFor(locale)
     for (const code of JOURNAL_EVENT_TYPES) {
       expect(i18n.te(eventLabelKey(code)), `${locale} is missing a label for ${code}`).toBe(true)

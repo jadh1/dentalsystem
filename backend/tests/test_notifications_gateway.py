@@ -161,7 +161,13 @@ async def test_enqueue_then_dispatch_sends_email(db_session, test_patient):
     attempted = await NotificationGateway.dispatch_outbox(db_session)
     assert attempted == 1
     await db_session.refresh(msg)
-    assert msg.status == "sent"
+    # GitHub #94 (DF-93): the test environment's console provider never
+    # transmits for real — its EmailStatus.SUCCESS maps to
+    # SendStatus.SIMULATED at the adapter boundary, not SENT, so the
+    # outbox/audit trail can't represent this as a genuinely delivered
+    # message (same distinction sms_gateway's own simulated backend
+    # already gets).
+    assert msg.status == "simulated"
     assert msg.sent_at is not None
     assert msg.attempts == 1
 
@@ -467,6 +473,74 @@ async def test_record_inbound_reply_opens_window_and_dedups(db_session, test_pat
         provider_message_id="wamid.inbound.1",
     )
     assert dup is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("newer_arrives_first", [True, False])
+async def test_out_of_order_inbound_never_shortens_the_session_window(
+    db_session, test_patient, newer_arrives_first: bool
+):
+    """GitHub #115 (DF-114): a delayed delivery of an older, distinct
+    message (different provider_message_id, so never caught by the
+    dedup check) processed after a newer one must never shorten the
+    session window back — staff must stay eligible to reply based on
+    the most recent genuine contact, regardless of processing order."""
+    from app.modules.notifications.gateway import _session_window_open
+    from app.modules.notifications.service import NotificationService
+
+    now = datetime.now(UTC)
+    older = now - timedelta(hours=25)  # outside the 24h window on its own
+    newer = now - timedelta(hours=1)  # inside the 24h window
+
+    calls = [("older", older), ("newer", newer)]
+    if newer_arrives_first:
+        calls.reverse()
+
+    for label, occurred_at in calls:
+        result = await NotificationGateway.record_inbound_reply(
+            db_session,
+            test_patient.clinic_id,
+            channel="whatsapp",
+            from_address=test_patient.phone,
+            body=label,
+            patient_id=test_patient.id,
+            provider_message_id=f"wamid.{label}",
+            occurred_at=occurred_at,
+        )
+        assert result is not None
+
+    prefs = await NotificationService.get_patient_preferences(
+        db_session, test_patient.clinic_id, test_patient.id
+    )
+    assert prefs.last_inbound_at == newer
+    assert _session_window_open(prefs) is True
+
+    rows = (
+        await db_session.execute(
+            select(CommunicationMessage).where(
+                CommunicationMessage.clinic_id == test_patient.clinic_id,
+                CommunicationMessage.direction == "inbound",
+            )
+        )
+    ).scalars().all()
+    assert len(rows) == 2
+    # each message keeps its own original timestamp in history
+    assert {row.sent_at for row in rows} == {older, newer}
+
+    # Replaying either must not advance (or regress) the window further.
+    replay = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_patient.clinic_id,
+        channel="whatsapp",
+        from_address=test_patient.phone,
+        body="replay",
+        patient_id=test_patient.id,
+        provider_message_id="wamid.older",
+        occurred_at=older,
+    )
+    assert replay is None
+    await db_session.refresh(prefs)
+    assert prefs.last_inbound_at == newer
 
 
 @pytest.mark.asyncio
@@ -1663,6 +1737,103 @@ async def test_duplicate_same_status_webhook_does_not_republish_event(
     )
 
     assert len(publish_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_sent_delivered_read_sequence_publishes_exactly_one_delivered_event(
+    db_session, test_patient, monkeypatch
+):
+    """GitHub #121 (DF-118): the normal sent -> delivered -> read
+    sequence used to publish NOTIFICATION_DELIVERED twice (once on each
+    transition into "delivered" or "read") — one delivery fact must
+    produce exactly one event, and it must carry the real delivery
+    timestamp, never the original send time."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="resend",
+        provider_message_id="re_seq_1",
+        sent_at=datetime.now(UTC) - timedelta(minutes=10),
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    published: list[tuple[str, dict]] = []
+    from app.core.events import EventType, event_bus
+
+    original_bus_publish = event_bus.publish
+
+    async def spy_bus_publish(event_type, payload, **kwargs):
+        published.append((event_type, payload))
+        return await original_bus_publish(event_type, payload, **kwargs)
+
+    monkeypatch.setattr(event_bus, "publish", spy_bus_publish)
+
+    await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_seq_1", "delivered"
+    )
+    await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_seq_1", "read"
+    )
+
+    delivered_events = [p for t, p in published if t == EventType.NOTIFICATION_DELIVERED]
+    assert len(delivered_events) == 1
+
+    refreshed = await db_session.get(CommunicationMessage, msg.id)
+    # The single published event must carry the delivery timestamp set
+    # by the first (delivered) transition, not the original send time —
+    # even though the message has since progressed to "read".
+    assert delivered_events[0]["occurred_at"] == refreshed.delivered_at.isoformat()
+    assert delivered_events[0]["occurred_at"] != refreshed.sent_at.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_read_received_first_still_publishes_exactly_one_delivered_event(
+    db_session, test_patient, monkeypatch
+):
+    """A read receipt arriving with no prior "delivered" webhook at all
+    (sent -> read directly — a real allowed transition, e.g. a delayed
+    or lost delivered callback) must still produce exactly one delivery
+    fact, timestamped with the real read moment."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="email",
+        to_address="patient@example.com",
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="resend",
+        provider_message_id="re_seq_2",
+        sent_at=datetime.now(UTC) - timedelta(minutes=10),
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    published: list[tuple[str, dict]] = []
+    from app.core.events import EventType, event_bus
+
+    original_bus_publish = event_bus.publish
+
+    async def spy_bus_publish(event_type, payload, **kwargs):
+        published.append((event_type, payload))
+        return await original_bus_publish(event_type, payload, **kwargs)
+
+    monkeypatch.setattr(event_bus, "publish", spy_bus_publish)
+
+    await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "re_seq_2", "read"
+    )
+
+    delivered_events = [p for t, p in published if t == EventType.NOTIFICATION_DELIVERED]
+    assert len(delivered_events) == 1
+
+    refreshed = await db_session.get(CommunicationMessage, msg.id)
+    assert refreshed.status == "read"
+    assert delivered_events[0]["occurred_at"] == refreshed.read_at.isoformat()
 
 
 @pytest.mark.asyncio

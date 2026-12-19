@@ -49,7 +49,10 @@ async def test_test_send_queues_and_dispatches_through_real_path(
     await NotificationGateway.dispatch_outbox(db_session)
     await db_session.commit()
     await db_session.refresh(msg)
-    assert msg.status == "sent"
+    # GitHub #94 (DF-93): the test environment's console provider never
+    # transmits for real — its success maps to SendStatus.SIMULATED at
+    # the adapter boundary, not SENT.
+    assert msg.status == "simulated"
 
 
 @pytest.mark.asyncio
@@ -136,8 +139,13 @@ async def test_test_send_bypasses_organization_quota_at_limit(
     # A real (non-test) send against this same at-limit org would be
     # skipped with provider="org_quota_exceeded" -- the test-send must
     # not be, proving the bypass holds through the real dispatch path,
-    # not just by construction.
-    assert msg.status == "sent"
+    # not just by construction. GitHub #94 (DF-94): the console
+    # provider's dev-mode EmailStatus.SUCCESS now maps to
+    # SendStatus.SIMULATED, not SENT (console never transmits for
+    # real) -- this assertion proves the quota bypass independently of
+    # which terminal status the test environment's console provider
+    # happens to report, rather than coupling it to "sent" specifically.
+    assert msg.status in ("sent", "simulated")
     assert msg.provider != "org_quota_exceeded"
 
 

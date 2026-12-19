@@ -64,6 +64,24 @@ def _bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
 
+def _resolve_receipt_locale(explicit_locale: str | None, clinic) -> str:
+    """GitHub #63 (DF-62): an explicit ``?locale=`` always wins; otherwise
+    fall back to the clinic's own ``communication_language`` setting —
+    the same source ``notifications.service.resolve_clinic_communication_
+    locale`` reads for the emailed copy of this same receipt (payments
+    cannot import that notifications-owned helper directly, ADR 0010/
+    0003, but the logic is one dict lookup once the ``Clinic`` row is
+    already loaded). Falls back to "es" when neither is set, matching
+    ``DEFAULT_COMMUNICATION_LOCALE`` elsewhere."""
+    if explicit_locale:
+        return explicit_locale
+    if clinic is not None and clinic.settings:
+        lang = clinic.settings.get("communication_language")
+        if lang:
+            return lang
+    return "es"
+
+
 # --- Payments ---------------------------------------------------------
 
 
@@ -202,11 +220,24 @@ async def download_payment_receipt(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("payments.record.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    locale: str = Query(default="es", pattern="^[a-z]{2}$"),
+    locale: str | None = Query(default=None, pattern="^[a-z]{2}$"),
 ) -> Response:
     """GAP-01 (financial architecture program F5): download a plain
     proof-of-payment receipt. Not a fiscal document — see
-    ``receipt.PaymentReceiptService``'s own docstring."""
+    ``receipt.PaymentReceiptService``'s own docstring.
+
+    GitHub #63 (DF-62): a downloaded receipt used to always default to
+    Spanish regardless of the clinic's own language, while the emailed
+    copy (``notifications.handlers``) already resolved the clinic's
+    communication locale — the same payment could render two different
+    languages depending on which path produced it. ``locale`` is now
+    optional; when omitted it falls back to the clinic's own
+    ``communication_language`` setting, same source
+    ``resolve_clinic_communication_locale`` reads (payments cannot
+    import that notifications-owned helper — ADR 0010/0003 — but the
+    ``Clinic`` row is already loaded here, so no duplicate query is
+    needed). An explicit ``?locale=`` query param still overrides it.
+    """
     from app.core.auth.models import Clinic
     from app.modules.patients.models import Patient
 
@@ -219,8 +250,12 @@ async def download_payment_receipt(
     clinic = await db.get(Clinic, ctx.clinic_id)
     patient = await db.get(Patient, payment.patient_id)
 
-    pdf_bytes = await PaymentReceiptService.generate_pdf(payment, clinic, patient, locale=locale)
-    filename = f"recibo_{str(payment.id)[:8]}.pdf"
+    resolved_locale = _resolve_receipt_locale(locale, clinic)
+
+    pdf_bytes = await PaymentReceiptService.generate_pdf(
+        payment, clinic, patient, locale=resolved_locale
+    )
+    filename = f"receipt_{str(payment.id)[:8]}.pdf"
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

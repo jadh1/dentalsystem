@@ -580,6 +580,7 @@ class AppointmentService:
         requested_status = data.pop("status", None)
         old_start_time = appointment.start_time
 
+        planned_items_provided = "planned_item_ids" in data
         planned_item_ids = data.pop("planned_item_ids", None)
         # Not Appointment columns — audit-only. Note: appointment.updated
         # (below) is published own-session (no db=), so activity_journal's
@@ -615,12 +616,34 @@ class AppointmentService:
             await AppointmentService._resolve_cabinet(db, appointment.clinic_id, tmp)
             resolved_cabinet_id = tmp["cabinet_id"]
 
-        if planned_item_ids:
-            patient_id = data.get("patient_id") or appointment.patient_id
-            if patient_id:
-                await AppointmentService.validate_planned_items(
-                    db, appointment.clinic_id, patient_id, planned_item_ids
-                )
+        patient_id_provided = "patient_id" in data
+        new_patient_id = data.get("patient_id") if patient_id_provided else appointment.patient_id
+        patient_changing = patient_id_provided and new_patient_id != appointment.patient_id
+
+        # GitHub #68 (DF-67): schemas.py allows `patient_id` and
+        # `planned_item_ids` to vary independently, and the attach/detach
+        # block below only acts `if planned_item_ids is not None` — so
+        # changing the patient while omitting planned_item_ids silently
+        # skipped validation AND left the appointment's existing treatment
+        # links (created against the OLD patient's plan) attached, now
+        # reachable from a visit billed/charted to a DIFFERENT patient.
+        # Reject rather than guess at caller intent: a patient change on an
+        # appointment that still has links requires the caller to say what
+        # happens to them (an explicit empty list to detach, or the new
+        # patient's own items) in the same request.
+        if patient_changing and not planned_items_provided and appointment.treatments:
+            raise ValueError(
+                "Cannot change this appointment's patient while it still has "
+                f"{len(appointment.treatments)} planned treatment item(s) linked "
+                "to the previous patient. Pass planned_item_ids explicitly (an "
+                "empty list to detach them, or the new patient's own items) to "
+                "proceed."
+            )
+
+        if planned_item_ids and new_patient_id:
+            await AppointmentService.validate_planned_items(
+                db, appointment.clinic_id, new_patient_id, planned_item_ids
+            )
 
         for key, value in data.items():
             if value is not None:
@@ -665,6 +688,11 @@ class AppointmentService:
                 "appointment_id": str(appointment.id),
                 "clinic_id": str(appointment.clinic_id),
                 "patient_id": (str(appointment.patient_id) if appointment.patient_id else None),
+                # GitHub #82 (DF-81): activity_journal's actor attribution
+                # (_ACTOR_KEYS) looks for `changed_by` on this event —
+                # without it, a confirmed override's audit entry would
+                # record the reason but not who authorized it.
+                "changed_by": str(changed_by) if changed_by else None,
             }
             # Only a genuine time change counts as a reschedule — a field-only
             # edit (e.g. treatment_type) publishes the same event for the
@@ -677,7 +705,17 @@ class AppointmentService:
                 if outside_hours_override:
                     payload["outside_hours_override"] = True
                     payload["override_reason"] = override_reason
-            await event_bus.publish(EventType.APPOINTMENT_UPDATED, payload)
+            # GitHub #70 (DF-69): the row's new field values (e.g. a
+            # reassigned professional_id) are flushed into `db` above but
+            # NOT yet committed — a handler without `db=` opens its own,
+            # independent connection and, under READ COMMITTED, reads the
+            # PREVIOUS committed values. Passing the publisher's own
+            # session lets a handler that opts in (declares a `db`
+            # parameter) see this update's live, in-transaction state
+            # instead of racing the eventual commit. Handlers that don't
+            # declare `db` are unaffected — the event bus dispatches to
+            # each subscriber independently (`core/events/bus.py`).
+            await event_bus.publish(EventType.APPOINTMENT_UPDATED, payload, db=db)
 
         return appointment
 
@@ -776,8 +814,12 @@ class AppointmentService:
         }
 
         # Always publish the generic transition event — the recommended
-        # subscription for new consumers.
-        await event_bus.publish(EventType.APPOINTMENT_STATUS_CHANGED, payload)
+        # subscription for new consumers. GitHub #70 (DF-69): same
+        # not-yet-committed-write race as APPOINTMENT_UPDATED above — the
+        # flush at the top of this method already put the new status (and
+        # any other just-changed column) in `db`, so pass it through for
+        # any handler that opts into seeing it transactionally.
+        await event_bus.publish(EventType.APPOINTMENT_STATUS_CHANGED, payload, db=db)
 
         # Specific events are kept for backward compatibility with existing
         # subscribers (patient_timeline, billing hooks, etc.).

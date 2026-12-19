@@ -13,7 +13,7 @@ re-run it whenever adding events.
 
 | Namespace | Events |
 | --- | --- |
-| `appointment.*` | `scheduled`, `confirmed`, `checked_in`, `in_treatment`, `completed`, `cancelled`, `no_show` (the status-map publishes in `agenda/service.py` pass `db=db`) |
+| `appointment.*` | `scheduled`, `updated`, `confirmed`, `checked_in`, `in_treatment`, `completed`, `cancelled`, `no_show` (the status-map publishes in `agenda/service.py` pass `db=db`; `updated` joined this list via GitHub #82/DF-81, after GitHub #70/DF-69 made its one publish site pass `db=db` — it's the only event that records an audit entry for a confirmed working-hours override on a RESCHEDULE, since `scheduled` only covers the create path) |
 | `budget.*` | `sent`, `accepted`, `rejected`, `cancelled`, `renegotiated`, `superseded` |
 | `invoice.*` | `sent` |
 | `payment.*` | `allocated`, `refunded` |
@@ -30,12 +30,21 @@ re-run it whenever adding events.
 
 ## Deliberately NOT subscribed
 
-Two reasons, both hard constraints rather than choices:
+Three reasons now — the first two are hard constraints, the third is a
+design choice (avoiding a duplicate entry), not a missing `db=`:
+
+0. **Would duplicate an entry another subscribed event already
+   records.** `appointment.status_changed` is fully transactional as of
+   GitHub #70 (DF-69) — it is excluded anyway, because every status
+   transition already publishes a specific event
+   (`confirmed`/`checked_in`/`in_treatment`/`completed`/`cancelled`/
+   `no_show`, all subscribed above) carrying the same transition. Adding
+   the generic event too would journal every status change twice.
 
 1. **At least one publisher omits `db=`** (background task, gateway,
    cron or fire-and-forget path). A transactional subscription would
    raise `RuntimeError` and crash that flow:
-   `appointment.updated/status_changed/cabinet_changed`,
+   `appointment.cabinet_changed`,
    `agenda.visit_note_updated`, all `budget.viewed/expired/reminder_sent`,
    `invoice.issued/paid`, `payment.recorded`, `patient.updated/medical_updated`,
    `recall.completed/cancelled/snoozed`, `media.*`,

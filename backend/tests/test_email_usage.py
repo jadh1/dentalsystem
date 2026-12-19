@@ -18,7 +18,7 @@ from app.modules.notifications.usage import get_local_email_usage
 
 
 async def _message(
-    db, clinic_id, patient_id, *, status: str, created_at=None
+    db, clinic_id, patient_id, *, status: str, created_at=None, is_test_send: bool = False
 ) -> CommunicationMessage:
     msg = CommunicationMessage(
         clinic_id=clinic_id,
@@ -27,6 +27,7 @@ async def _message(
         patient_id=patient_id,
         template_key="appointment_reminder",
         status=status,
+        is_test_send=is_test_send,
     )
     db.add(msg)
     await db.commit()
@@ -65,6 +66,29 @@ async def test_local_usage_counts_by_status(db_session, test_clinic, test_patien
     assert summary.local_counts["failed"] == 1
     assert summary.local_counts["delivered"] == 1
     assert summary.local_counts.get("queued", 0) == 0
+
+
+@pytest.mark.asyncio
+async def test_template_test_sends_never_inflate_local_usage_counts(
+    db_session, test_clinic, test_patient
+):
+    """GitHub #91 (DF-90): message_counts_by_status (feeding integration
+    health) already excludes is_test_send=True rows; get_local_email_usage
+    (feeding GET /email-usage) didn't — the same test email inflated
+    sent/failed usage counts without moving integration health at all."""
+    since = datetime.now(UTC) - timedelta(days=1)
+    await _message(db_session, test_clinic.id, test_patient.id, status="sent")
+    await _message(
+        db_session, test_clinic.id, test_patient.id, status="sent", is_test_send=True
+    )
+    await _message(
+        db_session, test_clinic.id, test_patient.id, status="failed", is_test_send=True
+    )
+
+    summary = await get_local_email_usage(db_session, test_clinic.id, since)
+
+    assert summary.local_counts["sent"] == 1
+    assert summary.local_counts.get("failed", 0) == 0
 
 
 @pytest.mark.asyncio

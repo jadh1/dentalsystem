@@ -286,14 +286,19 @@ class NotificationHandlers:
         ``appointment_reschedule`` notification in that case, same as any
         other business-event handler below.
 
-        Own-session (ADR 0019): ``agenda/service.py`` publishes
-        ``APPOINTMENT_UPDATED`` without ``db=`` (it's a plain field edit, not
-        a status transition — the row already exists from an earlier,
-        already-committed request), so a handler declaring a ``db`` keyword
-        parameter would make the event bus raise ``RuntimeError`` at publish
-        time for *every* appointment update in the system, transactional or
-        not — this must open its own session, same as `on_patient_created`
-        below.
+        Own-session (ADR 0019) by choice, not by publisher constraint:
+        **correction, GitHub #70 (DF-69)** — ``agenda/service.py`` now
+        publishes ``APPOINTMENT_UPDATED`` WITH ``db=`` (a same-session race
+        in `calendar_sync`'s own subscriber meant a professional
+        reassignment's new value could be invisible to an own-session
+        reader before the publisher's commit; see that module's
+        `events.py`). The event bus dispatches per-handler
+        (`core/events/bus.py`), so this handler declaring no ``db``
+        parameter keeps opening its own session exactly as before —
+        nothing here required the change. Retraction (an SMTP-adjacent
+        side effect, not a DB write the request needs to see) has no
+        reason to join the publisher's transaction, same as
+        `on_patient_created` below.
         """
         from app.database import async_session_maker
         from app.modules.agenda.models import Appointment

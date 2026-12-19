@@ -2,6 +2,83 @@
 
 ## Unreleased
 
+- fix(GitHub #121, DF-118): `record_delivery_status` published `NOTIFICATION_DELIVERED` on
+  every transition into `"delivered"` or `"read"` — a normal sent → delivered → read sequence
+  fired the event twice for one message, both stamped with the current time rather than the
+  real delivery/read moment (`_publish` always picked `sent_at` ahead of `delivered_at` and
+  never selected `read_at` at all). A subscriber counting deliveries from events, or computing
+  latency from them, could overcount or misreport. Now publishes only on the *first* transition
+  into a delivered-or-read state (`previous_status not in ("delivered", "read")`) — a read
+  received first (`sent` → `read` directly, a real allowed transition) still publishes exactly
+  once. `_publish`'s timestamp selection is now status-aware (same pattern as
+  `whatsapp_kapso/readiness.py`'s own `_ts` fix for the identical defect class): `read_at` for a
+  `"read"` message, `delivered_at` for `"delivered"`, falling back as before otherwise.
+
+- fix(GitHub #115, DF-114): `record_inbound_reply` assigned `prefs.last_inbound_at = occurred`
+  unconditionally — a delayed/out-of-order delivery of an older, distinct message (a different
+  `dedup_key`/`provider_message_id`, so never caught by the existing de-dup check) processed
+  after a newer one shortened the 24h reply-eligibility window back, blocking staff from
+  replying despite genuinely recent patient contact. A plain Python-level
+  `if occurred > prefs.last_inbound_at` read-then-write would itself still be racy under real
+  concurrency (two inbound messages landing at once could both read the same stale value, and
+  the later *commit* — not the later timestamp — would win). Now a single atomic
+  `UPDATE ... SET last_inbound_at = GREATEST(last_inbound_at, :occurred)`, evaluated against the
+  row's live value at write time regardless of read timing or commit order;
+  `GREATEST(NULL, occurred) = occurred` in Postgres handles a never-before-opened window with
+  the same statement.
+
+- fix(GitHub #99, DF-98): `reconcile_stuck_domain_operations` treated a failed Resend `list()`
+  call (timeout, 5xx) as an empty inventory — every stuck "creating" row then failed to match
+  and was marked `failed` permanently, even though the real reason was "couldn't check", not
+  "confirmed this domain was never created at Resend". Since a `failed` row is never selected by
+  this sweep's own query again, a transient outage during reconciliation permanently stranded
+  every row it touched, with no second chance even after the provider recovered. `list()` failure
+  now leaves every affected row in `creating` (counted under `still_stuck`) instead; only a
+  genuinely successful response with no matching hostname is authoritative absence.
+
+- fix(GitHub #96, DF-95): `dispatch_outbox`'s `OutboundMessage` construction picked
+  `template.subject` whenever an active DB template override existed for the message's
+  `template_key`, discarding an explicit caller-supplied `subject` entirely — breaking
+  `enqueue()`'s own documented precedence promise ("subject overrides the template-derived
+  subject when given") for exactly the callers that need it (the copilot digest's per-locale,
+  per-clinic-name subject). `CommunicationMessage.subject` (set once at enqueue, read by the logs
+  view) was never wrong — only the subject actually handed to the email adapter was, so the
+  regression test intercepts `email_service.send_templated` rather than asserting the DB column.
+  `msg.subject` now wins when set; `template.subject` is only the derived default for ordinary
+  template-driven sends that never set one.
+
+- fix(GitHub #94, DF-93): `channels/email_adapter.py`'s `_STATUS_MAP` mapped
+  `EmailStatus.SUCCESS` to `SendStatus.SENT` unconditionally, regardless of which provider
+  produced it — the console provider's "success" is only a local log render (dev/misconfigured
+  prod), never a real transmission, so a console send could look identical to a genuinely
+  delivered message in the outbox/audit trail. Console success now maps to `SendStatus.SIMULATED`
+  instead (same distinction `sms_gateway`'s own simulated backend already gets, bug A6) — gateway
+  already refuses to publish `NOTIFICATION_SENT` for that status. Real SMTP/Resend acceptance and
+  the production console failure guard (#614) are unaffected. Updated the three tests that
+  asserted `status == "sent"` after a real dispatch through the test environment's console
+  provider; the quota-bypass test now asserts the bypass independently of which terminal status
+  console happens to report.
+
+- fix(GitHub #92, DF-91, core `app/core/email/providers/resend.py`): the non-allowlisted-recipient
+  rejection set `provider_metadata={"retryable": False}` but never the top-level
+  `failure_classification="permanent"` field — `gateway.py` only reads that field to stop
+  retries, never `provider_metadata["retryable"]` alone (same convention the auth-failure branch
+  already follows). A definitively blocked non-production recipient was retried as if transient,
+  burning worker capacity on a request that can never reach provider submission.
+
+- fix(GitHub #91, DF-90): `usage.get_local_email_usage` (feeding `GET /email-usage`) didn't
+  exclude `is_test_send=True` rows, while `NotificationService.message_counts_by_status` (the
+  exact same table, feeding integration health) already does — the same template test-send
+  inflated the usage endpoint's sent/failed counts without moving the integration-health picture
+  at all. Same exclusion now applied in both places.
+
+- fix(GitHub #90, DF-89, core `app/core/email/providers/smtp.py`): `SMTPProvider._send_sync`'s
+  `server.quit()` ran inside the same `finally` attached to the `try` that built the SUCCESS
+  result — a QUIT-time exception (e.g. the server already dropped the connection) replaced the
+  pending return, reporting FAILED even though `sendmail()` had already succeeded. This outbox
+  then retried, resending mail the server already accepted. Teardown failures are now caught and
+  logged separately from the outcome; see `backend/tests/test_smtp_provider_quit_teardown.py`.
+
 - fix(GitHub #31, DF-30 · A1c-L): `test_email_connection`'s subject/HTML/text were hardcoded in
   Spanish regardless of the clinic's configured `communication_language`, so an admin verifying
   the connection couldn't use it to check the actual patient-facing language. Now resolves the

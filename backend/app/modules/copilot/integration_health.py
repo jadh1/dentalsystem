@@ -15,18 +15,38 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.integrations.types import IntegrationHealthStatus
+from app.core.llm.factory import get_configured_api_key, get_provider_spec
 
 from .models import CopilotSettings
 
 
 async def copilot_integration_health(db: AsyncSession, clinic_id: UUID) -> IntegrationHealthStatus:
     settings = await db.get(CopilotSettings, clinic_id)
-    configured = settings is not None and settings.has_api_key
+    # GitHub #111 (DF-110): `configured` used to require a clinic-level
+    # encrypted key unconditionally — so an admin who explicitly selected
+    # a keyless provider (Ollama) or deliberately relies on this
+    # deployment's own managed/shared credentials (the centrally-funded
+    # OpenRouter architecture, module CLAUDE.md) saw "No API key
+    # configured" after a perfectly valid selection, as if they needed
+    # to add one. A clinic that has never touched copilot settings at
+    # all stays `not_configured` (unchanged) — this only corrects the
+    # case where a provider has actually been selected. Mirrors the
+    # exact precedence `router.list_providers` already uses per provider
+    # option: keyless, or a deployment-wide key, or the clinic's own.
+    if settings is None:
+        configured = False
+    else:
+        spec = get_provider_spec(settings.provider)
+        configured = (
+            (not spec.needs_api_key)
+            or bool(get_configured_api_key(spec))
+            or settings.has_api_key
+        )
     # provider_usage_* only means anything for OpenRouter (the live /key
     # check) — for a direct openai/anthropic key it stays perpetually
     # unset even on a perfectly healthy connection (module CLAUDE.md),
     # so it must never be read as a verification signal for those.
-    is_openrouter = configured and settings.provider == "openrouter"
+    is_openrouter = configured and settings is not None and settings.provider == "openrouter"
 
     if not configured:
         state = "not_configured"

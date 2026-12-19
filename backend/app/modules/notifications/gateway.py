@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,7 +22,7 @@ from app.core.utils.dates import clinic_day_bounds_for, clinic_zone_for
 
 from .channels import Channel, OutboundMessage, SendStatus, channel_registry
 from .email_template_catalog import EMAIL_LOCALES
-from .models import CommunicationMessage
+from .models import CommunicationMessage, NotificationPreference
 from .service import NotificationService, resolve_clinic_communication_locale
 
 logger = logging.getLogger(__name__)
@@ -762,7 +762,18 @@ class NotificationGateway:
             user_id=msg.recipient_user_id,
             message_kind=msg.message_kind,
             provider_template_name=template.provider_template_name if template else None,
-            subject=template.subject if template else msg.subject,
+            # GitHub #96 (DF-95): this used to pick template.subject
+            # whenever an active template override existed, discarding
+            # an explicit caller-supplied msg.subject entirely —
+            # breaking enqueue()'s own documented precedence promise
+            # ("subject overrides the template-derived subject when
+            # given") for exactly the callers that need it (the copilot
+            # digest's per-locale, per-clinic-name subject). Explicit
+            # precedence now holds at dispatch time too: msg.subject
+            # wins when set, template.subject is only the derived
+            # default for ordinary template-driven sends that never set
+            # an explicit subject.
+            subject=msg.subject or (template.subject if template else None),
             body_html=template.body_html if template else None,
             body_text=(template.body_text if template else None) or msg.body_text,
             is_test_send=msg.is_test_send,
@@ -948,7 +959,20 @@ class NotificationGateway:
             await db.commit()
         else:
             await db.flush()
-        if msg.status != previous_status and msg.status in ("delivered", "read"):
+        # GitHub #121 (DF-118): this used to publish on every transition
+        # INTO "delivered" or "read" — a normal sent -> delivered -> read
+        # sequence fired NOTIFICATION_DELIVERED twice for the same
+        # message (once on each transition), both stamped with the
+        # current `now`, not the original delivery time. A subscriber
+        # counting deliveries from events, or computing latency from
+        # them, would overcount/misreport. Delivery is one fact: publish
+        # only the first time a message reaches "delivered" or "read" —
+        # i.e. when it wasn't already in one of those two states before
+        # this call. A read received first (sent -> read directly, a
+        # real allowed transition above) still publishes exactly once.
+        # Read itself stays represented separately via msg.status/
+        # read_at — no second event type is needed for that.
+        if previous_status not in ("delivered", "read") and msg.status in ("delivered", "read"):
             await NotificationGateway._publish(msg, EventType.NOTIFICATION_DELIVERED)
         return msg
 
@@ -1063,7 +1087,27 @@ class NotificationGateway:
             prefs = await NotificationService.get_or_create_patient_preferences(
                 db, clinic_id, patient_id, commit=commit
             )
-            prefs.last_inbound_at = occurred
+            # GitHub #115 (DF-114): this used to assign unconditionally —
+            # a delayed/out-of-order delivery of an older, distinct
+            # message (different dedup_key/provider_message_id, so never
+            # caught by the de-dup check above) processed after a newer
+            # one shortened the session window back, blocking staff from
+            # replying despite genuinely recent patient contact. A plain
+            # Python-level `if occurred > prefs.last_inbound_at` read-
+            # then-write is itself racy under real concurrency (two
+            # inbound messages landing at once could both read the same
+            # stale value and the later COMMIT — not the later
+            # timestamp — would win). GREATEST() inside the UPDATE's own
+            # WHERE-free SET clause is evaluated against the row's live
+            # value at write time, so it's atomic regardless of read
+            # timing or commit order; GREATEST(NULL, occurred) = occurred
+            # in Postgres, so a never-before-opened window (NULL) is
+            # handled by the same statement, no separate branch needed.
+            await db.execute(
+                update(NotificationPreference)
+                .where(NotificationPreference.id == prefs.id)
+                .values(last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred))
+            )
         if commit:
             await db.commit()
         else:
@@ -1323,7 +1367,21 @@ class NotificationGateway:
 
     @staticmethod
     async def _publish(msg: CommunicationMessage, event_type: str) -> None:
-        occurred = msg.sent_at or msg.delivered_at or msg.created_at
+        # GitHub #121 (DF-118): this used to always pick sent_at ahead
+        # of delivered_at and never selected read_at at all — so a
+        # NOTIFICATION_DELIVERED event for a "read" message still
+        # reported its original send time as occurred_at, never the
+        # actual delivery/read moment. Status-aware selection (same
+        # pattern as whatsapp_kapso/readiness.py's own `_ts` fix for the
+        # identical class of defect): the timestamp that actually
+        # corresponds to the message's current outcome, not whichever
+        # field happens to be set first in a fixed fallback chain.
+        if msg.status == "read":
+            occurred = msg.read_at or msg.delivered_at or msg.sent_at or msg.created_at
+        elif msg.status == "delivered":
+            occurred = msg.delivered_at or msg.sent_at or msg.created_at
+        else:
+            occurred = msg.sent_at or msg.delivered_at or msg.created_at
         payload = {
             "clinic_id": str(msg.clinic_id),
             "patient_id": str(msg.patient_id) if msg.patient_id else None,

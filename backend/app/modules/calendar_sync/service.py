@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -141,6 +142,20 @@ class CalendarSyncService:
         tokens = await adapter.exchange_code(code=code, redirect_uri=redirect_uri_for(provider))
 
         connection = await CalendarSyncService.get_connection(db, clinic_id, user_id, provider)
+        # GitHub #107 (DF-106): captured before any mutation below — a
+        # connection that was NOT already `connected` (disconnected,
+        # error, or brand new) means mappings may have gone stale while
+        # this account's dispatch was skipped. `_dispatch_one` marks a
+        # mapping `skipped` on every tick while `connection.status ==
+        # "disconnected"` (service.py's own gotcha), and
+        # `mark_pending_for_appointment` excludes a disconnected
+        # connection from the set it reopens to `pending` at all — so an
+        # appointment cancelled or reassigned while this account was
+        # disconnected left its mapping frozen at whatever it was
+        # (`synced`/`skipped`), never re-evaluated, with nothing else to
+        # trigger reconciliation until some unrelated future edit on the
+        # same appointment happened to touch it.
+        was_connected = connection is not None and connection.status == "connected"
         if connection is None:
             connection = CalendarConnection(
                 clinic_id=clinic_id, user_id=user_id, provider=provider, status="error"
@@ -183,6 +198,25 @@ class CalendarSyncService:
         except CalendarProviderAdapterError as exc:
             connection.status = "error"
             connection.last_error = str(exc)[:2000]
+
+        if connection.status == "connected" and not was_connected:
+            # Re-open every mapping this connection already has — except
+            # ones already queued (`pending`/`failed`, left alone so a
+            # concurrent dispatch tick isn't clobbered) — so the next
+            # dispatch re-evaluates each one against the appointment's
+            # CURRENT state (`_dispatch_one` always re-reads it live,
+            # never trusts a snapshot). This never transmits anything
+            # itself — same DB-only, no-network contract as
+            # `mark_pending_for_appointment` — the scheduled dispatch
+            # tick does the actual provider calls, once reconnected.
+            await db.execute(
+                sql_update(CalendarEventMapping)
+                .where(
+                    CalendarEventMapping.connection_id == connection.id,
+                    CalendarEventMapping.sync_status.not_in(("pending", "failed")),
+                )
+                .values(sync_status="pending", last_error=None, attempts=0)
+            )
 
         await db.commit()
         await db.refresh(connection)
@@ -253,6 +287,7 @@ class CalendarSyncService:
         for stale in existing_mappings:
             stale.sync_status = "pending"
             stale.last_error = None
+            stale.attempts = 0
 
         connections = (
             (
@@ -289,29 +324,45 @@ class CalendarSyncService:
             else:
                 mapping.sync_status = "pending"
                 mapping.last_error = None
+                mapping.attempts = 0
         await db.flush()
 
     # ------------------------------------------------------ outbox: dispatch
     @staticmethod
     async def dispatch_pending(db: AsyncSession, limit: int = _DISPATCH_BATCH) -> int:
-        """Drain a batch of pending/failed mappings. Returns count attempted.
+        """Drain a batch of pending/failed mappings. Returns count actually
+        claimed and dispatched by this call (not merely candidates — see
+        ``_claim_and_dispatch_one``).
 
-        ``FOR UPDATE SKIP LOCKED`` batch-claim + per-row isolation, same
-        shape as ``integrations.gateway.WebhookGateway.dispatch_outbox`` /
-        ``whatsapp_kapso.service.KapsoService.process_staged_events``.
-        """
-        rows = (
+        GitHub #73 (DF-72): a single ``FOR UPDATE SKIP LOCKED`` batch claim
+        used to be held across the WHOLE loop, with ``db.commit()`` inside
+        it per row (Bug A2's fix, see ``_claim_and_dispatch_one``'s own
+        docstring). The first commit ends the transaction that batch claim
+        locked every row under — releasing the locks on every row still
+        left to process, not just the one in flight. A second worker's own
+        batch claim could then select any of those not-yet-processed rows
+        immediately, while this worker's loop still held the SAME rows as
+        plain Python objects with no lock at all and would go on to
+        dispatch them anyway — redundant provider calls, a stale write
+        clobbering the other worker's, or both.
+
+        Fixed by only ever listing *candidate* ids here (no lock at all —
+        a plain snapshot) and re-claiming each one fresh, right before
+        it's processed, in ``_claim_and_dispatch_one``. Candidates already
+        claimed (or no longer eligible) by the time this worker gets to
+        them are silently skipped via the same ``SKIP LOCKED`` semantics,
+        scoped now to one row's own short-lived lock instead of the
+        batch's."""
+        candidate_ids = (
             (
                 await db.execute(
-                    select(CalendarEventMapping)
+                    select(CalendarEventMapping.id)
                     .where(
                         CalendarEventMapping.sync_status.in_(("pending", "failed")),
                         CalendarEventMapping.attempts < CalendarEventMapping.max_attempts,
                     )
                     .order_by(CalendarEventMapping.updated_at)
                     .limit(limit)
-                    .with_for_update(skip_locked=True)
-                    .execution_options(populate_existing=True)
                 )
             )
             .scalars()
@@ -319,31 +370,57 @@ class CalendarSyncService:
         )
 
         attempted = 0
-        for mapping in rows:
-            attempted += 1
-            try:
-                async with db.begin_nested():
-                    await CalendarSyncService._dispatch_one(db, mapping)
-            except Exception as exc:  # noqa: BLE001 — isolate one poisoned row
-                logger.error(
-                    "calendar_sync dispatch failed for mapping %s: %s",
-                    mapping.id,
-                    exc,
-                    exc_info=True,
-                )
-            # Bug A2 (calendar_sync's own instance of the same defect
-            # class): the single commit used to sit outside this loop, at
-            # the very end of the whole batch. A crash anywhere mid-batch
-            # rolled back every row processed so far in this tick — not
-            # just the one in flight — even for rows whose
-            # adapter.create_event() had *already* succeeded against the
-            # real provider. Retrying those next tick would create a
-            # second, duplicate external event for each. Committing after
-            # every row bounds the blast radius of a crash to at most the
-            # one row in flight, matching the notifications outbox's own
-            # per-row commit discipline (gateway.py's _dispatch_one).
-            await db.commit()
+        for mapping_id in candidate_ids:
+            if await CalendarSyncService._claim_and_dispatch_one(db, mapping_id):
+                attempted += 1
         return attempted
+
+    @staticmethod
+    async def _claim_and_dispatch_one(db: AsyncSession, mapping_id: UUID) -> bool:
+        """Re-claim ``mapping_id`` — ``FOR UPDATE SKIP LOCKED`` scoped to
+        this one row, re-checking the same eligibility the batch
+        candidate list used — then dispatch and commit it. Returns
+        ``False`` (no-op) when a concurrent worker already holds or has
+        already resolved this row; the caller must not count that as an
+        attempt of its own.
+
+        Bug A2 (calendar_sync's own instance of the same defect class):
+        the commit below must happen right after this ONE row, not at
+        the end of a whole batch loop — a crash mid-batch would otherwise
+        roll back every row processed so far in this tick, including ones
+        whose ``adapter.create_event()`` had *already* succeeded against
+        the real provider, and retrying those next tick would create a
+        second, duplicate external event. Committing per row bounds a
+        crash's blast radius to at most the one row in flight, matching
+        the notifications outbox's own per-row commit discipline
+        (``integrations.gateway.WebhookGateway._dispatch_one``)."""
+        mapping = (
+            await db.execute(
+                select(CalendarEventMapping)
+                .where(
+                    CalendarEventMapping.id == mapping_id,
+                    CalendarEventMapping.sync_status.in_(("pending", "failed")),
+                    CalendarEventMapping.attempts < CalendarEventMapping.max_attempts,
+                )
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if mapping is None:
+            return False
+
+        try:
+            async with db.begin_nested():
+                await CalendarSyncService._dispatch_one(db, mapping)
+        except Exception as exc:  # noqa: BLE001 — isolate one poisoned row
+            logger.error(
+                "calendar_sync dispatch failed for mapping %s: %s",
+                mapping.id,
+                exc,
+                exc_info=True,
+            )
+        await db.commit()
+        return True
 
     @staticmethod
     async def _dispatch_one(db: AsyncSession, mapping: CalendarEventMapping) -> None:
@@ -395,6 +472,23 @@ class CalendarSyncService:
                         calendar_id=connection.external_calendar_id,
                         external_event_id=mapping.external_event_id,
                     )
+                # GitHub #72 (DF-71): external_event_id/synced_calendar_id
+                # used to survive this transition untouched. A→B→A left
+                # A's mapping "skipped" but still pointing at the event
+                # just deleted on the provider; mark_pending_for_appointment
+                # reopens it to "pending" without touching either field
+                # either, so a return to A fell into the `else` (update)
+                # branch below against an id the provider had already
+                # discarded — permanently `failed`, never falling back to
+                # create. Cleared here (only reached after the delete
+                # above has actually run — a transient delete failure
+                # raises before this point and leaves both fields intact
+                # for a clean retry next tick, same as the calendar-
+                # selection-change branch below): a future reopen of this
+                # mapping has nothing stale left to reuse and goes through
+                # `create_event` fresh.
+                mapping.external_event_id = None
+                mapping.synced_calendar_id = None
                 mapping.sync_status = "skipped"
                 mapping.last_error = None
             elif connection.external_calendar_id is None:
@@ -409,30 +503,33 @@ class CalendarSyncService:
                 # connection now points at a different external calendar
                 # than the one this event was created against. Updating
                 # in place would target the NEW calendar with an event
-                # id that belongs to the OLD one — must not. Best-effort
-                # clean up the stale event on the old calendar (the same
-                # account, just a different calendar within it — unlike
-                # bug A4's reassignment case, this never crosses to a
-                # different, unauthorized person, so a cleanup failure
-                # here is a logged nuisance, not a security exposure)
-                # and fall through to a fresh create against the new
-                # calendar on the *next* tick, by clearing the stale id
-                # now.
-                try:
-                    await adapter.delete_event(
-                        access_token=access_token,
-                        calendar_id=mapping.synced_calendar_id,
-                        external_event_id=mapping.external_event_id,
-                    )
-                except CalendarProviderAdapterError as exc:
-                    logger.warning(
-                        "calendar_sync: could not clean up stale event %s on former "
-                        "calendar %s for mapping %s (calendar selection changed): %s",
-                        mapping.external_event_id,
-                        mapping.synced_calendar_id,
-                        mapping.id,
-                        exc,
-                    )
+                # id that belongs to the OLD one — must not. Clean up the
+                # stale event on the old calendar (the same account, just
+                # a different calendar within it — unlike bug A4's
+                # reassignment case, this never crosses to a different,
+                # unauthorized person) and fall through to a fresh create
+                # against the new calendar on the *next* tick, by
+                # clearing the stale id now.
+                #
+                # GitHub #106 (DF-105): this used to catch and merely LOG
+                # a delete failure here, then clear the stale id and mark
+                # `pending` regardless — discarding the only record
+                # needed to retry cleanup, while the next tick's create
+                # (since external_event_id was cleared) put a second,
+                # duplicate visit on the new calendar. A transient
+                # failure must do nothing here — same as every other
+                # provider call in this method — and let it propagate to
+                # the outer `except CalendarProviderAdapterError` below,
+                # which marks the mapping `failed` without touching
+                # either field. A later retry re-enters this exact branch
+                # (the condition only depends on the two still-unchanged
+                # fields) and retries the SAME delete against the SAME
+                # id, rather than silently losing track of it.
+                await adapter.delete_event(
+                    access_token=access_token,
+                    calendar_id=mapping.synced_calendar_id,
+                    external_event_id=mapping.external_event_id,
+                )
                 mapping.external_event_id = None
                 mapping.synced_calendar_id = None
                 mapping.sync_status = "pending"
@@ -475,6 +572,13 @@ class CalendarSyncService:
                 mapping.synced_calendar_id = connection.external_calendar_id
                 mapping.sync_status = "synced"
                 mapping.last_error = None
+                # GitHub #69 (DF-68): attempts only ever incremented,
+                # never reset — a creation plus four successful updates
+                # exhausted the default budget of five permanently, so a
+                # later edit/cancellation stayed pending forever and left
+                # a stale external event. Reset on every success: each
+                # genuinely new change gets a fresh retry budget.
+                mapping.attempts = 0
             else:
                 event_data = CalendarSyncService._event_data(appointment)
                 await adapter.update_event(
@@ -485,6 +589,7 @@ class CalendarSyncService:
                 )
                 mapping.sync_status = "synced"
                 mapping.last_error = None
+                mapping.attempts = 0
             connection.last_synced_at = datetime.now(UTC)
             if connection.status == "error":
                 connection.status = "connected"

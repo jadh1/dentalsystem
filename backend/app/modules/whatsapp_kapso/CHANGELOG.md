@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #109, DF-108): `whatsapp_integration_health` called `get_readiness` with
+  `organization_id=None` unconditionally — a stale comment claimed this was safe because
+  "organization_quota only affects the operational rollup, already folded into
+  operational_detail," but passing `None` makes `readiness.py` skip the quota provider
+  entirely (`NOT_APPLICABLE`), not merely report it unavailable. The unified B24 health
+  dashboard could report `"ok"` for a clinic whose organization had fully exhausted its
+  centrally-managed WhatsApp allowance, while the dedicated `/whatsapp_kapso/readiness`
+  endpoint (which does resolve the real organization) correctly reported the blocker — the
+  exact cross-view contradiction B24 exists to prevent. Now resolves the clinic's real
+  `organization_id` via one indexed lookup before calling `get_readiness`.
+
 - fix(CUR-07, financial architecture program F4): `KapsoAdapter.send()` now formats every
   money-shaped template parameter before it reaches `client.build_named_components` (a bare
   `str(v)` substitution, with no Jinja filter chain to catch an unformatted number the way

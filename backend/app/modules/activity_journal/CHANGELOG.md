@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(GitHub #82, DF-81): `appointment.updated` joins `_SUBSCRIBED` now that its one publish
+  site always passes `db=db` (GitHub #70, DF-69). Before this, a confirmed working-hours override
+  on a RESCHEDULE left no audit trail at all — only the original create (`appointment.scheduled`)
+  was ever journaled, so a visit moved outside hours after booking had no record of who authorized
+  it or why. `agenda.update_appointment`'s generic-edit payload also gained `changed_by` (it never
+  carried an actor before) so the new journal entries are attributed, not just reasoned.
+  `appointment.status_changed`/`cabinet_changed` stay excluded — not for a `db=` reason anymore,
+  but because subscribing to the generic transition event would duplicate the entry the specific
+  per-status events already record. Frontend: `appointment.updated` added to
+  `JOURNAL_EVENT_TYPES` (en/fr/ar labels only — see this repo's i18n scope policy); the matching
+  parity tests (backend `test_event_registry_parity.py`, frontend
+  `useActivityJournal.test.ts`) updated for 33 entries and narrowed the "every locale has a
+  label" check to en/fr/ar, since full-locale backfill isn't this project's translation policy.
+
 - fix(date/time architecture program, SA-1): `journal/index.vue`'s `fmtWhen` still
   formatted its date half via `toLocaleDateString(locale.value)` (UI language) while
   already using `useOrgDateTime().formatTime` for the time half — re-pointed to

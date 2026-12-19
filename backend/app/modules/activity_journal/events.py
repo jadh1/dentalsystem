@@ -13,6 +13,12 @@ are deliberately NOT subscribed: the bus raises RuntimeError when a
 transactional handler receives no session, so subscribing to them would
 crash those flows. See ``docs/technical/activity_journal/events.md`` for
 the full inclusion/exclusion rationale.
+
+GitHub #82 (DF-81): this audit was last run before GitHub #70 (DF-69)
+made ``appointment.updated``'s one publish site pass ``db=db`` — it had
+been excluded as non-transactional. Re-running it whenever a publisher
+changes (as this file's own header already says) is what should have
+caught this; it didn't, because nothing re-ran it until a QA finding did.
 """
 
 from __future__ import annotations

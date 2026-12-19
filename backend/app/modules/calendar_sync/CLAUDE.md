@@ -58,13 +58,38 @@ None.
 | Event | Handler | Contract (ADR 0019) | Effect |
 |---|---|---|---|
 | `appointment.scheduled` | `events.CalendarSyncHandlers.on_appointment_scheduled` | Transactional (`db=`) | Marks one pending `CalendarEventMapping` per active connection of the assigned professional. |
-| `appointment.updated` | `events.CalendarSyncHandlers.on_appointment_updated` | Own-session | Same — a plain field edit, not a new row. |
+| `appointment.updated` | `events.CalendarSyncHandlers.on_appointment_updated` | Transactional (`db=`) | Same — a plain field edit, not a new row. |
 | `appointment.cancelled` | `events.CalendarSyncHandlers.on_appointment_cancelled` | Transactional (`db=`) | Same — the dispatcher re-reads `Appointment.status` and deletes the external event when it sees `cancelled`. |
+| `appointment.status_changed` | `events.CalendarSyncHandlers.on_appointment_status_changed` | Transactional (`db=`) | **Added 2026-12-19 (GitHub #71, DF-70)** — see below; same mark-pending effect as `appointment.updated`. |
 
-Deliberately **not** subscribed: `appointment.status_changed` (published
-without `db=` — own-session is fine, but every status transition this
-module cares about already has its own specific event above) and
-`appointment.cabinet_changed` (an internal scheduling detail with no
+**Correction, 2026-12-19 (GitHub #70, DF-69):** `appointment.updated`/`appointment.status_changed`
+were originally own-session, reasoned as safe because "the appointment row already exists from an
+earlier, already-committed request." True for the row's existence, not for the specific edit the
+event describes (e.g. a professional reassignment) — `agenda.update_appointment`/`transition`
+flush that change into their own session but do not commit before publishing, so an own-session
+handler opened an independent connection and, under READ COMMITTED, read the PREVIOUS committed
+`professional_id`: it could delete the old professional's event without ever creating the new
+one's. Both handlers and both `agenda/service.py` publish call sites are now transactional,
+reusing the publisher's own session — see `events.py`'s module docstring and
+`test_reassignment_queues_the_new_professional_before_any_commit` in
+`tests/modules/calendar_sync/test_events.py`.
+
+**Correction, 2026-12-19 (GitHub #71, DF-70):** this module now DOES subscribe to
+`appointment.status_changed` — the line below describing it as deliberately skipped was wrong in
+one specific case: a request that submits a new `start_time` *and* a status change together (e.g.
+a reschedule bundled with confirmation) makes `update_appointment` take the `transition()` branch
+*exclusively*, so `appointment.updated` (the event this module otherwise relies on for a
+reschedule) is never published for that request at all — only the generic `status_changed` event,
+which always carries the fresh `start_time`. Subscribing unconditionally (not trying to detect
+"did a calendar-relevant field actually change") is the same always-safe-to-requeue shape
+`on_appointment_updated` already uses, and carries no duplicate-notification risk: marking a
+mapping `pending` only affects the *external* calendar outbox, never `notifications` (which
+doesn't subscribe to this event), and re-marking an already-`pending` row (e.g. one a concurrent
+cancellation already touched) is a no-op, not a second row. Cancellation precedence is unaffected
+— the dispatcher still decides create/update/delete from the appointment's *live* `status` at
+dispatch time, never from which event triggered the reconciliation.
+
+`appointment.cabinet_changed` stays deliberately unsubscribed (an internal scheduling detail with no
 useful external-calendar projection in v1).
 
 ## Lifecycle
@@ -72,10 +97,20 @@ useful external-calendar projection in v1).
 - `installable=True`, `auto_install=False`, `removable=True`.
 - Own Alembic branch `calendar_sync` (`calsync_0001`).
 - `get_scheduled_jobs()` registers `calendar_sync_dispatch_outbox` (every
-  30s) — drains pending/failed `CalendarEventMapping` rows with
-  `FOR UPDATE SKIP LOCKED` batching, same shape as
-  `integrations.gateway.WebhookGateway.dispatch_outbox` /
-  `whatsapp_kapso.service.KapsoService.process_staged_events`.
+  30s) — drains pending/failed `CalendarEventMapping` rows.
+  **Corrected, GitHub #73 (DF-72):** this no longer claims a whole batch
+  under one `FOR UPDATE SKIP LOCKED` SELECT held across per-row commits —
+  that shape (still used by `integrations.gateway.WebhookGateway
+  .dispatch_outbox` / `whatsapp_kapso.service.KapsoService
+  .process_staged_events`, not touched by this fix) let a commit on row 1
+  release the lock on every other row in the same batch before this
+  worker's own loop reached them, so a second concurrent dispatch tick
+  could grab — and a crashed/slow worker's own loop could then still
+  blindly re-dispatch — a row with no actual lock protecting it.
+  `dispatch_pending` now only lists unlocked candidate ids, then
+  `_claim_and_dispatch_one` re-claims (`FOR UPDATE SKIP LOCKED`,
+  re-checking eligibility) each one fresh, immediately before dispatching
+  and committing it — see that method's own docstring.
 
 ## Data model
 
@@ -167,6 +202,22 @@ feature is affected either way.
 - A cancelled appointment's mapping ends in `skipped`, not `synced` —
   there is nothing left to keep in sync once the external event is
   deleted.
+- **Reconnecting a disconnected (or errored) connection reopens every one
+  of its existing mappings to `pending` (GitHub #107, DF-106).**
+  `complete_connect` captures whether the connection was already
+  `connected` *before* any mutation; on a transition into `connected`
+  from anything else, it bulk-updates every `CalendarEventMapping` for
+  that connection that isn't already `pending`/`failed` back to
+  `pending` (reset `attempts`/`last_error`), in the same transaction as
+  the reconnect itself. Needed because `mark_pending_for_appointment`
+  deliberately excludes a `disconnected` connection from the set it
+  reopens — so an appointment cancelled or reassigned while this account
+  was offline left its mapping frozen (`synced`/`skipped`) with nothing
+  to re-evaluate it until some *unrelated* future edit on the same
+  appointment happened to touch it. This reconciliation step is DB-only
+  (no network call, same contract as `mark_pending_for_appointment`
+  itself) — the next scheduled dispatch tick does the actual provider
+  calls against each mapping's now-current, live appointment state.
 - See `docs/adr/0045-calendar-sync-one-way.md` for why two-way sync is out
   of scope, and what it would require.
 

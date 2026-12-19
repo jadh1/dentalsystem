@@ -52,6 +52,15 @@ async def get_local_email_usage(
                 CommunicationMessage.clinic_id == clinic_id,
                 CommunicationMessage.channel == "email",
                 CommunicationMessage.created_at >= since,
+                # GitHub #91 (DF-90): this query didn't exclude template
+                # test-sends, while NotificationService.message_counts_
+                # by_status (the exact same table, feeding integration
+                # health) already does — the same test email inflated
+                # GET /email-usage's sent/failed counts without moving
+                # the integration-health picture at all. Same exclusion,
+                # same reasoning: a test-send is real provider traffic
+                # but must never inflate operational usage reporting.
+                CommunicationMessage.is_test_send.is_(False),
             )
             .group_by(CommunicationMessage.status)
         )

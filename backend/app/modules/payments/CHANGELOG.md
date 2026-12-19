@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(GitHub #63, DF-62): `GET /{payment_id}/receipt` always defaulted to Spanish regardless of
+  the clinic's own language, while the emailed copy of the same receipt
+  (`notifications.handlers.on_payment_recorded`) already resolved the clinic's communication
+  locale — the same payment rendered two different languages depending on which path produced
+  it. `locale` is now optional; when omitted, a new `_resolve_receipt_locale` helper falls back
+  to the clinic's own `communication_language` setting (the `Clinic` row is already loaded in
+  the route, so no duplicate query — payments cannot import notifications' own resolver, ADR
+  0010/0003). An explicit `?locale=` still overrides it. Filename prefix changed from the
+  Spanish-only `recibo_` to the neutral `receipt_`.
+
 - fix(GitHub #21, DF-20 · FIN-16 follow-up): `on_treatment_performed` subtracted what sessions
   already booked from the treatment event's own raw, undiscounted `price_snapshot` — but
   sessions book the *discounted* accepted total (`treatment_plan._reprice_sessions` scales them

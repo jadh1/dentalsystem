@@ -7,16 +7,26 @@ reacts via the event bus, per ADR 0003).
 Per the ADR 0019 audit in `docs/technical/creating-modules.md` §6:
 
 - `appointment.scheduled` / `appointment.cancelled` (the specific status
-  event) are published WITH `db=` by `agenda/service.py` — the appointment
-  row this module's `CalendarEventMapping.appointment_id` FK points at is
-  brand-new (scheduled) or was just re-flushed (cancelled) in the
-  publisher's own, not-yet-committed transaction. An own-session handler
-  could not even see that row from a second connection, so these two MUST
-  be transactional.
-- `appointment.updated` is published WITHOUT `db=` by `agenda/service.py`
-  (a plain field edit, not a status transition) — the appointment row it
-  points at already exists from an earlier, already-committed request, so
-  an own-session handler is fine and is what's used here.
+  event) / `appointment.updated` / `appointment.status_changed` are all
+  published WITH `db=` by `agenda/service.py` — every one of them fires
+  right after a `db.flush()` of the field(s) it describes, inside the
+  publisher's own, not-yet-committed transaction. All four handlers here
+  are therefore transactional (`db=` parameter), sharing that session.
+
+  **Corrected, GitHub #70 (DF-69):** this module used to treat
+  `appointment.updated` as safe to read own-session, reasoning "the
+  appointment row already exists from an earlier, already-committed
+  request." That's true for the row's *existence* but not for the
+  *specific edit this event describes* — e.g. a professional
+  reassignment. An own-session handler opens an independent connection,
+  which under READ COMMITTED sees only the previously *committed*
+  values, not what the publisher just flushed — so reading
+  `professional_id` there raced the publisher's eventual commit and
+  could see the OLD professional, deleting that professional's event
+  without ever creating the new one's. Transactional dispatch (this
+  module reusing the publisher's own session) closes that race: by the
+  time `_mark_pending` runs, the flush is already visible on the shared
+  connection.
 
 One-way, outbound-only sync (ADR 0045): these handlers only ever mark a
 mapping row `pending`. They never read from the external calendar.
@@ -42,7 +52,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import async_session_maker
 from app.modules.agenda.models import Appointment
 
 from .service import CalendarSyncService
@@ -100,16 +109,50 @@ class CalendarSyncHandlers:
             await _mark_pending(data, db=db, event_name="appointment.cancelled")
 
     @staticmethod
-    async def on_appointment_updated(data: dict[str, Any]) -> None:
-        """Own-session (ADR 0019): a plain field edit, not a status
-        transition — the appointment row already exists from an earlier,
-        already-committed request. A tick-level failure here is logged and
-        swallowed (own-session contract), never propagated."""
-        try:
-            async with async_session_maker() as db:
-                await _mark_pending(data, db=db, event_name="appointment.updated")
-                await db.commit()
-        except Exception as exc:  # noqa: BLE001 — own-session handler, never raise
-            logger.error(
-                "calendar_sync: appointment.updated handler failed: %s", exc, exc_info=True
-            )
+    async def on_appointment_updated(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Transactional (ADR 0019), corrected GitHub #70 (DF-69): a plain
+        field edit (e.g. a professional reassignment) is flushed but not
+        yet committed in the publisher's own transaction when this fires.
+        An own-session handler would open an independent connection and,
+        under READ COMMITTED, read the PREVIOUS committed `professional_id`
+        — reconciling against the professional this appointment no longer
+        belongs to. Reusing the publisher's session (same shape as
+        `on_appointment_scheduled`/`on_appointment_cancelled` above) sees
+        the live, in-transaction value instead. Best-effort via a
+        savepoint — a malformed payload or DB hiccup here must not fail
+        the publisher's update request."""
+        async with db.begin_nested():
+            await _mark_pending(data, db=db, event_name="appointment.updated")
+
+    @staticmethod
+    async def on_appointment_status_changed(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """GitHub #71 (DF-70): a request that submits a new start_time
+        and a status change (e.g. confirmation) together takes
+        ``update_appointment``'s ``transition()`` branch exclusively —
+        ``appointment.updated`` (what this module otherwise relies on for
+        a reschedule) is never published for that request, only the
+        generic ``appointment.status_changed`` plus the specific status
+        event. Without this handler the new start_time silently never
+        reached the outbox, leaving the provider showing the old slot.
+
+        Subscribing to the generic event (published on every transition,
+        regardless of which other fields also changed) queues
+        reconciliation unconditionally rather than trying to detect
+        "did a calendar-relevant field actually change" here — the same
+        always-safe-to-requeue shape ``on_appointment_updated`` already
+        uses. This never risks a duplicate patient-facing message:
+        marking a mapping ``pending`` only affects the *external*
+        calendar sync outbox, never the ``notifications`` module (which
+        does not subscribe to this event at all) — and re-marking an
+        already-`pending` row (e.g. a cancellation already handled by
+        ``on_appointment_cancelled``) is a no-op, not a second row.
+        Cancellation precedence is unaffected: the dispatcher still
+        decides create/update/delete from the appointment's live
+        ``status`` at dispatch time, never from which event triggered
+        the reconciliation.
+
+        Transactional (ADR 0019), corrected GitHub #70 (DF-69) alongside
+        ``on_appointment_updated`` above — same same-session-race reasoning
+        (e.g. a reassignment bundled with a status transition)."""
+        async with db.begin_nested():
+            await _mark_pending(data, db=db, event_name="appointment.status_changed")

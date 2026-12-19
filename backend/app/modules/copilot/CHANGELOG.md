@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix(GitHub #111, DF-110): `copilot_integration_health`'s `configured` field required a
+  clinic-level encrypted API key unconditionally — an admin who explicitly selected a keyless
+  provider (Ollama) or who relies on this deployment's own managed/shared OpenRouter credentials
+  (the centrally-funded architecture) saw "No API key configured" after a perfectly valid
+  selection, as if they needed to add one. Now mirrors `router.list_providers`' own per-provider
+  precedence (keyless, or a deployment-wide key, or the clinic's own) for whichever provider the
+  clinic has actually selected. A clinic that has never touched copilot settings at all still
+  reports `not_configured`, unchanged.
+
 - fix(CUR-02, financial architecture program F1): the frontend's
   `useCopilotFormat().money()` built its own `Intl.NumberFormat` with a
   hardcoded `currency = 'EUR'` default — `CopilotPending.vue` always hit

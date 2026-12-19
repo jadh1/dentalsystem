@@ -186,15 +186,29 @@ class SMTPProvider(EmailProvider):
                     extra={"message_id": msg_id_header},
                 )
 
-                return EmailResult(
+                result = EmailResult(
                     status=EmailStatus.SUCCESS,
                     provider=self.name,
                     message_id=msg_id_header or message_id,
                     sent_at=datetime.now(UTC),
                 )
-
             finally:
-                server.quit()
+                # GitHub #90 (DF-89): server.quit() used to run inside a
+                # `finally` attached to the same `try` that returned
+                # SUCCESS — a QUIT-time exception (e.g. the server
+                # already dropped the connection) replaced the pending
+                # return, falling through to the outer except blocks and
+                # reporting FAILED even though sendmail() had already
+                # succeeded. The outbox then retried, resending mail the
+                # server already accepted. Teardown failures are now
+                # caught and logged separately; they never change an
+                # already-accepted submission's outcome.
+                try:
+                    server.quit()
+                except Exception as exc:  # noqa: BLE001 — cleanup-only, never the real outcome
+                    logger.warning(f"SMTP QUIT failed during cleanup: {exc}")
+
+            return result
 
         except smtplib.SMTPAuthenticationError as e:
             logger.error(f"SMTP authentication failed: {e}")

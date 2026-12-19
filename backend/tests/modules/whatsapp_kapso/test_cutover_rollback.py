@@ -100,9 +100,18 @@ async def test_concurrent_status_update_race_publishes_the_event_exactly_once(
 
 @pytest.mark.asyncio
 async def test_distinct_transitions_still_each_publish_once(test_patient, monkeypatch):
-    """The fix must not over-correct into suppressing LEGITIMATE distinct
-    transitions (delivered, then later read) — only an actual no-op
-    re-application of the same status should be silenced."""
+    """Corrected 2026-12-19 (GitHub #121, DF-118): this test used to
+    assert that a delivered -> read progression published
+    NOTIFICATION_DELIVERED twice (once per transition) and called that
+    the correct behavior to protect. It wasn't — that double-publish
+    for one message's single delivery fact is exactly the defect #121
+    fixed (a subscriber counting deliveries from events would
+    overcount). The real, still-correct distinction this test exists
+    to protect is narrower: the race-condition fix above (duplicate
+    identical-status webhooks collapse to one publish) must not
+    *also* suppress the message's one genuine delivery-fact event —
+    read is still represented, just via msg.status/read_at rather than
+    a second NOTIFICATION_DELIVERED publish."""
     sent = CommunicationMessage(
         clinic_id=test_patient.clinic_id,
         channel="whatsapp",
@@ -138,7 +147,22 @@ async def test_distinct_transitions_still_each_publish_once(test_patient, monkey
             db, test_patient.clinic_id, "wamid.distinct.1", "read"
         )
 
-    assert publish_calls == ["delivered", "read"]
+    # One delivery fact, published on the first transition into
+    # delivered-or-read — the later read progression on an
+    # already-delivered message is not a second delivery event.
+    assert publish_calls == ["delivered"]
+
+    async with async_session_maker() as check_db:
+        refreshed = (
+            await check_db.execute(
+                select(CommunicationMessage).where(
+                    CommunicationMessage.provider_message_id == "wamid.distinct.1"
+                )
+            )
+        ).scalar_one()
+        # read is still represented — just not via a second publish.
+        assert refreshed.status == "read"
+        assert refreshed.read_at is not None
 
 
 # --------------------------------------------------------------------------- #

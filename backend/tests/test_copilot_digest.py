@@ -391,6 +391,79 @@ async def test_digest_is_durably_enqueued_through_the_gateway(
 
 
 @pytest.mark.asyncio
+async def test_digest_subject_survives_an_active_template_override(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic, monkeypatch
+) -> None:
+    """GitHub #96 (DF-95): dispatch_outbox's OutboundMessage construction
+    used to pick template.subject whenever an active DB template
+    override existed for copilot_morning_digest, discarding the digest
+    task's own explicit, per-locale, per-clinic-name subject entirely —
+    breaking enqueue()'s own documented caller-precedence promise for
+    exactly the caller it exists for. Asserting against
+    CommunicationMessage.subject alone would not catch this: that column
+    is set once at enqueue time and never touched by the buggy line —
+    only the OutboundMessage actually handed to the email adapter
+    carried the wrong subject. Capture the real outbound subject by
+    intercepting email_service.send_templated, the actual send-time
+    boundary."""
+    from uuid import UUID
+
+    import app.core.email.service as email_service_module
+    from app.core.email.providers.base import EmailResult, EmailStatus
+    from app.modules.copilot.tasks import _SUBJECT
+    from app.modules.notifications.gateway import NotificationGateway
+    from app.modules.notifications.models import CommunicationMessage, NotificationTemplate
+
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    user_id = me.json()["data"]["user"]["id"]
+    await _set_clinic_tz(db_session, test_clinic.id, "UTC")
+    await CopilotSettingsService.update(
+        db_session,
+        test_clinic.id,
+        {"digest_enabled": True, "digest_hour": 8},
+        acting_user_id=UUID(user_id),
+    )
+    db_session.add(
+        NotificationTemplate(
+            clinic_id=test_clinic.id,
+            channel="email",
+            template_key="copilot_morning_digest",
+            locale="es",
+            subject="WRONG — this template subject must never be sent",
+            body_html="<p>override</p>",
+        )
+    )
+    await db_session.commit()
+
+    captured_subjects: list[str] = []
+
+    async def _capture(*args, **kwargs):
+        captured_subjects.append(kwargs.get("subject"))
+        return EmailResult(status=EmailStatus.SUCCESS, provider="console")
+
+    monkeypatch.setattr(email_service_module.email_service, "send_templated", _capture)
+
+    await send_morning_digests(datetime(2032, 1, 5, 8, 0, tzinfo=UTC))
+
+    msg = (
+        await db_session.execute(
+            select(CommunicationMessage).where(
+                CommunicationMessage.clinic_id == test_clinic.id,
+                CommunicationMessage.template_key == "copilot_morning_digest",
+            )
+        )
+    ).scalar_one()
+    expected_subject = _SUBJECT["es"].format(clinic_name=test_clinic.name)
+    assert msg.subject == expected_subject
+
+    await NotificationGateway.dispatch_outbox(db_session)
+    await db_session.commit()
+
+    assert captured_subjects == [expected_subject]
+    assert "WRONG" not in captured_subjects[0]
+
+
+@pytest.mark.asyncio
 async def test_digest_double_fire_is_deduplicated_not_doubled(
     db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic
 ) -> None:

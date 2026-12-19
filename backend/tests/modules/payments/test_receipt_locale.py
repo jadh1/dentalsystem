@@ -1,0 +1,139 @@
+"""GitHub #63 (DF-62): the downloaded receipt must resolve the clinic's
+own language the same way the emailed copy already does
+(``notifications.service.resolve_clinic_communication_locale``), instead
+of always defaulting to Spanish — the same payment used to render two
+different languages depending on which path produced the PDF.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth.models import Clinic, User
+from app.modules.patients.models import Patient
+from app.modules.payments.models import Payment
+from app.modules.payments.receipt import PaymentReceiptService
+from app.modules.payments.router import _resolve_receipt_locale
+
+
+async def _patient(db: AsyncSession, clinic: Clinic) -> Patient:
+    patient = Patient(
+        id=uuid4(), clinic_id=clinic.id, first_name="Ana", last_name="Test", status="active"
+    )
+    db.add(patient)
+    await db.flush()
+    return patient
+
+
+async def _payment(db: AsyncSession, clinic: Clinic, patient: Patient) -> Payment:
+    recorded_by = (await db.execute(select(User.id))).scalars().first()
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=clinic.id,
+        patient_id=patient.id,
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="card",
+        payment_date=date(2026, 12, 18),
+        recorded_by=recorded_by,
+    )
+    db.add(payment)
+    await db.flush()
+    return payment
+
+
+class _FakeClinic:
+    def __init__(self, settings: dict | None):
+        self.settings = settings
+
+
+def test_explicit_locale_always_wins():
+    assert _resolve_receipt_locale("en", _FakeClinic({"communication_language": "fr"})) == "en"
+
+
+def test_falls_back_to_clinic_communication_language_when_no_override():
+    assert _resolve_receipt_locale(None, _FakeClinic({"communication_language": "fr"})) == "fr"
+
+
+def test_falls_back_to_es_when_clinic_has_no_setting():
+    assert _resolve_receipt_locale(None, _FakeClinic({})) == "es"
+    assert _resolve_receipt_locale(None, _FakeClinic(None)) == "es"
+
+
+def test_falls_back_to_es_when_clinic_is_none():
+    assert _resolve_receipt_locale(None, None) == "es"
+
+
+@pytest.mark.asyncio
+async def test_download_endpoint_uses_clinic_locale_when_no_override_given(
+    db_session: AsyncSession, test_clinic: Clinic, auth_headers: dict, client
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    payment = await _payment(db_session, test_clinic, patient)
+    test_clinic.settings = {"communication_language": "fr"}
+    await db_session.commit()
+
+    captured: dict = {}
+    original = PaymentReceiptService.generate_pdf
+
+    async def _capture(payment_, clinic_, patient_, *, locale):
+        captured["locale"] = locale
+        return await original(payment_, clinic_, patient_, locale=locale)
+
+    PaymentReceiptService.generate_pdf = staticmethod(_capture)
+    try:
+        resp = await client.get(f"/api/v1/payments/{payment.id}/receipt", headers=auth_headers)
+    finally:
+        PaymentReceiptService.generate_pdf = staticmethod(original)
+
+    assert resp.status_code == 200, resp.text
+    assert captured["locale"] == "fr"
+
+
+@pytest.mark.asyncio
+async def test_download_endpoint_explicit_locale_overrides_clinic_setting(
+    db_session: AsyncSession, test_clinic: Clinic, auth_headers: dict, client
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    payment = await _payment(db_session, test_clinic, patient)
+    test_clinic.settings = {"communication_language": "fr"}
+    await db_session.commit()
+
+    resp = await client.get(
+        f"/api/v1/payments/{payment.id}/receipt?locale=en", headers=auth_headers
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize("locale", ["en", "fr", "ar", "es"])
+def test_rendered_labels_match_requested_locale(locale: str) -> None:
+    """Downloaded-vs-emailed parity: both paths call the same
+    PaymentReceiptService._generate_html with the resolved locale, so
+    asserting here that each supported locale actually renders its own
+    labels (not a silent Spanish fallback) covers both call sites."""
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=uuid4(),
+        patient_id=uuid4(),
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="card",
+        payment_date=date(2026, 12, 18),
+    )
+    html = PaymentReceiptService._generate_html(payment, None, None, locale)
+
+    expected_title = {
+        "es": "Recibo de pago",
+        "en": "Payment receipt",
+        "fr": "Reçu de paiement",
+        "ar": "إيصال الدفع",
+    }[locale]
+    assert expected_title in html

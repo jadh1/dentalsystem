@@ -28,6 +28,20 @@ from .router import router
 _SUBSCRIBED = [
     # Agenda (incl. the dynamic status-map publishes in agenda/service.py)
     EventType.APPOINTMENT_SCHEDULED,
+    # GitHub #82 (DF-81): a plain field edit — most importantly a
+    # reschedule — now always publishes with db=db (GitHub #70, DF-69
+    # closed the one own-session publish site this was previously
+    # excluded for), so it qualifies for this module's transactional-only
+    # subscription set. Without this, a confirmed working-hours override
+    # on a RESCHEDULE left no audit trail at all — only the create path
+    # (appointment.scheduled) was ever journaled, so a visit moved outside
+    # hours after booking had no record of who authorized it or why. See
+    # docs/technical/activity_journal/events.md for the full inclusion
+    # rationale; appointment.status_changed/cabinet_changed stay excluded
+    # — not because they're non-transactional (status_changed is too, as
+    # of the same fix) but because subscribing to it would duplicate the
+    # entry the specific per-status events below already record.
+    EventType.APPOINTMENT_UPDATED,
     EventType.APPOINTMENT_CONFIRMED,
     EventType.APPOINTMENT_CHECKED_IN,
     EventType.APPOINTMENT_IN_TREATMENT,

@@ -20,6 +20,7 @@
     "viewPayload": "View details",
     "events": {
       "appointment_scheduled": "Appointment scheduled",
+      "appointment_updated": "Appointment updated",
       "appointment_confirmed": "Appointment confirmed",
       "appointment_checked_in": "Appointment checked in",
       "appointment_in_treatment": "Appointment in treatment",

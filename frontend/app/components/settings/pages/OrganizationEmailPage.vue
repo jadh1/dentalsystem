@@ -98,6 +98,7 @@ async function onSave() {
 
     <form
       v-else
+      method="post"
       class="space-y-6"
       @submit.prevent="onSave"
     >

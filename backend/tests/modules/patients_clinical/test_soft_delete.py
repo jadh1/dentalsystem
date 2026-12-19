@@ -131,6 +131,64 @@ async def test_archived_allergy_stops_alerting(db_session, test_patient):
 
 
 @pytest.mark.asyncio
+async def test_critical_disease_alerts_without_any_medical_context_row(db_session, test_patient):
+    """GitHub #65 (DF-64): a standalone systemic disease (created without
+    ever touching MedicalContext — the individual-entry path, unlike
+    bulk history replacement which always creates one) used to vanish
+    from compute_alerts entirely, because the function returned early
+    whenever context was None, before the critical-disease loop ran."""
+    assert (
+        await PatientsClinicalService.get_medical_context(
+            db_session, test_patient.clinic_id, test_patient.id
+        )
+        is None
+    )
+
+    disease = await PatientsClinicalService.create_systemic_disease(
+        db_session,
+        test_patient.clinic_id,
+        test_patient.id,
+        {"name": "Diabetes", "is_critical": True},
+    )
+
+    alerts = await PatientsClinicalService.compute_alerts(
+        db_session, test_patient.clinic_id, test_patient.id
+    )
+    disease_alerts = [a for a in alerts if a["type"] == "systemic_disease"]
+    assert len(disease_alerts) == 1
+    assert disease_alerts[0]["title"] == "Diabetes"
+
+    # Creating an (empty) context afterward must not change the count —
+    # still exactly one alert, not a duplicate.
+    await PatientsClinicalService.upsert_medical_context(
+        db_session, test_patient.clinic_id, test_patient.id, {}, None
+    )
+    alerts_after_context = await PatientsClinicalService.compute_alerts(
+        db_session, test_patient.clinic_id, test_patient.id
+    )
+    assert len([a for a in alerts_after_context if a["type"] == "systemic_disease"]) == 1
+
+    # A non-critical disease still never alerts, context or not.
+    await PatientsClinicalService.create_systemic_disease(
+        db_session,
+        test_patient.clinic_id,
+        test_patient.id,
+        {"name": "Asma leve", "is_critical": False},
+    )
+    alerts_with_noncritical = await PatientsClinicalService.compute_alerts(
+        db_session, test_patient.clinic_id, test_patient.id
+    )
+    assert len([a for a in alerts_with_noncritical if a["type"] == "systemic_disease"]) == 1
+
+    # Archiving the critical disease silences it, same as allergies above.
+    await PatientsClinicalService.delete_systemic_disease(db_session, disease)
+    alerts_after_archive = await PatientsClinicalService.compute_alerts(
+        db_session, test_patient.clinic_id, test_patient.id
+    )
+    assert not any(a["type"] == "systemic_disease" for a in alerts_after_archive)
+
+
+@pytest.mark.asyncio
 async def test_contact_upsert_revives_archived_row(db_session, test_patient):
     """1:1 contacts reuse the PK row: delete then upsert reactivates it."""
     contact = await PatientsClinicalService.upsert_emergency_contact(

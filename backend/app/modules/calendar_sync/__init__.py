@@ -72,6 +72,11 @@ class CalendarSyncModule(BaseModule):
             "appointment.scheduled": CalendarSyncHandlers.on_appointment_scheduled,
             "appointment.updated": CalendarSyncHandlers.on_appointment_updated,
             "appointment.cancelled": CalendarSyncHandlers.on_appointment_cancelled,
+            # GitHub #71 (DF-70): a combined reschedule + status change
+            # (e.g. confirmation) only ever publishes the generic
+            # status_changed event, never appointment.updated — see
+            # events.py's own docstring on this handler.
+            "appointment.status_changed": CalendarSyncHandlers.on_appointment_status_changed,
         }
 
     def get_scheduled_jobs(self) -> list[ScheduledJob]:

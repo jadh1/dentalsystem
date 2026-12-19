@@ -403,51 +403,59 @@ class PatientsClinicalService:
                     }
                 )
 
-        if context is None:
-            return alerts
+        # GitHub #65 (DF-64): a standalone systemic disease (created
+        # without ever touching MedicalContext — router.py's individual
+        # entry path, vs. bulk history replacement which always creates
+        # one) used to disappear from the alert summary entirely,
+        # because this function returned here before the critical
+        # disease loop below ever ran. Context-specific checks
+        # (pregnancy/lactating/anticoagulants/anesthesia) are the only
+        # things that actually need a context row — the disease loop
+        # (like the allergy loop above) reads its own table directly and
+        # must run independently of whether context exists.
+        if context is not None:
+            if context.is_pregnant:
+                week = context.pregnancy_week
+                alerts.append(
+                    {
+                        "type": "pregnancy",
+                        "severity": "high",
+                        "title": f"Embarazada{f' ({week} semanas)' if week else ''}",
+                        "details": None,
+                    }
+                )
 
-        if context.is_pregnant:
-            week = context.pregnancy_week
-            alerts.append(
-                {
-                    "type": "pregnancy",
-                    "severity": "high",
-                    "title": f"Embarazada{f' ({week} semanas)' if week else ''}",
-                    "details": None,
-                }
-            )
+            if context.is_lactating:
+                alerts.append(
+                    {
+                        "type": "lactating",
+                        "severity": "medium",
+                        "title": "En período de lactancia",
+                        "details": None,
+                    }
+                )
 
-        if context.is_lactating:
-            alerts.append(
-                {
-                    "type": "lactating",
-                    "severity": "medium",
-                    "title": "En período de lactancia",
-                    "details": None,
-                }
-            )
+            if context.is_on_anticoagulants:
+                med = context.anticoagulant_medication
+                inr = context.inr_value
+                alerts.append(
+                    {
+                        "type": "anticoagulant",
+                        "severity": "critical",
+                        "title": f"Anticoagulantes{f': {med}' if med else ''}",
+                        "details": f"INR: {inr}" if inr else None,
+                    }
+                )
 
-        if context.is_on_anticoagulants:
-            med = context.anticoagulant_medication
-            inr = context.inr_value
-            alerts.append(
-                {
-                    "type": "anticoagulant",
-                    "severity": "critical",
-                    "title": f"Anticoagulantes{f': {med}' if med else ''}",
-                    "details": f"INR: {inr}" if inr else None,
-                }
-            )
-
-        if context.adverse_reactions_to_anesthesia:
-            alerts.append(
-                {
-                    "type": "anesthesia_reaction",
-                    "severity": "critical",
-                    "title": "Reacción adversa a anestesia",
-                    "details": context.anesthesia_reaction_details,
-                }
-            )
+            if context.adverse_reactions_to_anesthesia:
+                alerts.append(
+                    {
+                        "type": "anesthesia_reaction",
+                        "severity": "critical",
+                        "title": "Reacción adversa a anestesia",
+                        "details": context.anesthesia_reaction_details,
+                    }
+                )
 
         for disease in diseases:
             if disease.is_critical:

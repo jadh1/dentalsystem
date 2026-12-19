@@ -90,8 +90,23 @@ class EmailAdapter:
                     retry_after_seconds = float(retry_after)
                 except (TypeError, ValueError):
                     retry_after_seconds = None
+        # GitHub #94 (DF-93): EmailStatus.SUCCESS always mapped to
+        # SendStatus.SENT regardless of which provider produced it — the
+        # console provider's "success" is only a local log render (dev
+        # misconfiguration or deliberate dev-mode use), never a real
+        # transmission, so it could look like a genuinely sent email in
+        # the outbox/audit trail. Same distinction sms_gateway's adapter
+        # already makes for its own simulated backend (SendStatus.
+        # SIMULATED, bug A6) — console is unconditionally simulated
+        # (ConsoleProvider never makes a real network call), so no
+        # per-provider flag is needed, unlike sms_gateway's opt-in one.
+        status = (
+            SendStatus.SIMULATED
+            if result.provider == "console" and result.status == EmailStatus.SUCCESS
+            else _STATUS_MAP.get(result.status, SendStatus.FAILED)
+        )
         return AdapterResult(
-            status=_STATUS_MAP.get(result.status, SendStatus.FAILED),
+            status=status,
             provider=result.provider,
             provider_message_id=result.message_id,
             error_message=result.error_message,

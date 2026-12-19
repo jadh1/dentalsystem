@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- fix(GitHub #65, DF-64): `compute_alerts` returned early whenever a patient had no
+  `MedicalContext` row at all, *before* the critical-systemic-disease loop ran — so a disease
+  created via the standalone individual-entry path (which never creates a context row, unlike
+  bulk history replacement) could be recorded but silently missing from the alert summary.
+  Context-specific checks (pregnancy/lactating/anticoagulants/anesthesia) are still gated on
+  `context is not None`; the allergy and disease loops now run unconditionally, same as they
+  always read their own tables directly.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `LegalGuardianForm.vue`'s and `EmergencyContactForm.vue`'s relationship `USelect`s (each in a 2-col grid cell) were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.

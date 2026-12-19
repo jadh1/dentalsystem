@@ -161,6 +161,15 @@ class ResendProvider(EmailProvider):
                 f"to send from a non-production environment ({self._environment})."
             ),
             provider_metadata={"retryable": False, "reason": "recipient_not_allowlisted"},
+            # GitHub #92 (DF-91): provider_metadata["retryable"] alone
+            # never stopped retries — gateway.py only reads the
+            # top-level failure_classification field (same convention
+            # the auth-failure branch below already uses). Without it,
+            # a definitively blocked non-allowlisted recipient was
+            # retried as if transient, burning worker capacity on a
+            # request that will never reach a provider submission no
+            # matter how many times it's retried.
+            failure_classification="permanent",
         )
 
     async def send(self, message: EmailMessage, idempotency_key: str | None = None) -> EmailResult:
