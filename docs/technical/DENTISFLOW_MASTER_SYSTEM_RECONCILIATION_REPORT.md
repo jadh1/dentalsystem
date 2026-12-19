@@ -5833,8 +5833,13 @@ approval") — each is recorded for its own responsible phase.
 - **Location**: `docker compose exec -T backend python -m pytest -q`, run against this
   session's `dentalpin-backend-1` container.
 - **Reproduction evidence**: reproduced twice, independently, stopping at the same point both
-  times (test-execution position 3132 of 3909 selected tests, ≈81–82%). `docker inspect
-  dentalpin-backend-1 --format '{{.State.OOMKilled}}'` → `true` after the second run;
+  times (test-execution position 3132 of 3909 selected tests, ≈81–82%). Running:
+
+  ```bash
+  docker inspect dentalpin-backend-1 --format '{{.State.OOMKilled}}'
+  ```
+
+  returned `true` after the second run;
   `dmesg` on the host shows the kernel cgroup OOM killer firing against this exact container's
   cgroup (`task_memcg=.../docker/<this container's id>`), killing `pid=6334 (python)` at
   `anon-rss:1804660kB` (~1.8GiB) — consistent with the **locally-scoped**
