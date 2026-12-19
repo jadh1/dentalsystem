@@ -1144,6 +1144,20 @@ class NotificationGateway:
         The concurrent-duplicate `IntegrityError` guard then re-raises
         instead of swallowing it, since there's no commit boundary here to
         roll back to — the caller's own `SAVEPOINT` handles that.
+
+        **``commit=False`` does NOT publish ``NOTIFICATION_REPLY_RECEIVED``
+        (fixed 2026-12-19, GitHub #120, DF-117).** `patient_timeline`'s own
+        subscriber for this event is deliberately own-session (ADR 0019) —
+        it opens its own session and commits a durable outbox row
+        immediately, independent of this call's caller. Publishing inline
+        here, before the caller's own wider transaction (the `SAVEPOINT`
+        this flush lives inside) has actually committed, let a crash or a
+        genuine error *after* this call but *before* the caller's outer
+        commit roll back the `CommunicationMessage` row while the timeline
+        entry it pointed to had already landed durably — an orphaned
+        timeline entry with no matching source message. The caller is
+        responsible for calling ``publish_reply_received(msg)`` itself,
+        once it knows its own outer transaction actually committed.
         """
         key = dedup_key or provider_message_id
         if key:
@@ -1241,7 +1255,9 @@ class NotificationGateway:
             await db.execute(
                 update(NotificationPreference)
                 .where(NotificationPreference.id == prefs.id)
-                .values(last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred))
+                .values(
+                    last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred)
+                )
             )
         if commit:
             await db.commit()
@@ -1249,19 +1265,34 @@ class NotificationGateway:
             await db.flush()
         await db.refresh(msg)
 
+        if commit:
+            await NotificationGateway.publish_reply_received(msg)
+        return msg
+
+    @staticmethod
+    async def publish_reply_received(msg: CommunicationMessage) -> None:
+        """Publish ``NOTIFICATION_REPLY_RECEIVED`` for an already-durable inbound row.
+
+        Used internally by ``record_inbound_reply`` when ``commit=True``
+        (right after its own commit succeeds). A ``commit=False`` caller
+        (e.g. ``whatsapp_kapso.service.process_staged_events``, which runs
+        this inside a per-item `SAVEPOINT` of its own wider, batch-level
+        transaction) must call this itself, only once it knows its own
+        outer transaction has actually committed — see
+        ``record_inbound_reply``'s own docstring for why (GitHub #120).
+        """
         await event_bus.publish(
             EventType.NOTIFICATION_REPLY_RECEIVED,
             {
-                "clinic_id": str(clinic_id),
-                "patient_id": str(patient_id) if patient_id else None,
+                "clinic_id": str(msg.clinic_id),
+                "patient_id": str(msg.patient_id) if msg.patient_id else None,
                 "message_id": str(msg.id),
-                "channel": channel,
-                "from_address": from_address,
-                "reply_text": body,
-                "occurred_at": occurred.isoformat(),
+                "channel": msg.channel,
+                "from_address": msg.to_address,
+                "reply_text": msg.body_text,
+                "occurred_at": (msg.sent_at or msg.created_at).isoformat(),
             },
         )
-        return msg
 
     @staticmethod
     async def resolve_patient_by_phone(db: AsyncSession, clinic_id: UUID, phone: str):

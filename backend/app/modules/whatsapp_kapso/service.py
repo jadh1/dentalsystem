@@ -33,6 +33,8 @@ from .models import (
 )
 
 if TYPE_CHECKING:
+    from app.modules.notifications.models import CommunicationMessage
+
     # Deferred at runtime (imported inside RealOrganizationQuotaProvider
     # .check) to avoid a readiness<->service import cycle — readiness.py
     # already imports KapsoService from this module.
@@ -889,6 +891,19 @@ class KapsoService:
         block them from ever being recorded: they're durable after this
         tick's commit regardless of how many more times the still-bad
         item gets retried.
+
+        An inbound-reply item's ``NOTIFICATION_REPLY_RECEIVED`` publish is
+        deferred the same way, for the same reason (GitHub #120, DF-117):
+        ``_process_item`` returns the newly-recorded ``CommunicationMessage``
+        instead of publishing inline, collected into ``pending_reply_events``
+        and only published once *this whole tick's* ``db.commit()`` below
+        has actually succeeded. Publishing inline (inside the per-item
+        SAVEPOINT, before this function's own outer commit) would let
+        `patient_timeline`'s own-session subscriber durably record a
+        timeline entry that pointed at a `CommunicationMessage` row which
+        could still be rolled back by a later sibling's failure or a crash
+        before this tick's commit — an orphaned timeline entry with no
+        matching source message.
         """
         due = (
             select(
@@ -927,6 +942,7 @@ class KapsoService:
         )
 
         attempted = 0
+        pending_reply_events: list[CommunicationMessage] = []
         for event in rows:
             attempted += 1
             try:
@@ -962,7 +978,11 @@ class KapsoService:
                     # below runs, however many more times the still-bad
                     # item gets retried on future ticks.
                     async with db.begin_nested():
-                        await KapsoService._process_item(db, event.clinic_id, item, headers)
+                        reply_msg = await KapsoService._process_item(
+                            db, event.clinic_id, item, headers
+                        )
+                    if reply_msg is not None:
+                        pending_reply_events.append(reply_msg)
                 except Exception as exc:  # noqa: BLE001 — isolate one poisoned item
                     logger.error(
                         "processing failed for one item in staged whatsapp_kapso event %s: %s",
@@ -981,6 +1001,12 @@ class KapsoService:
                 event.processed_at = datetime.now(UTC)
                 event.error_message = None
         await db.commit()
+        # Only now that this tick's whole transaction is durably committed
+        # is it safe to tell patient_timeline's own-session subscriber
+        # about each inbound reply — see this function's own docstring and
+        # NotificationGateway.record_inbound_reply's (GitHub #120, DF-117).
+        for reply_msg in pending_reply_events:
+            await NotificationGateway.publish_reply_received(reply_msg)
         return attempted
 
     @staticmethod
@@ -1002,19 +1028,25 @@ class KapsoService:
     @staticmethod
     async def _process_item(
         db: AsyncSession, clinic_id: UUID, item: dict, headers: dict[str, str]
-    ) -> None:
+    ) -> CommunicationMessage | None:
+        """Returns a newly-recorded inbound-reply message, if this item was
+        one — ``None`` otherwise (identity-change/status items, or a
+        duplicate inbound reply). The caller (``process_staged_events``)
+        defers publishing ``NOTIFICATION_REPLY_RECEIVED`` for whatever this
+        returns until its own outer transaction has actually committed —
+        see that function's own docstring (GitHub #120, DF-117).
+        """
         event_type = item.get("type")
         if event_type == "whatsapp.contact.identity_changed":
             await KapsoService._handle_identity_changed(db, clinic_id, item)
-            return
+            return None
 
         message = item.get("message") or {}
         kapso = message.get("kapso") or {}
         direction = kapso.get("direction")
 
         if direction == "inbound":
-            await KapsoService._process_inbound_message(db, clinic_id, item, message, kapso)
-            return
+            return await KapsoService._process_inbound_message(db, clinic_id, item, message, kapso)
 
         status_value = kapso.get("status")
         wamid = message.get("id")
@@ -1025,6 +1057,7 @@ class KapsoService:
             await NotificationGateway.record_delivery_status(
                 db, clinic_id, wamid, status_value, commit=False
             )
+        return None
 
     @staticmethod
     async def _process_inbound_message(
@@ -1033,7 +1066,7 @@ class KapsoService:
         item: dict,
         message: dict,
         kapso: dict,
-    ) -> None:
+    ) -> CommunicationMessage | None:
         phone = message.get("from") or None
         # Per Kapso's documented BSUID match order, a phone-free payload
         # carries the identity in `from_user_id` instead.
@@ -1064,7 +1097,12 @@ class KapsoService:
 
         # commit=False: see the record_delivery_status call above — same
         # reasoning, this also runs inside process_staged_events' SAVEPOINT.
-        await NotificationGateway.record_inbound_reply(
+        # Its NOTIFICATION_REPLY_RECEIVED publish is deliberately NOT
+        # triggered here — see record_inbound_reply's own docstring and
+        # process_staged_events' (GitHub #120, DF-117). The returned
+        # message (None on a duplicate) is what the caller defers
+        # publishing for.
+        return await NotificationGateway.record_inbound_reply(
             db,
             clinic_id,
             channel="whatsapp",

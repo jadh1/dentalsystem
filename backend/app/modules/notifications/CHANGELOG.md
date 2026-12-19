@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- fix(#120): `NotificationGateway.record_inbound_reply(..., commit=False)` — used by
+  `whatsapp_kapso.service.process_staged_events`, which runs it inside its own per-item
+  `SAVEPOINT` — unconditionally published `NOTIFICATION_REPLY_RECEIVED` regardless of `commit`.
+  `patient_timeline`'s subscriber for that event is own-session (ADR 0019): it opens its own
+  session and durably commits a `patient_timeline_outbox` row immediately, independent of the
+  caller. A crash or a later sibling item's failure rolling back the SAVEPOINT (or the whole
+  tick, before `process_staged_events`' own final `db.commit()`) could therefore leave a
+  durably-recorded timeline entry pointing at a `CommunicationMessage` row that was never
+  actually committed — an orphaned history item with no matching source message. Fixed by
+  deferring the publish: `record_inbound_reply` only publishes inline when `commit=True`; a new
+  `NotificationGateway.publish_reply_received(msg)` lets a `commit=False` caller publish once it
+  knows its own outer transaction has actually committed.
+  `whatsapp_kapso.service.process_staged_events`/`_process_item`/`_process_inbound_message` now
+  thread the newly-recorded message back up through each per-item `SAVEPOINT`, collecting it into
+  `pending_reply_events` and publishing every one of them only after the tick's whole transaction
+  commits — correctly idempotent on replay, since a duplicate delivery's `record_inbound_reply`
+  call returns `None` (caught by the existing `dedup_key` check) and is never added to the list.
+  Regression: `tests/modules/whatsapp_kapso/test_inbound_reply_durable_publish.py` (rollback
+  leaves zero timeline footprint, a successful tick still publishes exactly once, and a
+  replayed/duplicated delivery publishes exactly once, not twice).
+
 - fix(#122): the appointment-reminder sweep (`tasks.py`) could enqueue a reminder for an
   appointment that a *concurrent* cancellation/reschedule committed between the sweep's own
   candidate query and its provider-facing `enqueue()` call — `on_appointment_cancelled`'s own
