@@ -9,6 +9,7 @@ import pytest_asyncio
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.email import EmailResult
 from app.core.email.providers.base import EmailMessage, EmailStatus
 from app.core.email.service import EmailAvailability, email_service
 from app.modules.notifications.channels import (
@@ -918,6 +919,48 @@ async def test_a1c_test_endpoint_uses_clinics_own_settings_not_global(db_session
         "someone@example.com", db_session, test_clinic.id
     )
     assert result.status == EmailStatus.SKIPPED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("locale", "expected_fragment"),
+    [
+        ("en", "Connection successful"),
+        ("fr", "Connexion réussie"),
+        ("ar", "تم الاتصال بنجاح"),
+        ("es", "¡Conexión exitosa!"),
+    ],
+)
+async def test_connection_test_email_renders_in_clinic_locale(
+    db_session, test_clinic, locale, expected_fragment, monkeypatch
+):
+    """GitHub #31 (DF-30, A1c-L): subject/HTML/text were hardcoded in
+    Spanish regardless of the clinic's own communication_language — an
+    admin couldn't use this to verify the patient-facing language."""
+    from sqlalchemy import text
+
+    import app.modules.notifications.service as service_module
+
+    await db_session.execute(
+        text("UPDATE clinics SET settings = :settings WHERE id = :id"),
+        {"settings": f'{{"communication_language": "{locale}"}}', "id": test_clinic.id},
+    )
+    await db_session.commit()
+
+    captured: list[EmailMessage] = []
+
+    async def _capture_send(message, **kwargs):
+        captured.append(message)
+        return EmailResult(status=EmailStatus.SUCCESS, provider="console")
+
+    monkeypatch.setattr(service_module.email_service, "send", _capture_send)
+
+    await NotificationService.test_email_connection(
+        "someone@example.com", db_session, test_clinic.id
+    )
+
+    assert len(captured) == 1
+    assert expected_fragment in captured[0].body_html
 
 
 @pytest.mark.asyncio

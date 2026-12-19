@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fix(GitHub #31, DF-30 · A1c-L): `test_email_connection`'s subject/HTML/text were hardcoded in
+  Spanish regardless of the clinic's configured `communication_language`, so an admin verifying
+  the connection couldn't use it to check the actual patient-facing language. Now resolves the
+  clinic's locale via `resolve_clinic_communication_locale` and renders from a new
+  `_TEST_CONNECTION_COPY` per-locale dict (es/en/fr/ar), same shape as
+  `payments.receipt._LABELS`.
+
 - fix(GitHub #33, DF-32 · A5-T): `get_or_create_clinic_settings`'s SAVEPOINT recovery was
   silently discarding the caller's earlier work in the same ambient transaction on a genuine
   concurrent-insert race — `db.add(settings)` happened before `begin_nested()` (so the

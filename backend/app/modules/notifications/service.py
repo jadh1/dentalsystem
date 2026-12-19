@@ -27,6 +27,39 @@ from .models import (
 # project's primary user base (Spain).
 DEFAULT_COMMUNICATION_LOCALE = "es"
 
+# Locale strings for NotificationService.test_email_connection (GitHub #31,
+# DF-30 · A1c-L). Same per-locale-dict shape as payments.receipt._LABELS.
+_TEST_CONNECTION_COPY: dict[str, dict[str, str]] = {
+    "es": {
+        "subject": "Test de conexión de email",
+        "heading": "¡Conexión exitosa!",
+        "intro": "Este es un email de prueba de {product}.",
+        "body": "Si has recibido este mensaje, la configuración de email está funcionando correctamente.",
+        "footer": "Enviado desde {product}",
+    },
+    "en": {
+        "subject": "Email connection test",
+        "heading": "Connection successful!",
+        "intro": "This is a test email from {product}.",
+        "body": "If you received this message, your email configuration is working correctly.",
+        "footer": "Sent from {product}",
+    },
+    "fr": {
+        "subject": "Test de connexion email",
+        "heading": "Connexion réussie !",
+        "intro": "Ceci est un email de test de {product}.",
+        "body": "Si vous avez reçu ce message, la configuration de l'email fonctionne correctement.",
+        "footer": "Envoyé depuis {product}",
+    },
+    "ar": {
+        "subject": "اختبار اتصال البريد الإلكتروني",
+        "heading": "تم الاتصال بنجاح!",
+        "intro": "هذه رسالة بريد إلكتروني تجريبية من {product}.",
+        "body": "إذا تلقيت هذه الرسالة، فإن إعدادات البريد الإلكتروني تعمل بشكل صحيح.",
+        "footer": "تم الإرسال من {product}",
+    },
+}
+
 
 async def resolve_clinic_communication_locale(
     db: AsyncSession,
@@ -1016,26 +1049,36 @@ class NotificationService:
         global provider — a clinic admin verifying "is email working for
         my clinic" got a misleading success from the global/console
         provider while their own broken per-clinic SMTP went untested.
+
+        GitHub #31 (DF-30, A1c-L): subject/HTML/text used to be hardcoded
+        in Spanish regardless of the clinic's configured communication
+        language, so an admin couldn't use this to check the patient-facing
+        language. Now rendered via :func:`resolve_clinic_communication_locale`,
+        same locale-table shape as ``payments.receipt._LABELS``.
         """
         from app.core.email.providers.base import EmailMessage
 
+        locale = await resolve_clinic_communication_locale(db, clinic_id)
+        copy = _TEST_CONNECTION_COPY.get(locale, _TEST_CONNECTION_COPY[DEFAULT_COMMUNICATION_LOCALE])
+        product = app_settings.DENTISFLOW_PRODUCT_NAME
+
         message = EmailMessage(
             to_email=to_email,
-            subject=f"{app_settings.DENTISFLOW_PRODUCT_NAME} - Test de conexión de email",
+            subject=f"{product} - {copy['subject']}",
             body_html=f"""
             <html>
             <body style="font-family: sans-serif; padding: 20px;">
-                <h2>¡Conexión exitosa!</h2>
-                <p>Este es un email de prueba de {app_settings.DENTISFLOW_PRODUCT_NAME}.</p>
-                <p>Si has recibido este mensaje, la configuración de email está funcionando correctamente.</p>
+                <h2>{copy["heading"]}</h2>
+                <p>{copy["intro"].format(product=product)}</p>
+                <p>{copy["body"]}</p>
                 <hr>
                 <p style="color: #666; font-size: 12px;">
-                    Enviado desde {app_settings.DENTISFLOW_PRODUCT_NAME}
+                    {copy["footer"].format(product=product)}
                 </p>
             </body>
             </html>
             """,
-            body_text=f"¡Conexión exitosa! Este es un email de prueba de {app_settings.DENTISFLOW_PRODUCT_NAME}.",
+            body_text=f"{copy['heading']} {copy['intro'].format(product=product)}",
         )
 
         return await email_service.send(message, db=db, clinic_id=clinic_id)
