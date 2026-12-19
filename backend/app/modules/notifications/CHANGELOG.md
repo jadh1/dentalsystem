@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- fix(GitHub #86, #114, #117, #123, #124, #126 · logic-defect resolution program, Phase P5):
+  `NotificationGateway._dispatch_one` built the outbound provider request entirely from
+  `CommunicationMessage` fields frozen at **enqueue** time — `enqueue` resolves consent, channel,
+  address, session eligibility, and template approval exactly once, and a `queued`/`failed` row
+  can then sit for hours (retry backoff, an outbox outage) before a dispatch tick ever reaches it.
+  Any of six things can change in that window with zero revalidation before this fix: the patient
+  is GDPR-erased (#126), revokes consent or sets `do_not_contact` (#86), changes their email/phone
+  (#123), the WhatsApp 24h free-form session window closes (#114), a WhatsApp Meta template loses
+  its `approved` status (#117), or — for a reminder — the appointment itself starts/passes before
+  the reminder ever goes out (#124). New `NotificationGateway._revalidate_before_dispatch`, called
+  at the top of `_dispatch_one` before the adapter is ever invoked: erasure check (`to_address ==
+  erasure.ERASED_PLACEHOLDER` → skip `recipient_erased`) → fresh `patient.do_not_contact`/
+  `opted_out_of_type` check (skip `do_not_contact` / `patient_opted_out_of_<type>`) → appointment
+  deadline check when `context_data["appointment_id"]` is present and that appointment's
+  `start_time` has passed (skip `appointment_deadline_passed`) → one call to the same
+  `_resolve_channel` `enqueue` itself uses, scoped to the message's own channel, which folds in a
+  fresh address resolution, the WhatsApp session-window re-check, and the WhatsApp template-
+  approval re-check in that order (skip `no_longer_eligible` on any of the three). A fresh,
+  *different* resolved address (#123) is adopted (`msg.to_address` is updated) rather than
+  blocked — sending to the patient's current contact is strictly more correct than sending to a
+  stale one captured at enqueue time. Any skip here sets `status="skipped"` with the reason as
+  `error_message` and `next_attempt_at=None` — no provider call, no retry. Incidentally also
+  closes the `resolve_manual_review`/`confirmed_not_sent_requeued` half of #126 the ticket itself
+  flagged (a `needs_manual_review` row for an erased patient being requeued and resent to
+  `[erased]`) without touching that function at all — the same `to_address == ERASED_PLACEHOLDER`
+  check in `_dispatch_one` now catches it however the row got back to `queued`. New regression
+  suite: `tests/modules/notifications/test_dispatch_revalidation.py` (6 tests, one per issue, all
+  confirmed to fail against the pre-fix code and pass after).
+
 - fix(GitHub #88, #89 · logic-defect resolution program, Phase P4): the appointment-reminder
   `dedup_key` and the calendar-invite ICS `SEQUENCE` shared the same two root causes.
   - **#88** (DF-87, a same-time edit could permanently suppress the pending reminder):

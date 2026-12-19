@@ -147,6 +147,20 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 
 ## Gotchas
 
+- **`_dispatch_one` revalidates eligibility fresh, immediately before the adapter call — it never
+  trusts `enqueue`-time fields alone (fixed 2026-12-19, GitHub #86/#114/#117/#123/#124/#126).**
+  `enqueue` resolves consent/channel/address/session/template eligibility exactly once; a row can
+  then sit `queued`/`failed` for hours before a dispatch tick reaches it, during which any of
+  those can change. `NotificationGateway._revalidate_before_dispatch` re-checks, in order: erasure
+  (`to_address == erasure.ERASED_PLACEHOLDER`) → `patient.do_not_contact`/`opted_out_of_type` →
+  an appointment reminder's own appointment deadline (`context_data["appointment_id"]`, skipped if
+  already started) → one call to `_resolve_channel` for the message's own channel (folds in a
+  fresh address, WhatsApp session-window, and WhatsApp template-approval re-check). A fresh,
+  different resolved address is adopted onto `msg.to_address` rather than blocked — see
+  `CHANGELOG.md` for the full writeup and why that's the correct call for #123. Adding a new
+  per-message eligibility condition anywhere in this module? Put it in this function, not as a
+  one-off check scattered elsewhere — it is the single place `_dispatch_one` trusts.
+
 - **`get_or_create_clinic_settings`'s SAVEPOINT recovery was silently rolling back the
   caller's earlier work on a genuine race (fixed 2026-12-18, GitHub #33, DF-32).** The
   previous version called `db.add(settings)` *before* entering `async with

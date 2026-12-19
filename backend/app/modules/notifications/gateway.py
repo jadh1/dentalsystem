@@ -748,11 +748,95 @@ class NotificationGateway:
         return None
 
     @staticmethod
+    async def _revalidate_before_dispatch(
+        db: AsyncSession, msg: CommunicationMessage
+    ) -> tuple[bool, str | None, str | None]:
+        """Re-check eligibility against CURRENT data, immediately before
+        the provider call (GitHub #86/#114/#117/#123/#124/#126).
+
+        ``enqueue`` resolves consent/channel/address/template eligibility
+        exactly once, at enqueue time, and ``_dispatch_one`` used to trust
+        those stored fields forever after. A ``queued``/``failed`` row can
+        sit for hours (retry backoff, an outbox outage) during which the
+        patient can opt out, be erased, change contact info, lose WhatsApp
+        session eligibility, lose an approved WhatsApp template, or — for
+        a reminder — the appointment itself can simply pass. Checked in
+        order: erasure -> consent (do_not_contact / per-type opt-out) ->
+        appointment deadline -> address / session window / template
+        eligibility (the last three folded into one call to the same
+        ``_resolve_channel`` ``enqueue`` itself uses for this exact
+        channel, since it already performs them in that order).
+
+        Returns ``(True, resolved_address, None)`` when still eligible —
+        the caller must dispatch to ``resolved_address``, not
+        ``msg.to_address``: a patient contact change resolves to a fresh
+        value here (#123). Returns ``(False, None, reason)`` when the
+        send must be skipped with no provider call.
+        """
+        from .erasure import ERASED_PLACEHOLDER
+
+        if msg.to_address == ERASED_PLACEHOLDER:
+            return False, None, "recipient_erased"
+
+        patient = await NotificationGateway._load_patient(db, msg.clinic_id, msg.patient_id)
+        if patient is not None and patient.do_not_contact:
+            return False, None, "do_not_contact"
+
+        prefs = (
+            await NotificationService.get_patient_preferences(db, msg.clinic_id, msg.patient_id)
+            if msg.patient_id
+            else None
+        )
+        if NotificationService.opted_out_of_type(prefs, msg.template_key):
+            return False, None, f"patient_opted_out_of_{msg.template_key}"
+
+        appointment_id = (msg.context_data or {}).get("appointment_id")
+        if appointment_id:
+            from app.modules.agenda.models import Appointment
+
+            appointment = (
+                await db.execute(select(Appointment).where(Appointment.id == appointment_id))
+            ).scalar_one_or_none()
+            if appointment is not None and appointment.start_time <= datetime.now(UTC):
+                return False, None, "appointment_deadline_passed"
+
+        resolved = await NotificationGateway._resolve_channel(
+            db,
+            msg.clinic_id,
+            msg.template_key,
+            patient,
+            prefs,
+            _locale_of(msg),
+            [msg.channel],
+            msg.to_address,
+            msg.message_kind,
+            msg.recipient_user_id,
+        )
+        if resolved is None:
+            return False, None, "no_longer_eligible"
+        _channel, addr, _kind, _provider_template = resolved
+        return True, addr, None
+
+    @staticmethod
     async def _dispatch_one(db: AsyncSession, msg: CommunicationMessage) -> None:
         adapter = await NotificationGateway._supporting_adapter(db, msg.clinic_id, msg.channel)
         if adapter is None:
             await NotificationGateway._mark_failed(db, msg, f"no adapter for channel {msg.channel}")
             return
+
+        (
+            valid,
+            resolved_address,
+            skip_reason,
+        ) = await NotificationGateway._revalidate_before_dispatch(db, msg)
+        if not valid:
+            msg.status = "skipped"
+            msg.error_message = skip_reason
+            msg.next_attempt_at = None
+            await db.commit()
+            return
+        if resolved_address and resolved_address != msg.to_address:
+            msg.to_address = resolved_address
 
         msg.status = "sending"
         msg.attempts += 1
