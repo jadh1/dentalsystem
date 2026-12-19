@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -132,3 +133,75 @@ async def test_domain_webhook_for_unknown_resend_id_is_acknowledged_not_crashed(
 
     resp = await client.post(WEBHOOK, content=raw, headers=headers)
     assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_status_update_webhook_cannot_resurrect_a_deleting_domain(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """GitHub #97 (DF-96): a late-arriving or out-of-order status
+    update for a domain already mid-deletion must never overwrite the
+    local removal intent -- "domain.deleted" is the only event type
+    allowed to touch a "deleting" row."""
+    org = await _org(db_session)
+    row = OrganizationEmailDomain(
+        organization_id=org.id,
+        resend_domain_id="domain_webhook_deleting",
+        hostname="webhook-deleting.example.com",
+        region="us-east-1",
+        status="deleting",
+        dns_records={},
+    )
+    db_session.add(row)
+    await db_session.commit()
+
+    payload = {
+        "type": "domain.updated",
+        "data": {"id": "domain_webhook_deleting", "status": "verified"},
+    }
+    raw, headers = _signed_headers(payload)
+
+    resp = await client.post(WEBHOOK, content=raw, headers=headers)
+    assert resp.status_code == 200
+
+    await db_session.refresh(row)
+    assert row.status == "deleting"
+
+
+@pytest.mark.asyncio
+async def test_a_metadata_only_webhook_event_does_not_renew_verification_evidence(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """GitHub #101 (DF-100): an event carrying no "status" field at
+    all must not be treated as fresh re-confirmation of whatever
+    status is already stored."""
+    org = await _org(db_session)
+    stale = datetime.now(UTC) - timedelta(hours=25)
+    row = OrganizationEmailDomain(
+        organization_id=org.id,
+        resend_domain_id="domain_metadata_only",
+        hostname="metadata-only.example.com",
+        region="us-east-1",
+        status="verified",
+        dns_records={},
+        last_checked_at=stale,
+        last_verified_at=stale,
+    )
+    db_session.add(row)
+    await db_session.commit()
+
+    payload = {
+        "type": "domain.updated",
+        "data": {"id": "domain_metadata_only", "records": [{"record": "SPF", "type": "TXT"}]},
+    }
+    raw, headers = _signed_headers(payload)
+
+    resp = await client.post(WEBHOOK, content=raw, headers=headers)
+    assert resp.status_code == 200
+
+    await db_session.refresh(row)
+    assert row.status == "verified"
+    assert row.last_checked_at is not None and row.last_checked_at > stale
+    assert row.last_verified_at == stale, (
+        "no genuine verification evidence arrived -- last_verified_at must not advance"
+    )

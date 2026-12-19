@@ -304,3 +304,74 @@ async def test_entitlement_endpoint_reports_not_entitled_org(
     r = await client.get(f"{DOMAINS_URL}/entitlement", headers=_headers(admin))
     assert r.status_code == 200, r.text
     assert r.json()["data"]["custom_domains_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_verifying_a_deleting_domain_is_a_no_op(
+    client: AsyncClient, db_session: AsyncSession, respx_mock
+):
+    """GitHub #97 (DF-96): a domain already mid-deletion must never be
+    re-verified -- that would write back whatever Resend still reports
+    (stale, since the delete may not have landed there yet) over a
+    committed local removal intent."""
+    org = await _entitled_org(db_session)
+    admin = await _org_admin(db_session, org.id, "verify-deleting-admin@example.com")
+    domain = OrganizationEmailDomain(
+        organization_id=org.id,
+        resend_domain_id="domain_verify_deleting",
+        hostname="verify-deleting.example.com",
+        region="us-east-1",
+        status="deleting",
+        dns_records={},
+    )
+    db_session.add(domain)
+    await db_session.commit()
+
+    route = respx_mock.post(f"{RESEND_DOMAINS_API_URL}/domain_verify_deleting/verify")
+
+    r = await client.post(f"{DOMAINS_URL}/{domain.id}/verify", headers=_headers(admin))
+    assert r.status_code == 200, r.text
+
+    assert not route.called, "a deleting domain must never be sent to Resend's verify endpoint"
+    await db_session.refresh(domain)
+    assert domain.status == "deleting"
+
+
+@pytest.mark.asyncio
+async def test_a_status_free_verify_response_does_not_renew_verification_evidence(
+    client: AsyncClient, db_session: AsyncSession, respx_mock
+):
+    """GitHub #101 (DF-100): a verify() response with no "status" field
+    must not be treated as fresh re-confirmation of whatever status is
+    already stored."""
+    from datetime import UTC, datetime, timedelta
+
+    org = await _entitled_org(db_session)
+    admin = await _org_admin(db_session, org.id, "verify-status-free-admin@example.com")
+    stale = datetime.now(UTC) - timedelta(hours=25)
+    domain = OrganizationEmailDomain(
+        organization_id=org.id,
+        resend_domain_id="domain_verify_status_free",
+        hostname="verify-status-free.example.com",
+        region="us-east-1",
+        status="verified",
+        dns_records={},
+        last_checked_at=stale,
+        last_verified_at=stale,
+    )
+    db_session.add(domain)
+    await db_session.commit()
+
+    respx_mock.post(f"{RESEND_DOMAINS_API_URL}/domain_verify_status_free/verify").mock(
+        return_value=httpx.Response(200, json={"id": "domain_verify_status_free"})
+    )
+
+    r = await client.post(f"{DOMAINS_URL}/{domain.id}/verify", headers=_headers(admin))
+    assert r.status_code == 200, r.text
+
+    await db_session.refresh(domain)
+    assert domain.status == "verified"
+    assert domain.last_checked_at is not None and domain.last_checked_at > stale
+    assert domain.last_verified_at == stale, (
+        "no genuine verification evidence arrived -- last_verified_at must not advance"
+    )

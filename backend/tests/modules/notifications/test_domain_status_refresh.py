@@ -55,6 +55,7 @@ async def test_refresh_updates_status_from_resend(db_session, respx_mock):
     await db_session.refresh(row)
     assert row.status == "verified"
     assert row.last_checked_at is not None
+    assert row.last_verified_at is not None
 
 
 @pytest.mark.asyncio
@@ -74,7 +75,7 @@ async def test_verified_domains_are_rechecked_after_staleness_window(db_session,
     await db_session.execute(
         OrganizationEmailDomain.__table__.update()
         .where(OrganizationEmailDomain.id == row.id)
-        .values(last_checked_at=stale)
+        .values(last_checked_at=stale, last_verified_at=stale)
     )
     await db_session.commit()
 
@@ -103,6 +104,7 @@ async def test_verified_domains_within_staleness_window_are_not_rechecked(db_ses
         status="verified",
         dns_records={},
         last_checked_at=datetime.now(UTC) - timedelta(hours=1),
+        last_verified_at=datetime.now(UTC) - timedelta(hours=1),
     )
     db_session.add(row)
     await db_session.commit()
@@ -151,3 +153,73 @@ def test_recently_created_pending_domain_is_not_stuck():
 
     row = Mock(status="pending", created_at=datetime.now(UTC) - timedelta(hours=1))
     assert is_domain_stuck(row) is False
+
+
+@pytest.mark.asyncio
+async def test_a_deleting_domain_is_never_polled_by_the_refresh_sweep(db_session, respx_mock):
+    """GitHub #97 (DF-96): a row mid-deletion is a committed local
+    intent -- polling it and writing back whatever Resend still
+    reports (stale, if the delete hasn't landed there yet) would
+    resurrect a domain the organization already asked to remove."""
+    org = await _org(db_session)
+    row = OrganizationEmailDomain(
+        organization_id=org.id,
+        resend_domain_id="domain_deleting",
+        hostname="deleting.example.com",
+        region="us-east-1",
+        status="deleting",
+        dns_records={},
+    )
+    db_session.add(row)
+    await db_session.commit()
+
+    route = respx_mock.get(f"{RESEND_DOMAINS_API_URL}/domain_deleting").mock(
+        return_value=httpx.Response(
+            200, json={"id": "domain_deleting", "status": "verified", "records": []}
+        )
+    )
+
+    await refresh_domains(db_session)
+
+    assert not route.called, "a deleting row must never be looked up by the refresh sweep"
+    await db_session.refresh(row)
+    assert row.status == "deleting"
+
+
+@pytest.mark.asyncio
+async def test_a_status_free_refresh_response_does_not_renew_verification_evidence(
+    db_session, respx_mock
+):
+    """GitHub #101 (DF-100): a Resend response with no "status" field
+    must not be treated as fresh re-confirmation of whatever status is
+    already stored -- last_checked_at (mere contact) may still
+    advance, but last_verified_at (genuine evidence) must not."""
+    org = await _org(db_session)
+    stale = datetime.now(UTC) - timedelta(hours=25)
+    row = OrganizationEmailDomain(
+        organization_id=org.id,
+        resend_domain_id="domain_status_free",
+        hostname="status-free.example.com",
+        region="us-east-1",
+        status="verified",
+        dns_records={},
+        last_checked_at=stale,
+        last_verified_at=stale,
+    )
+    db_session.add(row)
+    await db_session.commit()
+
+    respx_mock.get(f"{RESEND_DOMAINS_API_URL}/domain_status_free").mock(
+        return_value=httpx.Response(200, json={"id": "domain_status_free", "records": []})
+    )
+
+    await refresh_domains(db_session)
+
+    await db_session.refresh(row)
+    assert row.status == "verified", "status itself must stay untouched with no new evidence"
+    assert row.last_checked_at is not None and row.last_checked_at > stale, (
+        "contact did happen and should be recorded"
+    )
+    assert row.last_verified_at == stale, (
+        "no genuine verification evidence arrived -- last_verified_at must not advance"
+    )

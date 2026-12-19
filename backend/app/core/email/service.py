@@ -79,6 +79,15 @@ async def is_allowed_sender_domain(
        positive proof is itself sufficient reason to deny — a
        ``verified`` status with no recent reconfirmation is treated
        exactly the same as unverified.
+
+       GitHub #101 (DF-100): staleness is judged by
+       ``last_verified_at`` — the one field only ever advanced when a
+       write genuinely observed ``status == "verified"`` from Resend
+       itself (see ``notifications.domain_refresh
+       .apply_domain_status_evidence``) — never ``last_checked_at``,
+       which a status-free provider response or an unrelated
+       metadata-only webhook event can renew without proving the
+       domain is still verified at all.
     """
     from app.config import settings as app_settings
 
@@ -102,14 +111,14 @@ async def is_allowed_sender_domain(
             )
         )
     ).scalar_one_or_none()
-    if row is None or row.status != "verified" or row.last_checked_at is None:
+    if row is None or row.status != "verified" or row.last_verified_at is None:
         return False
 
-    staleness = datetime.now(UTC) - row.last_checked_at
+    staleness = datetime.now(UTC) - row.last_verified_at
     if staleness > _MAX_DOMAIN_STALENESS:
         logger.warning(
             f"Organization {organization_id} domain {domain!r} is verified but stale "
-            f"(last checked {row.last_checked_at.isoformat()}); treating as unverified "
+            f"(last verified {row.last_verified_at.isoformat()}); treating as unverified "
             "for send-time purposes."
         )
         return False

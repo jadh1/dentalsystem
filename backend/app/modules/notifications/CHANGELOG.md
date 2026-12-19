@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- fix(GitHub #97, #101 · logic-defect resolution program, Phase P3): two conflations in
+  `OrganizationEmailDomain`'s state machine, both in territory the Communications Repair
+  Program's SUB-K already built.
+  - **#97** (DF-96, domain refresh can cancel a pending deletion): `status == "deleting"` is a
+    committed local intent (Task 3's recoverable delete flow), never a Resend-reported state —
+    but `refresh_domains`'s polling query (`status != "verified"`), `handle_domain_webhook_event`'s
+    status-update branch, and `verify_email_domain`'s manual "verify now" endpoint could all
+    overwrite it with whatever Resend still reports (stale, if the delete hasn't landed there yet,
+    or simply hasn't been retried after a failure) — resurrecting a domain the organization already
+    asked to remove. New `domain_refresh.is_pending_removal` guards all three call sites; only the
+    `domain.deleted` webhook event itself may still touch a `deleting` row (it's the expected
+    confirmation).
+  - **#101** (DF-100, sender freshness can be renewed without a new verification result):
+    `last_checked_at` was the one field both the send-time freshness gate and the monitoring sweep
+    read — but every writer bumped it on *any* contact, including a status-free provider response
+    or a metadata-only webhook event that proved nothing, letting a stale `verified` status pass the
+    gate on the strength of a contact that confirmed nothing. New `OrganizationEmailDomain
+    .last_verified_at` column (migration `notif_0022`, backfilled from `last_checked_at` for every
+    currently-`verified` row) is only ever advanced by the new shared
+    `domain_refresh.apply_domain_status_evidence` when a write genuinely observes
+    `status == "verified"` — `last_checked_at` still advances on any contact, but
+    `core/email/service.py`'s freshness check and the monitoring sweep's own "needs recheck"
+    query now both read `last_verified_at` instead.
+  - 9 new/updated tests across `test_domain_status_refresh.py`, `test_domain_webhook_events.py`,
+    `test_organization_email_domains_router.py`, and `test_email_domain_enforcement.py` — the
+    5 directly targeting these two bugs confirmed to fail against the pre-fix code, pass after.
+
 - fix(GitHub #85, DF-84 · severity escalated to high): a delivery-status webhook's own
   "failed" (the provider's post-submission outcome, e.g. WhatsApp reporting a message
   undeliverable after Meta already accepted it) was stored as `msg.status = "failed"` —

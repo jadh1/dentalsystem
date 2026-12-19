@@ -56,6 +56,7 @@ async def test_send_uses_verified_and_fresh_org_domain_identity(db_session, monk
             status="verified",
             dns_records={},
             last_checked_at=datetime.now(UTC) - timedelta(hours=1),
+            last_verified_at=datetime.now(UTC) - timedelta(hours=1),
         )
     )
     db_session.add(
@@ -115,6 +116,7 @@ async def test_send_falls_back_when_verified_but_stale(db_session, caplog):
             status="verified",
             dns_records={},
             last_checked_at=datetime.now(UTC) - timedelta(hours=49),
+            last_verified_at=datetime.now(UTC) - timedelta(hours=49),
         )
     )
     db_session.add(
@@ -155,3 +157,45 @@ async def test_send_falls_back_when_domain_was_deleted_at_resend_but_still_refer
     await email_service.send(message, db=db_session, clinic_id=clinic.id)
 
     assert message.from_email != "billing@gone-domain.example.com"
+
+
+@pytest.mark.asyncio
+async def test_send_falls_back_when_recently_contacted_but_not_recently_verified(
+    db_session, caplog
+):
+    """GitHub #101 (DF-100): a fresh last_checked_at (mere contact --
+    e.g. a status-free provider response or an unrelated metadata-only
+    webhook event) must never substitute for a fresh last_verified_at
+    (genuine evidence). A domain contacted a minute ago but last
+    actually confirmed verified 49 hours ago must still be treated as
+    stale/unverified at send time."""
+    org, clinic = await _org_and_clinic(db_session)
+    db_session.add(
+        OrganizationEmailDomain(
+            organization_id=org.id,
+            resend_domain_id="domain_contacted_not_verified",
+            hostname="contacted-not-verified.example.com",
+            region="us-east-1",
+            status="verified",
+            dns_records={},
+            last_checked_at=datetime.now(UTC) - timedelta(minutes=1),
+            last_verified_at=datetime.now(UTC) - timedelta(hours=49),
+        )
+    )
+    db_session.add(
+        OrganizationEmailSettings(
+            organization_id=org.id,
+            from_name="Acme Dental",
+            from_email="billing@contacted-not-verified.example.com",
+        )
+    )
+    await db_session.commit()
+
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        message = EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>")
+        await email_service.send(message, db=db_session, clinic_id=clinic.id)
+
+    assert message.from_email != "billing@contacted-not-verified.example.com"
+    assert any("stale" in record.getMessage().lower() for record in caplog.records)

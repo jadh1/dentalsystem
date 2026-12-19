@@ -40,6 +40,7 @@ from .domain_reconciliation import (
     delete_domain_with_recovery,
     get_platform_max_total_domains,
 )
+from .domain_refresh import apply_domain_status_evidence, is_pending_removal
 from .models import OrganizationEmailDomain, OrganizationEmailQuota, OrganizationEmailSettings
 from .schemas import (
     OrganizationDomainEntitlementResponse,
@@ -282,11 +283,18 @@ async def verify_email_domain(
     from datetime import UTC, datetime
 
     row = await _get_owned_domain_or_404(db, ctx.organization_id, domain_id)
-    if row.resend_domain_id:
+    # GitHub #97 (DF-96): a domain already mid-deletion must never be
+    # re-verified — that would write back whatever Resend still reports
+    # (stale, since the delete may not have landed there yet) over a
+    # committed local removal intent.
+    if row.resend_domain_id and not is_pending_removal(row):
         client = build_resend_domains_client()
         result = await client.verify(row.resend_domain_id)
-        row.status = result.get("status", row.status)
-        row.last_checked_at = datetime.now(UTC)
+        # GitHub #101 (DF-100): raw value, no fallback to row.status —
+        # a status-free verify() response must not be treated as fresh
+        # re-confirmation of whatever status already happened to be
+        # stored.
+        apply_domain_status_evidence(row, result.get("status"), datetime.now(UTC))
         await db.commit()
         await db.refresh(row)
     return ApiResponse(data=_domain_to_response(row))

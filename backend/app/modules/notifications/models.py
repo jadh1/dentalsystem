@@ -200,7 +200,11 @@ class NotificationPreference(Base, TimestampMixin):
     preferences: Mapped[dict] = mapped_column(JSONB, default=default_type_preferences)
 
     # Language preference
-    preferred_locale: Mapped[str] = mapped_column(String(5), default="es")
+    # Corrected 2026-12-19: was "es" — matches
+    # notifications.service.DEFAULT_COMMUNICATION_LOCALE ("en"). ORM-side
+    # default only (no server_default), so this affects new rows created
+    # via this model going forward, not a migration.
+    preferred_locale: Mapped[str] = mapped_column(String(5), default="en")
 
     # Relationships
     clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
@@ -756,13 +760,19 @@ class OrganizationEmailDomain(Base, TimestampMixin):
     and ``deleting`` are local-only transient states Task 3's
     recoverable create/delete flow uses between writing the local row
     and the Resend API call actually completing — Resend never reports
-    either of those two.
+    either of those two. A row in ``deleting`` represents a committed
+    local intent and must never be overwritten back to a Resend-reported
+    status by a concurrent poll, webhook event, or manual verify call —
+    see ``domain_refresh.is_pending_removal`` (GitHub #97, DF-96).
 
-    ``last_checked_at`` is the one field `EmailService` (Task 7) and
-    the monitoring sweep (Task 5) both read to decide whether a
-    ``verified`` status is still trustworthy — a status that hasn't
-    been reconfirmed recently is treated the same as unverified at send
-    time, never assumed to still hold.
+    ``last_checked_at`` (bumped on any contact, regardless of outcome)
+    and ``last_verified_at`` (bumped only when a write genuinely
+    observes ``status == "verified"``, GitHub #101/DF-100) are
+    deliberately two different fields — `EmailService` (Task 7) and the
+    monitoring sweep (Task 5) must read ``last_verified_at`` to decide
+    whether a ``verified`` status is still trustworthy, never
+    ``last_checked_at``, which a status-free response or an unrelated
+    metadata-only event can renew without proving anything.
     """
 
     __tablename__ = "organization_email_domains"
@@ -775,3 +785,12 @@ class OrganizationEmailDomain(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), default="not_started")
     dns_records: Mapped[dict] = mapped_column(JSONB, default=dict)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # GitHub #101 (DF-100): distinct from last_checked_at ("we made
+    # contact," any outcome) -- only ever advanced when a write
+    # genuinely observes status == "verified" from Resend itself (see
+    # domain_refresh.apply_domain_status_evidence). The send-time
+    # freshness check in core/email/service.py reads this column, never
+    # last_checked_at -- a status-free response or a metadata-only
+    # webhook event renews contact but proves nothing, and must not
+    # silently extend how long a stale "verified" is still trusted.
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
