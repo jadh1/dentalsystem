@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership, User
@@ -56,9 +57,18 @@ async def test_admin_sees_unconfigured_channels(
     assert r.status_code == 200, r.text
     rows = {row["channel"]: row for row in r.json()["data"]}
 
+    # GitHub #108 (DF-107): a clinic with no override at all (and no
+    # organization) is GLOBAL_FALLBACK — the deployment's own default
+    # provider is a genuinely authorized, working choice, not a bug —
+    # so this must read as "ok", not "not_configured". See
+    # test_email_integration_health_resolution.py for the channel's own
+    # dedicated resolution-matrix coverage (org-only SMTP, policy-blocked
+    # override, explicit disable, incomplete config).
     assert "email" in rows
-    assert rows["email"]["state"] == "not_configured"
-    assert rows["email"]["configured"] is False
+    assert rows["email"]["state"] == "ok"
+    assert rows["email"]["configured"] is True
+    assert rows["email"]["verified"] is None
+    assert rows["email"]["reason_code"] == "email.ok"
 
     assert "whatsapp" in rows
     assert rows["whatsapp"]["configured"] is False
@@ -66,6 +76,7 @@ async def test_admin_sees_unconfigured_channels(
     assert "copilot" in rows
     assert rows["copilot"]["configured"] is False
     assert rows["copilot"]["verified"] is None
+    assert rows["copilot"]["reason_code"] == "copilot.not_configured"
 
 
 @pytest.mark.asyncio
@@ -76,6 +87,7 @@ async def test_configured_verified_email_reports_ok_with_counts(
         ClinicSmtpSettings(
             clinic_id=test_clinic.id,
             provider="smtp",
+            host="smtp.example.com",
             is_active=True,
             is_verified=True,
         )
@@ -100,6 +112,38 @@ async def test_configured_verified_email_reports_ok_with_counts(
     assert rows["email"]["configured"] is True
     assert rows["email"]["verified"] is True
     assert rows["email"]["counts"]["sent"] == 1
+    assert rows["email"]["reason_code"] == "email.ok"
+    assert rows["email"]["reason_params"] is None
+
+
+@pytest.mark.asyncio
+async def test_email_failures_with_nothing_sent_reports_error_reason_with_params(
+    client: AsyncClient, db_session: AsyncSession, auth_headers: dict[str, str], test_clinic: Clinic
+) -> None:
+    """GitHub #112 (DF-111): reason_params carries the real count so the
+    frontend can interpolate a translated sentence, not a hardcoded one."""
+    db_session.add(
+        ClinicSmtpSettings(
+            clinic_id=test_clinic.id, provider="smtp", host="smtp.example.com", is_active=True
+        )
+    )
+    db_session.add(
+        CommunicationMessage(
+            clinic_id=test_clinic.id,
+            channel="email",
+            to_address="patient@example.com",
+            template_key="appointment_reminder",
+            status="failed",
+        )
+    )
+    await db_session.commit()
+
+    r = await client.get(HEALTH_URL, headers=auth_headers)
+    rows = {row["channel"]: row for row in r.json()["data"]}
+
+    assert rows["email"]["state"] == "error"
+    assert rows["email"]["reason_code"] == "email.failed_none_sent"
+    assert rows["email"]["reason_params"] == {"failed": 1}
 
 
 @pytest.mark.asyncio
@@ -149,8 +193,40 @@ async def test_failing_contributor_does_not_hide_healthy_channels(
     assert rows["whatsapp_kapso"]["state"] == "error"
     assert rows["whatsapp_kapso"]["configured"] is False
     # ...without blocking a healthy, unrelated channel from appearing.
+    # (GLOBAL_FALLBACK for this bare clinic — see GitHub #108/DF-107.)
     assert "email" in rows
-    assert rows["email"]["state"] == "not_configured"
+    assert rows["email"]["state"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_connected_calendar_reports_ok_reason_with_connected_count(
+    client: AsyncClient, db_session: AsyncSession, auth_headers: dict[str, str], test_clinic: Clinic
+) -> None:
+    """GitHub #112 (DF-111): calendar.ok's reason_params carries the real
+    connected count for interpolation, same contract as every other
+    channel's reason codes."""
+    from app.modules.calendar_sync.models import CalendarConnection
+
+    user = (await db_session.execute(select(User.id).limit(1))).scalars().first()
+    db_session.add(
+        CalendarConnection(
+            clinic_id=test_clinic.id,
+            user_id=user,
+            provider="google",
+            status="connected",
+            access_token_encrypted="enc",
+            refresh_token_encrypted="enc",
+        )
+    )
+    await db_session.commit()
+
+    r = await client.get(HEALTH_URL, headers=auth_headers)
+    rows = {row["channel"]: row for row in r.json()["data"]}
+
+    assert rows["calendar"]["state"] == "ok"
+    assert rows["calendar"]["reason_code"] == "calendar.ok"
+    assert rows["calendar"]["reason_params"] == {"connected": 1}
+    assert rows["calendar"]["counts"]["connected"] == 1
 
 
 @pytest.mark.asyncio

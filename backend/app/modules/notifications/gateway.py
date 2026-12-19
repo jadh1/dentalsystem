@@ -1507,6 +1507,13 @@ class NotificationGateway:
             "status": msg.status,
             "error_message": msg.error_message,
             "occurred_at": occurred.isoformat() if occurred else None,
+            # GitHub #95 (DF-94): a template test-send's own failure must
+            # never be mistaken for an operational one by a subscriber —
+            # `enqueue_test_send` marks the row `is_test_send=True` at
+            # enqueue time, but this payload used to drop the flag,
+            # so a failed test looked identical to a real production
+            # failure to every NOTIFICATION_FAILED subscriber.
+            "is_test_send": msg.is_test_send,
         }
         await event_bus.publish(event_type, payload)
 

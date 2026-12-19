@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, Organization
-from app.core.email.providers.base import EmailMessage
+from app.core.email.providers.base import EmailMessage, EmailResult
 from app.core.email.service import EmailAvailability, email_service
 from app.modules.notifications.models import ClinicSmtpSettings, OrganizationEmailSettings
 
@@ -352,3 +352,93 @@ async def test_explicit_caller_from_email_wins_over_purpose_routing(db_session, 
     )
 
     assert message.from_email == "explicit@dentisflow.test"
+
+
+# --------------------------------------------------------------------------- #
+# GitHub #104 (DF-103): the platform From/default must never override a
+# validated custom SMTP connection's own identity — the clinic's own, or
+# the organization's own. `send()` must leave `message.from_email`/
+# `from_name` empty when the chosen provider is a custom SMTPProvider, so
+# that provider's own `_build_message`/`send()` fall back to ITS configured
+# identity instead (providers/smtp.py already prefers `message.from_email`
+# when set, over its own `_default_from_email`).
+# --------------------------------------------------------------------------- #
+async def _capture_smtp_send(monkeypatch):
+    """Monkeypatch SMTPProvider.send to capture (provider_instance, message)
+    instead of attempting a real SMTP connection, and return a canned
+    success — the same role a real network mock would play, without one."""
+    from app.core.email.providers.base import EmailStatus
+    from app.core.email.providers.smtp import SMTPProvider
+
+    captured: dict = {}
+
+    async def fake_send(self, email, idempotency_key=None):  # noqa: ARG001
+        captured["provider"] = self
+        captured["message"] = email
+        return EmailResult(status=EmailStatus.SUCCESS, provider="smtp")
+
+    monkeypatch.setattr(SMTPProvider, "send", fake_send)
+    return captured
+
+
+@pytest.mark.asyncio
+async def test_clinics_own_smtp_identity_is_not_overridden_by_platform_default(
+    db_session, monkeypatch
+):
+    captured = await _capture_smtp_send(monkeypatch)
+
+    org = await _org(db_session)
+    clinic = await _clinic_in_org(db_session, org.id)
+    await _clinic_smtp(
+        db_session,
+        clinic.id,
+        provider="smtp",
+        host="clinic-smtp.example.com",
+        from_email="clinic-own@clinic.example.com",
+        from_name="Clinic Own Identity",
+    )
+    await _org_settings(db_session, org.id)  # allow_clinic_smtp_override defaults True
+
+    message = EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>")
+    result = await email_service.send(
+        message, db=db_session, clinic_id=clinic.id, template_key="invoice_sent"
+    )
+
+    assert result.status.value == "success"
+    # The platform default must never have been written onto the message —
+    # the provider's own configured identity is what must win.
+    assert not captured["message"].from_email
+    assert captured["provider"]._default_from_email == "clinic-own@clinic.example.com"
+    assert captured["provider"]._default_from_name == "Clinic Own Identity"
+
+
+@pytest.mark.asyncio
+async def test_org_owned_smtp_identity_is_not_overridden_by_platform_default(
+    db_session, monkeypatch
+):
+    captured = await _capture_smtp_send(monkeypatch)
+
+    org = await _org(db_session)
+    clinic = await _clinic_in_org(db_session, org.id)
+    await _org_settings(
+        db_session,
+        org.id,
+        smtp_host="org-smtp.example.com",
+        from_email="org-own@org.example.com",
+        from_name="Org Own Identity",
+        reply_to="replies@org.example.com",
+    )
+
+    message = EmailMessage(to_email="patient@example.com", subject="x", body_html="<p>x</p>")
+    result = await email_service.send(
+        message, db=db_session, clinic_id=clinic.id, template_key="invoice_sent"
+    )
+
+    assert result.status.value == "success"
+    assert not captured["message"].from_email
+    assert captured["provider"]._default_from_email == "org-own@org.example.com"
+    assert captured["provider"]._default_from_name == "Org Own Identity"
+    # GitHub #104's secondary finding: organization Reply-To used to be
+    # applied only in the GLOBAL_FALLBACK (identity-only) branch, silently
+    # dropped whenever the org's own SMTP was the one actually sending.
+    assert captured["message"].reply_to == "replies@org.example.com"

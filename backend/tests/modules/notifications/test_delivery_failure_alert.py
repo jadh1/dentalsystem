@@ -19,11 +19,12 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.core.email.providers.base import EmailResult, EmailStatus
 from app.modules.notifications.handlers import NotificationHandlers
 from app.modules.notifications.service import NotificationService
 
 
-def _failure_payload(clinic_id, *, channel: str = "email") -> dict:
+def _failure_payload(clinic_id, *, channel: str = "email", is_test_send: bool = False) -> dict:
     return {
         "clinic_id": str(clinic_id),
         "patient_id": None,
@@ -34,6 +35,7 @@ def _failure_payload(clinic_id, *, channel: str = "email") -> dict:
         "status": "failed",
         "error_message": "SMTP timeout",
         "occurred_at": None,
+        "is_test_send": is_test_send,
     }
 
 
@@ -50,6 +52,7 @@ async def test_two_failures_within_throttle_window_send_one_alert(
 
     async def fake_send_templated(**kwargs):
         sent.append(kwargs)
+        return EmailResult(status=EmailStatus.SUCCESS, provider="fake")
 
     monkeypatch.setattr("app.core.email.service.email_service.send_templated", fake_send_templated)
 
@@ -60,6 +63,61 @@ async def test_two_failures_within_throttle_window_send_one_alert(
     assert len(sent) == 1
     assert sent[0]["template_key"] == "email_delivery_failure_alert"
     assert sent[0]["to_email"] == "test@example.com"
+
+
+@pytest.mark.asyncio
+async def test_test_send_failure_never_alerts_or_consumes_the_throttle(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch
+) -> None:
+    """GitHub #95 (DF-94): a failed template test-send must never be
+    mistaken for an operational failure — it must not alert, and (the
+    real-world consequence) must not silence the alert for the next
+    GENUINE production failure that follows it."""
+    await NotificationService.get_or_create_clinic_settings(db_session, test_clinic.id)
+    await db_session.commit()
+
+    sent = []
+
+    async def fake_send_templated(**kwargs):
+        sent.append(kwargs)
+        return EmailResult(status=EmailStatus.SUCCESS, provider="fake")
+
+    monkeypatch.setattr("app.core.email.service.email_service.send_templated", fake_send_templated)
+
+    test_failure = _failure_payload(test_clinic.id, is_test_send=True)
+    await NotificationHandlers.on_notification_failed(test_failure)
+    assert sent == []  # the test failure alerted nobody...
+
+    real_failure = _failure_payload(test_clinic.id, is_test_send=False)
+    await NotificationHandlers.on_notification_failed(real_failure)
+    assert len(sent) == 1  # ...and never silenced the real failure right after it
+
+
+@pytest.mark.asyncio
+async def test_failed_alert_delivery_does_not_consume_the_throttle(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch
+) -> None:
+    """GitHub #95 (DF-94): if the alert itself fails to send (plausible
+    exactly when this fires — the deployment's own email path is what's
+    broken), the throttle must not advance as if an admin were actually
+    notified. The next failure must get a real retry, not a silent skip."""
+    await NotificationService.get_or_create_clinic_settings(db_session, test_clinic.id)
+    await db_session.commit()
+
+    sent = []
+    outcomes = iter([EmailStatus.FAILED, EmailStatus.SUCCESS])
+
+    async def fake_send_templated(**kwargs):
+        sent.append(kwargs)
+        return EmailResult(status=next(outcomes), provider="fake")
+
+    monkeypatch.setattr("app.core.email.service.email_service.send_templated", fake_send_templated)
+
+    payload = _failure_payload(test_clinic.id)
+    await NotificationHandlers.on_notification_failed(payload)  # the alert itself fails
+    await NotificationHandlers.on_notification_failed(payload)  # must still retry, not skip
+
+    assert len(sent) == 2
 
 
 @pytest.mark.asyncio

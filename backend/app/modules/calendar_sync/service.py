@@ -194,7 +194,10 @@ class CalendarSyncService:
                 connection.external_calendar_id = primary.id
                 connection.status = "connected"
                 connection.last_error = None
-                connection.last_synced_at = datetime.now(UTC)
+                # GitHub #110 (DF-109): this is OAuth/transport success,
+                # not an appointment sync — `last_synced_at` is reserved
+                # for `_dispatch_one`'s own real appointment-write success.
+                connection.last_connected_at = datetime.now(UTC)
         except CalendarProviderAdapterError as exc:
             connection.status = "error"
             connection.last_error = str(exc)[:2000]

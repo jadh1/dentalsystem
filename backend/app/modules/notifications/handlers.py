@@ -1396,10 +1396,18 @@ class NotificationHandlers:
         Filters to ``channel == "email"`` — SMS/WhatsApp failures are
         not this alert's concern (they have their own rate-limit skip
         reasons, not a delivery failure in the same sense).
+
+        GitHub #95 (DF-94): also filters out ``is_test_send`` — a failed
+        template test-send is diagnostic (an admin actively testing a
+        template/provider config), not an operational signal, and must
+        never consume this alert's own throttle: doing so used to let a
+        failed test silence the NEXT genuine production failure for the
+        rest of the 30-minute window, with zero admins ever notified
+        about the real outage.
         """
         from app.database import async_session_maker
 
-        if data.get("channel") != "email":
+        if data.get("channel") != "email" or data.get("is_test_send"):
             return
 
         try:
@@ -1411,6 +1419,7 @@ class NotificationHandlers:
         try:
             async with async_session_maker() as db:
                 from app.core.auth.models import Clinic, ClinicMembership, User
+                from app.core.email.providers.base import EmailStatus
                 from app.core.email.service import email_service
 
                 from .models import ClinicNotificationSettings
@@ -1463,11 +1472,21 @@ class NotificationHandlers:
                     "error_message": data.get("error_message"),
                 }
 
+                # GitHub #95 (DF-94): the throttle used to advance
+                # unconditionally after this loop, regardless of whether
+                # any admin alert actually sent — if the alert itself
+                # returned FAILED or SKIPPED (plausible exactly when this
+                # fires: the deployment's own email path is what's
+                # broken), the next genuine failure within the throttle
+                # window was silently swallowed with no admin ever
+                # actually notified. Only a real EmailStatus.SUCCESS to
+                # at least one admin counts as "alerted".
+                delivered = False
                 for admin in admins:
                     if not admin.email:
                         continue
                     ctx = dict(context_base, admin_name=admin.full_name)
-                    await email_service.send_templated(
+                    result = await email_service.send_templated(
                         to_email=admin.email,
                         to_name=admin.full_name,
                         template_key="email_delivery_failure_alert",
@@ -1477,8 +1496,11 @@ class NotificationHandlers:
                         db=db,
                         clinic_id=clinic_id,
                     )
+                    if result.status == EmailStatus.SUCCESS:
+                        delivered = True
 
-                settings_row.last_failure_alert_at = now
+                if delivered:
+                    settings_row.last_failure_alert_at = now
                 await db.commit()
 
         except Exception as e:  # noqa: BLE001 — own-session, never raise

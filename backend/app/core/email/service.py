@@ -392,6 +392,36 @@ class EmailService:
         logger.warning(f"Clinic {clinic_id} has an unrecognized email provider value")
         return EmailAvailability.INVALID_CONFIG, None
 
+    async def clinic_smtp_override_in_effect(self, db: AsyncSession, clinic_id: UUID) -> bool:
+        """Whether a clinic's own ``ClinicSmtpSettings`` row (active,
+        not disabled) is actually the row governing its email resolution
+        — i.e. organization policy hasn't overridden it away.
+
+        GitHub #108 (DF-107): the integration-health view used to read
+        ``settings.is_verified`` directly off the clinic's own row
+        whenever one existed, with no check that the row was actually
+        IN USE — an organization that disallows the clinic override
+        (``OrganizationEmailSettings.allow_clinic_smtp_override=False``)
+        makes ``resolve_email_availability`` route to the org/global tier
+        instead, so a verified-looking clinic row can be sitting
+        completely unused. Callers needing a meaningful "verified" value
+        must gate it on this returning ``True`` first — never inherit
+        verification from an unused override.
+        """
+        from sqlalchemy import select
+
+        from app.modules.notifications.models import ClinicSmtpSettings
+
+        settings = (
+            await db.execute(
+                select(ClinicSmtpSettings).where(ClinicSmtpSettings.clinic_id == clinic_id)
+            )
+        ).scalar_one_or_none()
+        if settings is None or not settings.is_active or settings.provider == "disabled":
+            return False
+        organization_id = await self._clinic_organization_id(db, clinic_id)
+        return await self._clinic_smtp_override_allowed(db, organization_id)
+
     @staticmethod
     async def _clinic_organization_id(db: AsyncSession, clinic_id: UUID) -> UUID | None:
         from sqlalchemy import select
@@ -628,6 +658,19 @@ class EmailService:
         # global provider, gated only by the global EMAIL_ENABLED check
         # above — exactly today's behavior, unchanged.
         provider = self.provider  # Default to global
+        # GitHub #104 (DF-103): whether `provider` ends up being a
+        # validated custom SMTP connection (the clinic's own
+        # ClinicSmtpSettings, or the organization's own
+        # OrganizationEmailSettings SMTP) — gates the platform-default
+        # fallback below. That fallback used to apply unconditionally
+        # whenever the caller left `from_email` unset (the ordinary case
+        # for every templated send), so a correctly-resolved custom SMTP
+        # connection almost always transmitted the platform's own
+        # address/name instead of the one it was configured to send as:
+        # `SMTPProvider._build_message`/`send()` only fall back to their
+        # own configured `default_from_email`/`default_from_name` when
+        # `message.from_email` is still empty by the time they run.
+        used_validated_custom_provider = False
         if db and clinic_id:
             availability, clinic_provider = await self.resolve_email_availability(db, clinic_id)
             if availability in (
@@ -646,7 +689,25 @@ class EmailService:
                 )
             if availability is EmailAvailability.AVAILABLE and clinic_provider is not None:
                 provider = clinic_provider
+                used_validated_custom_provider = True
                 logger.info(f"Using clinic-specific email provider for clinic {clinic_id}")
+                # The organization's own Reply-To is an organizational
+                # identity preference, not tied to which specific tier
+                # (clinic's own SMTP vs. the org's own SMTP) actually
+                # transmits — previously only applied in the
+                # GLOBAL_FALLBACK branch below, so it was silently
+                # dropped whenever either SMTP tier actually sent.
+                organization_id = await self._clinic_organization_id(db, clinic_id)
+                if organization_id is not None and not message.reply_to:
+                    from app.modules.notifications.models import OrganizationEmailSettings
+
+                    org_settings = await db.scalar(
+                        select(OrganizationEmailSettings).where(
+                            OrganizationEmailSettings.organization_id == organization_id
+                        )
+                    )
+                    if org_settings is not None and org_settings.reply_to:
+                        message.reply_to = org_settings.reply_to
             elif availability is EmailAvailability.GLOBAL_FALLBACK:
                 # SUB-J task 4: the identity-only row of the resolution
                 # matrix — the global provider is still used to actually
@@ -707,11 +768,15 @@ class EmailService:
 
         # Apply default from address if not set. Precedence, highest first:
         # an explicit message.from_email from the caller (untouched above);
-        # an organization's own sender identity (just above, gated by the
-        # domain rule); only then this platform default — purpose-routed
-        # when a template_key is known, the historical single address
-        # otherwise (every non-templated send, unchanged).
-        if not message.from_email:
+        # a validated custom SMTP identity — the clinic's own or the
+        # organization's own, applied by the provider itself once this
+        # stays empty (GitHub #104/DF-103 — never overridden here); an
+        # organization's own sender identity for the global-fallback,
+        # identity-only case (just above, gated by the domain rule); only
+        # then this platform default — purpose-routed when a template_key
+        # is known, the historical single address otherwise (every
+        # non-templated send, unchanged).
+        if not message.from_email and not used_validated_custom_provider:
             resolved_from = settings.EMAIL_FROM_ADDRESS
             if template_key:
                 # Same "platform domain" concept as is_allowed_sender_domain

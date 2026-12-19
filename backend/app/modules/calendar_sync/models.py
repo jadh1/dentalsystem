@@ -83,7 +83,17 @@ class CalendarConnection(Base, TimestampMixin):
     # calendar id). Resolved from the provider at connect time.
     external_calendar_id: Mapped[str | None] = mapped_column(String(255), default=None)
 
+    # GitHub #110 (DF-109): set ONLY by a real successful appointment
+    # write in `_dispatch_one` — never by `complete_connect`'s own OAuth
+    # success (that's `last_connected_at` below). Before this split, a
+    # staff member simply re-authenticating (no appointment ever synced
+    # since) made this look like recent appointment-sync activity.
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # When the OAuth connect/reconnect flow last completed successfully
+    # (token exchange + a live "list calendars" call both succeeded) —
+    # transport/authentication evidence only, distinct from
+    # `last_synced_at`'s "an appointment actually reached the provider".
+    last_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_error: Mapped[str | None] = mapped_column(Text, default=None)
 
     clinic: Mapped[Clinic] = relationship(foreign_keys=[clinic_id])

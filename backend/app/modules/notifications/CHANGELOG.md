@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+- fix(GitHub #108, #104, #95 · logic-defect resolution program, Phase P6): three email-path
+  defects sharing one evidence trail through `core/email/service.py` and this module's
+  `integration_health.py`/`handlers.py`.
+  - **#108**: `email_integration_health` classified "configured"/"verified" straight off the
+    clinic's own `ClinicSmtpSettings` row — ignoring the organization/global resolution tiers
+    `resolve_email_availability` actually applies at send time. An organization with its own
+    working SMTP and no clinic override reported `not_configured` (a real send would go through
+    fine via the org tier); a verified-looking clinic row sitting behind an organization policy
+    that disallows the override (`allow_clinic_smtp_override=False`) reported "ok"/verified even
+    though a real send never touches that row at all. Now delegates to the same side-effect-free
+    `resolve_email_availability` `send()`/`supports()` already use (never `describe_availability`
+    — that one health-checks the live provider over the network on every call, which this view
+    must not do), and gates `verified` on a new `EmailService.clinic_smtp_override_in_effect`
+    helper so a clinic row's own flag is only ever surfaced when that row is the one actually
+    governing delivery. New tests:
+    `tests/modules/notifications/test_email_integration_health_resolution.py` (5 tests covering
+    org-only SMTP, policy-blocked override, the policy-allowed control case, explicit disable,
+    and incomplete config). Two pre-existing tests in `tests/test_integration_health.py` asserted
+    the old buggy "bare clinic → not_configured" framing — corrected to the now-correct
+    `GLOBAL_FALLBACK → ok`, since the deployment's own default provider is a genuinely authorized,
+    working choice for a clinic with no override at all, not a bug (the ticket's own motivating
+    example, generalized).
+  - **#104**: `EmailService.send()` applied the platform's own default From address/name
+    whenever the caller left `message.from_email` unset — the ordinary case for every templated
+    send — regardless of whether the resolved provider was a validated custom SMTP connection
+    (the clinic's own, or the organization's own). Since `SMTPProvider` only falls back to its
+    own configured `default_from_email`/`default_from_name` when `message.from_email` is still
+    empty, the platform default silently won every time, transmitting the wrong identity (and
+    risking the relay rejecting the message, or recipients seeing the wrong branding). Fixed by
+    tracking `used_validated_custom_provider` and skipping the platform-default fill whenever
+    it's true, letting the provider's own identity apply as designed. Also fixed the organization's
+    own `reply_to` being applied only in the `GLOBAL_FALLBACK` (identity-only) branch — silently
+    dropped whenever either SMTP tier (clinic's own or the org's own) actually sent; now applied
+    whenever an organization exists and the message doesn't already carry one, independent of
+    which tier transmits. New tests in `tests/test_email_organization_resolution.py` (2 tests,
+    monkeypatching `SMTPProvider.send` to capture the provider instance and message without a
+    real network call — confirmed red against the pre-fix code, showing the platform's purpose-
+    routed `billing@...` address winning over the clinic's/org's own configured identity).
+  - **#95**: `NotificationHandlers.on_notification_failed`'s debounce throttle had two bugs
+    sharing one root cause — nothing distinguished a diagnostic failure from an operational one,
+    and nothing confirmed the alert itself actually reached anyone before trusting it had. (1)
+    `NotificationGateway._publish`'s event payload never carried `is_test_send`, so a failed
+    template test-send (an admin actively testing a template/provider config) looked identical to
+    a real production failure to this subscriber — it fired the "action required" admin alert and
+    advanced `last_failure_alert_at`, silencing the *next genuine* production failure for the rest
+    of the 30-minute throttle window, with zero admins ever notified about the real outage. Fixed
+    by adding `is_test_send` to the payload and returning early on it, same early-return shape as
+    the existing `channel != "email"` guard. (2) `settings_row.last_failure_alert_at = now` was set
+    unconditionally after the admin-alert loop, regardless of whether `send_templated` actually
+    returned `EmailStatus.SUCCESS` for any admin — if the alert itself failed or was skipped
+    (plausible exactly when this fires, since the deployment's own email path is what's broken),
+    the throttle still advanced as if an admin had been notified. Fixed by tracking `delivered`
+    across the loop and only advancing the timestamp when at least one admin alert actually
+    succeeded. New tests in `tests/modules/notifications/test_delivery_failure_alert.py` (2 new,
+    1 existing fixture updated to return a real `EmailResult` instead of `None` — the old fake
+    never exercised what the handler does with the return value at all).
+
 - fix(GitHub #86, #114, #117, #123, #124, #126 · logic-defect resolution program, Phase P5):
   `NotificationGateway._dispatch_one` built the outbound provider request entirely from
   `CommunicationMessage` fields frozen at **enqueue** time — `enqueue` resolves consent, channel,

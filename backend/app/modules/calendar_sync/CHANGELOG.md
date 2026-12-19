@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- fix(GitHub #110, DF-109 · logic-defect resolution program, Phase P6): `calendar_integration_health`
+  grouped only `CalendarConnection.status`, so a connected account with every appointment write
+  failing (a provider rejecting the payload, rate limits, retries exhausted — none of which raise
+  `CalendarAuthError`, the only case that flips `connection.status` to `error`) still reported
+  "ok". Now also rolls up `CalendarEventMapping.sync_status` for connected accounts: a
+  still-retrying failure degrades the card (`calendar.degraded_sync_failures`), one that has
+  exhausted its retry budget (`attempts >= max_attempts`, the same budget `dispatch_pending`
+  itself stops retrying past) reports `calendar.error_sync_retries_exhausted`. Separately,
+  `last_activity_at` used to conflate "last successful appointment write" with "last successful
+  OAuth reconnect" — `complete_connect`'s own connect-success path stamped the identical
+  `last_synced_at` column `_dispatch_one` stamps on a real appointment write, so a staff member
+  simply reconnecting (zero appointments synced since) made the card look like recent sync
+  activity. New `CalendarConnection.last_connected_at` (migration `calsync_0003`, additive/
+  nullable) now carries the OAuth-success timestamp instead, leaving `last_synced_at` exclusively
+  for `_dispatch_one`'s own success. New tests:
+  `tests/modules/calendar_sync/test_integration_health_sync_outcomes.py` (4 tests, confirmed red
+  against the pre-fix code).
+
 - fix(GitHub #27, DF-26 · logic-defect resolution program, Phase P4): `_dispatch_one`'s
   cancellation/reassignment branch deleted the external event via
   `connection.external_calendar_id` — the connection's CURRENT active calendar selection —
