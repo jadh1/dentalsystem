@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #26, DF-25/AUD-090): `send_budget_reminders`' automated 7d/14d cron gated
+  eligibility on a rolling 5-day cooldown against a single `last_reminder_sent_at` timestamp,
+  with no record of which milestone had actually been delivered. A budget reminded on day 7
+  became eligible again on day 13 (5 days later) and received a second, duplicate 7-day
+  reminder instead of the intended 14-day one — which then only fired late, on day 19+. New
+  columns `Budget.reminder_7d_sent_at` / `reminder_14d_sent_at` (migration `bud_0008`) are set
+  exactly once, the moment each milestone is delivered, and replace the rolling-cooldown check
+  entirely: the cron's eligibility query now filters on `reminder_14d_sent_at IS NULL` (nothing
+  left to deliver once the terminal milestone fires), and per-row milestone resolution checks
+  the specific column before sending. `last_reminder_sent_at` is kept, unchanged, as a
+  display-only "last reminder sent" timestamp (still read by `treatment_plan`'s UI). New test
+  (`test_budget_reminder_milestone_tracking.py`) walks the exact day sequence from the
+  acceptance criteria (7, 13, 14, 19), each under two genuinely concurrent cron ticks, and is
+  confirmed to fail against the old rolling-cooldown logic (a duplicate 7-day reminder fires on
+  day 13) and pass with the fix (exactly one reminder per milestone, nothing on days 13/19).
+
 - fix(GitHub #20, DF-19 · F2-A): `BudgetService._recalculate_totals` (run whenever a budget's
   items change — add/remove a line, edit a discount) re-fetched the organization's *current*
   `taxation_enabled` flag and applied it uniformly to every line when rebuilding the header

@@ -674,7 +674,17 @@ class BudgetWorkflowService:
         the gateway (transactional, so ``db=db`` is offered to the
         subscriber; the outbox tick owns the network I/O).
         """
-        budget.last_reminder_sent_at = datetime.now(UTC)
+        now = datetime.now(UTC)
+        budget.last_reminder_sent_at = now
+        # Per-milestone marker (GitHub #26, DF-25/AUD-090) — only the
+        # automated cron's two milestones are tracked; a manual,
+        # arbitrary milestone_days from the staff-triggered endpoint
+        # doesn't participate in the automated eligibility check and
+        # leaves these columns untouched.
+        if milestone_days == 7:
+            budget.reminder_7d_sent_at = now
+        elif milestone_days == 14:
+            budget.reminder_14d_sent_at = now
         await db.flush()
         plan_id = await BudgetWorkflowService._lookup_plan_id(db, budget)
         await event_bus.publish(

@@ -110,8 +110,27 @@ class Budget(Base, TimestampMixin):
     # First time the public link was opened (for "viewed but not
     # responded" inbox markers). Idempotent.
     viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    # Last automatic reminder dispatched (7d / 14d milestones).
+    # Last automatic reminder dispatched (7d / 14d milestones) — display
+    # only; eligibility is decided by the two milestone-specific columns
+    # below, not by this rolling timestamp.
     last_reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    # Per-milestone delivery markers (GitHub #26, DF-25/AUD-090). The
+    # automated cron (tasks.send_budget_reminders) used to gate
+    # eligibility on a rolling 5-day cooldown against
+    # last_reminder_sent_at alone, with no record of *which* milestone
+    # was actually delivered — a budget reminded on day 7 became
+    # eligible again on day 13 and got a second, duplicate 7-day
+    # reminder (not the intended 14-day one), which then pushed the
+    # real 14-day reminder out to day 19+. These columns are set
+    # exactly once each, the moment their milestone is delivered, and
+    # never cleared — a milestone that already fired can never fire
+    # again for this budget cycle.
+    reminder_7d_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    reminder_14d_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )
     # Auth method resolved at send-time. ``phone_last4`` (default when the

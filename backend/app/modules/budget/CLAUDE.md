@@ -186,6 +186,23 @@ contract.
   flag flipped, while that line's own `line_tax` stayed correctly
   frozen. `schemas.py`/`pdf.py`/`workflow.py` already wrap with
   `EffectiveRateView`; any new consumer must too.
+- **Reminder eligibility is per-milestone, not a rolling cooldown
+  (GitHub #26, DF-25/AUD-090, closed 2026-12-19).**
+  `Budget.reminder_7d_sent_at` / `reminder_14d_sent_at` are set exactly
+  once, the moment that milestone is delivered, and never cleared —
+  `tasks._send_reminders_for_clinic` checks the specific column before
+  sending (`days_since_send >= N and reminder_Nd_sent_at is None`), and
+  the row-selection filter is simply `reminder_14d_sent_at.is_(None)`
+  (once the terminal milestone fires there is nothing left to deliver
+  for that budget cycle). The old design used a single rolling 5-day
+  cooldown against `last_reminder_sent_at` with no memory of *which*
+  milestone had fired — a budget reminded on day 7 became eligible
+  again on day 13 and got a duplicate 7-day reminder instead of the
+  real 14-day one. `last_reminder_sent_at` is still stamped on every
+  send and stays display-only (read by `treatment_plan`'s UI) — don't
+  derive eligibility from it again. If a third milestone is ever added,
+  add a third dedicated column rather than generalizing to a JSON
+  array; two is still a small, explicit, correctly-ordered set.
 - **Budget versioning** keeps every prior version — never overwrite.
 - **Public-link sessions are per-token** (cookie path scoped to
   `/api/v1/budget/public/budgets/{token}`) so a stolen cookie from one

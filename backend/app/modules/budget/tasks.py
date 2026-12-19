@@ -85,15 +85,15 @@ async def _send_reminders_for_clinic(clinic_id: UUID, today: date, sem: asyncio.
     async with sem, async_session_maker() as db:
         try:
             seven_ago = today - timedelta(days=7)
-            # Fetch sent budgets created up to 14 days ago without a
-            # reminder in the last 5 days. We cap the rolling cooldown
-            # at 5 days so neither the 7d nor the 14d milestone
-            # double-fires within the same cycle.
-            cutoff_no_reminder = datetime.combine(
-                today - timedelta(days=5),
-                datetime.min.time(),
-                tzinfo=UTC,
-            )
+            # Fetch sent budgets at least 7 days old with their terminal
+            # milestone (14d) not yet delivered — once that fires there
+            # is nothing left to send for this budget cycle. Eligibility
+            # is per-milestone (reminder_7d_sent_at / reminder_14d_sent_at,
+            # GitHub #26, DF-25/AUD-090), not a rolling cooldown against a
+            # single timestamp: a rolling cooldown has no memory of which
+            # milestone was actually delivered, so a budget reminded on
+            # day 7 became eligible again on day 13 and got a second,
+            # duplicate 7-day reminder instead of the intended 14-day one.
             # B16-dep (multi-replica scheduler coordination): FOR UPDATE
             # SKIP LOCKED, same shape as check_expired_budgets above — a
             # second replica's concurrent tick skips any budget this one
@@ -108,10 +108,7 @@ async def _send_reminders_for_clinic(clinic_id: UUID, today: date, sem: asyncio.
                             Budget.status == "sent",
                             Budget.deleted_at.is_(None),
                             Budget.valid_from <= seven_ago,
-                            (
-                                Budget.last_reminder_sent_at.is_(None)
-                                | (Budget.last_reminder_sent_at <= cutoff_no_reminder)
-                            ),
+                            Budget.reminder_14d_sent_at.is_(None),
                         )
                         .with_for_update(skip_locked=True)
                         .execution_options(populate_existing=True)
@@ -123,9 +120,9 @@ async def _send_reminders_for_clinic(clinic_id: UUID, today: date, sem: asyncio.
 
             for budget in rows:
                 days_since_send = (today - budget.valid_from).days
-                if days_since_send >= 14:
+                if days_since_send >= 14 and budget.reminder_14d_sent_at is None:
                     milestone = 14
-                elif days_since_send >= 7:
+                elif days_since_send >= 7 and budget.reminder_7d_sent_at is None:
                     milestone = 7
                 else:
                     continue
