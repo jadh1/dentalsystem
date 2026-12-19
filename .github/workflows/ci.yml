@@ -290,6 +290,7 @@ jobs:
         # Informational only — no threshold gate yet (QA Assessment
         # Decision D7 is still open). backend-test combines both shards'
         # data files into one report.
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-data-shard-${{ matrix.shard }}
@@ -818,6 +819,7 @@ jobs:
         # A third run, deliberately plain (no coverage instrumentation) —
         # feeds the qa-report job below. Same "no run-once-report-twice
         # mode" constraint as the coverage step above.
+        if: always()
         working-directory: frontend
         continue-on-error: true
         run: npx vitest run --reporter=json --outputFile=vitest-report.json
