@@ -452,6 +452,60 @@ select(Patient).where(Patient.id == patient_id)
 
 The same rule applies inside agent tool handlers.
 
+### Optimistic insert-or-recover via `begin_nested()` (SAVEPOINT) — two rules
+
+**Fixed 2026-12-18 (GitHub #33, DF-32):** `notifications.service.get_or_create_clinic_settings`
+used `async with db.begin_nested():` to attempt an insert and recover via `get_*` on a unique-
+constraint race (another caller inserted the same row concurrently), while preserving unrelated
+earlier work in the same ambient transaction — the standard "optimistic insert, re-read on
+conflict" idiom. It silently never worked: on a genuine race, the caller's earlier work was
+discarded along with the failed insert, even though the surrounding comment confidently (and
+incorrectly) claimed otherwise. Confirmed by forcing a real race with two actual sessions — a
+same-session simulation (the only kind the original test exercised) never even reaches this
+risk, which is exactly how it shipped unnoticed.
+
+Two independent rules, both required:
+
+1. **Call `db.add()` *inside* the `async with db.begin_nested():` block, never before it.**
+   `begin_nested()` auto-flushes any already-pending (added-but-not-yet-flushed) objects while
+   establishing the SAVEPOINT itself — *before* the `SAVEPOINT` SQL is even sent. If that
+   pre-savepoint auto-flush is what conflicts, no SAVEPOINT was ever created (confirmed directly
+   via `echo=True` SQL logging: zero `SAVEPOINT`/`ROLLBACK TO SAVEPOINT` statements), so there is
+   nothing for any later rollback to scope to — it falls through to the root transaction.
+2. **Never call `db.rollback()` (the plain `Session`-level method) to recover from the caught
+   exception.** `Session.rollback()`'s own docstring states it "always rolls back the topmost
+   database transaction, discarding any nested transactions" (`_to_root=True` in its own
+   implementation) — it is not scoped to the SAVEPOINT even when one correctly formed.
+   `begin_nested()`'s own `__aexit__` already leaves the Session immediately usable the moment
+   the exception has propagated past it; no further call is needed or safe.
+
+```python
+# WRONG — both mistakes: add() before the block, and an extra rollback() after
+row = MyModel(unique_col=value)
+db.add(row)
+try:
+    async with db.begin_nested():
+        await db.flush()
+except IntegrityError:
+    await db.rollback()  # discards earlier work in this transaction too
+    return await get_existing(db, value)
+
+# CORRECT — add() inside the block, no extra rollback()
+try:
+    async with db.begin_nested():
+        row = MyModel(unique_col=value)
+        db.add(row)
+        await db.flush()
+except IntegrityError:
+    return await get_existing(db, value)
+```
+
+`whatsapp_kapso.service._create_identity` already used the correct shape, independently, before
+this was fixed elsewhere — see its own docstring. Regression guard:
+`backend/tests/test_notifications_gateway.py::test_concurrent_settings_creation_never_rolls_
+back_the_callers_earlier_work` (forces a real two-session race, not a same-session simulation —
+see that test's own docstring for why the same-session version never actually exercised this).
+
 ---
 
 ## Database conventions

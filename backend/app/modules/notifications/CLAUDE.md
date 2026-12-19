@@ -147,6 +147,31 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 
 ## Gotchas
 
+- **`get_or_create_clinic_settings`'s SAVEPOINT recovery was silently rolling back the
+  caller's earlier work on a genuine race (fixed 2026-12-18, GitHub #33, DF-32).** The
+  previous version called `db.add(settings)` *before* entering `async with
+  db.begin_nested():` — but `begin_nested()` auto-flushes any already-pending objects as
+  part of establishing the SAVEPOINT itself, *before* the SAVEPOINT SQL is even sent. On a
+  real race, the conflicting INSERT happened during that pre-savepoint auto-flush, so no
+  SAVEPOINT was ever created — confirmed directly via `echo=True` SQL logging (zero
+  `SAVEPOINT`/`ROLLBACK TO SAVEPOINT` statements appeared). The function's own explicit
+  `await db.rollback()` in the except block made it worse: `Session.rollback()` is
+  documented to unconditionally roll back to the *root* transaction
+  (`_to_root=True` in its own implementation), discarding any nested transaction
+  regardless of whether one already resolved the error — so even on the rare case a
+  SAVEPOINT *did* form, this call still wiped it. Fixed by moving `db.add()` to *inside*
+  the nested block and removing the extra `rollback()` entirely — `begin_nested()`'s own
+  `__aexit__` already leaves the Session immediately usable once the exception has
+  propagated past it. `whatsapp_kapso/service.py`'s `_create_identity` already used the
+  correct shape (`db.add()` inside the block, no extra rollback) — see that function's own
+  docstring for the identical reasoning, independently arrived at. See root CLAUDE.md's
+  Backend-patterns section for the general rule. Regression:
+  `tests/test_notifications_gateway.py::test_concurrent_settings_creation_never_rolls_
+  back_the_callers_earlier_work` — a prior version of this test flushed the competing row
+  on the *same* session before calling the function, so the function's own first lookup
+  found it and returned early, never reaching the recovery branch at all; now forces a
+  real race via a second session + a one-shot lookup patch.
+
 - **A staff recipient (`patient_id=None`) can reach every channel,
   including PUSH (B35a-dep.multichannel, notif_0010).** `_resolve_channel`
   (`gateway.py`) falls back to the caller-supplied `to_address` for

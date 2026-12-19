@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #33, DF-32 · A5-T): `get_or_create_clinic_settings`'s SAVEPOINT recovery was
+  silently discarding the caller's earlier work in the same ambient transaction on a genuine
+  concurrent-insert race — `db.add(settings)` happened before `begin_nested()` (so the
+  conflicting insert could land during the SAVEPOINT's own pre-establishment auto-flush,
+  meaning no SAVEPOINT ever formed) and the except handler's explicit `db.rollback()`
+  unconditionally rolls back to the root transaction regardless. Fixed by moving `db.add()`
+  inside the nested block and removing the extra rollback call. See root CLAUDE.md's Backend
+  patterns section for the general SQLAlchemy lesson. New regression test forces a real
+  two-session race instead of a same-session simulation that never reached this code path at
+  all — see `test_concurrent_settings_creation_never_rolls_back_the_callers_earlier_work`.
+
 - feat(GAP-01, financial architecture program F5): `on_payment_recorded` now attaches a real
   PDF receipt to the email it sends. `manifest.depends` gains `payments` (same "heavy
   subscriber reads the publisher's own model directly" shape already used for

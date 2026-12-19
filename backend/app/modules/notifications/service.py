@@ -547,22 +547,37 @@ class NotificationService:
         # already carry — this is a data-completeness fix, never a
         # feature-activation step. No channel this clinic hasn't
         # configured becomes newly "on" by this row existing.
-        settings = ClinicNotificationSettings(clinic_id=clinic_id)
-        db.add(settings)
+        #
+        # GitHub #33 (DF-32, A5-T): `Session.begin_nested()` auto-flushes
+        # any already-pending (added-but-not-flushed) objects as part of
+        # establishing the SAVEPOINT itself (`SessionTransaction.
+        # _take_snapshot`) — *before* the SAVEPOINT SQL is even issued.
+        # The previous version called `db.add(settings)` BEFORE entering
+        # `begin_nested()`, so on a genuine race the conflicting INSERT
+        # happened during that pre-savepoint auto-flush: no "SAVEPOINT"
+        # was ever sent to Postgres, so there was nothing for a rollback
+        # to scope to. `db.add()` now happens *inside* the nested block,
+        # after the SAVEPOINT is actually established, confirmed via
+        # `echo=True` SQL logging (a real `SAVEPOINT sa_savepoint_N` /
+        # `ROLLBACK TO SAVEPOINT sa_savepoint_N` pair now appears).
+        #
+        # The explicit `await db.rollback()` this block used to call
+        # after catching the exception is also gone — `Session.rollback()`
+        # is documented to unconditionally roll back to the *root*
+        # transaction, discarding any nested transaction regardless of
+        # whether one already resolved the error (confirmed directly
+        # against its docstring and its `_to_root=True` implementation).
+        # Calling it here, even after a correctly-scoped SAVEPOINT
+        # rollback, is what discarded the caller's own earlier work —
+        # not a bookkeeping nicety. `begin_nested()`'s own `__aexit__`
+        # already leaves the Session immediately usable once the
+        # exception has propagated past it; nothing further is needed.
         try:
             async with db.begin_nested():
+                settings = ClinicNotificationSettings(clinic_id=clinic_id)
+                db.add(settings)
                 await db.flush()
         except IntegrityError:
-            # `begin_nested()`'s own `__aexit__` already issued ROLLBACK
-            # TO SAVEPOINT — this second `rollback()` is the Session's
-            # own required bookkeeping reset after a failed flush (its
-            # own error message names this exact call), not a second,
-            # wider rollback: with an active SAVEPOINT already resolved,
-            # `Session.rollback()` here resolves to it, not to the start
-            # of the caller's own outer transaction — verified by
-            # `test_concurrent_settings_creation_never_rolls_back_the_
-            # callers_earlier_work` below.
-            await db.rollback()
             settings = await NotificationService.get_clinic_settings(db, clinic_id)
             if settings is None:
                 raise  # genuinely unexpected — not the race this guards

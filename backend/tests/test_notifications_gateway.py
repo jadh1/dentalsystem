@@ -1105,10 +1105,29 @@ async def test_concurrent_settings_creation_never_rolls_back_the_callers_earlier
 ):
     """The fix's own safety claim, verified directly: when
     get_or_create_clinic_settings hits the concurrent-creation
-    IntegrityError path and calls `db.rollback()` to recover the
-    Session's bookkeeping, that rollback must resolve to the SAVEPOINT
-    only — never to the start of the caller's own, already-flushed
-    earlier work in the same ambient transaction."""
+    IntegrityError path, the caller's own, already-flushed earlier work
+    in the same ambient transaction must survive — only the SAVEPOINT's
+    own, narrower work gets undone.
+
+    GitHub #33 (DF-32, A5-T): a prior version of this test flushed the
+    competing row on `db_session` itself, *before* calling
+    `get_or_create_clinic_settings` — so that function's own initial
+    `get_clinic_settings` lookup found it immediately and returned at
+    the very first `if settings: return settings` line, never reaching
+    the insert / IntegrityError / rollback / re-read branch this test
+    claims to exercise at all. The race only exists when the *other*
+    writer's row lands strictly **after** this function's own first
+    lookup but **before** its own insert flush — which single-session
+    sequencing can never produce (by the time `db_session` could see
+    the row, it would see it on the first lookup too). Forced here by
+    patching `get_clinic_settings` so its first call (and only its
+    first call) returns `None` regardless of DB state, while a second,
+    independent session inserts and commits the real competing row in
+    between — making the subsequent `db.add()` + flush hit a genuine,
+    unmocked unique-constraint violation from Postgres itself.
+    """
+    from unittest.mock import patch
+
     from app.core.auth.models import Clinic
     from app.database import async_session_maker
 
@@ -1118,14 +1137,27 @@ async def test_concurrent_settings_creation_never_rolls_back_the_callers_earlier
     db_session.add(other_clinic)
     await db_session.flush()  # prior work in the SAME ambient transaction
 
-    # Force the exact race: insert the row directly first, so the
-    # function's own insert attempt hits the unique constraint and takes
-    # the IntegrityError + rollback + re-read path.
-    existing = ClinicNotificationSettings(clinic_id=test_clinic.id)
-    db_session.add(existing)
-    await db_session.flush()
+    real_get_clinic_settings = NotificationService.get_clinic_settings
+    lookup_calls = 0
 
-    settings = await NotificationService.get_or_create_clinic_settings(db_session, test_clinic.id)
+    async def _first_lookup_misses(db, clinic_id):
+        nonlocal lookup_calls
+        lookup_calls += 1
+        if lookup_calls == 1:
+            return None  # force the miss, even though the row is about to exist
+        return await real_get_clinic_settings(db, clinic_id)
+
+    async with async_session_maker() as other_session:
+        existing = ClinicNotificationSettings(clinic_id=test_clinic.id)
+        other_session.add(existing)
+        await other_session.commit()  # lands strictly after the forced miss above
+
+    with patch.object(NotificationService, "get_clinic_settings", _first_lookup_misses):
+        settings = await NotificationService.get_or_create_clinic_settings(
+            db_session, test_clinic.id
+        )
+
+    assert lookup_calls == 2  # the forced miss, then the real post-recovery re-read
     assert settings.id == existing.id  # re-read the real row, not a duplicate
 
     # The earlier, unrelated work in this same ambient transaction must
