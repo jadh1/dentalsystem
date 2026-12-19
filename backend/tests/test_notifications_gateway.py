@@ -72,12 +72,18 @@ async def _email_template(db: AsyncSession, clinic_id, key: str = "appointment_c
 
 
 async def _approved_hsm(db: AsyncSession, clinic_id, key: str = "appointment_confirmation"):
-    """An approved WhatsApp HSM mapping so proactive WhatsApp is viable."""
+    """An approved WhatsApp HSM mapping so proactive WhatsApp is viable.
+
+    Locale matches ``notifications.service.DEFAULT_COMMUNICATION_LOCALE``
+    ("en", corrected 2026-12-19 — was "es") since every caller here
+    leaves the clinic's own ``communication_language`` unset and relies
+    on that default to resolve which locale's HSM template to look up.
+    """
     tmpl = NotificationTemplate(
         clinic_id=clinic_id,
         channel="whatsapp",
         template_key=key,
-        locale="es",
+        locale="en",
         provider_template_name="hsm_test",
         provider_template_status="approved",
         is_system=False,
@@ -1605,7 +1611,14 @@ async def test_delivery_status_stale_failed_does_not_regress_from_read(db_sessio
 @pytest.mark.asyncio
 async def test_delivery_status_failed_still_applies_from_sent(db_session, test_patient):
     """The fix must not block the normal, common case: a genuinely failed
-    delivery for a message that was only ever 'sent' still transitions."""
+    delivery for a message that was only ever 'sent' still transitions.
+
+    Corrected 2026-12-19 (GitHub #85, DF-84): this used to assert the
+    stored status was "failed" — the exact literal dispatch_outbox's
+    retry-eligible WHERE clause selects. A post-submission delivery
+    failure is stored as the distinct, non-retryable "delivery_failed"
+    instead; see test_delivery_failed_is_not_retried_by_the_outbox
+    below for the regression this was actually filed against."""
     msg = CommunicationMessage(
         clinic_id=test_patient.clinic_id,
         channel="whatsapp",
@@ -1622,7 +1635,73 @@ async def test_delivery_status_failed_still_applies_from_sent(db_session, test_p
     updated = await NotificationGateway.record_delivery_status(
         db_session, test_patient.clinic_id, "wamid.sent.1", "failed"
     )
-    assert updated.status == "failed"
+    assert updated.status == "delivery_failed"
+
+
+@pytest.mark.asyncio
+async def test_delivery_failed_is_not_retried_by_the_outbox(db_session, test_patient):
+    """GitHub #85 (DF-84): the actual regression — a delivery-failure
+    callback on an already-provider-accepted message used to be stored
+    as status="failed", the exact value dispatch_outbox's own
+    retry-eligible WHERE clause selects. The provider already has this
+    message; retrying it would resend a genuine duplicate to the
+    patient."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="whatsapp",
+        to_address=test_patient.phone,
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="whatsapp_kapso",
+        provider_message_id="wamid.sent.2",
+        attempts=1,
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.sent.2", "failed"
+    )
+    await db_session.refresh(msg)
+    assert msg.status == "delivery_failed"
+
+    attempted = await NotificationGateway.dispatch_outbox(db_session)
+    assert attempted == 0
+    await db_session.refresh(msg)
+    assert msg.status == "delivery_failed"
+    assert msg.attempts == 1  # untouched — never picked up for a retry
+
+
+@pytest.mark.asyncio
+async def test_duplicate_delivery_failed_webhook_is_idempotent(db_session, test_patient):
+    """A second 'failed' webhook for the same message (provider retry,
+    or two differently-keyed events describing the same outcome) must
+    be a pure no-op — no re-stamped error_message, no re-publish."""
+    msg = CommunicationMessage(
+        clinic_id=test_patient.clinic_id,
+        channel="whatsapp",
+        to_address=test_patient.phone,
+        patient_id=test_patient.id,
+        template_key="appointment_reminder",
+        status="sent",
+        provider="whatsapp_kapso",
+        provider_message_id="wamid.sent.3",
+    )
+    db_session.add(msg)
+    await db_session.commit()
+
+    first = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.sent.3", "failed"
+    )
+    assert first.status == "delivery_failed"
+    first_error = first.error_message
+
+    second = await NotificationGateway.record_delivery_status(
+        db_session, test_patient.clinic_id, "wamid.sent.3", "failed"
+    )
+    assert second.status == "delivery_failed"
+    assert second.error_message == first_error
 
 
 @pytest.mark.asyncio

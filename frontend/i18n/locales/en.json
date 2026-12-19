@@ -2835,6 +2835,7 @@
         "sent": "Sent",
         "simulated": "Simulated",
         "failed": "Failed",
+        "delivery_failed": "Delivery failed",
         "skipped": "Skipped",
         "delivered": "Delivered",
         "read": "Read",

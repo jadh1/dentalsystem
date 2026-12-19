@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #85, DF-84 · severity escalated to high): a delivery-status webhook's own
+  "failed" (the provider's post-submission outcome, e.g. WhatsApp reporting a message
+  undeliverable after Meta already accepted it) was stored as `msg.status = "failed"` —
+  the exact literal `dispatch_outbox`'s retry-eligible `WHERE` clause selects
+  (`status.in_(("queued", "failed"))`). The next outbox tick would resubmit a message the
+  provider already has, sending a genuine duplicate to the patient — same risk class as the
+  already-closed #90. Added a distinct, never-retried `delivery_failed` terminal status;
+  `record_delivery_status` still accepts the provider's own "failed" vocabulary, remapping it
+  internally before comparing against `_ALLOWED_TRANSITIONS` or writing `msg.status`. Frontend
+  delivery-log filter/status-color and `en`/`fr`/`ar` labels updated; secondary locales
+  registered in the locale-parity test's partial-translation exception list pending translator
+  review, same mechanism as every other such batch.
+
 - fix(GitHub #121, DF-118): `record_delivery_status` published `NOTIFICATION_DELIVERED` on
   every transition into `"delivered"` or `"read"` — a normal sent → delivered → read sequence
   fired the event twice for one message, both stamped with the current time rather than the

@@ -6,7 +6,7 @@
 import { errorMessage } from '~~/app/utils/error'
 import type { ApiResponse, PaginatedResponse } from '~~/app/types'
 
-export type EmailLogStatus = 'queued' | 'sending' | 'sent' | 'simulated' | 'failed' | 'skipped' | 'delivered' | 'read' | 'needs_manual_review' | 'received'
+export type EmailLogStatus = 'queued' | 'sending' | 'sent' | 'simulated' | 'failed' | 'delivery_failed' | 'skipped' | 'delivered' | 'read' | 'needs_manual_review' | 'received'
 
 export interface EmailLog {
   id: string

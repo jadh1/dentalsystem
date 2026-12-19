@@ -130,15 +130,33 @@ def _quiet_hours_resume_at(quiet_hours: dict, tz, now_utc: datetime) -> datetime
 # override "delivered"/"read" (old `not in ("delivered", "read")` guard).
 # "bounced" and "complained" are new terminal statuses: once reached,
 # nothing (including a late "delivered") can move the message again.
+#
+# GitHub #85 (DF-84): a delivery-status webhook's own "failed" (the
+# provider's post-submission outcome — e.g. WhatsApp reporting a message
+# undeliverable after Meta already accepted it) used to be stored as
+# msg.status = "failed" — the exact same literal dispatch_outbox's
+# retry-eligible WHERE clause selects (CommunicationMessage.status.in_
+# (("queued", "failed"))). The provider already has this message; the
+# next outbox tick would resubmit it, sending a genuine duplicate to the
+# patient. "delivery_failed" is a distinct terminal state for exactly
+# this case, never selected by the retry query. Callers still pass the
+# provider's own vocabulary ("failed") into record_delivery_status() —
+# only the internally-applied/stored value is renamed (see
+# `_DELIVERY_FAILED_STATUS` below).
+_DELIVERY_FAILED_STATUS = "delivery_failed"
+
 _ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
     "queued": frozenset(
-        {"sending", "sent", "delivered", "read", "failed", "bounced", "complained"}
+        {"sending", "sent", "delivered", "read", _DELIVERY_FAILED_STATUS, "bounced", "complained"}
     ),
-    "sending": frozenset({"sent", "delivered", "read", "failed", "bounced", "complained"}),
-    "sent": frozenset({"delivered", "read", "failed", "bounced", "complained"}),
+    "sending": frozenset(
+        {"sent", "delivered", "read", _DELIVERY_FAILED_STATUS, "bounced", "complained"}
+    ),
+    "sent": frozenset({"delivered", "read", _DELIVERY_FAILED_STATUS, "bounced", "complained"}),
     "delivered": frozenset({"read", "bounced", "complained"}),
     "read": frozenset({"bounced", "complained"}),
     "failed": frozenset(),
+    _DELIVERY_FAILED_STATUS: frozenset(),
     "bounced": frozenset(),
     "complained": frozenset(),
 }
@@ -907,6 +925,12 @@ class NotificationGateway:
             return None
 
         previous_status = msg.status
+        # GitHub #85 (DF-84): the incoming webhook vocabulary stays
+        # "failed" (what every provider's API calls it); the status
+        # actually compared/stored is remapped to the non-retry-eligible
+        # "delivery_failed" terminal state. See _DELIVERY_FAILED_STATUS's
+        # own docstring above for why.
+        effective_status = _DELIVERY_FAILED_STATUS if status == "failed" else status
 
         # SUB-A task 4: a same-status call is an explicit idempotent
         # no-op, checked before anything else — a duplicate webhook
@@ -916,21 +940,22 @@ class NotificationGateway:
         # re-publish. This replaces the old implicit behavior where the
         # "delivered"/"read" branches re-applied unconditionally even
         # when nothing had actually changed.
-        if status == previous_status:
+        if effective_status == previous_status:
             if commit:
                 await db.commit()
             else:
                 await db.flush()
             return msg
 
-        if status not in _ALLOWED_TRANSITIONS.get(previous_status, frozenset()):
+        if effective_status not in _ALLOWED_TRANSITIONS.get(previous_status, frozenset()):
             # Out-of-order or regressing webhook: acknowledged, state
             # left exactly as it was, nothing published. Logged so an
             # operator can see a stale/out-of-order delivery was
             # received, rather than it being silently invisible.
             logger.info(
                 "record_delivery_status: ignoring disallowed transition "
-                f"{previous_status!r} -> {status!r} for provider_message_id={provider_message_id!r}"
+                f"{previous_status!r} -> {effective_status!r} for "
+                f"provider_message_id={provider_message_id!r}"
             )
             if commit:
                 await db.commit()
@@ -939,19 +964,23 @@ class NotificationGateway:
             return msg
 
         now = datetime.now(UTC)
-        if status == "delivered":
+        if effective_status == "delivered":
             msg.status = "delivered"
             msg.delivered_at = now
-        elif status == "read":
+        elif effective_status == "read":
             msg.status = "read"
             msg.read_at = now
             msg.delivered_at = msg.delivered_at or now
-        elif status == "failed":
-            msg.status = "failed"
-        elif status == "bounced":
+        elif effective_status == _DELIVERY_FAILED_STATUS:
+            msg.status = _DELIVERY_FAILED_STATUS
+            msg.error_message = (
+                msg.error_message
+                or "Provider reported delivery failure after accepting this message."
+            )
+        elif effective_status == "bounced":
             msg.status = "bounced"
             msg.error_message = "Bounced: see email_suppressions"
-        elif status == "complained":
+        elif effective_status == "complained":
             msg.status = "complained"
             msg.error_message = "Complaint: see email_suppressions"
 

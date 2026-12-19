@@ -1440,6 +1440,7 @@
       "filterState": "État",
       "filterInstallStatus": "Statut",
       "filterCategory": "Catégorie",
+      "filterBusinessCategory": "Catégorie métier",
       "deps": "Dépendances",
       "noDeps": "Aucune dépendance",
       "state": {
@@ -1459,6 +1460,18 @@
         "official": "Officiel",
         "community": "Communauté"
       },
+      "businessCategory": {
+        "clinical": "Clinique",
+        "patients": "Patients",
+        "scheduling": "Agenda",
+        "billing": "Facturation",
+        "accounting": "Comptabilité",
+        "compliance": "Conformité",
+        "procurement": "Achats",
+        "communications": "Communications",
+        "documents": "Documents",
+        "platform": "Plateforme"
+      },
       "bulk": {
         "selectOne": "Sélectionner {name}",
         "selectAll": "Tout sélectionner",
@@ -1475,7 +1488,11 @@
         "upgrade": "Mettre à jour",
         "apply": "Appliquer les modifications",
         "viewDetails": "Détails",
-        "force": "Forcer la désinstallation"
+        "force": "Forcer la désinstallation",
+        "installing": "Installation…",
+        "uninstalling": "Désinstallation…",
+        "upgrading": "Mise à jour…",
+        "applying": "Application…"
       },
       "confirmInstall": {
         "title": "Installer {name} ?",
@@ -2818,6 +2835,7 @@
         "sent": "Envoyé",
         "simulated": "Simulé",
         "failed": "Échoué",
+        "delivery_failed": "Échec de la livraison",
         "skipped": "Ignoré",
         "delivered": "Livré",
         "read": "Lu",

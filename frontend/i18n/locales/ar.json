@@ -1440,6 +1440,7 @@
       "filterState": "الحالة",
       "filterInstallStatus": "الحالة",
       "filterCategory": "الفئة",
+      "filterBusinessCategory": "فئة النشاط",
       "deps": "التبعيات",
       "noDeps": "لا توجد تبعيات",
       "state": {
@@ -1459,6 +1460,18 @@
         "official": "رسمية",
         "community": "من المجتمع"
       },
+      "businessCategory": {
+        "clinical": "سريري",
+        "patients": "المرضى",
+        "scheduling": "الجدولة",
+        "billing": "الفوترة",
+        "accounting": "المحاسبة",
+        "compliance": "الامتثال",
+        "procurement": "المشتريات",
+        "communications": "الاتصالات",
+        "documents": "المستندات",
+        "platform": "المنصة"
+      },
       "bulk": {
         "selectOne": "تحديد {name}",
         "selectAll": "تحديد الكل",
@@ -1475,7 +1488,11 @@
         "upgrade": "ترقية",
         "apply": "تطبيق التغييرات",
         "viewDetails": "التفاصيل",
-        "force": "إجبار إلغاء التثبيت"
+        "force": "إجبار إلغاء التثبيت",
+        "installing": "جارٍ التثبيت…",
+        "uninstalling": "جارٍ إلغاء التثبيت…",
+        "upgrading": "جارٍ الترقية…",
+        "applying": "جارٍ التطبيق…"
       },
       "confirmInstall": {
         "title": "تثبيت {name}؟",
@@ -2818,6 +2835,7 @@
         "sent": "تم الإرسال",
         "simulated": "محاكاة",
         "failed": "فشل",
+        "delivery_failed": "فشل التسليم",
         "skipped": "تم التجاهل",
         "delivered": "تم التسليم",
         "read": "تمت القراءة",

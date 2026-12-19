@@ -18,6 +18,7 @@ const statusOptions: { value: EmailLogStatus | 'all', label: string }[] = [
   { value: 'queued', label: t('notifications.logsPage.status.queued') },
   { value: 'sent', label: t('notifications.logsPage.status.sent') },
   { value: 'failed', label: t('notifications.logsPage.status.failed') },
+  { value: 'delivery_failed', label: t('notifications.logsPage.status.delivery_failed') },
   { value: 'skipped', label: t('notifications.logsPage.status.skipped') },
   { value: 'delivered', label: t('notifications.logsPage.status.delivered') },
   { value: 'needs_manual_review', label: t('notifications.logsPage.status.needs_manual_review') }
@@ -50,7 +51,7 @@ function formatDate(iso: string | null): string {
 function statusColor(status: EmailLogStatus): 'success' | 'warning' | 'error' | 'neutral' {
   if (status === 'sent' || status === 'delivered' || status === 'read') return 'success'
   if (status === 'needs_manual_review') return 'warning'
-  if (status === 'failed') return 'error'
+  if (status === 'failed' || status === 'delivery_failed') return 'error'
   return 'neutral'
 }
 

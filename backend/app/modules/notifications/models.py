@@ -407,7 +407,15 @@ class CommunicationMessage(Base, TimestampMixin):
     # Lifecycle
     status: Mapped[str] = mapped_column(
         String(20), default="queued", index=True
-    )  # queued, sending, sent, simulated, failed, skipped, delivered, read, needs_manual_review
+    )  # queued, sending, sent, simulated, failed, skipped, delivered, read,
+    # needs_manual_review, delivery_failed, bounced, complained.
+    # GitHub #85 (DF-84): "failed" is a pre-submission, retry-eligible
+    # outcome (dispatch_outbox's own WHERE clause selects it);
+    # "delivery_failed" is the distinct, terminal, NEVER-retried outcome
+    # of a delivery-status webhook reporting failure on a message the
+    # provider already accepted — see gateway.py's _DELIVERY_FAILED_
+    # STATUS. Conflating the two caused dispatch_outbox to resubmit an
+    # already-delivered-to-the-provider message.
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=5)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
