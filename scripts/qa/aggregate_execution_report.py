@@ -57,7 +57,32 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-EXPECTED_SUITES = ("backend_pytest", "frontend_vitest", "frontend_playwright")
+EXPECTED_SUITES = (
+    "backend_pytest",
+    "frontend_vitest",
+    "frontend_playwright",
+    "frontend_playwright_a11y",
+    "security_semgrep",
+    "security_trivy",
+    "typecheck_pyright",
+)
+
+# Every suite belongs to exactly one of three domains for dashboard
+# presentation — "test" (pass/fail execution statistics, including a11y:
+# axe-core findings via Playwright are still pass/fail test assertions, not
+# a fourth parallel domain), "security" (SARIF findings), or "typecheck"
+# (Pyright diagnostics). A cross-cutting "infrastructure failures" view is
+# derived separately (any suite whose own `status` is "not_executed"/"error",
+# regardless of which domain it belongs to) — it is not a fourth key here.
+SUITE_CATEGORY: dict[str, str] = {
+    "backend_pytest": "test",
+    "frontend_vitest": "test",
+    "frontend_playwright": "test",
+    "frontend_playwright_a11y": "test",
+    "security_semgrep": "security",
+    "security_trivy": "security",
+    "typecheck_pyright": "typecheck",
+}
 
 
 def parse_junit(path: Path) -> list[dict[str, Any]]:
@@ -128,6 +153,43 @@ def parse_playwright(path: Path) -> list[dict[str, Any]]:
 
     for suite in data.get("suites", []):
         walk(suite, "")
+    return tests
+
+
+def parse_sarif(path: Path) -> list[dict[str, Any]]:
+    data = json.loads(path.read_text())
+    tests: list[dict[str, Any]] = []
+    for run in data.get("runs", []):
+        for result in run.get("results", []):
+            rule_id = result.get("ruleId", "?")
+            uri, line = "?", 0
+            locations = result.get("locations") or []
+            if locations:
+                physical = locations[0].get("physicalLocation", {})
+                uri = physical.get("artifactLocation", {}).get("uri", "?")
+                line = physical.get("region", {}).get("startLine", 0)
+            status = "failed" if result.get("level") == "error" else "skipped"
+            tests.append(
+                {"name": f"{rule_id} @ {uri}:{line}", "status": status, "duration_s": 0.0}
+            )
+    return tests
+
+
+def parse_pyright(path: Path) -> list[dict[str, Any]]:
+    data = json.loads(path.read_text())
+    tests: list[dict[str, Any]] = []
+    for diagnostic in data["generalDiagnostics"]:
+        rule_or_severity = diagnostic.get("rule", diagnostic.get("severity"))
+        file_name = diagnostic["file"]
+        line = diagnostic["range"]["start"]["line"] + 1
+        status = "failed" if diagnostic["severity"] == "error" else "skipped"
+        tests.append(
+            {
+                "name": f"{rule_or_severity} @ {file_name}:{line}",
+                "status": status,
+                "duration_s": 0.0,
+            }
+        )
     return tests
 
 
@@ -240,6 +302,10 @@ def main() -> None:
     parser.add_argument("--junit", action="append", default=[], help="pytest JUnit XML (repeatable)")
     parser.add_argument("--vitest", help="Vitest JSON reporter output")
     parser.add_argument("--playwright", help="Playwright JSON reporter output")
+    parser.add_argument("--playwright-a11y", help="Playwright a11y (axe-core) JSON reporter output")
+    parser.add_argument("--semgrep", help="Semgrep SARIF output")
+    parser.add_argument("--trivy", action="append", default=[], help="Trivy SARIF output (repeatable)")
+    parser.add_argument("--pyright", help="Pyright JSON output")
     parser.add_argument("--out", required=True, help="Path to write execution.json")
     args = parser.parse_args()
 
@@ -250,13 +316,45 @@ def main() -> None:
 
     vitest_suite, _ = build_simple_suite(args.vitest, parse_vitest)
     playwright_suite, _ = build_simple_suite(args.playwright, parse_playwright)
+    playwright_a11y_suite, _ = build_simple_suite(args.playwright_a11y, parse_playwright)
+    semgrep_suite, _ = build_simple_suite(args.semgrep, parse_sarif)
+    pyright_suite, _ = build_simple_suite(args.pyright, parse_pyright)
+
+    # --trivy is repeatable (backend + frontend image scans) and concatenated
+    # into one suite — the two images are scanned independently, so no
+    # cross-file name collision is expected (unlike --junit's sharded tests).
+    if not args.trivy:
+        trivy_suite: dict[str, Any] = not_executed()
+    else:
+        trivy_tests: list[dict[str, Any]] = []
+        trivy_errors: list[str] = []
+        for trivy_path in args.trivy:
+            p = Path(trivy_path)
+            if not p.exists():
+                continue
+            try:
+                trivy_tests.extend(parse_sarif(p))
+            except json.JSONDecodeError as exc:
+                trivy_errors.append(f"{p}: invalid JSON ({exc})")
+        if trivy_errors:
+            trivy_suite = errored("; ".join(trivy_errors))
+        elif not any(Path(p).exists() for p in args.trivy):
+            trivy_suite = not_executed()
+        else:
+            trivy_suite = summarize(trivy_tests)
 
     suites = {
         "backend_pytest": backend_suite,
         "frontend_vitest": vitest_suite,
         "frontend_playwright": playwright_suite,
+        "frontend_playwright_a11y": playwright_a11y_suite,
+        "security_semgrep": semgrep_suite,
+        "security_trivy": trivy_suite,
+        "typecheck_pyright": pyright_suite,
     }
     assert set(suites) == set(EXPECTED_SUITES)
+    for name, suite in suites.items():
+        suite["category"] = SUITE_CATEGORY[name]
 
     # Only "ok"/"empty" suites count toward totals — "not_executed" and
     # "error" suites are real zeros, never folded into "passing" by omission.
