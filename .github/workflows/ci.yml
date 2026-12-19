@@ -96,7 +96,7 @@ jobs:
     # parses — flagged by a rule aimed at XML *parsing*; log lines naming
     # "password reset" without logging an actual secret value; and the
     # treatment_plan/service.py:1673-1682 ORDER BY f-string — investigated
-    # and closed as a false positive, docs/qa/semgrep-baseline-investigation.md:
+    # and closed as a false positive, docs/technical/qa-semgrep-baseline-investigation.md:
     # `order_by` is one of 5 hardcoded literals selected by an if/elif
     # chain, and the `tab` value it branches on is independently
     # allowlist-checked by the router before this code runs; no path from
