@@ -302,3 +302,92 @@ async def test_auto_deduction_is_idempotent(
     consumption_rows = [m for m in movements if m["movement"].reason == "consumption"]
     assert len(consumption_rows) == 1
     assert consumption_rows[0]["movement"].delta == Decimal("-3")
+
+
+@pytest.mark.asyncio
+async def test_missing_treatment_id_is_skipped_not_degraded(
+    db_session: AsyncSession, test_clinic: Clinic, links_table
+):
+    """GitHub #25 (DF-24/INV-226): a missing treatment_id must skip the
+    deduction entirely, not degrade to a referenceless one. Replaying
+    the same malformed event twice must leave stock unchanged both
+    times — before the fix, each replay deducted again with no
+    duplicate guard at all (apply_consumption's idempotency check only
+    activates when reference_id is set)."""
+    item = await InventoryService.create_item(
+        db_session,
+        test_clinic.id,
+        InventoryItemCreate(name="Floss", category="consumables", stock_quantity=Decimal("10")),
+        created_by=None,
+    )
+    catalog_item_id = uuid4()
+    await _seed_link(db_session, test_clinic.id, catalog_item_id, item.id, 3)
+
+    payload = {"clinic_id": str(test_clinic.id), "catalog_item_id": str(catalog_item_id)}
+
+    await event_bus.publish(EventType.ODONTOGRAM_TREATMENT_PERFORMED, payload, db=db_session)
+    await db_session.flush()
+    await db_session.refresh(item)
+    assert item.stock_quantity == Decimal("10")
+
+    # Replay the identical malformed event — the at-least-once bus
+    # contract (ADR 0019) explicitly tolerates this.
+    await event_bus.publish(EventType.ODONTOGRAM_TREATMENT_PERFORMED, payload, db=db_session)
+    await db_session.flush()
+    await db_session.refresh(item)
+    assert item.stock_quantity == Decimal("10")
+
+    movements, total = await InventoryService.list_movements(
+        db_session, test_clinic.id, inventory_item_id=item.id
+    )
+    assert all(m["movement"].reason != "consumption" for m in movements)
+
+
+@pytest.mark.asyncio
+async def test_malformed_treatment_id_is_skipped_not_degraded(
+    db_session: AsyncSession, test_clinic: Clinic, links_table
+):
+    """Same as above, but treatment_id is present and non-empty, just
+    not a valid UUID (a malformed/third-party payload shape).
+
+    Calls the handler directly rather than through ``event_bus.publish``:
+    a truthy-but-invalid ``treatment_id`` also crashes an unrelated,
+    pre-existing bug in ``treatment_plan.events.on_treatment_performed``
+    (an unguarded ``UUID(treatment_id)``, outside this issue's scope) —
+    isolating the call keeps this test about treatment_consumables'
+    own behavior only.
+    """
+    from app.modules.treatment_consumables.events import on_treatment_performed
+
+    item = await InventoryService.create_item(
+        db_session,
+        test_clinic.id,
+        InventoryItemCreate(
+            name="Cotton rolls", category="consumables", stock_quantity=Decimal("5")
+        ),
+        created_by=None,
+    )
+    catalog_item_id = uuid4()
+    await _seed_link(db_session, test_clinic.id, catalog_item_id, item.id, 2)
+
+    payload = {
+        "clinic_id": str(test_clinic.id),
+        "catalog_item_id": str(catalog_item_id),
+        "treatment_id": "not-a-uuid",
+    }
+
+    await on_treatment_performed(payload, db_session)
+    await db_session.flush()
+    await db_session.refresh(item)
+    assert item.stock_quantity == Decimal("5")
+
+    # Replay the identical malformed event.
+    await on_treatment_performed(payload, db_session)
+    await db_session.flush()
+    await db_session.refresh(item)
+    assert item.stock_quantity == Decimal("5")
+
+    movements, total = await InventoryService.list_movements(
+        db_session, test_clinic.id, inventory_item_id=item.id
+    )
+    assert all(m["movement"].reason != "consumption" for m in movements)

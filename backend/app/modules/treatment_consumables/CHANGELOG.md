@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- fix(GitHub #25, DF-24/INV-226): `on_treatment_performed` degraded a
+  missing or malformed `treatment_id` to a referenceless deduction
+  instead of skipping it. `InventoryService.apply_consumption`'s
+  idempotency guard (`is_consumption_ref` in `inventory/service.py`)
+  only activates when `reference_id` is set — a referenceless call
+  falls through to an unconditional stock update with no duplicate
+  check at all, so replaying the same malformed event (the
+  at-least-once bus contract explicitly tolerates replays, ADR 0019)
+  deducted stock again on every replay. The handler now skips the
+  deduction entirely (logs and returns) when `treatment_id` is missing
+  or not a valid UUID, rather than proceeding with
+  `treatment_reference_id=None`. The normal publisher
+  (`odontogram.service.py`) always supplies a real `treatment_id`; this
+  only affects a malformed/third-party payload. Two new tests
+  (`tests/modules/inventory/test_auto_deduction.py`) confirmed to fail
+  against the old degrade-and-proceed behavior (stock deducted again on
+  replay) and pass with the fix (stock unchanged across two identical
+  replays, for both a missing and a malformed `treatment_id`).
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - The Hindi screen subtitle no longer says stock is never deducted, and

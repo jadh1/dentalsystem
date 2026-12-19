@@ -40,6 +40,30 @@ async def on_treatment_performed(data: dict, db) -> None:
         logger.warning("treatment_consumables: malformed ids in treatment.performed — skipped")
         return
 
+    # A missing/malformed treatment_id must skip the deduction entirely
+    # rather than degrade to a referenceless one (GitHub #25, DF-24/
+    # INV-226). apply_consumption's idempotency guard only activates
+    # when reference_id is set (inventory/service.py's is_consumption_ref
+    # check) — a referenceless call falls through to an unconditional
+    # stock update with no duplicate check at all, so replaying the same
+    # malformed event (the at-least-once bus contract explicitly
+    # tolerates replays, ADR 0019) would deduct stock again every time.
+    # The normal publisher (odontogram.service.py) always supplies a
+    # real treatment_id; only a malformed/third-party payload hits this.
+    raw_treatment = data.get("treatment_id")
+    if not raw_treatment:
+        logger.warning(
+            "treatment_consumables: missing treatment_id in treatment.performed — skipped"
+        )
+        return
+    try:
+        treatment_reference_id = UUID(str(raw_treatment))
+    except (ValueError, TypeError):
+        logger.warning(
+            "treatment_consumables: malformed treatment_id in treatment.performed — skipped"
+        )
+        return
+
     actor_id = None
     for key in _ACTOR_KEYS:
         raw = data.get(key)
@@ -65,17 +89,6 @@ async def on_treatment_performed(data: dict, db) -> None:
     links: list[tuple[UUID, Decimal]] = [
         (row.inventory_item_id, Decimal(str(row.quantity))) for row in rows
     ]
-
-    # Malformed treatment_id degrades to a deduction without a business
-    # reference (and thus without idempotency) instead of raising inside
-    # the publisher's transaction (ADR 0019).
-    treatment_reference_id = None
-    raw_treatment = data.get("treatment_id")
-    if raw_treatment:
-        try:
-            treatment_reference_id = UUID(str(raw_treatment))
-        except (ValueError, TypeError):
-            logger.warning("treatment_consumables: malformed treatment_id in treatment.performed")
 
     applied = await InventoryService.apply_consumption(
         db,

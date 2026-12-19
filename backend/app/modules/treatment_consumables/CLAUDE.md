@@ -40,6 +40,20 @@ cross-module SQL. Payload keys read: `clinic_id`, `catalog_item_id`,
 `user_id` (actor). Details:
 docs/technical/treatment_consumables/events.md.
 
+## Gotchas
+
+- **A missing/malformed `treatment_id` skips the deduction entirely —
+  never degrade to a referenceless call (GitHub #25, DF-24/INV-226,
+  closed 2026-12-19).** `apply_consumption`'s idempotency guard only
+  activates when `reference_id` is set; a referenceless deduction has
+  no duplicate check at all, so replaying the same malformed event (the
+  at-least-once bus contract tolerates replays, ADR 0019) would deduct
+  stock again on every replay. `on_treatment_performed` now returns
+  early (logging a warning) when `treatment_id` is missing or not a
+  valid UUID, instead of proceeding with `treatment_reference_id=None`.
+  The normal publisher always supplies a real `treatment_id` — this
+  only guards against a malformed/third-party payload.
+
 ## Permissions
 
 `treatment_consumables.read`, `.write`. Default grants: admin full,
