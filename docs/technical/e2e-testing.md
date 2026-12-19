@@ -73,9 +73,17 @@ All five seeded roles share `demo1234` as the password.
 
 ## Rate limiter
 
-`auth/router.py` disables the rate limiter outside of
-`ENVIRONMENT=production`, so local and CI runs don't hit the 5/min
-`/login` cap.
+**Correction (GitHub #125/QA-LIVE-3):** this section previously said the
+gate was `ENVIRONMENT=production`. It isn't — `auth/router.py`'s
+`_limiter_enabled = not settings.TESTING` is keyed on `TESTING`, not
+`ENVIRONMENT`. The full suite logs in 50+ times in a few seconds, well
+over the 5/minute `/login` cap, so a dev stack started without
+`TESTING=true` in its `.env` reproduces a ~189-failure rate-limit
+cascade that looks like mass regressions but is a single config gap.
+`./scripts/e2e.sh` checks this on the already-running backend before
+starting the suite and refuses to proceed if it's wrong, rather than
+letting the cascade happen silently — see the script's own check for
+the exact remediation command.
 
 ## What the suite does NOT do
 

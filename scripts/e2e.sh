@@ -35,6 +35,24 @@ set -e
 
 cd "$(dirname "$0")/.."
 
+# GitHub #125 (QA-LIVE-3): the rate limiter's real gate is TESTING, not
+# ENVIRONMENT (docs/technical/e2e-testing.md corrected the same mistake).
+# A backend started without TESTING=true caps /login at 5/minute; the
+# full suite logs in 50+ times in a few seconds and the whole run
+# collapses into one rate-limit cascade that looks like mass
+# regressions. Check the value on the already-running container — this
+# script doesn't start the backend itself, so it can't just export the
+# var — and refuse to proceed with a misleading result.
+live_testing="$(docker compose exec -T backend printenv TESTING 2>/dev/null | tr -d '[:space:]')"
+if [ "$live_testing" != "true" ]; then
+  echo "ERROR: the running backend has TESTING=${live_testing:-<unset>}, not true." >&2
+  echo "The full E2E suite needs TESTING=true or it will blow through the" >&2
+  echo "5/minute /login rate limit almost immediately (#125)." >&2
+  echo "Fix: add TESTING=true to .env, then:" >&2
+  echo "  docker compose up -d --force-recreate backend" >&2
+  exit 1
+fi
+
 echo "Waiting for http://localhost:3000 to respond..."
 until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/login)" = "200" ]; do
   sleep 2
