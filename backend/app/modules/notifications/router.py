@@ -29,6 +29,7 @@ from .schemas import (
     ClinicNotificationSettingsResponse,
     ClinicNotificationSettingsUpdate,
     ConversationMessageResponse,
+    ConversationPageResponse,
     ConversationReplyRequest,
     EmailLogResponse,
     EmailTemplateCreate,
@@ -968,7 +969,7 @@ async def list_available_channels(
 
 @router.get(
     "/conversations/{patient_id}",
-    response_model=ApiResponse[list[ConversationMessageResponse]],
+    response_model=ApiResponse[ConversationPageResponse],
 )
 async def get_conversation(
     patient_id: UUID,
@@ -976,12 +977,26 @@ async def get_conversation(
     _: Annotated[None, Depends(require_permission("notifications.logs.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     channel: str | None = Query(default=None, max_length=20),
-) -> ApiResponse[list[ConversationMessageResponse]]:
-    """Return a patient's message thread (inbound + outbound), oldest first."""
-    messages = await NotificationService.list_conversation(
-        db, ctx.clinic_id, patient_id, channel=channel
+    limit: int = Query(default=200, ge=1, le=200),
+    before_id: UUID | None = Query(default=None),
+) -> ApiResponse[ConversationPageResponse]:
+    """Return one page of a patient's message thread (inbound +
+    outbound), oldest-first within the page.
+
+    GitHub #128 (DF-124): no ``before_id`` returns the latest ``limit``
+    messages, not the oldest — a long thread's most recent activity is
+    reachable by default. Page further into history by passing the id
+    of the oldest message already seen as ``before_id``.
+    """
+    messages, has_more = await NotificationService.list_conversation(
+        db, ctx.clinic_id, patient_id, channel=channel, limit=limit, before_id=before_id
     )
-    return ApiResponse(data=[ConversationMessageResponse.model_validate(m) for m in messages])
+    return ApiResponse(
+        data=ConversationPageResponse(
+            messages=[ConversationMessageResponse.model_validate(m) for m in messages],
+            has_more=has_more,
+        )
+    )
 
 
 @router.post(

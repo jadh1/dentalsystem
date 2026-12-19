@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(#128): `GET /conversations/{patient_id}` (`NotificationService.list_conversation`)
+  unconditionally returned the oldest 200 messages, ordered ascending — for a thread past that
+  size, the same oldest 200 came back on every request with no way to reach anything newer. Now
+  cursor-paginated: no `before_id` returns the latest `limit` messages (so recent activity is
+  reachable by default), and `before_id` (the oldest message id already seen) walks further back
+  into history. The cursor is `(created_at, id)` — `id` breaks ties between messages sharing a
+  timestamp, which a plain `created_at` cursor alone could skip or double-return. Response shape
+  changed from a bare list to `{messages, has_more}` (new `ConversationPageResponse`) — no
+  existing frontend consumer, confirmed before changing it.
+
 - fix(#129): the appointment-reminder sweep (`tasks.py::process_appointment_reminders`) logged
   the patient's raw recipient address (`f"... to {msg.to_address}"`) at info level, and counted
   a message as `reminders_sent` the moment it was enqueued — before the outbox had dispatched it

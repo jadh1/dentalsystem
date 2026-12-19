@@ -309,6 +309,18 @@ class ConversationMessageResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ConversationPageResponse(BaseModel):
+    """One cursor page of a patient conversation thread (GitHub #128).
+
+    ``has_more`` is true when an older page exists — the client pages
+    further into history by passing the id of the oldest message in
+    ``messages`` as the next request's ``before_id``.
+    """
+
+    messages: list[ConversationMessageResponse]
+    has_more: bool
+
+
 class ConversationReplyRequest(BaseModel):
     """Free-form reply to a patient within the channel's session window."""
 

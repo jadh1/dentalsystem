@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -988,22 +988,62 @@ class NotificationService:
         patient_id: UUID,
         channel: str | None = None,
         limit: int = 200,
-    ) -> list[CommunicationMessage]:
-        """Return a patient's message thread (inbound + outbound) in order."""
+        before_id: UUID | None = None,
+    ) -> tuple[list[CommunicationMessage], bool]:
+        """Return one page of a patient's message thread (inbound +
+        outbound), oldest-first within the page, plus whether an older
+        page exists.
+
+        GitHub #128 (DF-124): the old unconditional ``ORDER BY
+        created_at ASC LIMIT`` always returned the SAME oldest ``limit``
+        messages for a thread past that size — the newest activity in a
+        long-running conversation was permanently unreachable, with no
+        way to page further. Pagination now walks backward from the
+        newest message: no ``before_id`` returns the latest ``limit``
+        messages (so recent activity is reachable by default); passing
+        the id of the oldest message already seen fetches the next page
+        further into history. ``(created_at, id)`` is the deterministic
+        cursor — ``id`` breaks ties between messages sharing a timestamp,
+        which a plain ``created_at`` cursor alone could skip or repeat.
+        """
         conditions = [
             CommunicationMessage.clinic_id == clinic_id,
             CommunicationMessage.patient_id == patient_id,
         ]
         if channel:
             conditions.append(CommunicationMessage.channel == channel)
+
+        if before_id is not None:
+            anchor = await db.get(CommunicationMessage, before_id)
+            if (
+                anchor is not None
+                and anchor.clinic_id == clinic_id
+                and anchor.patient_id == patient_id
+            ):
+                conditions.append(
+                    or_(
+                        CommunicationMessage.created_at < anchor.created_at,
+                        and_(
+                            CommunicationMessage.created_at == anchor.created_at,
+                            CommunicationMessage.id < anchor.id,
+                        ),
+                    )
+                )
+
+        # Fetch one extra row to learn whether an older page exists
+        # without a second COUNT query.
         query = (
             select(CommunicationMessage)
             .where(*conditions)
-            .order_by(CommunicationMessage.created_at.asc())
-            .limit(limit)
+            .order_by(CommunicationMessage.created_at.desc(), CommunicationMessage.id.desc())
+            .limit(limit + 1)
         )
         result = await db.execute(query)
-        return list(result.scalars().all())
+        rows = list(result.scalars().all())
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        page.reverse()  # chronological (oldest-first) within the page
+        return page, has_more
 
     # ========================================================================
     # Consent gate (used by the gateway)
