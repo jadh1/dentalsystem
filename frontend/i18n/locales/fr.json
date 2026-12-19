@@ -1586,6 +1586,8 @@
       "title": "Santé des intégrations",
       "description": "Un seul endroit pour vérifier si l'e-mail, WhatsApp, le SMS, la téléphonie, la synchronisation du calendrier et le copilote IA fonctionnent réellement — pas seulement l'e-mail.",
       "empty": "Aucune intégration à signaler pour le moment.",
+      "loadFailed": "Impossible de charger l'état des intégrations. Essayez de rafraîchir.",
+      "stale": "Affichage du dernier état connu — le dernier rafraîchissement a échoué, ces informations peuvent être obsolètes.",
       "never": "Jamais",
       "lastActivity": "Dernière activité",
       "state": {

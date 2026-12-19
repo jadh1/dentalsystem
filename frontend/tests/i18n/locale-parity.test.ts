@@ -341,6 +341,11 @@ const INTEGRATION_HEALTH_KEYS = new Set([
   'settings.integrationHealth.title',
   'settings.integrationHealth.description',
   'settings.integrationHealth.empty',
+  // GitHub #35 (DF-34): added to distinguish "never loaded"/"load
+  // failed"/"stale" from a genuine empty state — en/ar/fr only, same
+  // partial-translation mechanism as the rest of this batch.
+  'settings.integrationHealth.loadFailed',
+  'settings.integrationHealth.stale',
   'settings.integrationHealth.never',
   'settings.integrationHealth.lastActivity',
   'settings.integrationHealth.state.ok',

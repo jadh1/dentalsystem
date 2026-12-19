@@ -27,6 +27,15 @@ export function useIntegrationHealth() {
 
   const statuses = ref<IntegrationHealthStatus[]>([])
   const isLoading = ref(false)
+  // GitHub #35 (DF-34): a failed fetch used to just toast and stop
+  // loading, leaving `statuses` exactly as it was — green indicators
+  // from a prior successful fetch kept rendering as if still current,
+  // and a failure on the very first load looked identical to "nothing
+  // configured yet". `hasLoaded` distinguishes "never fetched" from
+  // "fetched, but the data may now be stale because the last attempt
+  // failed" (`isStale`).
+  const hasLoaded = ref(false)
+  const isStale = ref(false)
 
   async function fetchHealth(): Promise<void> {
     isLoading.value = true
@@ -36,7 +45,9 @@ export function useIntegrationHealth() {
         { errorToast: false }
       )
       statuses.value = response.data
+      isStale.value = false
     } catch (e) {
+      isStale.value = true
       toast.add({
         title: t('common.error'),
         description: errorMessage(e, t('settings.integrationHealth.errors.fetchFailed')),
@@ -44,12 +55,15 @@ export function useIntegrationHealth() {
       })
     } finally {
       isLoading.value = false
+      hasLoaded.value = true
     }
   }
 
   return {
     statuses: readonly(statuses),
     isLoading: readonly(isLoading),
+    hasLoaded: readonly(hasLoaded),
+    isStale: readonly(isStale),
     fetchHealth
   }
 }
