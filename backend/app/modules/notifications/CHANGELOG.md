@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(#122): the appointment-reminder sweep (`tasks.py`) could enqueue a reminder for an
+  appointment that a *concurrent* cancellation/reschedule committed between the sweep's own
+  candidate query and its provider-facing `enqueue()` call — `on_appointment_cancelled`'s own
+  retraction only catches an *already-queued* reminder, not one that doesn't exist yet to
+  retract. Fixed with two independent layers: (1) `tasks.py` re-reads the appointment fresh
+  (`populate_existing=True` — otherwise SQLAlchemy's identity map silently returns the same
+  already-loaded, stale object) immediately before `enqueue()`, skipping if its status is now
+  terminal or its revision changed; (2) `gateway.py`'s `_revalidate_before_dispatch` (the shared
+  #86/#114/#117/#123/#124/#126 guard) gained the same terminal-status check as a second line of
+  defense at actual dispatch time, for any reminder that slips through some other path. Both
+  checks use `TERMINAL_APPOINTMENT_STATUSES` (cancelled/completed/no_show) — `confirmed`/
+  `checked_in` are real, non-terminal transitions that still deserve their reminder.
+
 - fix(#128): `GET /conversations/{patient_id}` (`NotificationService.list_conversation`)
   unconditionally returned the oldest 200 messages, ordered ascending — for a thread past that
   size, the same oldest 200 came back on every request with no way to reach anything newer. Now

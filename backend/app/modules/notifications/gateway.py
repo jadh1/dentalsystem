@@ -792,13 +792,33 @@ class NotificationGateway:
 
         appointment_id = (msg.context_data or {}).get("appointment_id")
         if appointment_id:
-            from app.modules.agenda.models import Appointment
+            from app.modules.agenda.models import TERMINAL_APPOINTMENT_STATUSES, Appointment
 
             appointment = (
-                await db.execute(select(Appointment).where(Appointment.id == appointment_id))
+                await db.execute(
+                    select(Appointment)
+                    .where(Appointment.id == appointment_id)
+                    # populate_existing=True (GitHub #122): if this session
+                    # already loaded this appointment earlier (e.g. a caller
+                    # sharing one long-lived session across a request and a
+                    # dispatch), SQLAlchemy's identity map would otherwise
+                    # return that same stale object instead of refreshing it
+                    # from this row — silently defeating this whole check.
+                    .execution_options(populate_existing=True)
+                )
             ).scalar_one_or_none()
-            if appointment is not None and appointment.start_time <= datetime.now(UTC):
-                return False, None, "appointment_deadline_passed"
+            if appointment is not None:
+                if appointment.start_time <= datetime.now(UTC):
+                    return False, None, "appointment_deadline_passed"
+                # GitHub #122 (DF-119): the deadline check alone doesn't
+                # catch a cancellation that landed well before the visit's
+                # own start_time — a second line of defense alongside
+                # tasks.py's own pre-enqueue recheck, for any reminder that
+                # slips through some other path. Only the terminal statuses
+                # block it — "confirmed"/"checked_in" are real, non-terminal
+                # transitions a scheduled visit still deserves a reminder for.
+                if appointment.status in TERMINAL_APPOINTMENT_STATUSES:
+                    return False, None, "appointment_no_longer_scheduled"
 
         resolved = await NotificationGateway._resolve_channel(
             db,

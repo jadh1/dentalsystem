@@ -179,7 +179,7 @@ async def process_appointment_reminders() -> None:
     The reminder window is: now < start_time <= now + hours_before
     """
     from app.core.auth.models import Clinic, User
-    from app.modules.agenda.models import Appointment
+    from app.modules.agenda.models import TERMINAL_APPOINTMENT_STATUSES, Appointment
     from app.modules.notifications.gateway import NotificationGateway
     from app.modules.notifications.models import ClinicNotificationSettings
     from app.modules.patients.models import Patient
@@ -293,6 +293,40 @@ async def process_appointment_reminders() -> None:
                             sequence=appointment.revision,
                         )
                     )
+
+                    # GitHub #122 (DF-119): the appointment list above is a
+                    # snapshot taken once at the top of this clinic's loop —
+                    # everything since (patient/professional/clinic lookups,
+                    # the check-in token mint, the ICS build) is time a
+                    # concurrent cancellation can land in. A plain re-read
+                    # under this session's open transaction (READ COMMITTED:
+                    # each new SELECT sees the latest committed row, even one
+                    # already read earlier in this same transaction) catches
+                    # a cancel/reschedule/reassignment that committed in that
+                    # window, right before the one place that matters: the
+                    # provider-facing enqueue call. ``on_appointment_cancelled``
+                    # retracts an *already-queued* reminder; this is the other
+                    # half — a reminder that doesn't exist yet to retract.
+                    current = (
+                        await db.execute(
+                            select(Appointment)
+                            .where(Appointment.id == appointment.id)
+                            # populate_existing=True: `appointment` is already
+                            # in this session's identity map from the candidate
+                            # query above — without this, SQLAlchemy returns
+                            # that SAME already-loaded object with its STALE
+                            # attributes instead of refreshing them from this
+                            # new row, silently defeating the whole re-check.
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    if (
+                        current is None
+                        or current.status in TERMINAL_APPOINTMENT_STATUSES
+                        or current.revision != appointment.revision
+                    ):
+                        reminders_skipped += 1
+                        continue
 
                     # Enqueue reminder — dedup_key keeps the 5-min re-runs idempotent
                     # (replaces the old context_data["appointment_id"] log scan).
