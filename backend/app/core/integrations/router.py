@@ -9,6 +9,7 @@ so an integration that isn't installed for this clinic simply contributes
 no rows instead of needing to be special-cased out.
 """
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -21,6 +22,8 @@ from app.database import get_db
 
 from .types import IntegrationHealthStatus
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 
 
@@ -30,8 +33,27 @@ async def get_integration_health(
     _: Annotated[None, Depends(require_permission("admin.integrations.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[list[IntegrationHealthStatus]]:
-    """One row per channel any active module reports on, for this clinic."""
+    """One row per channel any active module reports on, for this clinic.
+
+    GitHub #34 (DF-33): an unhandled contributor error used to interrupt
+    the whole aggregation (a plain, un-isolated `await` in the loop), so
+    one broken integration hid the status of every healthy one too.
+    Each contributor is now isolated — a failing module contributes one
+    `error` row naming itself instead of taking down the rest.
+    """
     statuses: list[IntegrationHealthStatus] = []
     for module in module_registry.list_active():
-        statuses.extend(await module.get_integration_health(db, ctx.clinic_id))
+        try:
+            statuses.extend(await module.get_integration_health(db, ctx.clinic_id))
+        except Exception:
+            logger.exception("integration health check failed for module %s", module.name)
+            statuses.append(
+                IntegrationHealthStatus(
+                    channel=module.name,
+                    display_name=module.name,
+                    state="error",
+                    configured=False,
+                    detail="Health check failed for this integration.",
+                )
+            )
     return ApiResponse(data=statuses)

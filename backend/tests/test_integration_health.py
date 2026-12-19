@@ -126,6 +126,34 @@ async def test_unverified_whatsapp_reports_degraded(
 
 
 @pytest.mark.asyncio
+async def test_failing_contributor_does_not_hide_healthy_channels(
+    client: AsyncClient, auth_headers: dict[str, str], test_clinic: Clinic, monkeypatch
+) -> None:
+    """GitHub #34 (DF-33): the aggregator used to await each contributor in
+    a plain, un-isolated loop — one unhandled error interrupted the whole
+    response, hiding every other channel's real status too."""
+    from app.core.plugins import module_registry
+
+    whatsapp_module = module_registry.get("whatsapp_kapso")
+
+    async def _boom(db, clinic_id):
+        raise RuntimeError("provider timeout")
+
+    monkeypatch.setattr(whatsapp_module, "get_integration_health", _boom)
+
+    r = await client.get(HEALTH_URL, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    rows = {row["channel"]: row for row in r.json()["data"]}
+
+    # the failing contributor reports its own error row...
+    assert rows["whatsapp_kapso"]["state"] == "error"
+    assert rows["whatsapp_kapso"]["configured"] is False
+    # ...without blocking a healthy, unrelated channel from appearing.
+    assert "email" in rows
+    assert rows["email"]["state"] == "not_configured"
+
+
+@pytest.mark.asyncio
 async def test_tenant_isolation_counts_do_not_leak(
     client: AsyncClient, db_session: AsyncSession, auth_headers: dict[str, str], test_clinic: Clinic
 ) -> None:
