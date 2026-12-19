@@ -16,13 +16,59 @@ import csv
 import io
 import zipfile
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.csv_safety import csv_cell
 from app.modules.billing.service import InvoiceService
+
+_CENT = Decimal("0.01")
+
+
+def _allocate_minor_units(
+    weights: list[tuple[UUID, Decimal]], target_total: Decimal
+) -> dict[UUID, Decimal]:
+    """GitHub #103 (DF-102): split ``target_total`` (already a clean
+    2-decimal amount) across ``weights`` — ``(key, weight)`` pairs —
+    proportional to each weight, in whole cents, with the rounding
+    residual assigned deterministically so the parts sum to *exactly*
+    ``target_total`` rather than drifting by a cent per independently-
+    rounded link (losing or duplicating it when several links split one
+    refund evenly).
+
+    Each link's floor-rounded cents are computed first — floor never
+    overshoots, so the sum of floors is always ≤ the rounded target —
+    then the remaining cents (the residual) go to the links with the
+    largest fractional remainder first, tie-broken by ``key`` (a stable
+    UUID sort) so the same link always wins a given tie-break no matter
+    what order the caller happened to list the weights in, or how many
+    of its siblings got filtered out before reaching this function.
+    """
+    total_weight = sum((w for _, w in weights), Decimal("0"))
+    if total_weight <= 0 or target_total == 0:
+        return {k: Decimal("0.00") for k, _ in weights}
+
+    target_cents = int((target_total * 100).to_integral_value(rounding=ROUND_HALF_UP))
+
+    exact_cents: dict[UUID, Decimal] = {}
+    floor_cents: dict[UUID, int] = {}
+    for key, weight in weights:
+        share_cents = target_total * 100 * weight / total_weight
+        exact_cents[key] = share_cents
+        floor_cents[key] = int(share_cents.to_integral_value(rounding=ROUND_FLOOR))
+
+    residual = target_cents - sum(floor_cents.values())
+    ranked = sorted(
+        (key for key, _ in weights),
+        key=lambda key: (-(exact_cents[key] - floor_cents[key]), str(key)),
+    )
+    for key in ranked[: max(residual, 0)]:
+        floor_cents[key] += 1
+
+    return {key: (Decimal(floor_cents[key]) * _CENT) for key, _ in weights}
+
 
 # Non-draft statuses are the export universe. Drafts are not fiscal
 # documents and never leave the clinic.
@@ -91,7 +137,7 @@ class AccountingExportService:
         return rows
 
     @staticmethod
-    def payment_rows(invoices: list) -> list[dict]:
+    async def payment_rows(db: AsyncSession, clinic_id: UUID, invoices: list) -> list[dict]:
         """One row per invoice↔payment allocation (off-books safe), plus
         one signed correction row per refund that actually affects an
         exported invoice (GitHub #19, DF-18 · FIN-04).
@@ -106,8 +152,34 @@ class AccountingExportService:
         (``refund.amount * imputed / payment.amount``) — a payment
         split across several invoices only has some of its refund
         belonging to any one of them.
+
+        GitHub #103 (DF-102): each link's share used to be rounded to
+        the cent *independently* — two equal 50/50 links on a 0.01
+        refund both rounded their 0.005 share up to 0.01, doubling the
+        correction; three equal thirds on some refunds all rounded down
+        to zero, erasing it. Shares for one refund are now allocated
+        once, together, in whole cents (``_allocate_minor_units``), so
+        they always sum to exactly the refund's own attributable total.
+
+        That allocation runs across *every* ``InvoicePayment`` link the
+        payment has — fetched fresh here, not limited to ``invoices`` —
+        so a given invoice's own share never shifts depending on which
+        *other* invoices a particular export's date/status filter
+        happened to include; filtering only decides which rows get
+        printed, never how much any one of them is allocated.
         """
         rows: list[dict] = []
+        payment_ids = {ip.payment_id for inv in invoices for ip in inv.invoice_payments}
+        all_links = await InvoiceService.list_all_invoice_payment_links_for_payments(
+            db, clinic_id, list(payment_ids)
+        )
+        weights_by_payment: dict[UUID, list[tuple[UUID, Decimal]]] = {}
+        for payment_id, invoice_payment_id, amount in all_links:
+            weights_by_payment.setdefault(payment_id, []).append((invoice_payment_id, amount))
+
+        # (payment_id, refund_id) -> {invoice_payment_id: allocated share}
+        allocations: dict[tuple[UUID, UUID], dict[UUID, Decimal]] = {}
+
         for inv in invoices:
             for ip in inv.invoice_payments:
                 p = ip.payment
@@ -122,10 +194,25 @@ class AccountingExportService:
                 )
                 if p is None or not p.amount or not getattr(p, "refunds", None):
                     continue
+
+                weights = weights_by_payment.get(ip.payment_id) or [(ip.id, ip.amount)]
+                total_weight = sum((w for _, w in weights), Decimal("0"))
+
                 for refund in p.refunds:
-                    share = (refund.amount * ip.amount / p.amount).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
-                    )
+                    key = (ip.payment_id, refund.id)
+                    if key not in allocations:
+                        # Only the share of the payment actually linked to
+                        # an invoice (total_weight) is ever attributable —
+                        # the rest (on-account, never invoice-linked) is
+                        # the "genuinely unallocated" share and must never
+                        # be distributed onto these links.
+                        exact_target = (
+                            (refund.amount * total_weight / p.amount)
+                            if p.amount > 0
+                            else Decimal("0")
+                        ).quantize(_CENT, rounding=ROUND_HALF_UP)
+                        allocations[key] = _allocate_minor_units(weights, exact_target)
+                    share = allocations[key].get(ip.id, Decimal("0.00"))
                     if share <= 0:
                         continue
                     rows.append(
@@ -150,9 +237,12 @@ class AccountingExportService:
         return base, cuota, total
 
     @staticmethod
-    def build_zip(invoices: list, separator: str = ",") -> bytes:
+    async def build_zip(
+        db: AsyncSession, clinic_id: UUID, invoices: list, separator: str = ","
+    ) -> bytes:
         inv_csv = to_csv(AccountingExportService.invoice_rows(invoices), INVOICE_HEADERS, separator)
-        pay_csv = to_csv(AccountingExportService.payment_rows(invoices), PAYMENT_HEADERS, separator)
+        pay_rows = await AccountingExportService.payment_rows(db, clinic_id, invoices)
+        pay_csv = to_csv(pay_rows, PAYMENT_HEADERS, separator)
         return to_zip({"facturas.csv": inv_csv, "cobros.csv": pay_csv})
 
 

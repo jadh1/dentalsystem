@@ -31,6 +31,52 @@ class CreditNoteSettlementError(ValueError):
     """Raised when a settlement precondition fails (400/422)."""
 
 
+def _amount_in_payment_currency(amount: Decimal, payment: Payment) -> Decimal:
+    """GitHub #76 (DF-75): a settlement portion's ``amount`` is expressed
+    in the original invoice's own currency — ``refund_payment`` instead
+    caps and records its own ``amount`` against ``Payment.amount``,
+    which is in the payment's *own* currency (D3/§11: "a refund...
+    carries its own authoritative amount/currency, fixed to that
+    original payment's currency"). Passing the invoice-currency amount
+    straight through silently mixed units whenever the payment's
+    currency differs from the invoice's (e.g. a 40.00 USD credit
+    refunded against a 4,000,000 LBP payment was recorded — and capped
+    — as 40.00 LBP).
+
+    Converts via the payment's own frozen ``fx_rate_applied``
+    (secondary-currency units per one base-currency unit, set once at
+    record time and never retroactively updated) — never today's
+    exchange rate, so a later rate change never changes how much a
+    historical payment refunds for. ``None`` means the payment's
+    currency already *is* the base currency the invoice amount is
+    expressed in, so no conversion applies.
+    """
+    if payment.fx_rate_applied is None:
+        return amount
+    return (amount * payment.fx_rate_applied).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _base_equivalent(
+    amount_in_payment_currency: Decimal, fx_rate_applied: Decimal | None
+) -> Decimal:
+    """The inverse of ``_amount_in_payment_currency``: a payment-
+    currency amount (e.g. ``Payment.amount``, ``Refund.amount`` after
+    the #76 fix above) converted back to the base-currency units every
+    other figure in this module (``InvoicePayment.amount``,
+    ``credit_note_value``, a settlement portion's own ``amount``) is
+    already expressed in. Needed by ``build_reversal_settlement_portions``,
+    which compares a payment's native-currency remaining-refundable
+    headroom against a base-currency ``imputed``/``remaining`` figure —
+    the same unit mismatch #76 fixed at the ``refund_payment`` boundary,
+    one step earlier in the same FIFO allocation.
+    """
+    if fx_rate_applied is None:
+        return amount_in_payment_currency
+    return (amount_in_payment_currency / fx_rate_applied).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+
+
 async def _load_payment(db: AsyncSession, clinic_id: UUID, payment_id: UUID) -> Payment:
     payment = (
         await db.execute(
@@ -245,7 +291,7 @@ async def create_settlement(
                     db,
                     clinic_id=clinic_id,
                     payment=payment,
-                    amount=amount,
+                    amount=_amount_in_payment_currency(amount, payment),
                     method=spec.get("method") or payment.method,
                     reason_code="credit_note",
                     reason_note=f"Credit note {credit_note.invoice_number or credit_note.id}",
@@ -313,7 +359,7 @@ async def execute_pending_settlement(
             db,
             clinic_id=clinic_id,
             payment=payment,
-            amount=portion.amount,
+            amount=_amount_in_payment_currency(portion.amount, payment),
             method=method,
             reason_code="credit_note",
             reason_note=f"Credit note settlement {portion.id} (pending refund executed)",
@@ -401,7 +447,7 @@ async def build_reversal_settlement_portions(
     for payment_id, imputed in links:
         if remaining <= ZERO:
             break
-        payment_amount, already_refunded = (
+        payment_amount, already_refunded, fx_rate_applied = (
             await db.execute(
                 select(
                     Payment.amount,
@@ -411,10 +457,22 @@ async def build_reversal_settlement_portions(
                         .scalar_subquery(),
                         ZERO,
                     ),
+                    Payment.fx_rate_applied,
                 ).where(Payment.id == payment_id)
             )
         ).one()
-        refundable = min(imputed, payment_amount - already_refunded)
+        # GitHub #76 (DF-75): `imputed`/`remaining` are base-currency
+        # (same units as `credit_note_value`/`InvoicePayment.amount`);
+        # `payment_amount`/`already_refunded` are in the payment's own
+        # currency. Convert the payment's remaining headroom to base
+        # currency before comparing — the mirror image of the
+        # base-currency → payment-currency conversion `refund_payment`
+        # itself needs, applied via `_amount_in_payment_currency` once
+        # this loop's chosen `take` actually reaches `create_settlement`.
+        remaining_headroom_base = _base_equivalent(
+            payment_amount - already_refunded, fx_rate_applied
+        )
+        refundable = min(imputed, remaining_headroom_base)
         take = min(remaining, refundable)
         if take > ZERO:
             portions.append({"settlement_type": "refund", "amount": take, "payment_id": payment_id})

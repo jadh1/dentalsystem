@@ -272,3 +272,119 @@ async def test_reserved_for_budget_id_rejected_on_a_budget_allocation(
         headers=auth_headers,
     )
     assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
+async def test_refunded_on_account_payment_no_longer_counts_as_available_credit(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #74 (DF-73): a fully-refunded on-account payment used to
+    keep contributing its original, pre-refund amount to available
+    credit forever -- the allocation sum had no refund awareness at
+    all, unlike every invoice-side figure (`compute_paid_summary`)."""
+    payment = await _pay(
+        client, auth_headers, test_patient.id, [{"target_type": "on_account", "amount": "100.00"}]
+    )
+
+    before = await _receivable(client, auth_headers, test_patient.id)
+    assert Decimal(before["available_credit"]) == Decimal("100.00")
+
+    refund = await client.post(
+        f"/api/v1/payments/{payment['id']}/refunds",
+        json={"amount": "100.00", "method": "cash", "reason_code": "overpaid"},
+        headers=auth_headers,
+    )
+    assert refund.status_code == 201, refund.text
+
+    after = await _receivable(client, auth_headers, test_patient.id)
+    assert Decimal(after["available_credit"]) == Decimal("0.00"), (
+        "a fully refunded on-account payment must not keep contributing to available credit"
+    )
+
+
+@pytest.mark.asyncio
+async def test_partially_refunded_reserved_advance_no_longer_displays_at_its_gross_amount(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #74 (DF-73): the reserved-advance figure itself is also
+    refund-unaware -- a partial refund of a reserved payment must
+    shrink it, not leave it displayed at its original gross amount."""
+    budget = await _budget(db_session, test_clinic, test_patient, "200.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [
+            {
+                "target_type": "on_account",
+                "amount": "150.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
+    )
+
+    refund = await client.post(
+        f"/api/v1/payments/{payment['id']}/refunds",
+        json={"amount": "60.00", "method": "cash", "reason_code": "overpaid"},
+        headers=auth_headers,
+    )
+    assert refund.status_code == 201, refund.text
+
+    summary = await _receivable(client, auth_headers, test_patient.id)
+    assert Decimal(summary["reserved_advance"]) == Decimal("90.00"), (
+        "the reservation must shrink by the refunded share, not stay at its gross 150.00"
+    )
+    assert Decimal(summary["available_credit"]) == Decimal("0.00"), (
+        "the remaining 90 is still entirely reserved, not spendable"
+    )
+
+
+@pytest.mark.asyncio
+async def test_split_payment_leaves_the_on_account_share_free_even_after_a_budget_link(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #75 (DF-74): a single payment split 60/40 between a
+    budget allocation and on-account used to have its free 40 wiped out
+    by the budget share's own `InvoicePayment` link -- the receivable
+    summary's FIN-05 correction only checked whether the *payment* had
+    an on-account allocation at all, then subtracted *every*
+    `InvoicePayment` row for that payment, including ones created by
+    `payment_bridge` for the completely unrelated budget allocation."""
+    budget = await _budget(db_session, test_clinic, test_patient, "60.00")
+    inv = await _draft_invoice(db_session, test_clinic, test_patient, "60.00", budget)
+    await _issue(client, auth_headers, inv.id)
+
+    await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [
+            {"target_type": "budget", "target_id": str(budget.id), "amount": "60.00"},
+            {"target_type": "on_account", "amount": "40.00"},
+        ],
+    )
+
+    invj = (await client.get(f"/api/v1/billing/invoices/{inv.id}", headers=auth_headers)).json()[
+        "data"
+    ]
+    assert (invj["status"], Decimal(str(invj["total_paid"]))) == ("paid", Decimal("60.00")), (
+        "sanity check -- the budget share really did fund the invoice"
+    )
+
+    summary = await _receivable(client, auth_headers, test_patient.id)
+    assert Decimal(summary["available_credit"]) == Decimal("40.00"), (
+        "the on-account 40 must stay free -- the 60 invoice link came from the budget "
+        "allocation on this same payment, not from the on-account one"
+    )

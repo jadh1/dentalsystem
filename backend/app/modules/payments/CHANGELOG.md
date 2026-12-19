@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- feat(GitHub #74, DF-73 · logic-defect resolution program, Phase P2): `_refund_adjusted_
+  allocation_total` (the FIN-03 proportional refund-netting helper, previously budget-only via
+  `total_collected_for_budget`) gained an optional `patient_id` filter and a `reserved_only`
+  flag, exposed as a new public `PaymentReadService.refund_adjusted_on_account_total`. Billing's
+  `get_patient_receivable` needed the identical refund-netting idiom applied to on-account
+  allocations (never refund-aware before this) — this is the legal direction (billing already
+  depends on payments) and avoids duplicating the ratio logic a second time.
+
 - fix(GitHub #63, DF-62): `GET /{payment_id}/receipt` always defaulted to Spanish regardless of
   the clinic's own language, while the emailed copy of the same receipt
   (`notifications.handlers.on_payment_recorded`) already resolved the clinic's communication

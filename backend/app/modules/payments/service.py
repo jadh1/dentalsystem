@@ -155,7 +155,13 @@ class PaymentService:
 
 
 async def _refund_adjusted_allocation_total(
-    db: AsyncSession, clinic_id: UUID, *, target_type: str, budget_id: UUID | None = None
+    db: AsyncSession,
+    clinic_id: UUID,
+    *,
+    target_type: str,
+    budget_id: UUID | None = None,
+    patient_id: UUID | None = None,
+    reserved_only: bool = False,
 ) -> Decimal:
     """FIN-03 (financial architecture program F4): Σ allocation amount,
     net of each underlying payment's own refunds — the same proportional
@@ -166,6 +172,14 @@ async def _refund_adjusted_allocation_total(
     full original amount forever even after the underlying payment was
     partially or fully refunded — refund-unaware by construction, not
     merely incomplete.
+
+    GitHub #74 (DF-73): ``patient_id`` scopes the sum to one patient
+    (needed by billing's receivable summary, never a clinic-wide
+    aggregate — same gotcha as every other patient-scoped query in this
+    module); ``reserved_only`` narrows to SET-01 reserved-advance rows
+    (``reserved_for_budget_id IS NOT NULL``) so a reservation's own
+    refund-adjusted total can be computed with the identical idiom
+    instead of duplicating it unrefunded.
     """
     filters = [
         PaymentAllocation.clinic_id == clinic_id,
@@ -173,12 +187,15 @@ async def _refund_adjusted_allocation_total(
     ]
     if budget_id is not None:
         filters.append(PaymentAllocation.budget_id == budget_id)
+    if reserved_only:
+        filters.append(PaymentAllocation.reserved_for_budget_id.is_not(None))
 
-    rows = await db.execute(
-        select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount))
-        .where(*filters)
-        .group_by(PaymentAllocation.payment_id)
-    )
+    query = select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount)).where(*filters)
+    if patient_id is not None:
+        query = query.join(Payment, Payment.id == PaymentAllocation.payment_id).where(
+            Payment.patient_id == patient_id
+        )
+    rows = await db.execute(query.group_by(PaymentAllocation.payment_id))
     imputed_per_payment: dict[UUID, Decimal] = dict(rows.all())
     if not imputed_per_payment:
         return Decimal("0")
@@ -234,6 +251,25 @@ class PaymentReadService:
     ) -> Decimal:
         return await _refund_adjusted_allocation_total(
             db, clinic_id, target_type="budget", budget_id=budget_id
+        )
+
+    @staticmethod
+    async def refund_adjusted_on_account_total(
+        db: AsyncSession, clinic_id: UUID, patient_id: UUID, *, reserved_only: bool = False
+    ) -> Decimal:
+        """GitHub #74 (DF-73): one patient's on-account allocations, net
+        of each underlying payment's own refunds — billing's receivable
+        summary needs this instead of a raw, refund-unaware
+        ``PaymentAllocation`` sum (a fully-refunded on-account payment
+        must not keep contributing to available credit). ``reserved_only``
+        returns the same figure narrowed to SET-01 reserved-advance rows.
+        """
+        return await _refund_adjusted_allocation_total(
+            db,
+            clinic_id,
+            target_type="on_account",
+            patient_id=patient_id,
+            reserved_only=reserved_only,
         )
 
     # --- Cross-module bulk summaries (for /budgets and /patients lists) ---

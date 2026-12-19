@@ -15,6 +15,26 @@
   partial refund, a refund on a payment split across two invoices attributed by each invoice's
   own share) — all confirmed to fail against the reverted correction logic.
 
+- fix(GitHub #103, DF-102 · logic-defect resolution program, Phase P2): that same #19 refund
+  attribution rounded each link's share to the cent *independently* — two equal 1.00/1.00 links
+  on a 0.01 refund both rounded their 0.005 share *up*, doubling the exported correction to
+  0.02; three equal 1.00 links on a 0.01 refund all rounded *down* to zero, erasing it from the
+  export entirely. `payment_rows` now allocates each refund's attributable total once, together,
+  in whole cents (`_allocate_minor_units`, largest-remainder with a UUID tie-break), so a
+  refund's shares always sum to exactly its own amount — never doubled, never erased. The
+  "attributable total" is still only the share of the payment actually linked to an invoice
+  (`total_weight`, same idea as the original #19 ratio) — money that sat on-account and was
+  never invoiced stays a genuinely unallocated share, never force-distributed onto whatever
+  links happen to exist. That allocation runs across *every* `InvoicePayment` link the payment
+  has (a new `InvoiceService.list_all_invoice_payment_links_for_payments`, fetched fresh —
+  not limited to the invoices a particular export's date/status filter happens to include), so
+  one invoice's own allocated share never shifts depending on which *other* invoices the same
+  export run included or excluded — filtering only decides which rows get printed. `payment_rows`
+  and `build_zip` are now async (need `db`/`clinic_id` for that fetch); both router call sites
+  updated. 5 new tests (equal halves, equal thirds, reversed iteration order, a partial
+  allocation with a genuinely unlinked share, and a filtered-export stability check) — all
+  confirmed to fail against the reverted per-link-independent rounding where applicable.
+
 - feat(i18n): Hindi (`hi`) locale for the module's frontend layer.
 - test(#552): branch-scoped uninstall round-trip test (heads, branch downgrade, reinstall).
 

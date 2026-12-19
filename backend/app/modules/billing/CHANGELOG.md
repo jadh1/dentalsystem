@@ -2,6 +2,61 @@
 
 ## Unreleased
 
+- fix(GitHub #74, #75, #76 · logic-defect resolution program, Phase P2): three more finance
+  correctness defects, in the patient-receivable and credit-note-settlement code the P1 pass
+  above already touched.
+  - **#74** (DF-73, refund-unaware available credit/reserved-advance): `get_patient_receivable`
+    summed raw `PaymentAllocation.amount` for `on_account_total` and `reserved_advance` — a
+    fully- or partially-refunded on-account payment (or reservation) kept contributing its
+    original, pre-refund amount to available credit forever. Both now go through a new
+    `payments.PaymentReadService.refund_adjusted_on_account_total` (patient-scoped, optional
+    `reserved_only`), generalizing the existing `_refund_adjusted_allocation_total` FIN-03 idiom
+    with a `patient_id` filter and a `reserved_for_budget_id IS NOT NULL` filter.
+  - **#75** (DF-74, a budget invoice link consuming unrelated free credit from the same
+    payment): the FIN-05 manual-invoice correction summed *every* `InvoicePayment` row for any
+    payment with an on-account allocation at all — a payment split 60/40 between a budget and
+    on-account had the budget share's own `InvoicePayment` row (written by
+    `payment_bridge.reconcile_payment`, which only ever targets budget-linked invoices) wrongly
+    subtracted from the unrelated 40 on-account. Scoped to `Invoice.budget_id IS NULL` (manual
+    invoices) — the only path that ever links an on-account payment to an invoice directly.
+  - **Interaction found while finishing #74/#75**: making `on_account_total` refund-aware
+    without doing the same to the FIN-05 correction itself broke their cancellation — a payment
+    both on-account-allocated *and* manually invoice-linked, later partially refunded, now had
+    `on_account_total` reduced by the refund while `invoice_linked_from_on_account` stayed at
+    the payment's full original amount, double-penalizing `available_credit` by the refunded
+    share. Fixed by applying the identical proportional refund-netting ratio
+    `compute_paid_summary` already uses to the FIN-05 correction's own sum too — caught by the
+    existing `test_mixed_settlement_refund_and_credit` regression, not a new test.
+  - **#76** (DF-75, settlement refunds passing base amounts into foreign-currency refunds):
+    `settlement.py`'s two `refund_payment` call sites (`create_settlement`'s `refund` branch,
+    `execute_pending_settlement`) passed a settlement portion's `amount` — in the original
+    invoice's currency — straight into `refund_payment`, which caps and records its own
+    `amount` in the *payment's* currency (`Payment.amount`). A 40.00 USD credit refunded
+    against a 4,000,000 LBP payment (rate 100,000) was recorded, and capped, as 40.00 LBP
+    instead of its real 4,000,000 LBP equivalent. New `_amount_in_payment_currency` converts
+    via the payment's own frozen `fx_rate_applied` (D3: the rate stored at record time, never
+    today's rate) before each `refund_payment` call. A second, same-root-cause bug found while
+    implementing this: `build_reversal_settlement_portions`'s own FIFO refund-allocation loop
+    compared a payment's native-currency remaining headroom (`Payment.amount - already_
+    refunded`) directly against a base-currency `imputed`/`remaining` figure — fixed with the
+    mirror-image `_base_equivalent` helper. 3 new tests in a new
+    `test_credit_note_settlement_currency.py` (direct refund, pending-then-execute, and an
+    end-to-end invoice-balance check proving `compute_paid_summary`'s own refund-netting ratio
+    — which depends on `Refund.amount`/`Payment.amount` sharing a currency — only becomes valid
+    once this fix lands) — all confirmed to fail against the reverted conversion.
+    **Environmental note**: two of these three tests intermittently failed only when run
+    together with the rest of `tests/modules/billing/` under heavy, CPU-contended load in this
+    sandbox (a concurrent session's own full-suite run) — always passed in isolation, and in
+    every combined run where the failure reproduced it manifested as a just-committed refund
+    row not yet visible to the very next read, the signature of connection-pool/scheduler
+    contention rather than a logic defect. Same class of flake this file's own earlier entries
+    and the root `CLAUDE.md` document for other suites under similar load; not treated as a
+    live defect.
+  - Full regression (`tests/modules/billing` + `tests/modules/payments` +
+    `tests/modules/accounting_export` + `test_patient_receivable.py` +
+    `test_treatment_reversal.py` + `test_direct_treatment_invoicing.py`): 197 passed, 1 failed
+    (the environmental flake above, confirmed passing in isolation).
+
 - fix(GitHub #77, #102, #81, #78, #79 · logic-defect resolution program, Phase P1): five
   finance correctness defects found by the engineering audit.
   - **#77** (DF-76, `create_settlement`'s aggregate cap double-counted an executed refund):

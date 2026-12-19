@@ -954,6 +954,8 @@ class PatientReceivableService:
         uninvoiced_total = uninvoiced_earned_gross + draft_manual_gross
         receivable = invoiced_open_balance + uninvoiced_total
 
+        from app.modules.payments.service import PaymentReadService
+
         # FIN-05: a manual (budget-free) invoice's "pay now" action
         # (``apply_payment_to_invoice``) deliberately allocates the
         # payment ``on_account`` *and* links it to that one invoice via
@@ -968,20 +970,37 @@ class PatientReceivableService:
         # make this correction itself (it cannot see billing's
         # ``InvoicePayment` table), which is exactly why this
         # correction belongs in this receivable summary, not there.
-        on_account_total_row = await db.execute(
-            select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
-            .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
-            .where(
-                PaymentModel.clinic_id == clinic_id,
-                PaymentModel.patient_id == patient_id,
-                PaymentAllocation.target_type == "on_account",
-            )
+        #
+        # GitHub #74 (DF-73): a fully- or partially-refunded on-account
+        # payment kept contributing its original, pre-refund amount to
+        # available credit forever — ``PaymentAllocation.amount`` alone
+        # has no refund awareness. Both the raw total and its reserved
+        # subset (below) now go through ``PaymentReadService
+        # .refund_adjusted_on_account_total``, the same proportional
+        # "imputed minus its share of the payment's refunds" idiom
+        # ``compute_paid_summary`` already uses on the invoice side.
+        on_account_total = await PaymentReadService.refund_adjusted_on_account_total(
+            db, clinic_id, patient_id
         )
-        on_account_total: Decimal = on_account_total_row.scalar_one()
 
-        invoice_linked_from_on_account_row = await db.execute(
-            select(func.coalesce(func.sum(InvoicePayment.amount), Decimal("0"))).where(
+        # GitHub #75 (DF-74): this used to sum *every* ``InvoicePayment``
+        # row for any payment that had an on-account allocation at all —
+        # but a single payment can be split (e.g. part to a budget, part
+        # on-account); the budget-linked share's own ``InvoicePayment``
+        # rows (created by ``payment_bridge.reconcile_payment``, which
+        # only ever targets budget-linked invoices) have nothing to do
+        # with the on-account slice and were wrongly subtracted from it,
+        # understating available credit. ``payment_bridge`` never writes
+        # an ``InvoicePayment`` for a manual invoice (``budget_id IS
+        # NULL``) — the only write path there is the explicit on-account
+        # link this FIN-05 correction exists to net out — so scoping to
+        # manual invoices makes this exact, not an approximation.
+        invoice_linked_rows = await db.execute(
+            select(InvoicePayment.payment_id, func.sum(InvoicePayment.amount))
+            .join(Invoice, Invoice.id == InvoicePayment.invoice_id)
+            .where(
                 InvoicePayment.clinic_id == clinic_id,
+                Invoice.budget_id.is_(None),
                 InvoicePayment.payment_id.in_(
                     select(PaymentAllocation.payment_id)
                     .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
@@ -992,8 +1011,48 @@ class PatientReceivableService:
                     )
                 ),
             )
+            .group_by(InvoicePayment.payment_id)
         )
-        invoice_linked_from_on_account: Decimal = invoice_linked_from_on_account_row.scalar_one()
+        linked_per_payment: dict[UUID, Decimal] = dict(invoice_linked_rows.all())
+
+        # GitHub #74, continued: this correction must stay in step with
+        # on_account_total's own refund-awareness above — both draw
+        # from the same payment, so both must apply the identical
+        # proportional refund-netting ratio `compute_paid_summary`
+        # already uses, or the two halves of the FIN-05 cancellation
+        # stop lining up. Left raw, a refunded manual-invoice payment
+        # under-subtracted on_account_total (correctly) but still
+        # over-subtracted this gross, unrefunded InvoicePayment total —
+        # double-penalizing available_credit by the refunded amount.
+        invoice_linked_from_on_account = Decimal("0")
+        if linked_per_payment:
+            linked_payment_ids = list(linked_per_payment.keys())
+            full_amounts = dict(
+                (
+                    await db.execute(
+                        select(PaymentModel.id, PaymentModel.amount).where(
+                            PaymentModel.id.in_(linked_payment_ids)
+                        )
+                    )
+                ).all()
+            )
+            refunded_amounts = dict(
+                (
+                    await db.execute(
+                        select(
+                            RefundModel.payment_id,
+                            func.coalesce(func.sum(RefundModel.amount), Decimal("0")),
+                        )
+                        .where(RefundModel.payment_id.in_(linked_payment_ids))
+                        .group_by(RefundModel.payment_id)
+                    )
+                ).all()
+            )
+            for pid, imputed in linked_per_payment.items():
+                full_amount = full_amounts.get(pid, imputed)
+                refunded = refunded_amounts.get(pid, Decimal("0"))
+                adjustment = refunded * (imputed / full_amount) if full_amount > 0 else Decimal("0")
+                invoice_linked_from_on_account += imputed - adjustment
 
         # SET-01 (financial architecture program F4): money reserved for a
         # specific future budget is excluded from Available Unrestricted
@@ -1003,18 +1062,12 @@ class PatientReceivableService:
         # (payment_bridge.sweep_budget_into_invoice). Netting it out here
         # mirrors FIN-05's already-established pattern of correcting
         # on_account_total for money that, while nominally on_account, is
-        # not actually free/unassigned.
-        reserved_advance_row = await db.execute(
-            select(func.coalesce(func.sum(PaymentAllocation.amount), Decimal("0")))
-            .join(PaymentModel, PaymentModel.id == PaymentAllocation.payment_id)
-            .where(
-                PaymentModel.clinic_id == clinic_id,
-                PaymentModel.patient_id == patient_id,
-                PaymentAllocation.target_type == "on_account",
-                PaymentAllocation.reserved_for_budget_id.is_not(None),
-            )
+        # not actually free/unassigned. GitHub #74: refund-adjusted the
+        # same way as on_account_total above, so a refunded reservation
+        # doesn't keep subtracting its original, pre-refund amount.
+        reserved_advance = await PaymentReadService.refund_adjusted_on_account_total(
+            db, clinic_id, patient_id, reserved_only=True
         )
-        reserved_advance: Decimal = reserved_advance_row.scalar_one()
 
         # FIN-06 (financial architecture program F5): a credit note's
         # 'credit' settlement portions add to Available Unrestricted
@@ -1300,6 +1353,32 @@ class InvoiceService:
         )
         result = await db.execute(query)
         return list(result.scalars().unique().all())
+
+    @staticmethod
+    async def list_all_invoice_payment_links_for_payments(
+        db: AsyncSession, clinic_id: UUID, payment_ids: list[UUID]
+    ) -> list[tuple[UUID, UUID, Decimal]]:
+        """GitHub #103 (DF-102): every ``(payment_id, invoice_payment_id,
+        amount)`` tuple for these payments — across *every* invoice of
+        this clinic, not just the ones a particular export's date/status
+        filter happens to include.
+
+        The accounting export's refund-share allocation needs this full
+        set, unfiltered, so a given invoice's own allocated share of a
+        split refund stays the same no matter which *other* invoices an
+        export run's filters happen to include or exclude — allocate
+        first across the complete set of links, then let the caller
+        apply its own filter to which rows it actually prints.
+        """
+        if not payment_ids:
+            return []
+        rows = await db.execute(
+            select(InvoicePayment.payment_id, InvoicePayment.id, InvoicePayment.amount).where(
+                InvoicePayment.clinic_id == clinic_id,
+                InvoicePayment.payment_id.in_(payment_ids),
+            )
+        )
+        return [(row[0], row[1], row[2]) for row in rows.all()]
 
     @staticmethod
     async def get_invoice(
