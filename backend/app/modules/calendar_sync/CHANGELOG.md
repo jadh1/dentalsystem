@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fix(GitHub #28, DF-27): event titles no longer carry `appointment.treatment_type` —
+  `_event_data` always uses a generic `"<product> appointment"` summary. A calendar title is
+  commonly surfaced separately from the description (shared calendars, notification previews,
+  synced devices), so the procedure must never land there. A configurable privacy mode (patient
+  name, clinic name/location, per-professional/org precedence) stays a deferred Stage C feature
+  (see this module's own CLAUDE.md) — this is the minimal, always-generic fix the issue's own
+  acceptance criteria asked for.
 - feat: B24 unified cross-channel integration health view —
   `get_integration_health` owns the `calendar` entry: a per-clinic
   roll-up of `CalendarConnection.status` across every connected staff

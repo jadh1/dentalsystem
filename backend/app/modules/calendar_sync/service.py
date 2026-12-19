@@ -522,7 +522,14 @@ class CalendarSyncService:
     @staticmethod
     def _event_data(appointment: Appointment) -> CalendarEventData:
         product_name = settings.DENTISFLOW_PRODUCT_NAME
-        summary = appointment.treatment_type or f"{product_name} appointment"
+        # GitHub #28 (DF-27): the title is commonly surfaced separately from
+        # the description (shared calendars, notification previews, synced
+        # devices) — never put the treatment type there. A configurable
+        # privacy mode (patient name, clinic name/location, etc.) is a
+        # deferred Stage C feature (see this module's own CLAUDE.md); this
+        # is the minimal fix — always generic, never the appointment's own
+        # treatment_type.
+        summary = f"{product_name} appointment"
         description = (
             f"{product_name} appointment ({appointment.status}). "
             f"Managed by {product_name} — edits made here are not reflected back."

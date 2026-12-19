@@ -172,9 +172,11 @@ feature is affected either way.
 
 ## Standing deferral, privacy configurability precedence (2026-12-08)
 
-Calendar privacy configurability (patient-name toggle, generic-title mode, clinic name/location,
+**Partially superseded, 2026-12-19 (GitHub #28, DF-27):** the event title is no longer ever the
+treatment type — `_event_data` always emits a generic `"<product> appointment"` summary, with no
+toggle. Full calendar privacy *configurability* (patient-name toggle, clinic name/location,
 org-level default, per-professional preference, configurable description, privacy-settings UI) is
-confirmed **not implemented at all** — see `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md`
+still confirmed **not implemented at all** — see `DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md`
 §Q.55/§Q.56. Addable through the single existing `_event_data` chokepoint (`service.py:522-535`)
 without touching the sync engine or provider adapters. **Precedence rule, added §Q.56**: when
 built, organization/clinic-level privacy policy must take precedence over individual professional

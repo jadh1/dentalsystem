@@ -393,6 +393,50 @@ async def test_dispatch_creates_external_event_for_new_mapping(
 
 
 @pytest.mark.asyncio
+async def test_event_title_never_discloses_treatment_type(db_session, test_clinic, fake_adapter):
+    """GitHub #28 (DF-27): the title is commonly surfaced separately from
+    the description (shared calendars, notification previews, synced
+    devices) — it must stay generic on both create and update payloads,
+    never the appointment's own treatment_type."""
+    user = await _make_user(db_session, test_clinic.id)
+    connection = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=user.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=user.id, provider="google"),
+    )
+    appt = await _make_appointment(db_session, test_clinic.id, user.id)
+    assert appt.treatment_type == "Cleaning"
+    db_session.add(
+        CalendarEventMapping(
+            appointment_id=appt.id,
+            connection_id=connection.id,
+            clinic_id=test_clinic.id,
+            sync_status="pending",
+        )
+    )
+    await db_session.commit()
+
+    await CalendarSyncService.dispatch_pending(db_session)
+
+    created_event = fake_adapter.created[0][1]
+    assert created_event.summary == "Dentisflow appointment"
+    assert "Cleaning" not in created_event.summary
+
+    mapping = (await db_session.execute(select(CalendarEventMapping))).scalar_one()
+    mapping.sync_status = "pending"
+    await db_session.commit()
+
+    await CalendarSyncService.dispatch_pending(db_session)
+
+    updated_event = fake_adapter.updated[0][1]
+    assert updated_event.summary == "Dentisflow appointment"
+    assert "Cleaning" not in updated_event.summary
+
+
+@pytest.mark.asyncio
 async def test_dispatch_reconciles_ambiguous_create_via_stable_id(
     db_session, test_clinic, fake_adapter
 ):
