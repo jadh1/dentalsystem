@@ -221,6 +221,12 @@ class DocumentService:
         document: Document,
     ) -> None:
         document.status = "archived"
+        # GitHub #66: an explicit, independent deletion — never eligible
+        # for a later patient-restore cascade to bring back. Also revokes
+        # cascade-restore eligibility if this document happened to already
+        # be cascade-archived (archived_via_patient_cascade=True): once a
+        # human independently deletes it too, that decision wins.
+        document.archived_via_patient_cascade = False
         await db.flush()
         await event_bus.publish(
             EventType.DOCUMENT_DELETED,
@@ -252,6 +258,10 @@ class DocumentService:
         documents = list(result.scalars().all())
         for doc in documents:
             doc.status = "archived"
+            # GitHub #66: only rows THIS cascade archived are eligible to
+            # come back on a later patient.restored — stamped here, at the
+            # moment of cascade archival, not inferred afterward.
+            doc.archived_via_patient_cascade = True
         await db.flush()
         return len(documents)
 
@@ -262,17 +272,26 @@ class DocumentService:
         patient_id: UUID,
     ) -> int:
         """Reverse of :meth:`archive_patient_documents` — restores every
-        archived document of the patient (patient.restored cascade)."""
+        document THIS cascade archived (patient.restored cascade).
+
+        GitHub #66 (DF-65): deliberately excludes documents independently
+        deleted before the patient was ever archived (``False``) and
+        legacy rows with unknown provenance (``NULL``, archived before this
+        column existed) — restoring an unknown-provenance row would be
+        speculative, so it stays archived rather than guessing.
+        """
         result = await db.execute(
             select(Document).where(
                 Document.clinic_id == clinic_id,
                 Document.patient_id == patient_id,
                 Document.status == "archived",
+                Document.archived_via_patient_cascade.is_(True),
             )
         )
         documents = list(result.scalars().all())
         for doc in documents:
             doc.status = "active"
+            doc.archived_via_patient_cascade = None
         await db.flush()
         return len(documents)
 

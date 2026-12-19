@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -82,6 +83,17 @@ class Document(Base, TimestampMixin):
     # Audit
     uploaded_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(String(20), default="active")  # active, archived
+
+    # GitHub #66 (DF-65): distinguishes *why* an archived row is archived.
+    # True = archived by the patient-archive cascade (and therefore eligible
+    # to come back on patient.restored); False = archived independently,
+    # on its own (DELETE /documents/{id}) — must never be reactivated by a
+    # later, unrelated patient restore. NULL = archived before this column
+    # existed; provenance is genuinely unknown, so it is never auto-restored
+    # either (no speculative bulk restoration of legacy rows).
+    archived_via_patient_cascade: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, default=None
+    )
 
     # Relationships
     clinic: Mapped["Clinic"] = relationship()
