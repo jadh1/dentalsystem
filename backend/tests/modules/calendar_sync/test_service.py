@@ -252,7 +252,7 @@ async def test_reconnect_reconciles_mappings_left_stale_while_disconnected(
     account must reconcile every existing mapping against current
     appointment state on its own."""
     user = await _make_user(db_session, test_clinic.id)
-    connection = await CalendarSyncService.complete_connect(
+    await CalendarSyncService.complete_connect(
         db_session,
         "google",
         clinic_id=test_clinic.id,
