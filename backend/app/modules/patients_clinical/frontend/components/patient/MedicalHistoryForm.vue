@@ -559,6 +559,7 @@ function handleSave() {
               :items="alcoholOptions"
               value-key="value"
               label-key="label"
+              :placeholder="t('patients.medicalHistory.alcohol.notRecorded')"
               class="w-48"
               :disabled="readonly"
             />

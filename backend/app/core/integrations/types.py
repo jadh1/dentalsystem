@@ -14,6 +14,18 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+#: GitHub #112 (DF-111): ``reason_code`` is a stable, machine identifier
+#: of the FORM this status takes — e.g. ``"email.ok"``,
+#: ``"telephony.not_configured"`` — namespaced ``<channel>.<reason>`` so
+#: two modules never collide. The frontend resolves it to a translated
+#: string via ``settings.integrationHealth.reasons.<reason_code with
+#: dots as underscores>``, interpolating ``reason_params``. ``detail``
+#: stays a plain-English, non-translated string computed from the exact
+#: same inputs — the frontend's fallback for a code it doesn't
+#: recognize (an older frontend build, a typo, a future code added
+#: backend-only), and useful verbatim in backend logs.
+ReasonParams = dict[str, str | int]
+
 #: "ok" — configured and recent activity (or no activity expected yet) is
 #: unremarkable; "degraded" — configured but something needs attention
 #: (failures, no recent activity where some was expected); "not_configured"
@@ -42,5 +54,10 @@ class IntegrationHealthStatus(BaseModel):
     # would misreport "known-bad" for "not applicable".
     verified: bool | None = None
     detail: str
+    # GitHub #112 (DF-111). Every contributor sets this — not Optional —
+    # so the frontend can always attempt translation first and only fall
+    # back to `detail` for a code it doesn't recognize.
+    reason_code: str = "unknown"
+    reason_params: ReasonParams | None = None
     last_activity_at: datetime | None = None
     counts: dict[str, int] | None = None

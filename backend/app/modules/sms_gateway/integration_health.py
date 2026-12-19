@@ -36,17 +36,26 @@ async def sms_integration_health(db: AsyncSession, clinic_id: UUID) -> Integrati
         and settings.provider != _DEV_PLACEHOLDER_PROVIDER
     )
 
+    reason_params: dict[str, str | int] | None = None
     if not has_real_vendor:
         state = "not_configured"
+        reason_code = "sms.not_configured"
         detail = "No SMS vendor is connected yet (dev/log provider only)."
     elif counts.get("failed", 0) > 0 or counts.get("needs_manual_review", 0) > 0:
         state = "degraded"
+        reason_code = "sms.degraded_failures"
+        reason_params = {
+            "failed": counts.get("failed", 0),
+            "needsReview": counts.get("needs_manual_review", 0),
+        }
         detail = (
             f"{counts.get('failed', 0)} failed, "
             f"{counts.get('needs_manual_review', 0)} need manual review (last 7 days)."
         )
     else:
         state = "ok"
+        reason_code = "sms.ok"
+        reason_params = {"provider": settings.provider}
         detail = f"SMS is connected via {settings.provider}."
 
     return IntegrationHealthStatus(
@@ -56,6 +65,8 @@ async def sms_integration_health(db: AsyncSession, clinic_id: UUID) -> Integrati
         configured=has_real_vendor,
         verified=None,
         detail=detail,
+        reason_code=reason_code,
+        reason_params=reason_params,
         last_activity_at=last_activity_at,
         counts=counts or None,
     )

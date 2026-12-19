@@ -23,9 +23,21 @@ from .models import (
 )
 
 # Default locale used for patient-facing communications when neither a
-# clinic preference nor a patient preference is set. Matches the
-# project's primary user base (Spain).
-DEFAULT_COMMUNICATION_LOCALE = "es"
+# clinic preference nor a patient preference is set.
+#
+# Corrected 2026-12-19: this was "es", on the stale assumption that
+# Spain was the project's primary user base. Root CLAUDE.md's own
+# standing correction ("Default UI language is English, not Spanish")
+# already applies this project-wide for UI copy; budget's PDF locale
+# fallback was independently fixed the same way for issue #485
+# ("English is the fallback for a locale we have not translated yet").
+# This constant was the one place that correction never reached —
+# a clinic with no `communication_language` set defaulted every
+# patient-facing email to Spanish regardless of the clinic's actual
+# locale. English is the correct default absent any clinic/patient
+# preference; the clinic's own setting (read above this constant in
+# the resolution order) always wins when present.
+DEFAULT_COMMUNICATION_LOCALE = "en"
 
 # Locale strings for NotificationService.test_email_connection (GitHub #31,
 # DF-30 · A1c-L). Same per-locale-dict shape as payments.receipt._LABELS.

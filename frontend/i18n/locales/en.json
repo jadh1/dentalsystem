@@ -302,6 +302,7 @@
     "demographics": "Demographics",
     "nationalId": "ID document",
     "nationalIdType": "Document type",
+    "nationalIdTypeSelect": "Select document type",
     "passport": "Passport",
     "profession": "Profession",
     "workplace": "Workplace",
@@ -421,6 +422,7 @@
       "smokingFrequency": "Cigarettes/day",
       "alcoholConsumption": "Alcohol consumption",
       "alcohol": {
+        "notRecorded": "Not recorded",
         "none": "None",
         "occasional": "Occasional",
         "moderate": "Moderate",
@@ -1313,7 +1315,8 @@
     "logo": "Logo",
     "logoHelp": "Shown on prescriptions, certificates and other generated documents that have no letterhead override of their own.",
     "brandColor": "Brand color",
-    "brandColorHelp": "Accent color used across generated emails and PDFs.",
+    "brandColorHelp": "Accent color used in generated emails.",
+    "brandColorPick": "Pick an accent color",
     "timezone": "Timezone",
     "timezoneHelp": "All schedules and appointments are interpreted in this timezone.",
     "currency": "Currency",
@@ -1339,6 +1342,8 @@
     "isProfessionalHelp": "Appears in the agenda, has working hours and can be assigned treatments. An administrator can also practise.",
     "userInactiveNote": "(Cannot log in)",
     "saveChanges": "Save Changes",
+    "departmentScopedRoleDisabledHelp": "Roles scoped to a department are disabled here — create the account first, then assign the department together with the role from Edit.",
+    "roleDepartmentMismatch": "This role is scoped to a specific department — the member's department must match before saving.",
     "noCabinets": "No cabinets configured",
     "addCabinet": "Add",
     "newCabinet": "New Cabinet",
@@ -1406,6 +1411,14 @@
       "noOrganization": "You don't belong to any organization yet.",
       "accessDenied": "You don't have organization-admin access here.",
       "noMembers": "No organization members yet",
+      "roleName": {
+        "org_admin": "Organization administrator",
+        "org_reporting_viewer": "Reporting viewer"
+      },
+      "roleDescription": {
+        "org_admin": "Can manage organization settings, members and every clinic in the organization.",
+        "org_reporting_viewer": "Can view reporting across every clinic in the organization, without administrative access."
+      },
       "added": "Member added",
       "saved": "Role updated",
       "removed": "Member removed",
@@ -1418,6 +1431,7 @@
     },
     "errors": {
       "loadUsers": "Error loading users",
+      "loadRoles": "Could not load custom roles",
       "createUser": "Error creating user",
       "updateUser": "Error updating user",
       "deleteUser": "Error deleting user",
@@ -1553,6 +1567,8 @@
       },
       "toasts": {
         "scheduled": "Operation scheduled. Apply changes to complete.",
+        "noChanges": "No changes needed — already up to date.",
+        "staleList": "The module list may be out of date — the change was accepted, but the list couldn't be refreshed.",
         "applied": "Changes applied successfully.",
         "bulkPartial": "{succeeded} succeeded, {failed} failed — review and retry below."
       }
@@ -1615,6 +1631,56 @@
       },
       "errors": {
         "fetchFailed": "Could not load integration health"
+      },
+      "channel": {
+        "email": "Email",
+        "whatsapp": "WhatsApp",
+        "sms": "SMS",
+        "telephony": "Telephony",
+        "calendar": "Calendar sync",
+        "copilot": "AI Copilot"
+      },
+      "reasons": {
+        "email_not_configured": "Email sending is not configured for this clinic.",
+        "email_failed_none_sent": "{failed} message(s) failed in the last 7 days, none sent.",
+        "email_degraded_failures": "{failed} failed, {needsReview} need manual review (last 7 days).",
+        "email_degraded_unverified": "Configured but the SMTP connection has not been verified yet.",
+        "email_ok": "Email sending is configured and working.",
+        "telephony_not_configured": "Telephony is not configured for this clinic.",
+        "telephony_ok_no_calls_yet": "Configured; no calls received yet.",
+        "telephony_ok_calls_logged": "{count} call(s) logged in the last 7 days.",
+        "calendar_not_configured": "No staff member has connected a calendar yet.",
+        "calendar_error_none_connected": "{total} connection(s) configured, none currently connected.",
+        "calendar_degraded_some_errored": "{connected} connected, {errored} in an error state.",
+        "calendar_ok": "{connected} staff calendar connection(s) active.",
+        "copilot_not_configured": "No API key configured for the AI copilot.",
+        "copilot_degraded_usage_sync_failed": "Configured, but the last usage check failed: {providerError}",
+        "copilot_ok": "Connected via {provider}.",
+        "sms_not_configured": "No SMS vendor is connected yet (dev/log provider only).",
+        "sms_degraded_failures": "{failed} failed, {needsReview} need manual review (last 7 days).",
+        "sms_ok": "SMS is connected via {provider}.",
+        "integration_health_check_failed": "Health check failed for this integration."
+      },
+      "counts": {
+        "sent": "Sent",
+        "failed": "Failed",
+        "needs_manual_review": "Needs review",
+        "delivered": "Delivered",
+        "queued": "Queued",
+        "sending": "Sending",
+        "simulated": "Simulated",
+        "skipped": "Skipped",
+        "read": "Read",
+        "delivery_failed": "Delivery failed",
+        "bounced": "Bounced",
+        "complained": "Complained",
+        "ringing": "Ringing",
+        "answered": "Answered",
+        "ended": "Ended",
+        "missed": "Missed",
+        "connected": "Connected",
+        "error": "Error",
+        "disconnected": "Disconnected"
       }
     },
     "organizationDomains": {
@@ -1687,6 +1753,7 @@
       "baseCurrencyChangeWarning": "Changing the base currency is blocked once this organization has any recorded financial activity (earned entries, payments, issued invoices, accepted budgets, expenses, or treasury movements).",
       "secondaryCurrency": "Secondary currency (optional)",
       "secondaryCurrencyHelp": "An optional second currency for mixed-currency checkout and exchange-rate tracking. Leave empty if this organization only uses its base currency.",
+      "secondaryCurrencyPlaceholder": "No secondary currency",
       "taxationEnabled": "Taxation enabled",
       "taxationEnabledHelp": "When off, every new invoice and budget line is charged 0% tax, regardless of its VAT type. Existing lines already priced are never changed retroactively — turning this back on only affects new lines.",
       "displayMode": "Currency display",

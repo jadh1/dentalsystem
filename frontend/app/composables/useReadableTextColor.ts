@@ -31,10 +31,27 @@ export const READABLE_DARK_TEXT = '#0F1116'
  * against it, `READABLE_DARK_TEXT` otherwise. Pass `undefined`/empty to
  * get the white default (matches every call site's prior behaviour
  * when no colour is set at all).
+ *
+ * GitHub #136 (QA-LIVE-4): the old version fell back to
+ * `READABLE_DARK_TEXT` the moment white failed, without checking that
+ * the near-black token actually clears 4.5:1 itself. For a background
+ * luminance in the narrow band just above white's own cutoff (~0.1833),
+ * `READABLE_DARK_TEXT` (deliberately near-black, not pure black, to
+ * match `--color-primary-solid-text`) can undershoot too — confirmed
+ * live on a purple (#8b5cf6) avatar badge at exactly 4.45:1. Pure black
+ * (luminance 0) provably clears 4.5:1 in that entire band: contrast
+ * against black is `20 * bgLum + 1`, which is already >= 4.666 at the
+ * exact luminance where white's own contrast drops to 4.5 — so this
+ * never needs to go past pure black. Checking before falling back (not
+ * assuming) also means a future change to `READABLE_DARK_TEXT`'s shade
+ * can't silently reopen this gap.
  */
 export function readableTextColor(bg: string | null | undefined): string {
   if (!bg) return '#fff'
   const bgLum = relativeLuminance(bg)
   const contrastWithWhite = (1 + 0.05) / (bgLum + 0.05)
-  return contrastWithWhite >= 4.5 ? '#fff' : READABLE_DARK_TEXT
+  if (contrastWithWhite >= 4.5) return '#fff'
+  const contrastWithDarkText = (bgLum + 0.05) / (relativeLuminance(READABLE_DARK_TEXT) + 0.05)
+  if (contrastWithDarkText >= 4.5) return READABLE_DARK_TEXT
+  return '#000'
 }

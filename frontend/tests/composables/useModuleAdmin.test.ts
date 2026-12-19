@@ -293,3 +293,73 @@ describe('useModuleAdmin — bulkInstall/bulkUninstall', () => {
     )
   })
 })
+
+// GitHub #148 (DF-147): the mutation itself (install/uninstall/upgrade)
+// already succeeded by the time its own trailing `refresh()` runs — a
+// failure in that refresh (list/status/doctor, fetched in parallel) is a
+// stale read, never evidence the mutation was rejected. Before this fix,
+// `install()` etc. awaited a plain `refresh()` and let its throw escape.
+describe('useModuleAdmin — refresh failures never read back as a rejected mutation', () => {
+  beforeEach(() => {
+    getMock.mockReset()
+    postMock.mockReset()
+  })
+
+  it('install() resolves with the scheduled list even when the trailing refresh fails', async () => {
+    postMock.mockResolvedValue({ data: { scheduled: ['patients'], requires_restart: true }, message: '' })
+    getMock.mockRejectedValue(new Error('502 Bad Gateway'))
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const admin = useModuleAdmin()
+
+    const scheduled = await admin.install('patients')
+
+    expect(scheduled).toEqual(['patients'])
+    // The failed refresh is still recorded, just not thrown.
+    expect(admin.error.value).toBe('502 Bad Gateway')
+  })
+
+  it('uninstall() never throws when the trailing refresh fails', async () => {
+    postMock.mockResolvedValue({ data: { scheduled: ['patients'], requires_restart: true }, message: '' })
+    getMock.mockRejectedValue(new Error('network error'))
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const admin = useModuleAdmin()
+
+    await expect(admin.uninstall('patients')).resolves.toBeUndefined()
+    expect(admin.error.value).toBe('network error')
+  })
+
+  it('upgrade() resolves with the scheduled list even when the trailing refresh fails', async () => {
+    postMock.mockResolvedValue({ data: { scheduled: ['patients'], requires_restart: true }, message: '' })
+    getMock.mockRejectedValue(new Error('timeout'))
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const admin = useModuleAdmin()
+
+    const scheduled = await admin.upgrade('patients')
+
+    expect(scheduled).toEqual(['patients'])
+    expect(admin.error.value).toBe('timeout')
+  })
+
+  it('bulkInstall() still reports per-item results when the trailing refresh fails', async () => {
+    postMock.mockResolvedValue({ data: { scheduled: [], requires_restart: true }, message: '' })
+    getMock.mockRejectedValue(new Error('backend restarting'))
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const admin = useModuleAdmin()
+
+    const result = await admin.bulkInstall(['patients', 'budget'])
+
+    expect(result.succeeded).toEqual(['patients', 'budget'])
+    expect(result.failed).toEqual([])
+    expect(admin.error.value).toBe('backend restarting')
+  })
+
+  it('a genuine mutation rejection (the POST itself) still throws, unaffected by this fix', async () => {
+    postMock.mockRejectedValue(new Error('Module is marked installable=False'))
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const admin = useModuleAdmin()
+
+    await expect(admin.install('legacy_module')).rejects.toThrow('Module is marked installable=False')
+    // No refresh was reached, so no stale-read error either.
+    expect(admin.error.value).toBeNull()
+  })
+})

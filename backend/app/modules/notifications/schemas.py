@@ -81,7 +81,9 @@ class NotificationPreferenceBase(BaseModel):
     sms_enabled: bool = True
     push_enabled: bool = True
     preferences: dict = Field(default_factory=default_type_preferences)
-    preferred_locale: str = Field(default="es", max_length=5)
+    # Corrected 2026-12-19: was "es" — matches
+    # notifications.service.DEFAULT_COMMUNICATION_LOCALE ("en").
+    preferred_locale: str = Field(default="en", max_length=5)
 
 
 class NotificationPreferenceCreate(NotificationPreferenceBase):

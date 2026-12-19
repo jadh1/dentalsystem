@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import type { IntegrationHealthState, IntegrationHealthStatus } from '~/composables/useIntegrationHealth'
+import {
+  resolveChannelName,
+  resolveCountLabel,
+  resolveReasonDetail,
+  type IntegrationHealthState,
+  type IntegrationHealthStatus
+} from '~/composables/useIntegrationHealth'
 import type { SemanticRole } from '~/config/severity'
 
 /**
@@ -8,9 +14,17 @@ import type { SemanticRole } from '~/config/severity'
  * card reads straight off GET /api/v1/integrations/health; a channel
  * whose owning module isn't installed simply never appears, same as
  * the GDPR erasure-coverage list this mirrors on the backend.
+ *
+ * GitHub #112 (DF-111): the channel title, status description and
+ * count-badge labels used to render whatever English/raw-key prose the
+ * backend built, regardless of UI language — the state badge was the
+ * only thing already translated. All three now resolve through
+ * reason_code/channel/count-key translation with a graceful fallback
+ * to the backend's own string for anything this frontend build doesn't
+ * recognize (see useIntegrationHealth.ts's resolver docs).
  */
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const { statuses, isLoading, hasLoaded, isStale, fetchHealth } = useIntegrationHealth()
 const { formatDateTime } = useOrgDateTime()
 
@@ -44,6 +58,18 @@ function formatDate(iso: string | null): string {
 function countEntries(row: IntegrationHealthStatus): [string, number][] {
   if (!row.counts) return []
   return Object.entries(row.counts).filter(([, n]) => n > 0)
+}
+
+function channelName(row: IntegrationHealthStatus): string {
+  return resolveChannelName(row, t, te)
+}
+
+function reasonDetail(row: IntegrationHealthStatus): string {
+  return resolveReasonDetail(row, t, te)
+}
+
+function countLabel(key: string): string {
+  return resolveCountLabel(key, t, te)
 }
 </script>
 
@@ -114,7 +140,7 @@ function countEntries(row: IntegrationHealthStatus): [string, number][] {
                 :name="channelIcons[row.channel] || 'i-lucide-plug'"
                 class="w-4 h-4 shrink-0 text-subtle"
               />
-              <span class="font-medium text-default truncate">{{ row.display_name }}</span>
+              <span class="font-medium text-default truncate">{{ channelName(row) }}</span>
             </div>
             <StatusBadge
               :role="stateRole(row.state)"
@@ -124,7 +150,7 @@ function countEntries(row: IntegrationHealthStatus): [string, number][] {
           </div>
 
           <p class="text-caption text-subtle">
-            {{ row.detail }}
+            {{ reasonDetail(row) }}
           </p>
 
           <div
@@ -138,7 +164,7 @@ function countEntries(row: IntegrationHealthStatus): [string, number][] {
               variant="subtle"
               size="xs"
             >
-              {{ key }}: {{ n }}
+              {{ countLabel(key) }}: {{ n }}
             </UBadge>
           </div>
 

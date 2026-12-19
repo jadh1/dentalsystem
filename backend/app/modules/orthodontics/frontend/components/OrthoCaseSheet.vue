@@ -246,6 +246,18 @@ const pickedPlanItems = ref<PlanDetailItem[]>([])
 
 const pickedItemLabels = ref<Record<string, string>>({})
 
+// GitHub #140 (DF-139): loading/error state for the item fetch below,
+// so the picker can show an explicit prompt instead of just disappearing
+// (gating the select on a non-empty items array alone looked identical
+// whether the request was still in flight, failed, or genuinely empty).
+const pickedItemsLoading = ref(false)
+const pickedItemsError = ref(false)
+// Monotonic request token (#140): `watch(pickedPlan, ...)`'s own async
+// handler has no inherent ordering guarantee — switching A→B→C can have
+// B's response resolve after C's. Each invocation stamps its own id and
+// only applies its result if it's still the latest one in flight.
+let pickedPlanRequestId = 0
+
 function pickedItemLabel(id: string, idx: number) {
   return pickedItemLabels.value[id] || `Item ${idx + 1}`
 }
@@ -262,13 +274,23 @@ function resolveTreatmentName(
 }
 
 watch(pickedPlan, async (id) => {
+  // Reset synchronously, before the first await — a stale item id must
+  // never survive a plan change, whether or not the new plan ends up
+  // having any items at all (#140: this used to only clear the options/
+  // labels, leaving `pickedItem` itself pointing at the previous plan's
+  // item while Save stayed enabled).
+  pickedItem.value = ''
   pickedItemLabels.value = {}
   pickedPlanItems.value = []
+  pickedItemsError.value = false
+  const requestId = ++pickedPlanRequestId
   if (!id || !canPlans.value) return
+  pickedItemsLoading.value = true
   try {
     const res = await api.get<{ data: {
       items: { id: string, treatment?: { clinical_type?: string | null, catalog_item?: { names?: Record<string, string> | null } | null } | null }[]
     } }>(`/api/v1/treatment_plan/treatment-plans/${id}`)
+    if (requestId !== pickedPlanRequestId) return // superseded by a later plan switch
     pickedPlanItems.value = res.data.items ?? []
     for (const it of pickedPlanItems.value) {
       pickedItemLabels.value[it.id] = resolveTreatmentName(it.treatment)
@@ -276,13 +298,32 @@ watch(pickedPlan, async (id) => {
         || ''
     }
   } catch {
+    if (requestId !== pickedPlanRequestId) return
     pickedItemLabels.value = {}
     pickedPlanItems.value = []
+    pickedItemsError.value = true
+  } finally {
+    if (requestId === pickedPlanRequestId) pickedItemsLoading.value = false
   }
 })
 
+// GitHub #140: Save must require `pickedItem` to actually belong to the
+// currently-loaded items for the currently-selected plan — truthiness
+// alone (the old `!pickedPlan.value || !pickedItem.value` check) still
+// passed for a stale id left over from a previously-selected plan.
+const pickedItemBelongsToPlan = computed(() =>
+  pickedPlanItems.value.some(it => it.id === pickedItem.value)
+)
+const canSavePlanLink = computed(() =>
+  !!pickedPlan.value
+  && !!pickedItem.value
+  && pickedItemBelongsToPlan.value
+  && !pickedItemsLoading.value
+  && !pickedItemsError.value
+)
+
 async function savePlanLink() {
-  if (!pickedPlan.value || !pickedItem.value) return
+  if (!canSavePlanLink.value) return
   try {
     item.value = await linkPlan(props.caseId, pickedPlan.value, pickedItem.value)
     showPlan.value = false
@@ -764,19 +805,40 @@ watch(() => props.caseId, refresh, { immediate: true })
             :placeholder="t('orthodontics.plan.title')"
             class="w-full"
           />
-          <USelect
-            v-if="pickedPlanItems.length > 0"
-            v-model="pickedItem"
-            :items="pickedPlanItems.map((it, idx) => ({ label: pickedItemLabel(it.id, idx), value: it.id }))"
-            value-key="value"
-            label-key="label"
-            class="w-full"
-          />
+          <template v-if="pickedPlan">
+            <p
+              v-if="pickedItemsLoading"
+              class="text-sm text-muted"
+            >
+              {{ t('orthodontics.plan.loadingItems') }}
+            </p>
+            <p
+              v-else-if="pickedItemsError"
+              class="text-sm text-danger-accent"
+            >
+              {{ t('orthodontics.plan.loadItemsFailed') }}
+            </p>
+            <p
+              v-else-if="pickedPlanItems.length === 0"
+              class="text-sm text-muted"
+            >
+              {{ t('orthodontics.plan.noItems') }}
+            </p>
+            <USelect
+              v-else
+              v-model="pickedItem"
+              :items="pickedPlanItems.map((it, idx) => ({ label: pickedItemLabel(it.id, idx), value: it.id }))"
+              value-key="value"
+              label-key="label"
+              :placeholder="t('orthodontics.plan.selectItem')"
+              class="w-full"
+            />
+          </template>
         </div>
       </template>
       <template #footer>
         <UButton
-          :disabled="!pickedPlan || !pickedItem"
+          :disabled="!canSavePlanLink"
           @click="savePlanLink"
         >
           {{ t('orthodontics.case.save') }}

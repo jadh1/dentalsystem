@@ -25,8 +25,18 @@ export const SYSTEM_ROLES: readonly SystemRole[] = [
   'receptionist'
 ]
 
-function _systemRoleOptions(): { value: UserRole, label: string }[] {
-  return SYSTEM_ROLES.map(value => ({ value, label: value }))
+export interface RoleOption {
+  value: UserRole
+  label: string
+  // GitHub #144 (DF-143): null = clinic-wide, a uuid = department-scoped
+  // (ADR 0046). System roles are never department-scoped (DB CHECK).
+  // Carried through so consumers can disable/flag scoped roles instead
+  // of discovering the mismatch only after a 422 from the backend.
+  department_id: string | null
+}
+
+function _systemRoleOptions(): RoleOption[] {
+  return SYSTEM_ROLES.map(value => ({ value, label: value, department_id: null }))
 }
 
 export function useUsers() {
@@ -46,22 +56,29 @@ export function useUsers() {
   // widens once `fetchAvailableRoles` resolves, so the picker is never
   // empty while that request is in flight.
   // Note: Labels are role codes - use t(`settings.roles.${role}`) in templates for translation
-  const availableRoles = ref<{ value: UserRole, label: string }[]>(_systemRoleOptions())
+  const availableRoles = ref<RoleOption[]>(_systemRoleOptions())
+  // GitHub #144: a failed custom-role fetch used to only log to the
+  // console — the admin saw a silently-incomplete picker (system roles
+  // only) with no indication anything went wrong or any way to retry.
+  const rolesFetchError = ref<string | null>(null)
 
   async function fetchAvailableRoles(): Promise<void> {
     try {
-      const response = await api.get<ApiResponse<{ name: string, is_system: boolean }[]>>(
+      const response = await api.get<ApiResponse<{ name: string, is_system: boolean, department_id: string | null }[]>>(
         '/api/v1/roles',
         { errorToast: false }
       )
       const customRoles = response.data
         .filter(r => !r.is_system)
-        .map(r => ({ value: r.name as UserRole, label: r.name }))
+        .map(r => ({ value: r.name as UserRole, label: r.name, department_id: r.department_id }))
       availableRoles.value = [..._systemRoleOptions(), ...customRoles]
+      rolesFetchError.value = null
     } catch (e) {
       // Custom-role listing is additive — a failed fetch must never
       // block basic user management, so the 5 system roles already
-      // set above stay as a safe, fully-functional fallback.
+      // set above stay as a safe, fully-functional fallback. The error
+      // is still surfaced (not just logged) so the admin can retry.
+      rolesFetchError.value = t('settings.errors.loadRoles')
       console.error('Failed to fetch available roles:', e)
     }
   }
@@ -251,6 +268,7 @@ export function useUsers() {
     isLoading: readonly(isLoading),
     error: readonly(error),
     availableRoles: readonly(availableRoles),
+    rolesFetchError: readonly(rolesFetchError),
     fetchUsers,
     fetchAvailableRoles,
     createUser,

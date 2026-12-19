@@ -146,7 +146,10 @@
               />
             </UFormField>
             <UFormField :label="t('procurement.suppliers.phone')">
-              <PhoneInput v-model="form.phone" />
+              <PhoneInput
+                ref="phoneRef"
+                v-model="form.phone"
+              />
             </UFormField>
             <UFormField :label="t('procurement.suppliers.email')">
               <UInput
@@ -248,11 +251,13 @@
 <script setup lang="ts">
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorMessage } from '~~/app/utils/error'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 import type { ProcurementSupplier } from '../../../composables/useProcurement'
 
 const { t } = useI18n()
 const { can } = usePermissions()
 const toast = useToast()
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 const { listSuppliers, createSupplier, updateSupplier, deleteSupplier } = useProcurement()
 
 const suppliers = ref<ProcurementSupplier[]>([])
@@ -348,6 +353,10 @@ function nullable(value: string): string | null {
 }
 
 async function save() {
+  if (!checkPhoneValid(phoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   saving.value = true
   try {
     if (editing.value) {

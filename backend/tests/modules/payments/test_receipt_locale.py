@@ -62,13 +62,19 @@ def test_falls_back_to_clinic_communication_language_when_no_override():
     assert _resolve_receipt_locale(None, _FakeClinic({"communication_language": "fr"})) == "fr"
 
 
-def test_falls_back_to_es_when_clinic_has_no_setting():
-    assert _resolve_receipt_locale(None, _FakeClinic({})) == "es"
-    assert _resolve_receipt_locale(None, _FakeClinic(None)) == "es"
+def test_falls_back_to_en_when_clinic_has_no_setting():
+    """Corrected 2026-12-19: this used to default to 'es' — a clinic with
+    no communication_language set got a Spanish receipt but whatever
+    DEFAULT_COMMUNICATION_LOCALE resolved to for the emailed copy, which
+    is exactly the two-paths-diverge bug this ticket was filed against,
+    just with the mismatch moved to a different pair of locales. 'en' now
+    matches notifications.service.DEFAULT_COMMUNICATION_LOCALE."""
+    assert _resolve_receipt_locale(None, _FakeClinic({})) == "en"
+    assert _resolve_receipt_locale(None, _FakeClinic(None)) == "en"
 
 
-def test_falls_back_to_es_when_clinic_is_none():
-    assert _resolve_receipt_locale(None, None) == "es"
+def test_falls_back_to_en_when_clinic_is_none():
+    assert _resolve_receipt_locale(None, None) == "en"
 
 
 @pytest.mark.asyncio
@@ -137,3 +143,85 @@ def test_rendered_labels_match_requested_locale(locale: str) -> None:
         "ar": "إيصال الدفع",
     }[locale]
     assert expected_title in html
+
+
+@pytest.mark.parametrize(
+    "locale,expected_method_label",
+    [
+        ("es", "Transferencia bancaria"),
+        ("en", "Bank transfer"),
+        ("fr", "Virement bancaire"),
+        ("ar", "حوالة بنكية"),
+    ],
+)
+def test_method_label_matches_requested_locale_not_a_silent_spanish_fallback(
+    locale: str, expected_method_label: str
+) -> None:
+    """GitHub #63 (DF-62): _METHOD_LABELS used to carry only 'es' — every
+    non-Spanish receipt rendered its title in the right language but the
+    payment METHOD line regardless fell back to Spanish."""
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=uuid4(),
+        patient_id=uuid4(),
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="bank_transfer",
+        payment_date=date(2026, 12, 18),
+    )
+    html = PaymentReceiptService._generate_html(payment, None, None, locale)
+    assert expected_method_label in html
+
+
+@pytest.mark.parametrize("locale", ["en", "fr", "es"])
+def test_non_arabic_receipt_has_no_rtl_attribute(locale: str) -> None:
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=uuid4(),
+        patient_id=uuid4(),
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="card",
+        payment_date=date(2026, 12, 18),
+    )
+    html = PaymentReceiptService._generate_html(payment, None, None, locale)
+    assert "dir=" not in html
+
+
+def test_arabic_receipt_renders_right_to_left() -> None:
+    """GitHub #63 (DF-62): no dir="rtl" was ever set — an Arabic receipt
+    rendered left-to-right despite its own labels being correctly
+    translated. Same pattern billing.pdf.InvoicePDFService already uses."""
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=uuid4(),
+        patient_id=uuid4(),
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="card",
+        payment_date=date(2026, 12, 18),
+    )
+    html = PaymentReceiptService._generate_html(payment, None, None, "ar")
+    assert '<html lang="ar" dir="rtl">' in html
+
+
+def test_unknown_locale_falls_back_to_english_not_spanish() -> None:
+    """GitHub #63 (DF-62) + the user's explicit instruction, 2026-12-19:
+    any unresolvable/unsupported locale string must fall back to
+    English, never to a hardcoded Spanish default."""
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=uuid4(),
+        patient_id=uuid4(),
+        amount=Decimal("100.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100.00"),
+        method="card",
+        payment_date=date(2026, 12, 18),
+    )
+    html = PaymentReceiptService._generate_html(payment, None, None, "de")
+    assert "Payment receipt" in html
+    assert "Recibo de pago" not in html

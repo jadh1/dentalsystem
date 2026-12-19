@@ -111,6 +111,27 @@ export function useModuleAdmin() {
     }
   }
 
+  /**
+   * Refresh after a mutation that already succeeded on the server
+   * (GitHub #148, DF-147). `install`/`uninstall`/`upgrade` all persist
+   * and schedule their change in the same request that returns 202 —
+   * by the time this runs, there is nothing left to reject. A failure
+   * here (the backend mid-restart, a transient network blip) is a
+   * stale read, never evidence the mutation itself was rejected, so it
+   * must never propagate as one: `refresh()`'s own `throw` is right
+   * for a direct, explicit "reload the page" retry, but wrong for a
+   * refresh that merely trails an already-accepted write. `error`
+   * (set inside `refresh()` before it throws) is left in place so a
+   * caller can still surface "accepted, but the list may be stale."
+   */
+  async function refreshAfterMutation(): Promise<void> {
+    try {
+      await refresh()
+    } catch {
+      // Swallowed by design — see the docstring above.
+    }
+  }
+
   async function install(name: string, force = false): Promise<string[]> {
     const response = await api.post<ApiResponse<ModuleOperationResult>>(
       `${MODULES_BASE}/${encodeURIComponent(name)}/install${force ? '?force=true' : ''}`,
@@ -118,7 +139,7 @@ export function useModuleAdmin() {
       null,
       { errorToast: false }
     )
-    await refresh()
+    await refreshAfterMutation()
     return response.data.scheduled
   }
 
@@ -128,7 +149,7 @@ export function useModuleAdmin() {
       null,
       { errorToast: false }
     )
-    await refresh()
+    await refreshAfterMutation()
   }
 
   /**
@@ -157,7 +178,7 @@ export function useModuleAdmin() {
         failed.push({ name, error: errorMessage(err, 'unknown error') })
       }
     }
-    await refresh()
+    await refreshAfterMutation()
     return { succeeded, failed }
   }
 
@@ -175,7 +196,7 @@ export function useModuleAdmin() {
       null,
       { errorToast: false }
     )
-    await refresh()
+    await refreshAfterMutation()
     return response.data.scheduled
   }
 

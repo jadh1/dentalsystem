@@ -37,7 +37,10 @@
       </UFormField>
 
       <UFormField :label="t('sms_gateway.settings.fromNumber')">
-        <PhoneInput v-model="form.from_number" />
+        <PhoneInput
+          ref="phoneRef"
+          v-model="form.from_number"
+        />
       </UFormField>
 
       <div class="flex items-start gap-3">
@@ -86,10 +89,12 @@
 
 <script setup lang="ts">
 import { errorMessage } from '~~/app/utils/error'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 import { useSmsGateway } from '../composables/useSmsGateway'
 
 const { t } = useI18n()
 const toast = useToast()
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 const { fetchSettings, saveSettings, listProviders, testConnection } = useSmsGateway()
 
 const loading = ref(true)
@@ -126,6 +131,10 @@ async function fetchAll() {
 }
 
 async function onSave() {
+  if (!checkPhoneValid(phoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   saving.value = true
   try {
     await saveSettings({

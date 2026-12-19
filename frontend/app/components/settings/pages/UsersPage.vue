@@ -10,6 +10,7 @@ const {
   users,
   isLoading,
   availableRoles,
+  rolesFetchError,
   fetchUsers,
   fetchAvailableRoles,
   createInviteLink,
@@ -42,6 +43,12 @@ const translatedRoles = computed(() =>
     label: isSystemRole(role.value) ? t(`settings.roles.${role.value}`) : role.value
   }))
 )
+
+// GitHub #144 (DF-143): a department-scoped custom role (ADR 0046) can
+// only be held by a member of its own department — the backend 422s a
+// mismatch, but the edit form used to let the admin submit one anyway
+// and only find out from the error. `null` = clinic-wide.
+const roleDepartmentById = computed(() => new Map(availableRoles.value.map(r => [r.value, r.department_id])))
 
 const ROLE_ORDER: Partial<Record<UserRole, number>> = {
   admin: 0,
@@ -102,7 +109,21 @@ watch(editSelectedRole, (role) => {
   // firing caused by openEdit() loading the user into the form.
   if (editing.value && role !== editing.value.role) {
     editIsProfessional.value = PROFESSIONAL_ROLES.includes(role)
+    // GitHub #144: picking a department-scoped role matches the
+    // department to it automatically — the common, friction-free case
+    // (the admin wants both to agree) stays one click instead of two.
+    const scopedDepartmentId = roleDepartmentById.value.get(role)
+    if (scopedDepartmentId) editDepartmentId.value = scopedDepartmentId
   }
+})
+
+// Still flagged even if the admin overrides the auto-sync above, or
+// picks the department first and the role second — the save button
+// disables rather than letting a guaranteed-422 request go out.
+const editRoleDepartmentMismatch = computed(() => {
+  const scopedDepartmentId = roleDepartmentById.value.get(editSelectedRole.value)
+  if (!scopedDepartmentId) return false
+  return scopedDepartmentId !== (editDepartmentId.value || null)
 })
 
 const showDelete = ref(false)
@@ -188,7 +209,7 @@ function openEdit(user: ClinicUser) {
 }
 
 async function handleUpdate() {
-  if (!editing.value) return
+  if (!editing.value || editRoleDepartmentMismatch.value) return
   isUpdating.value = true
   const data: UserUpdate = {
     first_name: editData.value.first_name,
@@ -483,6 +504,14 @@ async function handleDelete() {
               />
             </UFormField>
 
+            <UAlert
+              v-if="rolesFetchError"
+              color="error"
+              variant="soft"
+              :title="rolesFetchError"
+              :actions="[{ label: t('common.retry'), onClick: fetchAvailableRoles }]"
+            />
+
             <UFormField :label="t('common.role')">
               <USelect
                 v-model="editSelectedRole"
@@ -511,6 +540,13 @@ async function handleDelete() {
               />
             </UFormField>
 
+            <UAlert
+              v-if="editRoleDepartmentMismatch"
+              color="warning"
+              variant="soft"
+              :title="t('settings.roleDepartmentMismatch')"
+            />
+
             <div
               v-if="editing && !isCurrentUser(editing.id)"
               class="flex items-center gap-3"
@@ -535,6 +571,7 @@ async function handleDelete() {
               <UButton
                 type="submit"
                 :loading="isUpdating"
+                :disabled="editRoleDepartmentMismatch"
               >
                 {{ t('settings.saveChanges') }}
               </UButton>

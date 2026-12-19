@@ -302,6 +302,7 @@
     "demographics": "Données démographiques",
     "nationalId": "Pièce d'identité",
     "nationalIdType": "Type de document",
+    "nationalIdTypeSelect": "Sélectionner le type de document",
     "passport": "Passeport",
     "profession": "Profession",
     "workplace": "Lieu de travail",
@@ -421,6 +422,7 @@
       "smokingFrequency": "Cigarettes/jour",
       "alcoholConsumption": "Consommation d'alcool",
       "alcohol": {
+        "notRecorded": "Non renseigné",
         "none": "Aucune",
         "occasional": "Occasionnelle",
         "moderate": "Modérée",
@@ -1313,7 +1315,8 @@
     "logo": "Logo",
     "logoHelp": "Affiché sur les ordonnances, certificats et autres documents générés qui n'ont pas leur propre en-tête personnalisé.",
     "brandColor": "Couleur de marque",
-    "brandColorHelp": "Couleur d'accent utilisée dans les e-mails et PDF générés.",
+    "brandColorHelp": "Couleur d'accent utilisée dans les e-mails générés.",
+    "brandColorPick": "Choisir une couleur d'accent",
     "timezone": "Fuseau horaire",
     "timezoneHelp": "Tous les horaires et rendez-vous sont interprétés dans ce fuseau horaire.",
     "currency": "Devise",
@@ -1339,6 +1342,8 @@
     "isProfessionalHelp": "Apparaît dans l'agenda, a des horaires et peut se voir attribuer des traitements. Un administrateur peut aussi exercer.",
     "userInactiveNote": "(Ne peut pas se connecter)",
     "saveChanges": "Enregistrer les modifications",
+    "departmentScopedRoleDisabledHelp": "Les rôles limités à un service sont désactivés ici — créez d'abord le compte, puis attribuez le service en même temps que le rôle depuis Modifier.",
+    "roleDepartmentMismatch": "Ce rôle est limité à un service spécifique — le service du membre doit correspondre avant d'enregistrer.",
     "noCabinets": "Aucun cabinet configuré",
     "addCabinet": "Ajouter",
     "newCabinet": "Nouveau cabinet",
@@ -1406,6 +1411,14 @@
       "noOrganization": "Vous n'appartenez à aucune organisation pour le moment.",
       "accessDenied": "Vous n'avez pas d'accès administrateur à cette organisation.",
       "noMembers": "Aucun membre de l'organisation pour le moment",
+      "roleName": {
+        "org_admin": "Administrateur de l'organisation",
+        "org_reporting_viewer": "Observateur des rapports"
+      },
+      "roleDescription": {
+        "org_admin": "Peut gérer les paramètres de l'organisation, ses membres et chaque clinique de l'organisation.",
+        "org_reporting_viewer": "Peut consulter les rapports de chaque clinique de l'organisation, sans accès administratif."
+      },
       "added": "Membre ajouté",
       "saved": "Rôle mis à jour",
       "removed": "Membre retiré",
@@ -1418,6 +1431,7 @@
     },
     "errors": {
       "loadUsers": "Erreur lors du chargement des utilisateurs",
+      "loadRoles": "Impossible de charger les rôles personnalisés",
       "createUser": "Erreur lors de la création de l'utilisateur",
       "updateUser": "Erreur lors de la mise à jour de l'utilisateur",
       "deleteUser": "Erreur lors de la suppression de l'utilisateur",
@@ -1553,6 +1567,8 @@
       },
       "toasts": {
         "scheduled": "Opération programmée. Appliquez les modifications pour finaliser.",
+        "noChanges": "Aucun changement nécessaire — déjà à jour.",
+        "staleList": "La liste des modules est peut-être obsolète — le changement a été accepté, mais la liste n'a pas pu être actualisée.",
         "applied": "Modifications appliquées avec succès.",
         "bulkPartial": "{succeeded} réussies, {failed} échouées — vérifiez et réessayez ci-dessous."
       }
@@ -1615,6 +1631,56 @@
       },
       "errors": {
         "fetchFailed": "Impossible de charger l'état des intégrations"
+      },
+      "channel": {
+        "email": "E-mail",
+        "whatsapp": "WhatsApp",
+        "sms": "SMS",
+        "telephony": "Téléphonie",
+        "calendar": "Synchronisation du calendrier",
+        "copilot": "Copilote IA"
+      },
+      "reasons": {
+        "email_not_configured": "L'envoi d'e-mails n'est pas configuré pour cette clinique.",
+        "email_failed_none_sent": "{failed} message(s) ont échoué au cours des 7 derniers jours, aucun envoyé.",
+        "email_degraded_failures": "{failed} échoué(s), {needsReview} nécessitent une révision manuelle (7 derniers jours).",
+        "email_degraded_unverified": "Configuré, mais la connexion SMTP n'a pas encore été vérifiée.",
+        "email_ok": "L'envoi d'e-mails est configuré et fonctionne.",
+        "telephony_not_configured": "La téléphonie n'est pas configurée pour cette clinique.",
+        "telephony_ok_no_calls_yet": "Configuré ; aucun appel reçu pour le moment.",
+        "telephony_ok_calls_logged": "{count} appel(s) enregistré(s) au cours des 7 derniers jours.",
+        "calendar_not_configured": "Aucun membre du personnel n'a encore connecté de calendrier.",
+        "calendar_error_none_connected": "{total} connexion(s) configurée(s), aucune actuellement connectée.",
+        "calendar_degraded_some_errored": "{connected} connectée(s), {errored} en erreur.",
+        "calendar_ok": "{connected} connexion(s) de calendrier du personnel active(s).",
+        "copilot_not_configured": "Aucune clé API configurée pour le copilote IA.",
+        "copilot_degraded_usage_sync_failed": "Configuré, mais la dernière vérification d'utilisation a échoué : {providerError}",
+        "copilot_ok": "Connecté via {provider}.",
+        "sms_not_configured": "Aucun fournisseur SMS n'est encore connecté (fournisseur de développement/journal uniquement).",
+        "sms_degraded_failures": "{failed} échoué(s), {needsReview} nécessitent une révision manuelle (7 derniers jours).",
+        "sms_ok": "SMS connecté via {provider}.",
+        "integration_health_check_failed": "Échec de la vérification d'état pour cette intégration."
+      },
+      "counts": {
+        "sent": "Envoyé",
+        "failed": "Échoué",
+        "needs_manual_review": "À examiner",
+        "delivered": "Délivré",
+        "queued": "En file d'attente",
+        "sending": "Envoi en cours",
+        "simulated": "Simulé",
+        "skipped": "Ignoré",
+        "read": "Lu",
+        "delivery_failed": "Échec de livraison",
+        "bounced": "Rejeté",
+        "complained": "Signalé comme indésirable",
+        "ringing": "Sonnerie",
+        "answered": "Répondu",
+        "ended": "Terminé",
+        "missed": "Manqué",
+        "connected": "Connecté",
+        "error": "Erreur",
+        "disconnected": "Déconnecté"
       }
     },
     "organizationDomains": {
@@ -1687,6 +1753,7 @@
       "baseCurrencyChangeWarning": "La modification de la devise de base est bloquée dès que cette organisation a une activité financière enregistrée (écritures acquises, paiements, factures émises, devis acceptés, dépenses ou mouvements de trésorerie).",
       "secondaryCurrency": "Devise secondaire (optionnel)",
       "secondaryCurrencyHelp": "Une seconde devise optionnelle pour l'encaissement multi-devises et le suivi des taux de change. Laissez vide si cette organisation n'utilise que sa devise de base.",
+      "secondaryCurrencyPlaceholder": "Aucune devise secondaire",
       "taxationEnabled": "Taxation activée",
       "taxationEnabledHelp": "Si désactivé, chaque nouvelle ligne de facture et de devis est taxée à 0 %, quel que soit son type de TVA. Les lignes déjà tarifées ne sont jamais modifiées rétroactivement — réactiver ceci n'affecte que les nouvelles lignes.",
       "displayMode": "Affichage de la devise",

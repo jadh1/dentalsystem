@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Patient, PatientCreate, PaginatedResponse, ApiResponse } from '~~/app/types'
 import { errorDetail, errorMessage, errorStatus } from '~~/app/utils/error'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 import { toISODate } from '~~/app/utils/wallClock'
 import { PATIENT_STATUS_ROLE, type PatientStatus } from '~~/app/config/severity'
 import { PERMISSIONS } from '~~/app/config/permissions'
@@ -208,6 +209,7 @@ const newPatientPhone = computed({
   get: () => newPatient.phone ?? '',
   set: (value: string) => { newPatient.phone = value }
 })
+const newPatientPhoneRef = useTemplateRef<PhoneInputHandle>('newPatientPhoneRef')
 
 onMounted(() => {
   if (route.query.new === '1') {
@@ -240,6 +242,10 @@ const duplicateMessage = ref('')
 const isConfirmingDuplicate = ref(false)
 
 async function createPatient(allowDuplicate = false) {
+  if (!checkPhoneValid(newPatientPhoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   isSubmitting.value = true
   try {
     const response = await api.post<ApiResponse<Patient>>('/api/v1/patients', {
@@ -537,6 +543,7 @@ function patientCity(p: Patient): string {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <UFormField :label="t('patients.phone')">
                 <PhoneInput
+                  ref="newPatientPhoneRef"
                   v-model="newPatientPhone"
                   :placeholder="t('patients.phone')"
                 />

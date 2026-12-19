@@ -284,11 +284,27 @@ async def list_roles(
     _: Annotated[None, Depends(require_permission("admin.roles.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[list[RoleResponse]]:
-    """List the clinic's roles: the five system roles + any clinic custom roles."""
+    """List the clinic's roles: the five system roles + any clinic custom roles.
+
+    GitHub #145 (DF-144): the old filter matched any row with
+    ``clinic_id IS NULL`` as a "system role," which also matches the
+    organization-system roles (``org_admin``/``org_reporting_viewer``)
+    and the platform-system roles (``platform_owner``/``platform_admin``)
+    — both scopes share the same ``clinic_id IS NULL`` shape (ADR 0048),
+    but neither belongs in a *clinic* role directory, and neither has a
+    ``settings.roles.*`` translation key (only the five clinic system
+    names do), so they'd render with a missing/raw label if they leaked
+    in. ``Role.scope == "clinic"`` is the one column that actually
+    distinguishes the three scopes — added explicitly rather than
+    relying on ``clinic_id``'s shape alone.
+    """
     rows = (
         (
             await db.execute(
-                select(Role).where((Role.clinic_id == ctx.clinic_id) | (Role.clinic_id.is_(None)))
+                select(Role).where(
+                    Role.scope == "clinic",
+                    (Role.clinic_id == ctx.clinic_id) | (Role.clinic_id.is_(None)),
+                )
             )
         )
         .scalars()

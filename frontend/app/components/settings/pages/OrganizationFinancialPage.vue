@@ -192,7 +192,9 @@ async function saveAddRate() {
               value-key="value"
               label-key="label"
               searchable
+              clear
               clear-icon="i-lucide-x"
+              :placeholder="t('settings.organizationFinancial.secondaryCurrencyPlaceholder')"
               class="w-full"
             />
           </UFormField>

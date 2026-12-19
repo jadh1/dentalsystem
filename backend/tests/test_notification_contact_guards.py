@@ -168,10 +168,13 @@ async def test_phone_only_whatsapp_preferred_queues_whatsapp(
             clinic_id=test_clinic.id,
             channel="whatsapp",
             template_key="appointment_confirmation",
-            locale="es",
+            # Matches notifications.service.DEFAULT_COMMUNICATION_LOCALE
+            # ("en", corrected 2026-12-19) — test_clinic/test_patient set
+            # no explicit locale, so the gateway resolves to that default.
+            locale="en",
             subject=None,
-            body_text="Cita {{appointment_date}}",
-            provider_template_name="appointment_confirmation_es",
+            body_text="Appointment {{appointment_date}}",
+            provider_template_name="appointment_confirmation_en",
             provider_template_status="approved",
             is_system=False,
         )

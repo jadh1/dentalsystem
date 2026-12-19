@@ -48,13 +48,22 @@ async def copilot_integration_health(db: AsyncSession, clinic_id: UUID) -> Integ
     # so it must never be read as a verification signal for those.
     is_openrouter = configured and settings is not None and settings.provider == "openrouter"
 
+    reason_params: dict[str, str | int] | None = None
     if not configured:
         state = "not_configured"
+        reason_code = "copilot.not_configured"
         detail = "No API key configured for the AI copilot."
         verified = None
         last_activity_at = None
     elif is_openrouter and settings.provider_usage_sync_error:
         state = "degraded"
+        reason_code = "copilot.degraded_usage_sync_failed"
+        # The sync-error text itself is an arbitrary upstream provider
+        # error message — never translatable — so it's passed through as
+        # a param rather than folded into the reason code. The frontend
+        # interpolates it into the translated sentence; `detail` already
+        # carries the full English fallback either way.
+        reason_params = {"providerError": settings.provider_usage_sync_error}
         detail = (
             f"Configured, but the last usage check failed: {settings.provider_usage_sync_error}"
         )
@@ -62,6 +71,8 @@ async def copilot_integration_health(db: AsyncSession, clinic_id: UUID) -> Integ
         last_activity_at = settings.provider_usage_synced_at
     else:
         state = "ok"
+        reason_code = "copilot.ok"
+        reason_params = {"provider": settings.provider}
         detail = f"Connected via {settings.provider}."
         verified = bool(settings.provider_usage_synced_at) if is_openrouter else None
         last_activity_at = settings.provider_usage_synced_at if is_openrouter else None
@@ -73,6 +84,8 @@ async def copilot_integration_health(db: AsyncSession, clinic_id: UUID) -> Integ
         configured=configured,
         verified=verified,
         detail=detail,
+        reason_code=reason_code,
+        reason_params=reason_params,
         last_activity_at=last_activity_at,
         counts=None,
     )

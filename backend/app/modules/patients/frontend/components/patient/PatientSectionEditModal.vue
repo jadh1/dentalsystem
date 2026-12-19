@@ -9,6 +9,7 @@ import type {
   PatientBillingAddress
 } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 import { toISODate } from '~~/app/utils/wallClock'
 
 type SectionType = 'demographics' | 'emergency' | 'guardian' | 'billing' | 'medical'
@@ -34,6 +35,15 @@ const api = useApi()
 const toast = useToast()
 
 const isSubmitting = ref(false)
+
+// GitHub #139 (DF-138): submit-time phone gates. `emergencyFormRef`/
+// `guardianFormRef` expose `{ isValid, markPhoneTouched }` forwarded from
+// their own inner PhoneInput (see EmergencyContactForm.vue/
+// LegalGuardianForm.vue) — this modal only reads it for the section
+// currently being saved.
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
+const emergencyFormRef = useTemplateRef<{ isValid: boolean, markPhoneTouched: () => void }>('emergencyFormRef')
+const guardianFormRef = useTemplateRef<{ isValid: boolean, markPhoneTouched: () => void }>('guardianFormRef')
 
 // Section titles
 const sectionTitles: Record<SectionType, string> = {
@@ -153,6 +163,21 @@ function closeModal() {
 async function handleSave() {
   if (props.section === 'medical') {
     emit('saveMedical')
+    return
+  }
+
+  if (props.section === 'demographics' && !checkPhoneValid(phoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
+  if (props.section === 'emergency' && emergencyFormRef.value && !emergencyFormRef.value.isValid) {
+    emergencyFormRef.value.markPhoneTouched()
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
+  if (props.section === 'guardian' && guardianFormRef.value && !guardianFormRef.value.isValid) {
+    guardianFormRef.value.markPhoneTouched()
+    toast.add({ title: t('validation.phone'), color: 'error' })
     return
   }
 
@@ -300,7 +325,10 @@ const canSave = computed(() => {
               />
             </UFormField>
             <UFormField :label="t('patients.phone')">
-              <PhoneInput v-model="demographicsForm.phone" />
+              <PhoneInput
+                ref="phoneRef"
+                v-model="demographicsForm.phone"
+              />
             </UFormField>
             <UFormField :label="t('patients.email')">
               <UInput
@@ -331,6 +359,7 @@ const canSave = computed(() => {
                 :items="nationalIdTypeOptions"
                 value-key="value"
                 label-key="label"
+                :placeholder="t('patients.nationalIdTypeSelect')"
                 class="w-full"
               />
             </UFormField>
@@ -372,7 +401,10 @@ const canSave = computed(() => {
           v-else-if="section === 'emergency'"
           class="space-y-4"
         >
-          <EmergencyContactForm v-model="emergencyForm" />
+          <EmergencyContactForm
+            ref="emergencyFormRef"
+            v-model="emergencyForm"
+          />
         </div>
 
         <!-- Legal Guardian Form -->
@@ -380,7 +412,10 @@ const canSave = computed(() => {
           v-else-if="section === 'guardian'"
           class="space-y-4"
         >
-          <LegalGuardianForm v-model="guardianForm" />
+          <LegalGuardianForm
+            ref="guardianFormRef"
+            v-model="guardianForm"
+          />
         </div>
 
         <!-- Billing Form -->

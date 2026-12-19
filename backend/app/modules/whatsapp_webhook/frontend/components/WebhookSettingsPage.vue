@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useWhatsappWebhook } from '../composables/useWhatsappWebhook'
 import { errorDetail } from '~~/app/utils/error'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -8,6 +9,7 @@ const { settings, loading, saving, fetchSettings, saveSettings, sendTest } = use
 
 const form = reactive({ target_url: '', is_active: true })
 const testNumber = ref('')
+const testNumberRef = useTemplateRef<PhoneInputHandle>('testNumberRef')
 const testing = ref(false)
 // Shown once, right after the save that generated it.
 const freshSecret = ref<string | null>(null)
@@ -36,6 +38,10 @@ async function onSave(rotate = false) {
 
 async function onTest() {
   if (!testNumber.value) return
+  if (!checkPhoneValid(testNumberRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   testing.value = true
   try {
     const res = await sendTest(testNumber.value)
@@ -166,6 +172,7 @@ function copySecret() {
         </p>
         <div class="flex gap-2">
           <PhoneInput
+            ref="testNumberRef"
             v-model="testNumber"
             class="flex-1"
           />

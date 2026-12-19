@@ -68,6 +68,12 @@ _LABELS: dict[str, dict[str, str]] = {
 }
 
 _METHOD_LABELS: dict[str, dict[str, str]] = {
+    # GitHub #63 (DF-62): this dict used to carry only "es" — every
+    # non-Spanish receipt rendered its title/labels in the resolved
+    # locale but silently fell back to the Spanish method label
+    # regardless. en/fr/ar added, matching the wording already
+    # established for the same PAYMENT_METHODS values in
+    # frontend/i18n/locales/{en,fr,ar}.json's payments.methods.* keys.
     "es": {
         "cash": "Efectivo",
         "card": "Tarjeta",
@@ -77,6 +83,36 @@ _METHOD_LABELS: dict[str, dict[str, str]] = {
         "upi": "UPI",
         "netbanking": "Banca en línea",
         "other": "Otro",
+    },
+    "en": {
+        "cash": "Cash",
+        "card": "Card",
+        "bank_transfer": "Bank transfer",
+        "direct_debit": "Direct debit",
+        "insurance": "Insurance",
+        "upi": "UPI",
+        "netbanking": "Net banking",
+        "other": "Other",
+    },
+    "fr": {
+        "cash": "Espèces",
+        "card": "Carte",
+        "bank_transfer": "Virement bancaire",
+        "direct_debit": "Prélèvement",
+        "insurance": "Assurance",
+        "upi": "UPI",
+        "netbanking": "Banque en ligne",
+        "other": "Autre",
+    },
+    "ar": {
+        "cash": "نقدًا",
+        "card": "بطاقة",
+        "bank_transfer": "حوالة بنكية",
+        "direct_debit": "خصم مباشر",
+        "insurance": "تأمين",
+        "upi": "UPI",
+        "netbanking": "تحويل إلكتروني",
+        "other": "أخرى",
     },
 }
 
@@ -90,7 +126,7 @@ class PaymentReceiptService:
         clinic: Clinic | None,
         patient: Patient | None,
         *,
-        locale: str = "es",
+        locale: str = "en",
     ) -> bytes:
         _assert_real_clinic_or_none(clinic)
         html_content = PaymentReceiptService._generate_html(payment, clinic, patient, locale)
@@ -102,23 +138,27 @@ class PaymentReceiptService:
     def _generate_html(
         payment: Payment, clinic: Clinic | None, patient: Patient | None, locale: str
     ) -> str:
-        lang = locale if locale in _LABELS else "es"
+        lang = locale if locale in _LABELS else "en"
         labels = _LABELS[lang]
-        babel_locale = _LOCALE_BY_LANG.get(lang, "es_ES")
+        babel_locale = _LOCALE_BY_LANG.get(lang, "en_US")
 
         clinic_name = escape(clinic.name) if clinic else ""
         logo = _shared_logo_html(getattr(clinic, "logo", None))
         patient_name = escape(f"{patient.first_name} {patient.last_name}") if patient else ""
         method_label = escape(
-            _METHOD_LABELS.get(lang, _METHOD_LABELS["es"]).get(payment.method, payment.method)
+            _METHOD_LABELS.get(lang, _METHOD_LABELS["en"]).get(payment.method, payment.method)
         )
         amount = escape(_fmt_currency(payment.amount, payment.currency, locale=babel_locale))
         reference = escape(payment.reference or str(payment.id)[:8].upper())
         date_str = payment.payment_date.strftime("%d/%m/%Y")
+        # GitHub #63 (DF-62): same rtl_attr pattern as
+        # billing.pdf.InvoicePDFService — an Arabic receipt was rendering
+        # left-to-right with no dir attribute at all.
+        rtl_attr = ' dir="rtl"' if lang == "ar" else ""
 
         return f"""
         <!DOCTYPE html>
-        <html lang="{lang}">
+        <html lang="{lang}"{rtl_attr}>
         <head>
         <meta charset="utf-8">
         <style>
