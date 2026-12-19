@@ -20,7 +20,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `appointment.no_show` | `EventType.APPOINTMENT_NO_SHOW` | `agenda` | `activity_journal`, `integrations`, `patient_timeline` |
 | `appointment.scheduled` | `EventType.APPOINTMENT_SCHEDULED` | `agenda` | `activity_journal`, `calendar_sync`, `integrations`, `notifications`, `patient_timeline`, `recalls`, `schedules` |
 | `appointment.status_changed` | `EventType.APPOINTMENT_STATUS_CHANGED` | `agenda` | `calendar_sync` |
-| `appointment.updated` | `EventType.APPOINTMENT_UPDATED` | `agenda` | `calendar_sync`, `notifications`, `schedules` |
+| `appointment.updated` | `EventType.APPOINTMENT_UPDATED` | `agenda` | `activity_journal`, `calendar_sync`, `notifications`, `schedules` |
 | `budget.accepted` | `EventType.BUDGET_ACCEPTED` | `budget` | `activity_journal`, `integrations`, `notifications`, `patient_timeline`, `treatment_plan` |
 | `budget.cancelled` | `EventType.BUDGET_CANCELLED` | `budget` | `activity_journal`, `treatment_plan` |
 | `budget.created` | `EventType.BUDGET_CREATED` | — | — |
@@ -253,6 +253,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Publishers:**
   - `agenda` — `backend/app/modules/agenda/service.py`
 - **Subscribers:**
+  - `activity_journal`
   - `calendar_sync`
   - `notifications`
   - `schedules`
