@@ -286,21 +286,27 @@ async def process_appointment_reminders() -> None:
                             end=appointment.end_time,
                             summary=f"Dental appointment — {clinic_display_name}",
                             location=clinic_display_name,
+                            sequence=appointment.revision,
                         )
                     )
 
                     # Enqueue reminder — dedup_key keeps the 5-min re-runs idempotent
                     # (replaces the old context_data["appointment_id"] log scan).
-                    # Keyed on the SLOT (appointment id + start_time), not just the
-                    # appointment id: an id-only key would permanently block a fresh
-                    # reminder after a reschedule, since one was already sent for the
-                    # old slot under the same appointment id (issue: reschedule never
-                    # got a new reminder). ``on_appointment_updated`` /
-                    # ``on_appointment_cancelled`` (handlers.py) retract a
-                    # not-yet-dispatched row for the OLD slot via
-                    # ``NotificationGateway.retract_appointment_reminders`` — matched
-                    # by a ``LIKE`` prefix on ``appointment_id``, which this key
-                    # shape (id as a fixed-length prefix, slot as the suffix) makes
+                    # Keyed on the appointment's REVISION (GitHub #88, DF-87), not
+                    # the raw start_time: an id-only key would permanently block a
+                    # fresh reminder after a reschedule, since one was already sent
+                    # for the old slot under the same appointment id -- but keying
+                    # on start_time directly had its own collision: moving
+                    # A -> B -> back to A reused the exact key A already had.
+                    # revision increments on every genuine reschedule
+                    # (AppointmentService.update_appointment), so each distinct
+                    # scheduling decision gets its own key even when the
+                    # destination slot was used before. ``on_appointment_updated``
+                    # (handlers.py) retracts a not-yet-dispatched row for the OLD
+                    # revision via ``NotificationGateway
+                    # .retract_appointment_reminders`` — matched by a ``LIKE``
+                    # prefix on ``appointment_id``, which this key shape (id as a
+                    # fixed-length prefix, revision as the suffix) makes
                     # unambiguous.
                     msg = await NotificationGateway.enqueue(
                         db=db,
@@ -310,7 +316,7 @@ async def process_appointment_reminders() -> None:
                         patient_id=patient.id,
                         triggered_by_event="scheduler.appointment_reminder",
                         force_send=True,  # Skip preference check (already checked auto_send)
-                        dedup_key=f"appointment_reminder:{appointment.id}:{appointment.start_time.isoformat()}",
+                        dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}",
                     )
 
                     if msg is None or msg.status == "skipped":
@@ -416,12 +422,13 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
                     end=appointment.end_time,
                     summary=f"Dental appointment — {clinic_display_name}",
                     location=clinic_display_name,
+                    sequence=appointment.revision,
                 )
             )
 
             # Enqueue reminder (force_send to bypass auto_send check). The
             # gateway resolves the address from the clinic's preferred
-            # channel + patient.email / patient.phone. Same slot-aware
+            # channel + patient.email / patient.phone. Same revision-aware
             # dedup_key shape as process_appointment_reminders above.
             msg = await NotificationGateway.enqueue(
                 db=db,
@@ -431,7 +438,7 @@ async def send_single_reminder(appointment_id: UUID, clinic_id: UUID) -> bool:
                 patient_id=patient.id,
                 triggered_by_event="manual.appointment_reminder",
                 force_send=True,
-                dedup_key=f"appointment_reminder:{appointment.id}:{appointment.start_time.isoformat()}",
+                dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}",
             )
             await db.commit()  # own session → own commit (``enqueue`` only flushes)
 

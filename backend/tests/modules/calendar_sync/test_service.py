@@ -922,6 +922,11 @@ async def test_dispatch_deletes_event_for_cancelled_appointment(
             clinic_id=test_clinic.id,
             sync_status="pending",
             external_event_id="ext-to-delete",
+            # Set like a real synced mapping always would be (create_event's
+            # own path always pairs external_event_id with the calendar it
+            # was created on, see test below for why this specific field
+            # matters — GitHub #27, DF-26).
+            synced_calendar_id=connection.external_calendar_id,
         )
     )
     await db_session.commit()
@@ -931,6 +936,66 @@ async def test_dispatch_deletes_event_for_cancelled_appointment(
     assert fake_adapter.deleted == ["ext-to-delete"]
     mapping = (await db_session.execute(select(CalendarEventMapping))).scalar_one()
     assert mapping.sync_status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_cancellation_deletes_from_the_calendar_the_event_actually_lives_on(
+    db_session, test_clinic, fake_adapter
+):
+    """GitHub #27 (DF-26): if the connection's selected calendar changed
+    AFTER the event was created, cancelling (or reassigning) must still
+    delete it from the calendar it was actually created on
+    (``mapping.synced_calendar_id``) -- never from
+    ``connection.external_calendar_id``, today's active selection. Before
+    the fix, a cancellation landing after a calendar-selection change
+    tried to delete an id that only ever existed on the OLD calendar, by
+    asking the NEW one for it -- the real stale event stayed visible on
+    the original calendar."""
+    user = await _make_user(db_session, test_clinic.id)
+    connection = await CalendarSyncService.complete_connect(
+        db_session,
+        "google",
+        clinic_id=test_clinic.id,
+        user_id=user.id,
+        code="c",
+        state=sign_state(clinic_id=test_clinic.id, user_id=user.id, provider="google"),
+    )
+    appt = await _make_appointment(db_session, test_clinic.id, user.id, status="cancelled")
+    db_session.add(
+        CalendarEventMapping(
+            appointment_id=appt.id,
+            connection_id=connection.id,
+            clinic_id=test_clinic.id,
+            sync_status="pending",
+            external_event_id="ext-on-old-calendar",
+            synced_calendar_id="old-calendar-id",
+        )
+    )
+    await db_session.commit()
+
+    # The user picked a different calendar in settings since the event
+    # was created -- the active selection now differs from where the
+    # event actually lives.
+    connection.external_calendar_id = "new-calendar-id"
+    await db_session.commit()
+
+    deleted_against: list[str] = []
+
+    async def _tracking_delete(*, access_token, calendar_id, external_event_id):
+        deleted_against.append(calendar_id)
+
+    fake_adapter.delete_event = _tracking_delete
+
+    await CalendarSyncService.dispatch_pending(db_session)
+
+    assert deleted_against == ["old-calendar-id"], (
+        "must delete from the calendar the event was actually created on, "
+        "never from the connection's current calendar selection"
+    )
+    mapping = (await db_session.execute(select(CalendarEventMapping))).scalar_one()
+    assert mapping.sync_status == "skipped"
+    assert mapping.external_event_id is None
+    assert mapping.synced_calendar_id is None
 
 
 # --------------------------------------------------------------------------- #

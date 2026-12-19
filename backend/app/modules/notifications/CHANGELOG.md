@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- fix(GitHub #88, #89 · logic-defect resolution program, Phase P4): the appointment-reminder
+  `dedup_key` and the calendar-invite ICS `SEQUENCE` shared the same two root causes.
+  - **#88** (DF-87, a same-time edit could permanently suppress the pending reminder):
+    `on_appointment_updated` called `retract_appointment_reminders` unconditionally on *every*
+    field edit, not just a genuine reschedule — marking the still-current slot's queued row
+    `skipped`, which permanently occupied its `dedup_key` since `enqueue`'s own dedup check is
+    status-agnostic (a skipped row still "counts" as existing). Separately, the `dedup_key`
+    itself was keyed on raw `start_time`, so rescheduling A -> B -> back to A reused the exact
+    key slot A already had from before the first move. Both fixed together via a new
+    `Appointment.revision` counter (agenda module, migration `ag_0008`) — the `dedup_key` is now
+    `appointment_reminder:{id}:{revision}` (every distinct scheduling decision gets its own key,
+    even returning to a previously-used slot), and retraction only fires when the event payload
+    carries `rescheduled: true`.
+  - **#89** (DF-88, calendar invites reused revision 1 across successive reschedules): the
+    reschedule-notification's ICS `SEQUENCE` was hardcoded to `1` (RFC 5545 §3.8.7.4 requires it
+    to strictly increase on every real change — a repeated value lets a calendar client ignore
+    the later update), and the reminder email's own ICS never passed a sequence at all
+    (defaulting to 0 regardless of how many reschedules had already happened). Both now pass
+    `sequence=appointment.revision` — the same counter #88 introduced.
+  - 4 new/rewritten tests in `test_appointment_reminder_reschedule_cancel.py` — the two testing
+    the actual defects (a field-only edit preserving the reminder; A -> B -> A not colliding)
+    confirmed to fail against the pre-fix code, pass after; the SEQUENCE test confirmed 1 then 2
+    across two real reschedules via `AppointmentService.update_appointment`.
+
 - fix(GitHub #97, #101 · logic-defect resolution program, Phase P3): two conflations in
   `OrganizationEmailDomain`'s state machine, both in territory the Communications Repair
   Program's SUB-K already built.

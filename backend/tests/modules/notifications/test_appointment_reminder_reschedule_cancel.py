@@ -131,31 +131,36 @@ async def test_reschedule_into_window_gets_a_fresh_reminder(
             patient_id=patient.id,
             template_key="appointment_reminder",
             status="sent",
-            dedup_key=f"appointment_reminder:{appointment.id}:{old_start.isoformat()}",
+            dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}",
         )
     )
     await db_session.commit()
 
-    # Reschedule into the reminder window (new slot, new start_time).
+    # Reschedule into the reminder window via the real service path, so
+    # ``revision`` increments exactly like a genuine reschedule would
+    # (GitHub #88, DF-87 — a raw column mutation wouldn't advance it).
+    from app.modules.agenda.service import AppointmentService
+
     new_start = datetime.now(UTC) + timedelta(hours=12)
-    appointment.start_time = new_start
-    appointment.end_time = new_start + timedelta(hours=1)
+    await AppointmentService.update_appointment(
+        db_session,
+        appointment,
+        {"start_time": new_start, "end_time": new_start + timedelta(hours=1)},
+        changed_by=None,
+    )
     await db_session.commit()
+    assert appointment.revision == 1
 
     await process_appointment_reminders()
 
     rows = await _reminder_rows(db_session, test_clinic.id)
-    # The historical "sent" row for the old slot, plus a fresh row for the
-    # new slot — never blocked by the old appointment-id-only key.
+    # The historical "sent" row for the old revision, plus a fresh row
+    # for the new one — never blocked by the old appointment-id-only key.
     assert len(rows) == 2
-    new_rows = [
-        r
-        for r in rows
-        if r.dedup_key != f"appointment_reminder:{appointment.id}:{old_start.isoformat()}"
-    ]
+    new_rows = [r for r in rows if r.dedup_key != f"appointment_reminder:{appointment.id}:0"]
     assert len(new_rows) == 1
     assert new_rows[0].status in ("queued", "skipped")
-    assert new_start.isoformat() in (new_rows[0].dedup_key or "")
+    assert new_rows[0].dedup_key == f"appointment_reminder:{appointment.id}:1"
 
 
 @pytest.mark.asyncio
@@ -229,6 +234,7 @@ async def test_appointment_updated_retracts_stale_reminder_for_old_slot(
             "clinic_id": str(test_clinic.id),
             "appointment_id": str(appointment.id),
             "patient_id": str(patient.id),
+            "rescheduled": True,
         }
     )
 
@@ -266,3 +272,143 @@ async def test_retract_leaves_already_sent_reminder_untouched(
     assert count == 0
     await db_session.refresh(sent)
     assert sent.status == "sent"
+
+
+@pytest.mark.asyncio
+async def test_a_field_only_edit_never_retracts_the_queued_reminder(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """GitHub #88 (DF-87): a field-only edit (no start_time change) must
+    leave an already-queued reminder for the still-current slot alone.
+    Retracting it unconditionally used to mark the row "skipped," and
+    since ``enqueue``'s dedup check is status-agnostic, that permanently
+    blocked any future reminder for the appointment's current revision."""
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=5)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    queued = CommunicationMessage(
+        clinic_id=test_clinic.id,
+        channel="email",
+        to_address=patient.email,
+        patient_id=patient.id,
+        template_key="appointment_reminder",
+        status="queued",
+        dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}",
+    )
+    db_session.add(queued)
+    await db_session.commit()
+
+    # A plain field edit -- no "rescheduled" key, matching the real
+    # payload agenda/service.py publishes when start_time is unchanged.
+    await NotificationHandlers.on_appointment_updated(
+        {
+            "clinic_id": str(test_clinic.id),
+            "appointment_id": str(appointment.id),
+            "patient_id": str(patient.id),
+        }
+    )
+
+    await db_session.refresh(queued)
+    assert queued.status == "queued", "an ordinary field edit must preserve the queued reminder"
+
+
+@pytest.mark.asyncio
+async def test_rescheduling_back_to_a_previous_slot_does_not_collide_on_dedup_key(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """GitHub #88 (DF-87): A -> B -> A must not reuse slot A's old
+    dedup_key -- the revision-aware key gives each distinct scheduling
+    decision its own identity even when the destination slot repeats."""
+    from app.modules.agenda.service import AppointmentService
+
+    patient = await _patient(db_session, test_clinic)
+    slot_a = datetime.now(UTC) + timedelta(days=5)
+    slot_b = datetime.now(UTC) + timedelta(days=6)
+    appointment = await _appointment(db_session, test_clinic, patient, slot_a)
+    assert appointment.revision == 0
+
+    await AppointmentService.update_appointment(
+        db_session,
+        appointment,
+        {"start_time": slot_b, "end_time": slot_b + timedelta(hours=1)},
+        changed_by=None,
+    )
+    await db_session.commit()
+    assert appointment.revision == 1
+    key_b = f"appointment_reminder:{appointment.id}:{appointment.revision}"
+
+    await AppointmentService.update_appointment(
+        db_session,
+        appointment,
+        {"start_time": slot_a, "end_time": slot_a + timedelta(hours=1)},
+        changed_by=None,
+    )
+    await db_session.commit()
+    assert appointment.revision == 2
+    key_a_again = f"appointment_reminder:{appointment.id}:{appointment.revision}"
+
+    assert key_a_again != key_b
+    assert key_a_again != f"appointment_reminder:{appointment.id}:0"
+
+
+@pytest.mark.asyncio
+async def test_ics_sequence_strictly_increases_across_successive_reschedules(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """GitHub #89 (DF-88): the reschedule-notification's calendar
+    invite must carry a strictly increasing SEQUENCE -- a hardcoded
+    ``1`` repeats itself on a second reschedule, letting a calendar
+    client ignore the later update per RFC 5545 §3.8.7.4."""
+    import base64
+
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(days=3)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    async def _reschedule_to(new_start) -> int:
+        appointment.revision += 1
+        appointment.start_time = new_start
+        appointment.end_time = new_start + timedelta(hours=1)
+        await db_session.commit()
+        await NotificationHandlers.on_appointment_updated(
+            {
+                "clinic_id": str(test_clinic.id),
+                "appointment_id": str(appointment.id),
+                "patient_id": str(patient.id),
+                "rescheduled": True,
+                "old_start_time": start.isoformat(),
+                "new_start_time": new_start.isoformat(),
+            }
+        )
+        row = (
+            (
+                await db_session.execute(
+                    select(CommunicationMessage)
+                    .where(
+                        CommunicationMessage.clinic_id == test_clinic.id,
+                        CommunicationMessage.template_key == "appointment_reschedule",
+                        CommunicationMessage.dedup_key
+                        == f"appointment_reschedule:{appointment.id}:{new_start.isoformat()}",
+                    )
+                    .order_by(CommunicationMessage.created_at.desc())
+                )
+            )
+            .scalars()
+            .first()
+        )
+        assert row is not None, "the reschedule notification must have been enqueued"
+        ics_b64 = row.context_data["_ics_attachment"]["content"]
+        ics_text = base64.b64decode(ics_b64).decode("utf-8")
+        import re
+
+        match = re.search(r"SEQUENCE:(\d+)", ics_text)
+        assert match is not None
+        return int(match.group(1))
+
+    first_sequence = await _reschedule_to(start + timedelta(days=1))
+    second_sequence = await _reschedule_to(start + timedelta(days=2))
+
+    assert first_sequence == 1
+    assert second_sequence == 2
+    assert second_sequence > first_sequence

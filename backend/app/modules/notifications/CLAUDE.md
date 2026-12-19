@@ -208,11 +208,20 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 - **Locale resolution order**:
   1. Patient preference (``NotificationPreference.preferred_locale``).
   2. Clinic-wide default (``clinic.settings.communication_language``).
-  3. ``DEFAULT_COMMUNICATION_LOCALE`` ("es") if neither is set.
+  3. ``DEFAULT_COMMUNICATION_LOCALE`` ("en", corrected 2026-12-19 — was
+     "es") if neither is set.
   Encapsulated in ``service.resolve_clinic_communication_locale``.
   The clinic-wide setting is owned by this module — UI lives at
   ``/settings/communications/language`` (registered via
-  ``frontend/plugins/settings.client.ts``).
+  ``frontend/plugins/settings.client.ts``). Every other module that
+  independently duplicates this same "clinic setting, else default"
+  fallback (``payments.router._resolve_receipt_locale``,
+  ``budget.public_router``/``budget.workflow`` — all three forbidden by
+  ADR 0010/0003 from importing this module's constant directly) must
+  default to ``"en"`` too, for the same reason this constant does —
+  otherwise the same payment/budget/email can render in different
+  languages depending on which code path produced it, exactly the class
+  of bug GitHub #63 (DF-62) was filed against.
 - **Preferences are per-patient + per-event-type.** Honour them before
   enqueueing. The types are `NotificationType` in `models.py`: a new
   `notification_type` is added there (and to the clinic `settings`
@@ -222,17 +231,37 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   `force_send`; only the clinic's `enabled` / `auto_send` gate is
   bypassable. The patient card renders the types from
   `useNotificationSettings().notificationTypes`.
-- **Appointment reminder `dedup_key` is keyed on the slot, not just the
-  appointment.** `tasks.py` builds it as
-  `appointment_reminder:{appointment_id}:{start_time.isoformat()}`
-  (`CommunicationMessage.dedup_key`, a free-form `String(200)` column — no
-  migration needed for this shape). Keying on the id alone would
-  permanently block a fresh reminder after a reschedule, since one was
-  already sent for the old slot under the same appointment id. The id
-  comes first and is a fixed-length UUID string, so
-  `retract_appointment_reminders`'s `LIKE 'appointment_reminder:{id}%'`
-  match (gateway.py) is unambiguous — it can never spill onto a different
-  appointment's row.
+- **Appointment reminder `dedup_key` is keyed on the appointment's
+  `revision`, not just the appointment id, and never on the raw
+  `start_time` (corrected 2026-12-19, GitHub #88/DF-87).** `tasks.py`
+  builds it as `appointment_reminder:{appointment_id}:{revision}`
+  (`CommunicationMessage.dedup_key`, a free-form `String(200)` column —
+  no migration needed for this shape; `Appointment.revision`, added by
+  `ag_0008`, is the migration). Keying on the id alone would permanently
+  block a fresh reminder after a reschedule, since one was already sent
+  for the old slot under the same appointment id — but the original fix
+  keyed on `start_time.isoformat()` directly, which has its own
+  collision: rescheduling A -> B -> back to A reuses the exact key slot
+  A already had from before the first move, permanently blocking a
+  fresh reminder for the returned-to slot. `revision` (incremented
+  exactly once per genuine reschedule, in `AppointmentService
+  .update_appointment` — never for a field-only edit) gives every
+  distinct scheduling decision its own key regardless of whether the
+  destination slot was used before. `handlers.on_appointment_updated`
+  only calls `retract_appointment_reminders` when the event actually
+  carries `rescheduled: true` — retracting unconditionally on every
+  field-only edit used to mark the still-current revision's row
+  `skipped`, permanently occupying that key (`enqueue`'s dedup check is
+  status-agnostic), so no reminder could ever go out for that
+  appointment again. The id comes first in the key and is a fixed-length
+  UUID string, so `retract_appointment_reminders`'s
+  `LIKE 'appointment_reminder:{id}%'` match (gateway.py) is unambiguous
+  — it can never spill onto a different appointment's row. The same
+  `revision` is also the ICS `SEQUENCE` for calendar invites (GitHub
+  #89/DF-88) — see `core/email/ics.py`'s module docstring and
+  `appointment_calendar_context`'s callers (`handlers.py`, `tasks.py`),
+  all of which now pass `sequence=appointment.revision` instead of a
+  hardcoded `0`/`1`.
 
 ## Related ADRs
 

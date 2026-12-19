@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- feat(GitHub #88/#89 · logic-defect resolution program, Phase P4): new `Appointment.revision`
+  column (migration `ag_0008`), incremented exactly once per genuine reschedule (a real
+  `start_time` change) in `update_appointment` — never for a field-only edit. The one shared
+  identity `notifications` needs for both the reminder `dedup_key` (closes GitHub #88) and the
+  ICS `SEQUENCE` on calendar invites (closes GitHub #89) — see that module's own CHANGELOG for
+  the full writeup; this module's own change is purely the counter and where it increments.
+
 - fix(GitHub #82, DF-81): `update_appointment`'s generic-edit `appointment.updated` payload now
   carries `changed_by` — it never did before, so a subscriber attributing an audit entry
   (`activity_journal`) had no actor to record. Paired with GitHub #70 (DF-69), which made this

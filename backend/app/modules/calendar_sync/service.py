@@ -466,10 +466,23 @@ class CalendarSyncService:
 
         try:
             if appointment.status == "cancelled" or reassigned_away:
-                if mapping.external_event_id and connection.external_calendar_id:
+                # GitHub #27 (DF-26): the event being deleted here must be
+                # looked up on the calendar it was actually CREATED on
+                # (``mapping.synced_calendar_id``, set at create/update
+                # time below) — never ``connection.external_calendar_id``,
+                # today's active selection. The calendar-selection-change
+                # branch further down already gets this right; this
+                # branch (cancellation/reassignment) didn't, so a calendar
+                # selection change landing *before* a cancellation or
+                # reassignment made this delete target the NEW calendar
+                # with an event id that only ever existed on the OLD one
+                # — the provider call fails (or silently no-ops) and the
+                # real stale event is left behind on the original
+                # calendar, visible to whoever still has it open.
+                if mapping.external_event_id and mapping.synced_calendar_id:
                     await adapter.delete_event(
                         access_token=access_token,
-                        calendar_id=connection.external_calendar_id,
+                        calendar_id=mapping.synced_calendar_id,
                         external_event_id=mapping.external_event_id,
                     )
                 # GitHub #72 (DF-71): external_event_id/synced_calendar_id

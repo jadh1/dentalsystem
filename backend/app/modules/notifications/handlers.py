@@ -154,6 +154,7 @@ class NotificationHandlers:
                         end=appointment.end_time,
                         summary=f"Dental appointment — {clinic_display_name}",
                         location=clinic_display_name,
+                        sequence=appointment.revision,
                     )
                 )
 
@@ -323,9 +324,18 @@ class NotificationHandlers:
                 if not appointment:
                     return
 
-                await NotificationGateway.retract_appointment_reminders(
-                    db, clinic_id, appointment_id, reason="appointment_rescheduled"
-                )
+                # GitHub #88 (DF-87): retraction must only fire for a
+                # genuine reschedule. The dedup_key is now keyed on
+                # appointment.revision (see tasks.py), which a field-
+                # only edit never changes -- retracting unconditionally
+                # used to mark the row for the still-current slot as
+                # "skipped," permanently blocking any future reminder
+                # for that revision (enqueue's dedup check is status-
+                # agnostic: a skipped row still "occupies" its key).
+                if data.get("rescheduled"):
+                    await NotificationGateway.retract_appointment_reminders(
+                        db, clinic_id, appointment_id, reason="appointment_rescheduled"
+                    )
 
                 if data.get("rescheduled") and appointment.patient_id:
                     result = await db.execute(
@@ -377,8 +387,12 @@ class NotificationHandlers:
                         # (appointment_calendar_context keys it off
                         # appointment.id) — a calendar app updates the
                         # existing event instead of creating a duplicate.
-                        # sequence=1 marks this as a change to a
-                        # previously-sent invite (RFC 5545 §3.8.7.4).
+                        # GitHub #89 (DF-88): sequence=appointment.revision,
+                        # never a hardcoded 1 — a hardcoded value repeats
+                        # itself on a SECOND reschedule (RFC 5545 §3.8.7.4
+                        # requires SEQUENCE to strictly increase on every
+                        # real change; a repeated value lets a calendar
+                        # client ignore the later update).
                         from app.core.email.ics import appointment_calendar_context
 
                         context.update(
@@ -388,7 +402,7 @@ class NotificationHandlers:
                                 end=appointment.end_time,
                                 summary=f"Dental appointment — {clinic_display_name}",
                                 location=clinic_display_name,
-                                sequence=1,
+                                sequence=appointment.revision,
                             )
                         )
 

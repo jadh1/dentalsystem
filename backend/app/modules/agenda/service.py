@@ -699,6 +699,12 @@ class AppointmentService:
             # reminder-retraction side effect but must not also trigger a
             # reschedule notification (notifications.handlers.on_appointment_updated).
             if appointment.start_time != old_start_time:
+                # GitHub #88/#89 (DF-87/DF-88): the one shared revision
+                # counter the reminder dedup_key and the ICS SEQUENCE
+                # both need — incremented here, and only here, since
+                # this is the single place a genuine reschedule (vs. a
+                # field-only edit) is actually detected.
+                appointment.revision += 1
                 payload["rescheduled"] = True
                 payload["old_start_time"] = old_start_time.isoformat()
                 payload["new_start_time"] = appointment.start_time.isoformat()

@@ -121,6 +121,14 @@ class Appointment(Base, TimestampMixin):
         DateTime(timezone=True), server_default=func.now()
     )
     color: Mapped[str | None] = mapped_column(String(7))
+    # GitHub #88/#89 (DF-87/DF-88): incremented exactly once per genuine
+    # reschedule (a real start_time change) by AppointmentService
+    # .update_appointment — never for a field-only edit. The one shared
+    # identity notifications needs for the reminder dedup_key (so
+    # moving A -> B -> back to A doesn't collide with the key A had
+    # before) and for the ICS SEQUENCE on calendar invites (RFC 5545
+    # §3.8.7.4 requires it to strictly increase on every real change).
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
     clinic: Mapped[Clinic] = relationship(back_populates="appointments")
     # No ``back_populates`` — patients is foundational and cannot

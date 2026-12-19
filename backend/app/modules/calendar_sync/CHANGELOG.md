@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #27, DF-26 · logic-defect resolution program, Phase P4): `_dispatch_one`'s
+  cancellation/reassignment branch deleted the external event via
+  `connection.external_calendar_id` — the connection's CURRENT active calendar selection —
+  instead of `mapping.synced_calendar_id`, the calendar the event was actually created on
+  (already the correct pattern in the calendar-selection-change branch just below, added for
+  GitHub #106). If the connection's selected calendar changed after the event was created, a
+  later cancellation or reassignment asked the NEW calendar to delete an id that only ever
+  existed on the OLD one — the provider call fails or silently no-ops, and the real stale event
+  stays visible on the original calendar. Fixed by reading `mapping.synced_calendar_id` instead,
+  matching the already-correct sibling branch. New regression:
+  `test_cancellation_deletes_from_the_calendar_the_event_actually_lives_on` (confirmed to fail
+  against the pre-fix code, pass after); the existing
+  `test_dispatch_deletes_event_for_cancelled_appointment` fixture updated to set
+  `synced_calendar_id` like a real synced mapping always has it (the old fixture's omission
+  masked this bug entirely, since the old code never read that field at all).
+
 - fix(GitHub #107, DF-106): an appointment cancelled or reassigned while its professional's
   calendar connection was disconnected left its mapping frozen (`synced`/`skipped`) indefinitely
   — `mark_pending_for_appointment` deliberately excludes a `disconnected` connection from the set

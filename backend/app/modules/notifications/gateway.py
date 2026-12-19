@@ -513,13 +513,15 @@ class NotificationGateway:
         because ``dispatch_outbox`` hasn't picked it up yet — it ticks every
         45s, independently of whichever event handler reacts to the
         reschedule/cancellation. Matches on the ``appointment_reminder:{id}``
-        prefix of ``dedup_key`` (the slot-aware shape ``tasks.py`` writes:
-        ``appointment_reminder:{id}:{start_time.isoformat()}``), so a
-        reminder already sent for THIS appointment's *previous* slot is
-        untouched, while any still-pending row for it is retracted — called
-        from ``handlers.on_appointment_updated`` (old slot, after a
-        reschedule) and ``handlers.on_appointment_cancelled`` (any pending
-        slot).
+        prefix of ``dedup_key`` (the revision-aware shape ``tasks.py`` writes:
+        ``appointment_reminder:{id}:{revision}`` — GitHub #88, DF-87; keying
+        on the raw ``start_time`` instead of the monotonic revision counter
+        let a reschedule back to a previously-used slot collide with that
+        slot's old key), so a reminder already sent for THIS appointment's
+        *previous* revision is untouched, while any still-pending row for it
+        is retracted — called from ``handlers.on_appointment_updated`` (old
+        revision, only on a genuine reschedule) and
+        ``handlers.on_appointment_cancelled`` (any pending revision).
 
         Marks matching rows ``skipped`` — the existing terminal, non-error
         status (set by ``_skip`` for consent/no-channel skips) — rather than
