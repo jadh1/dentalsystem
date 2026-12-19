@@ -2,6 +2,47 @@
 
 ## Unreleased
 
+- fix(GitHub #77, #102, #81, #78, #79 · logic-defect resolution program, Phase P1): five
+  finance correctness defects found by the engineering audit.
+  - **#77** (DF-76, `create_settlement`'s aggregate cap double-counted an executed refund):
+    `already_refund_committed` summed every `refund`/`pending` portion of every credit note
+    against the invoice unconditionally — including ones already `executed`, whose money
+    `compute_paid_summary` (`total_collected`) already nets out by reading the real `Refund`
+    row. Re-summing an executed portion there double-subtracted the same money, wrongly
+    rejecting a later, genuinely-within-budget refund. Now filters that sum to
+    `status == "pending"` only.
+  - **#102** (DF-101, the per-payment cap ignored other credit notes): the per-payment cap
+    only ever compared the *current* settlement request's own portions against what the named
+    payment contributed — a prior, separately persisted credit note's commitment against the
+    same `payment_id` was invisible, so two sequential credit notes could each pass
+    individually while jointly over-committing one payment's contribution. Now sums prior
+    commitments (any status) against the same payment first.
+  - **#81** (DF-80, a reversed treatment could still be invoiced): neither
+    `list_uninvoiced_earned_entries` nor `create_from_earned_entry` excluded a FIN-13
+    compensating entry (`reverses_entry_id` set) or an original entry some other entry's
+    `reverses_entry_id` points back at — so a reversed, never-invoiced treatment stayed
+    billable, and its negative compensating row could itself be invoiced as "new work." Both
+    now excluded/rejected.
+  - **#78** (DF-77, an earned-linked draft line vanished from receivable): linking a direct
+    treatment's earned entry to a still-draft invoice excluded the entry from the uninvoiced-
+    earned-entries bucket (any invoice item referencing it counts, draft included) *and* from
+    the draft-manual-lines bucket (which only counted lines with no earned-entry link) —
+    disappearing the charge from `PatientReceivableService.get_patient_receivable` until the
+    invoice was actually issued. The draft-manual-lines query no longer excludes earned-linked
+    lines.
+  - **#79** (DF-78, no patient-ownership check on a direct-treatment line): neither
+    `create_from_earned_entry` nor `InvoiceService.update_invoice`'s patient-reassignment path
+    checked that a direct-treatment invoice line's earned entry belongs to the same patient as
+    the invoice. Now rejected at both creation (linking a different patient's entry) and
+    reassignment (changing an invoice's patient once an earned-linked line exists) — mirrors
+    the existing budget-link guard.
+  - New regression tests in `tests/modules/billing/test_credit_note_settlement.py`,
+    `tests/test_treatment_reversal.py`, `tests/test_patient_receivable.py`,
+    `tests/test_direct_treatment_invoicing.py` — each confirmed to fail against the pre-fix
+    code and pass after. Full regression (`tests/modules/billing` + `test_treatment_reversal.py`
+    + `test_patient_receivable.py` + `test_direct_treatment_invoicing.py`): 126 passed (1
+    unrelated JWT-expiry flake under a 20-minute contended run, confirmed to pass in isolation).
+
 - fix(GitHub #14-#18, DF-13/14/15/16/17 · FIN-06 follow-up): five credit-note-settlement
   concurrency/validation defects found by the engineering audit, all fixed together since they
   share the same two functions.
