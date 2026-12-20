@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #377): `TreatmentService.perform()` now raises `ValueError` when called on an
+  already-`reversed` treatment, instead of silently flipping status back to `performed` and
+  refiring `odontogram.treatment.performed`. Found via a Hypothesis stateful-machine regression
+  test (QA-infrastructure completion program) that reproduced the exact decoupling live:
+  `perform() -> reverse() -> perform()` left the treatment at `status = 'performed'` with its
+  original `TreatmentReversal` row still in place, and a second `reverse()` attempt rejected by
+  that row's own existing-row guard rather than the status check — a confusing, stuck state with
+  no way back to `reversed` through the normal flow. `perform_treatment` (router.py) now catches
+  the new `ValueError` the same way `delete_treatment`/`reverse_treatment` already did. See this
+  module's own CLAUDE.md "Gotchas" section for the full writeup.
+
 - fix(GitHub #12, DF-11 · CUR-CHART): `TreatmentBar.vue` formatted tooth-chart prices with an
   ad-hoc `Number.isInteger(n) ? String(n) : n.toFixed(2)` rule instead of the clinic's real
   currency precision — a three-decimal currency (KWD) lost its third digit and a whole-unit

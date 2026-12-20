@@ -21,6 +21,11 @@ before writing this test:
   own table and is untouched by a later soft-delete of the ``Treatment``
   row itself), so this is confirmed as the real, intentional current
   contract, not an undiscovered variant of the ``perform()`` gap below.
+- ``perform()`` rejects a ``'reversed'`` treatment (GitHub #377, fixed
+  during this program — the state machine's own first run found the
+  prior unguarded behavior directly: it silently flipped status back
+  to ``'performed'``, decoupling it from the already-existing
+  ``TreatmentReversal`` row).
 - A treatment's ``TreatmentReversal`` row count is always 0 or 1, never
   more (``uq_treatment_reversal_treatment`` + the savepoint-guarded
   insert inside ``reverse()``).
@@ -168,12 +173,16 @@ class TreatmentStatusMachine(RuleBasedStateMachine):
     async def _reversal_count(self) -> int:
         async with AsyncSession(self.engine, expire_on_commit=False) as db:
             rows = (
-                await db.execute(
-                    select(TreatmentReversal.id).where(
-                        TreatmentReversal.treatment_id == self.treatment_id
+                (
+                    await db.execute(
+                        select(TreatmentReversal.id).where(
+                            TreatmentReversal.treatment_id == self.treatment_id
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             return len(rows)
 
     async def _perform(self) -> Treatment | None:
@@ -208,25 +217,32 @@ class TreatmentStatusMachine(RuleBasedStateMachine):
     def perform(self) -> None:
         status_before = _run(self.loop, self._status())
         deleted_before = self.deleted
-        result: Treatment | None
+        raised = False
         try:
-            result = _run(self.loop, self._perform())
+            _run(self.loop, self._perform())
         except ValueError:
-            result = None
+            raised = True
         status_after = _run(self.loop, self._status())
         if deleted_before:
             # Soft-deleted: get_treatment can't find it, perform() is a
             # silent no-op (never raises).
-            assert result is None
+            assert not raised
             assert status_after == status_before
         elif status_before == TreatmentStatus.PLANNED.value:
+            assert not raised
             assert status_after == TreatmentStatus.PERFORMED.value
-        # else (already performed or reversed, not deleted): the
-        # documented gap (odontogram/CLAUDE.md "Known gap, not fixed
-        # here") — perform() has no guard there. Not asserted in this
-        # rule; see test_perform_is_rejected_or_noop_after_reverse for
-        # the dedicated, explicit, xfail'd assertion of the DESIRED
-        # contract.
+        elif status_before == TreatmentStatus.REVERSED.value:
+            # GitHub #377, fixed: perform() now rejects a reversed
+            # treatment instead of silently resurrecting it.
+            assert raised
+            assert status_after == status_before
+        else:
+            # Already performed, not deleted: re-performing is
+            # unaffected by #377's fix — still an unguarded idempotent
+            # no-op (safe: the event handlers' own upserts don't
+            # double-book).
+            assert not raised
+            assert status_after == TreatmentStatus.PERFORMED.value
 
     @rule()
     def reverse(self) -> None:
@@ -282,16 +298,16 @@ class TreatmentStatusMachine(RuleBasedStateMachine):
 
     @invariant()
     def reversal_row_count_is_at_most_one(self) -> None:
-        # Deliberately just the row-count bound from the plan, not also
-        # "count == 1 implies status == reversed" — that stronger,
-        # tempting version is exactly what the documented perform()
-        # gap breaks: perform() -> reverse() -> perform() again leaves
-        # one TreatmentReversal row (never re-reversed) but flips
-        # status back to 'performed', which a real run of this machine
-        # reproduced directly (status/reversal-row count genuinely
-        # decouple once the gap is hit). That's the dedicated
-        # xfail test's job, not this one's.
-        assert _run(self.loop, self._reversal_count()) in (0, 1)
+        count = _run(self.loop, self._reversal_count())
+        assert count in (0, 1)
+        # GitHub #377, fixed: before this fix, perform() -> reverse()
+        # -> perform() again left one TreatmentReversal row (never
+        # re-reversed) while flipping status back to 'performed' — a
+        # real run of this machine reproduced that decoupling directly.
+        # perform()'s new guard makes that sequence impossible, so the
+        # stronger coupling now holds unconditionally.
+        if count == 1:
+            assert _run(self.loop, self._status()) == TreatmentStatus.REVERSED.value
 
     def teardown(self) -> None:
         # Own-session event handlers (patient_timeline & co., ADR 0019)
@@ -313,18 +329,11 @@ def test_treatment_status_machine(shared_ids: dict[str, UUID]) -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="documented gap, odontogram/CLAUDE.md 'Known gap, not fixed here': "
-    "perform() has no guard against being called on an already-reversed "
-    "treatment — it currently flips status back to 'performed', which is "
-    "undesired. This test asserts the DESIRED contract (perform() should "
-    "raise, or leave the status unchanged at 'reversed') and is expected "
-    "to fail against today's code; it must start passing, and only then "
-    "be un-xfailed, once the gap is actually fixed (a separate, deferred "
-    "business-logic change).",
-)
 async def test_perform_is_rejected_or_noop_after_reverse(db_session, test_clinic) -> None:
+    """GitHub #377: un-xfailed — TreatmentService.perform() now raises
+    ValueError on an already-reversed treatment (see its own guard)
+    instead of silently resurrecting it. Previously xfail(strict=True)
+    while this was a documented-but-unfixed gap."""
     from app.core.auth.models import User
 
     user = User(
@@ -334,9 +343,7 @@ async def test_perform_is_rejected_or_noop_after_reverse(db_session, test_clinic
         last_name="Tester",
     )
     db_session.add(user)
-    patient = Patient(
-        id=uuid4(), clinic_id=test_clinic.id, first_name="Xfail", last_name="Patient"
-    )
+    patient = Patient(id=uuid4(), clinic_id=test_clinic.id, first_name="Xfail", last_name="Patient")
     db_session.add(patient)
     await db_session.flush()
 

@@ -93,12 +93,18 @@ None.
   apart itself — it doesn't depend on billing or payments — so `reverse()` always publishes and
   lets the reacting modules decide; see `payments/CLAUDE.md` and `billing/CLAUDE.md` for their
   halves.
-  **Known gap, not fixed here (out of F3's scope, flagged rather than silently left)**:
-  `perform()` itself still has no guard against being called on an already-`reversed` treatment —
-  it would silently flip the status back to `performed` and refire the event. Payments' insert
-  would be swallowed by the existing unique index (no double-booking), but nothing currently
-  stops a UI action from doing this. Needs its own guard if "re-performing a reversed treatment"
-  is ever a real workflow this product wants to support — not assumed here.
+  **Closed, GitHub #377 (QA-infrastructure completion program).** `perform()` now rejects a
+  `'reversed'` treatment (`raise ValueError`, same pattern as `reverse()`/`delete()`'s own guards)
+  instead of silently flipping status back to `performed` and refiring the event. Found via a
+  Hypothesis stateful-machine test (`backend/tests/property/test_treatment_status_machine.py`)
+  that reproduced the exact sequence live: `perform() -> reverse() -> perform()` again left the
+  treatment at `status = 'performed'` while its `TreatmentReversal` row (never re-reversed) stayed
+  behind — a second `reverse()` attempt was then rejected by `reverse()`'s own existing-row guard,
+  not the status one, leaving the treatment stuck with no way back to `reversed` through the
+  normal flow. `perform_treatment` (router.py) now catches the new `ValueError` the same way
+  `delete_treatment`/`reverse_treatment` already did. Re-performing an already-`performed`
+  treatment (not reversed) is unaffected — still an unguarded idempotent no-op, safe because the
+  event handlers' own upserts don't double-book.
 
 ## Related ADRs
 

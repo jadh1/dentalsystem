@@ -821,6 +821,21 @@ class TreatmentService:
         treatment = await TreatmentService.get_treatment(db, clinic_id, treatment_id)
         if not treatment:
             return None
+        # GitHub #377: previously unguarded — this would silently
+        # resurrect a reversed treatment (flip status back to
+        # 'performed', republish the performed event) with no way to
+        # reverse it again afterward (reverse()'s own TreatmentReversal-
+        # existing-row guard rejects a second attempt regardless of
+        # status). A planned treatment may still be performed normally;
+        # re-performing an already-performed one is unaffected by this
+        # guard (existing idempotent-upsert handling elsewhere already
+        # covers that case safely).
+        if treatment.status == TreatmentStatus.REVERSED.value:
+            raise ValueError(
+                "Cannot perform a reversed treatment — its financial "
+                "consequences were already undone via reverse() and "
+                "cannot be silently redone."
+            )
         old_status = treatment.status
         now = datetime.now(UTC)
         treatment.status = TreatmentStatus.PERFORMED.value
