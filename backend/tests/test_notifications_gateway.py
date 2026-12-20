@@ -1390,6 +1390,98 @@ async def test_resolve_manual_review_confirmed_not_sent_requeues(db_session, tes
 
 
 @pytest.mark.asyncio
+async def test_resolve_manual_review_requeue_preserves_attempts_with_room_left(
+    db_session, test_clinic
+):
+    """GitHub #127 (DF-123): a row resolved before exhausting its own
+    attempt budget (4 of 5) must not get a bonus attempt from this path —
+    `attempts` stays exactly what it was."""
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+    msg.attempts = 4
+    await db_session.commit()
+
+    resolved = await NotificationService.resolve_manual_review(
+        db_session, test_clinic.id, msg.id, "confirmed_not_sent_requeued", admin.id
+    )
+    assert resolved.attempts == 4
+    assert resolved.max_attempts == 5
+
+
+@pytest.mark.asyncio
+async def test_resolve_manual_review_requeue_at_exhausted_attempts_grants_one_more(
+    db_session, test_clinic
+):
+    """GitHub #127 (DF-123): the row whose crashed attempt WAS its last
+    allowed one (5 of 5) must come back out below `max_attempts`, or
+    `dispatch_outbox`'s own `attempts < max_attempts` selection guard
+    excludes it forever — it would sit `queued` in the UI while never
+    actually being retried."""
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+    msg.attempts = 5
+    await db_session.commit()
+
+    resolved = await NotificationService.resolve_manual_review(
+        db_session, test_clinic.id, msg.id, "confirmed_not_sent_requeued", admin.id
+    )
+    assert resolved.status == "queued"
+    assert resolved.attempts == 4
+    assert resolved.attempts < resolved.max_attempts
+    # The decision itself is the audit trail — never silently reset to 0.
+    assert resolved.resolved_by_user_id == admin.id
+    assert resolved.resolution_action == "confirmed_not_sent_requeued"
+
+
+@pytest.mark.asyncio
+async def test_requeued_exhausted_message_is_actually_dispatched_exactly_once(
+    db_session, test_clinic
+):
+    """End-to-end proof, not just an attempts-count assertion: after the
+    #127 fix, a requeued exhausted row is genuinely selected and sent by
+    the next `dispatch_outbox` tick — exactly one more time, never twice
+    even if the tick runs again afterward."""
+
+    class ControlledEmail:
+        channel = Channel.EMAIL
+        adapter_name = "df123_controlled_email_test"
+        send_calls = 0
+
+        async def supports(self, db, clinic_id):  # noqa: ARG002
+            return True
+
+        async def send(self, db, msg):  # noqa: ARG002
+            self.send_calls += 1
+            return AdapterResult(status=SendStatus.SENT, provider="df123_test")
+
+    admin = await _make_admin_user(db_session)
+    msg = await _needs_review_message(db_session, test_clinic.id)
+    msg.attempts = 5
+    msg.body_text = "hi"
+    await db_session.commit()
+
+    await NotificationService.resolve_manual_review(
+        db_session, test_clinic.id, msg.id, "confirmed_not_sent_requeued", admin.id
+    )
+
+    adapter = ControlledEmail()
+    channel_registry.register(adapter)
+    try:
+        attempted_first = await NotificationGateway.dispatch_outbox(db_session)
+        await db_session.refresh(msg)
+        assert msg.status == "sent"
+        assert msg.attempts == 5  # consumed its one granted extra attempt
+
+        attempted_second = await NotificationGateway.dispatch_outbox(db_session)
+    finally:
+        channel_registry.unregister("df123_controlled_email_test")
+
+    assert attempted_first == 1
+    assert adapter.send_calls == 1
+    assert attempted_second == 0, "already sent — must not be picked up or sent a second time"
+
+
+@pytest.mark.asyncio
 async def test_resolve_manual_review_rejects_unknown_action(db_session, test_clinic):
     admin = await _make_admin_user(db_session)
     msg = await _needs_review_message(db_session, test_clinic.id)

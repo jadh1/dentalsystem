@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(#127): `resolve_manual_review`'s `confirmed_not_sent_requeued` action set
+  `status="queued"` but left `attempts` untouched. A row only ever reaches
+  `needs_manual_review` via `recover_stuck_sending`, which only fires after
+  `_dispatch_one` already committed `attempts += 1` for the crashed attempt —
+  if that was the row's last allowed attempt (`attempts == max_attempts`),
+  the requeue left it stuck: `dispatch_outbox`'s own `attempts < max_attempts`
+  selection guard excluded it forever, so it sat `queued` in the UI while
+  never actually being retried. Fixed by clamping `attempts` down to
+  `max_attempts - 1` only when it was already at or past the cap — a row
+  resolved with room still left (e.g. attempt 4 of 5) is untouched, and the
+  clamp never grants more than exactly one additional attempt. The human
+  resolution itself (`resolved_by_user_id`/`resolved_at`/`resolution_action`,
+  already recorded) is the audit trail justifying that one attempt.
+  Regression: `tests/test_notifications_gateway.py` (attempts preserved with
+  room left, clamped at the cap, and a full dispatch-cycle proof that the
+  requeued row is genuinely sent exactly once and never twice).
+
 - fix(#105): `on_budget_reminder_sent` returned early with zero trace
   (`if not _has_contact(patient): return`) for a patient with neither an
   email nor a phone — no `CommunicationMessage` row, no event, nothing an

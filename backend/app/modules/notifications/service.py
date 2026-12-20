@@ -947,6 +947,26 @@ class NotificationService:
         clinic-scoped so two admins (or an admin racing a scheduler tick
         that somehow still holds the row) cannot both resolve the same
         ambiguous send differently.
+
+        GitHub #127 (DF-123): a row only ever reaches ``needs_manual_
+        review`` via ``recover_stuck_sending`` — i.e. it crashed *after*
+        ``_dispatch_one`` had already committed ``attempts += 1`` for
+        that attempt, but before the network call's own terminal-status
+        commit. If that crashed attempt was the row's last allowed one
+        (``attempts == max_attempts``), requeuing used to leave
+        ``attempts`` untouched — ``dispatch_outbox``'s own ``attempts <
+        max_attempts`` selection guard then excludes the row forever, so
+        it sits ``queued`` in the UI (and to a confused operator) while
+        never actually being picked up again. A human has just
+        explicitly confirmed, by name and timestamp
+        (``resolved_by_user_id``/``resolved_at``/``resolution_action``,
+        set below), that this specific attempt never left the building —
+        that confirmation is itself the audit trail justifying exactly
+        one more real attempt, so ``attempts`` is clamped down by at most
+        one (never increased, never reset to 0) to guarantee the next
+        tick can select it. A row resolved before exhausting its budget
+        (e.g. attempt 4 of 5) is untouched — it already had room and gets
+        no bonus attempt from this path.
         """
         if action not in ("confirmed_sent", "confirmed_not_sent_requeued"):
             raise ValueError(f"unknown resolution action: {action}")
@@ -977,6 +997,11 @@ class NotificationService:
             msg.status = "queued"
             msg.next_attempt_at = datetime.now(UTC)
             msg.error_message = None
+            # Grant exactly one more real attempt when the crashed send
+            # had already exhausted the budget — never more than one,
+            # never for a row that still had room of its own.
+            if msg.attempts >= msg.max_attempts:
+                msg.attempts = msg.max_attempts - 1
         await db.commit()
         await db.refresh(msg)
         return msg
