@@ -1250,6 +1250,22 @@ jobs:
           python scripts/qa/fetch_all_issues.py --repo "${{ github.repository }}" --out defects.json
           python -c 'import json; data=json.load(open("defects.json")); assert isinstance(data, list)'
 
+      - name: Reconcile defects (duplicates + evidence-based test-coverage cross-reference)
+        # The GitHub Issues REST API already returns the full `body`
+        # field on every item by default (confirmed live against this
+        # repo) — defects.json above already carries it, so this reuses
+        # that one fetch rather than requesting a second one.
+        run: |
+          python scripts/qa/reconcile_defects.py --defects defects.json --repo-root . --out defect-reconciliation.json
+          python -c 'import json; d=json.load(open("defect-reconciliation.json")); assert "evidence" in d'
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: defect-reconciliation
+          path: defect-reconciliation.json
+          retention-days: 90
+
       - name: Render QA dashboard
         run: |
           python scripts/qa/render_dashboard.py --execution execution.json \
