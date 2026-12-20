@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
 from app.core.utils.currency import latest_exchange_rate, minor_unit, organization_currency_pair
+from app.core.utils.dates import clinic_today_for
 from app.modules.budget.models import Budget
 
 from .models import Payment, PaymentAllocation, PaymentHistory, Refund
@@ -543,6 +544,7 @@ async def release_reserved_advances_for_budget(
             PaymentAllocation.reserved_for_budget_id == budget_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     allocations = list(result.scalars().all())
     now = _now()
@@ -665,7 +667,7 @@ async def record_mixed_currency_checkout(
             patient_id=patient_id,
             amount=Decimal(str(portion["amount"])),
             method=portion["method"],
-            payment_date=portion.get("payment_date") or datetime.now(UTC).date(),
+            payment_date=portion.get("payment_date") or await clinic_today_for(db, clinic_id),
             recorded_by=recorded_by,
             allocations=portion["allocations"],
             reference=portion.get("reference", reference),

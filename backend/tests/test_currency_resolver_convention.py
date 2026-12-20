@@ -121,6 +121,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "from_model",
     ): "Payment.currency — a frozen snapshot captured at write time (see payments/CLAUDE.md), not a Clinic/Organization read",
     (
+        "modules/payments/receipt.py",
+        "_generate_html",
+    ): "payment.currency — the receipt renders the currency this specific payment was actually "
+    "collected in (a frozen snapshot), never the clinic's current effective currency, which can "
+    "differ post-CUR-04",
+    (
         "modules/payments/tools.py",
         "_payments_summary",
     ): "forwards an already-resolved service-layer value, not a raw Clinic read",

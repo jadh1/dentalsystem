@@ -87,7 +87,9 @@ async def _sum_existing_earned(db: AsyncSession, treatment_id: UUID) -> Decimal:
     return Decimal(result.scalar_one())
 
 
-async def _accepted_budget_item_total(db: AsyncSession, treatment_id: UUID) -> Decimal | None:
+async def _accepted_budget_item_total(
+    db: AsyncSession, clinic_id: UUID, treatment_id: UUID
+) -> Decimal | None:
     """The ex-tax total this treatment's own budget line + prorated
     global discount resolve to right now (GitHub #21, DF-20 · FIN-16
     follow-up).
@@ -120,19 +122,29 @@ async def _accepted_budget_item_total(db: AsyncSession, treatment_id: UUID) -> D
     no-budget completion — DIR-02's scope, unaffected).
     """
     item = (
-        await db.execute(select(BudgetItem).where(BudgetItem.treatment_id == treatment_id))
+        await db.execute(
+            select(BudgetItem).where(
+                BudgetItem.clinic_id == clinic_id, BudgetItem.treatment_id == treatment_id
+            )
+        )
     ).scalar_one_or_none()
     if item is None:
         return None
     siblings = (
-        (await db.execute(select(BudgetItem).where(BudgetItem.budget_id == item.budget_id)))
+        (
+            await db.execute(
+                select(BudgetItem).where(
+                    BudgetItem.clinic_id == clinic_id, BudgetItem.budget_id == item.budget_id
+                )
+            )
+        )
         .scalars()
         .all()
     )
     budget_row = (
         await db.execute(
             select(Budget.global_discount_type, Budget.global_discount_value).where(
-                Budget.id == item.budget_id
+                Budget.clinic_id == clinic_id, Budget.id == item.budget_id
             )
         )
     ).one()
@@ -251,10 +263,11 @@ async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> N
     for the same key — one authoritative serialization mechanism, not
     two that could drift out of sync.
     """
+    clinic_id = _parse_uuid(data.get("clinic_id"))
     treatment_id = _parse_uuid(data.get("treatment_id"))
     total = _parse_amount(data.get("unit_price") or data.get("price_snapshot"))
-    if treatment_id is not None:
-        accepted_total = await _accepted_budget_item_total(db, treatment_id)
+    if treatment_id is not None and clinic_id is not None:
+        accepted_total = await _accepted_budget_item_total(db, clinic_id, treatment_id)
         if accepted_total is not None:
             total = accepted_total
     if treatment_id is not None and total is not None:

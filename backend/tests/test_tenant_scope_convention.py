@@ -90,6 +90,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "dispatch_outbox",
     ): "global FOR UPDATE SKIP LOCKED batch-claim; per-row clinic_id drives delivery",
     (
+        "modules/calendar_sync/service.py",
+        "_claim_and_dispatch_one",
+    ): "re-claims a single candidate id from dispatch_pending's own global, unscoped batch "
+    "(same shape as integrations/notifications' dispatch_outbox) — the mapping's own row, once "
+    "loaded, carries its own clinic_id for everything downstream",
+    (
         "modules/patient_timeline/service.py",
         "process_outbox",
     ): "global FOR UPDATE SKIP LOCKED batch-claim (B15); each row's own clinic_id (from its payload) drives the PatientTimeline row it applies",

@@ -145,6 +145,7 @@ async def create_settlement(
             select(Invoice)
             .where(Invoice.id == credit_note.credit_note_for_id, Invoice.clinic_id == clinic_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one()
 

@@ -23,7 +23,9 @@ from alembic import op
 revision: str = "bil_0009"
 down_revision: str | None = "bil_0008"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+# patient_earned_entries is created by payments' pay_0001 — same shape as
+# bil_0004's own depends_on=("pay_0001",) for the invoice_payments FK.
+depends_on: str | Sequence[str] | None = ("pay_0001",)
 
 
 def upgrade() -> None:
