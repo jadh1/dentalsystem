@@ -85,6 +85,56 @@ starting the suite and refuses to proceed if it's wrong, rather than
 letting the cascade happen silently — see the script's own check for
 the exact remediation command.
 
+## Nuxt DevTools must be off for `accessibility.spec.ts`
+
+**Closed (GitHub #133, DF-129):** `nuxt.config.ts` already documented
+`NUXT_DEVTOOLS=false` as a required pre-step for "a stable e2e run" (its
+own floating overlay full-page-reloads and can abort a Playwright
+`goto` mid-navigation, #260) — but nothing ever *enforced* it, unlike
+the `TESTING` check above. A dev frontend left at the default
+`NUXT_DEVTOOLS=true` silently contaminates every accessibility scan:
+the overlay's own "ms" timing label measures a real axe `color-contrast`
+violation (3.54:1, confirmed) on `nuxt-devtools-panel` — third-party
+dev-tool chrome, not any real Dentisflow screen — and a prior
+investigation initially misread 42 of these (plus a separate Nitro/Youch
+dev-error-page rendering under the same conditions) as independent
+application styling defects before the actual cause was traced.
+
+`accessibility.spec.ts` now has its own `beforeAll` guard, matching
+`scripts/e2e.sh`'s `TESTING` check in spirit: it loads `/login`, waits
+for network idle (the overlay mounts asynchronously), and hard-fails the
+whole suite with a `nuxt-devtools-frame` detection and a remediation
+command if present, rather than letting every scan quietly inherit the
+overlay's own contrast failure.
+
+```bash
+NUXT_DEVTOOLS=false docker compose up -d --force-recreate frontend
+```
+
+## Page identity before counting a scan (GitHub #132, DF-128)
+
+`runScan` used to navigate, wait for network idle, and run axe straight
+away — with no check that the navigation actually landed on the
+requested screen. A login redirect (e.g. `/setup`/`/verify-email` once
+the seeded demo environment is already past that stage), a shared
+Nuxt/Nitro error page, or an unexpected 404 could acquire the requested
+route's test name and be scanned (or silently pass) in its place.
+
+`assertPageIdentity` (in `accessibility.spec.ts`) now checks, before any
+axe scan runs: the navigation response's HTTP status (never `>= 400` —
+including for `public-token` routes' deliberately-invalid-token case,
+which this app always resolves with a `200` + an in-page graceful
+error, never a transport-level error), the final route (no silent
+redirect away), and the absence of both the Nitro/Youch dev-error-page
+DOM signature and Nuxt's own default fatal-error page. A failure here
+throws a distinctly-prefixed `BlockedScanError` ("BLOCKED: ...") rather
+than either a false pass or a misattributed accessibility violation —
+intentionally a different failure shape from a genuine axe violation
+(`describeViolations`'s plain, unprefixed text), so report tooling can
+eventually separate "coverage never established" from "the intended
+screen has a real defect" once it exists (tracked separately, GitHub
+#130/#134 — this file does not itself parse or aggregate suite output).
+
 ## What the suite does NOT do
 
 - CRUD smoke for every entity. The backend pytest suite covers that,

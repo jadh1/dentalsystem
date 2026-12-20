@@ -160,14 +160,121 @@ async function resolveDynamicPath(page: Page, route: RouteEntry): Promise<string
   return undefined
 }
 
+/**
+ * GitHub #132 (DF-128): `runScan` used to navigate, wait for network
+ * idle, and run axe straight away — with no check that the navigation
+ * actually landed on the requested screen. A login redirect, a shared
+ * Nuxt/Nitro error page, or an unexpected 404 could therefore acquire
+ * the requested screen's test name and be scanned (or silently pass)
+ * in its place. #133's own investigation found exactly this: 42
+ * "contrast failure" reports that were actually the Nitro dev-time
+ * error page (rendered via Youch — `nitropack/dist/runtime/internal/
+ * error/dev.mjs` → `youch`), not 42 independent Dentisflow defects.
+ *
+ * This establishes page identity *before* counting a scan as valid:
+ * - the navigation response's HTTP status (never >= 400 — a real
+ *   error response is never "the intended screen", for any route
+ *   kind, including `public-token`'s deliberately-invalid-token case,
+ *   which this app resolves with a 200 + an in-page graceful error,
+ *   never a transport-level error),
+ * - the final route (no silent redirect away — e.g. to `/login`),
+ * - the absence of Youch's own DOM signature (`.metadata-group` /
+ *   the default title "An error has occurred" — see `youch/build/src/
+ *   templates/error_metadata/main.js` and `index.js`'s own default),
+ * - the absence of Nuxt's default fatal-error page (`error-404.vue`/
+ *   `error-500.vue` — both render a unique `h1.tabular-nums` status
+ *   code heading found in no real Dentisflow screen).
+ *
+ * A failure here throws with a `BLOCKED:` prefix — a distinct failure
+ * category from a genuine accessibility violation (`describeViolations`
+ * below, unprefixed) — so report tooling can separate "coverage never
+ * established" from "the intended screen has a real a11y defect"
+ * (acceptance criterion: count blocked scans separately).
+ */
+const YOUCH_ERROR_TITLE = 'An error has occurred'
+
+class BlockedScanError extends Error {
+  constructor(reason: string) {
+    super(`BLOCKED: ${reason}`)
+    this.name = 'BlockedScanError'
+  }
+}
+
+async function assertPageIdentity(
+  page: Page,
+  path: string,
+  response: Awaited<ReturnType<Page['goto']>>
+): Promise<void> {
+  const status = response?.status()
+  if (status === undefined || status >= 400) {
+    throw new BlockedScanError(`navigation to ${path} returned HTTP ${status ?? '(no response)'}`)
+  }
+
+  const finalPath = new URL(page.url()).pathname
+  if (finalPath !== path) {
+    throw new BlockedScanError(`navigating to ${path} landed on ${finalPath} instead (redirected away)`)
+  }
+
+  const title = await page.title()
+  const youchMarker = await page.locator('.metadata-group').count()
+  if (title === YOUCH_ERROR_TITLE || youchMarker > 0) {
+    throw new BlockedScanError(
+      `${path} rendered the Nitro/Youch dev-time error page instead of the real screen`
+    )
+  }
+
+  const nuxtErrorMarker = await page.locator('h1.tabular-nums').count()
+  if (nuxtErrorMarker > 0) {
+    throw new BlockedScanError(`${path} rendered Nuxt's default error page instead of the real screen`)
+  }
+}
+
 async function runScan(page: Page, path: string) {
-  await page.goto(path)
+  const response = await page.goto(path)
   await page.waitForLoadState('networkidle')
+  await assertPageIdentity(page, path, response)
   const results = await scan(page)
   expect(results.violations, describeViolations(results)).toEqual([])
 }
 
 test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
+  /**
+   * GitHub #133 (DF-129), repair priority #2: Nuxt DevTools' own
+   * floating overlay (a third-party dev tool, not application code)
+   * renders a "ms" timing label at a measured 3.54:1 contrast — a real
+   * axe `color-contrast` failure, but on `nuxt-devtools-panel`, never
+   * on any real Dentisflow screen. `nuxt.config.ts` already documents
+   * the fix (`NUXT_DEVTOOLS=false`) as a required pre-step for a
+   * "stable e2e run", but — unlike the `TESTING` env var, which
+   * `scripts/e2e.sh` hard-checks (#125) — nothing ever enforced it, so
+   * a run against a frontend started without that override silently
+   * scans the overlay instead of catching the misconfiguration. One
+   * check, once per suite run, against whichever route loads first —
+   * the overlay is a fixed element always present once devtools is on,
+   * regardless of route.
+   */
+  test.beforeAll(async ({ browser }) => {
+    const page = await browser.newPage()
+    try {
+      await page.goto('/login')
+      // DevTools mounts its floating-panel custom element asynchronously,
+      // well after the initial document load — the same reason runScan's
+      // own `networkidle` wait exists before anything else inspects the
+      // page.
+      await page.waitForLoadState('networkidle')
+      const devtoolsPresent = await page.locator('nuxt-devtools-frame').count()
+      if (devtoolsPresent > 0) {
+        throw new Error(
+          'Nuxt DevTools is enabled on the running frontend — its own overlay fails '
+          + 'axe color-contrast checks (GitHub #133), contaminating every scan in this '
+          + 'suite. Fix: NUXT_DEVTOOLS=false docker compose up -d --force-recreate frontend'
+        )
+      }
+    } finally {
+      await page.close()
+    }
+  })
+
   test.describe('public', () => {
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'public')) {
       test(`${route.module} ${route.path}`, async ({ page }) => {
