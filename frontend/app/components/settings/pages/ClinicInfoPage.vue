@@ -8,11 +8,14 @@ import {
   timezoneOptions as buildTimezoneOptions,
   translateCountry as translateCountryName
 } from '~/utils/countries'
+import { checkPhoneValid, type PhoneInputHandle } from '~/utils/phoneInputGate'
 
 const { t } = useI18n()
 const clinic = useClinic()
 const { can } = usePermissions()
 const canEdit = computed(() => can(PERMISSIONS.admin.clinicWrite))
+const toast = useToast()
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 
 const { currentLocale } = useLocale()
 
@@ -82,6 +85,10 @@ function cancelEdit() {
 }
 
 async function save() {
+  if (!checkPhoneValid(phoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   isSaving.value = true
   const address: ClinicAddress = {
     street: form.value.street || undefined,
@@ -252,11 +259,31 @@ function formatAddress(address?: Record<string, string>): string {
         :help="t('settings.brandColorHelp')"
       >
         <div class="flex items-center gap-2">
+          <!-- GitHub #151: a native `<input type="color">` always holds a
+               real color — binding it directly to an empty `brand_color`
+               makes the browser coerce the swatch to black, indistinguishable
+               from an admin who deliberately picked black. Unset state gets
+               its own neutral, dashed affordance instead; the real color
+               input only renders once a value exists (set by typing a hex
+               above, or by this button seeding the placeholder example). -->
           <input
+            v-if="form.brand_color"
             v-model="form.brand_color"
             type="color"
             class="h-9 w-9 rounded border border-default cursor-pointer bg-transparent p-0.5"
           >
+          <button
+            v-else
+            type="button"
+            class="h-9 w-9 rounded border border-dashed border-default flex items-center justify-center text-muted hover:text-default"
+            :aria-label="t('settings.brandColorPick')"
+            @click="form.brand_color = '#2563eb'"
+          >
+            <UIcon
+              name="i-lucide-palette"
+              class="h-4 w-4"
+            />
+          </button>
           <UInput
             v-model="form.brand_color"
             dir="ltr"
@@ -313,6 +340,7 @@ function formatAddress(address?: Record<string, string>): string {
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <UFormField :label="t('settings.phone')">
           <PhoneInput
+            ref="phoneRef"
             v-model="form.phone"
             :default-country="phoneDefaultCountry"
           />

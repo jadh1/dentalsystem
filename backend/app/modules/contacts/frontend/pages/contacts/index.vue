@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { PERMISSIONS } from '~~/app/config/permissions'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 import { useContacts, type Contact, type ContactType } from '../../composables/useContacts'
 
 definePageMeta({ middleware: ['auth'] })
@@ -7,6 +8,8 @@ definePageMeta({ middleware: ['auth'] })
 const { t } = useI18n()
 const { can } = usePermissions()
 const contactsApi = useContacts()
+const toast = useToast()
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 
 if (!can(PERMISSIONS.contacts.read)) {
   await navigateTo('/')
@@ -98,6 +101,10 @@ function openEdit(contact: Contact) {
 }
 
 async function submit() {
+  if (!checkPhoneValid(phoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   saving.value = true
   try {
     const payload = {
@@ -274,7 +281,10 @@ const columns = [
           </UFormField>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <UFormField :label="t('contacts.phone')">
-              <PhoneInput v-model="form.phone" />
+              <PhoneInput
+                ref="phoneRef"
+                v-model="form.phone"
+              />
             </UFormField>
             <UFormField :label="t('contacts.email')">
               <UInput

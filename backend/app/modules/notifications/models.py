@@ -440,6 +440,25 @@ class CommunicationMessage(Base, TimestampMixin):
         String(30), default=None
     )  # confirmed_sent | confirmed_not_sent_requeued
 
+    # Unassigned-inbox audit (GitHub #119, DF-116 — migration notif_0023).
+    # An inbound row with patient_id IS NULL and direction='inbound' is
+    # either genuinely unknown (no candidate at all) or ambiguous (more
+    # than one patient shares the sending address) — never an arbitrary
+    # guess; see NotificationGateway.resolve_patient_by_phone. Distinct
+    # from the manual-review audit above: that one corrects an outbound
+    # send's own recorded outcome, this one assigns an inbound message
+    # that was never attributed to anyone.
+    ambiguous_candidate_ids: Mapped[list[str] | None] = mapped_column(JSONB, default=None)
+    # Recorded at ingestion regardless of resolution, so a human assigning
+    # this message later (or reviewing it unresolved) can see the sender
+    # asked to stop — do_not_contact is only ever applied once the real
+    # patient is known, never guessed at from an ambiguous/unknown sender.
+    is_opt_out_keyword: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    assigned_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
     # Timestamps (created_at/updated_at via TimestampMixin)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
@@ -490,6 +509,15 @@ class CommunicationMessage(Base, TimestampMixin):
             "dedup_key",
             unique=True,
             postgresql_where=text("dedup_key IS NOT NULL"),
+        ),
+        # Unassigned inbox (GitHub #119, DF-116): the clinic-scoped list of
+        # inbound messages never attributed to a patient — narrow partial
+        # index, since this is a tiny minority of all inbound rows.
+        Index(
+            "idx_communication_messages_unassigned",
+            "clinic_id",
+            "created_at",
+            postgresql_where=text("direction = 'inbound' AND patient_id IS NULL"),
         ),
     )
 

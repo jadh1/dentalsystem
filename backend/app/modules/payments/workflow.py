@@ -147,7 +147,15 @@ async def _resolve_currency_conversion(
             raise PaymentWorkflowError(
                 f"No exchange rate configured to convert {currency} to {base_currency}"
             )
-        equivalent = (amount / rate_row.rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        # GitHub #10, DF-09 CUR-DB: hardcoded 2-decimal rounding here
+        # silently truncated the third decimal for a 3-decimal base
+        # currency (KWD/BHD/OMR) even after the DB column itself was
+        # widened — the base currency's own minor unit is the correct
+        # rounding step, not an assumption that every currency has
+        # cents.
+        equivalent = (amount / rate_row.rate).quantize(
+            minor_unit(base_currency), rounding=ROUND_HALF_UP
+        )
         return equivalent, rate_row.rate
     raise PaymentWorkflowError(
         f"{currency} is neither the organization's base ({base_currency}) nor "

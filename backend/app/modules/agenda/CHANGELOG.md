@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(GitHub #133, DF-129): `useContrastText.ts` was an independent,
+  hand-rolled copy of the host's `readableTextColor` relative-luminance
+  math, but picked "whichever of white/the dark token wins" rather than
+  "whichever actually clears 4.5:1" — with no further fallback once
+  neither did. For a purple professional colour (`#8b5cf6`), both white
+  (~4.23:1) and the dark token (~4.46:1) undershoot 4.5:1, so the old
+  code returned the dark token anyway — confirmed live on the Schedule
+  page's professional-initials avatar (axe-core measured 4.45:1). Fixed
+  by delegating to the host's `readableTextColor`, which already closed
+  this exact bug class for a different call site (GitHub #136,
+  QA-LIVE-4) by falling through to pure black in the band where neither
+  white nor the near-black token clears 4.5:1. Regression:
+  `frontend/tests/agenda/useContrastText.test.ts`.
+
 - feat(GitHub #88/#89 · logic-defect resolution program, Phase P4): new `Appointment.revision`
   column (migration `ag_0008`), incremented exactly once per genuine reschedule (a real
   `start_time` change) in `update_appointment` — never for a field-only edit. The one shared

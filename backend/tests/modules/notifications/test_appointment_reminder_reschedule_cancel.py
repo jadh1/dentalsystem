@@ -412,3 +412,157 @@ async def test_ics_sequence_strictly_increases_across_successive_reschedules(
     assert first_sequence == 1
     assert second_sequence == 2
     assert second_sequence > first_sequence
+
+
+@pytest.mark.asyncio
+async def test_queueing_a_reminder_never_logs_the_raw_recipient_address(
+    db_session: AsyncSession, test_clinic: Clinic, caplog
+) -> None:
+    """GitHub #129 (DF-125): the reminder sweep used to log
+    ``f"... to {msg.to_address}"`` at info level — the patient's raw
+    email or phone, in plain operational logs. It must log only an
+    opaque message id + channel, same convention as
+    core/email/providers/smtp.py's own ``extra={"message_id": ...}``.
+    """
+    await _clinic_settings(db_session, test_clinic)
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    await _appointment(db_session, test_clinic, patient, start)
+
+    with caplog.at_level("INFO", logger="app.modules.notifications.tasks"):
+        await process_appointment_reminders()
+
+    # Scoped to this module's own logger — SQLAlchemy's query-echo logging
+    # is a different, pre-existing concern (it legitimately logs bound
+    # parameters, including the email, as part of the INSERT statement
+    # itself) and isn't what #129 is about.
+    task_records = [r for r in caplog.records if r.name == "app.modules.notifications.tasks"]
+    assert task_records, "expected at least one log record from the sweep"
+    for record in task_records:
+        rendered = record.getMessage()
+        assert patient.email not in rendered
+        assert patient.phone not in rendered
+
+    queued_record = next(r for r in task_records if r.getMessage() == "Queued appointment reminder")
+    assert hasattr(queued_record, "message_id")
+    assert hasattr(queued_record, "channel")
+
+
+@pytest.mark.asyncio
+async def test_reminder_job_summary_calls_it_queued_not_sent(
+    db_session: AsyncSession, test_clinic: Clinic, caplog
+) -> None:
+    """GitHub #129: the sweep only enqueues — dispatch happens later, in
+    a separate pass — so the summary line must say "queued", never
+    "sent" (which implies the provider already accepted it)."""
+    await _clinic_settings(db_session, test_clinic)
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    await _appointment(db_session, test_clinic, patient, start)
+
+    with caplog.at_level("INFO", logger="app.modules.notifications.tasks"):
+        await process_appointment_reminders()
+
+    summary = next(r for r in caplog.records if "Reminder job complete" in r.getMessage())
+    assert "queued" in summary.getMessage()
+    assert "sent" not in summary.getMessage()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_mid_sweep_prevents_a_reminder_for_a_cancelled_appointment(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """GitHub #122 (DF-119): simulates the real race — the sweep's
+    candidate query sees the appointment as "scheduled", then a genuine
+    *concurrent* cancellation (a separate session, its own commit) lands
+    before the sweep reaches the provider-facing enqueue call. The old
+    code had nothing re-checking eligibility between candidate selection
+    and enqueue; the fix's pre-enqueue re-read must catch it.
+
+    The hook below patches ``AsyncSession.execute`` process-wide for the
+    duration of this test and fires the concurrent cancellation exactly
+    once, the first time the sweep queries ``patients`` — deterministic,
+    not timing-dependent sleep/yield luck.
+    """
+    from unittest.mock import patch
+
+    from sqlalchemy.ext.asyncio import AsyncSession as RealAsyncSession
+
+    from app.database import async_session_maker
+    from app.modules.agenda.service import AppointmentService
+
+    await _clinic_settings(db_session, test_clinic)
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    real_execute = RealAsyncSession.execute
+    triggered = False
+
+    async def hooked_execute(self, statement, *args, **kwargs):
+        nonlocal triggered
+        compiled = str(statement).lower()
+        if not triggered and "patients" in compiled and "communication_messages" not in compiled:
+            triggered = True
+            async with async_session_maker() as other_db:
+                appt = await other_db.get(Appointment, appointment.id)
+                await AppointmentService.transition(other_db, appt, "cancelled", changed_by=None)
+                await other_db.commit()
+        return await real_execute(self, statement, *args, **kwargs)
+
+    with patch.object(RealAsyncSession, "execute", hooked_execute):
+        await process_appointment_reminders()
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    assert rows == [], "no reminder should have been enqueued for the now-cancelled appointment"
+
+
+@pytest.mark.asyncio
+async def test_reassignment_mid_sweep_skips_the_stale_pre_reschedule_slot(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """Same race, but the concurrent write is a reschedule (revision
+    bump) rather than a cancellation. The sweep must not enqueue a
+    reminder carrying the OLD slot's context — the next tick picks up
+    the new revision/slot on its own, already covered by
+    test_reschedule_into_window_gets_a_fresh_reminder above."""
+    from unittest.mock import patch
+
+    from sqlalchemy.ext.asyncio import AsyncSession as RealAsyncSession
+
+    from app.database import async_session_maker
+    from app.modules.agenda.service import AppointmentService
+
+    await _clinic_settings(db_session, test_clinic)
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+    original_revision = appointment.revision
+
+    real_execute = RealAsyncSession.execute
+    triggered = False
+
+    async def hooked_execute(self, statement, *args, **kwargs):
+        nonlocal triggered
+        compiled = str(statement).lower()
+        if not triggered and "patients" in compiled and "communication_messages" not in compiled:
+            triggered = True
+            async with async_session_maker() as other_db:
+                appt = await other_db.get(Appointment, appointment.id)
+                new_start = start + timedelta(hours=1)
+                await AppointmentService.update_appointment(
+                    other_db,
+                    appt,
+                    {"start_time": new_start, "end_time": new_start + timedelta(hours=1)},
+                    changed_by=None,
+                )
+                await other_db.commit()
+        return await real_execute(self, statement, *args, **kwargs)
+
+    with patch.object(RealAsyncSession, "execute", hooked_execute):
+        await process_appointment_reminders()
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    # No row carrying the stale (pre-reschedule) revision's dedup_key.
+    stale_key = f"appointment_reminder:{appointment.id}:{original_revision}"
+    assert all(r.dedup_key != stale_key for r in rows)

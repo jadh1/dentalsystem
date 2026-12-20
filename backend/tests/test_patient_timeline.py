@@ -110,7 +110,11 @@ async def test_on_appointment_scheduled_inserts_visit(
     entry = entries[0]
     assert entry.event_type == EventType.APPOINTMENT_SCHEDULED
     assert entry.event_category == "visit"
-    assert "Limpieza" in entry.title
+    # title is a frontend i18n key (GitHub #105 follow-up) — the treatment
+    # type is an interpolation param in event_data, not baked into the
+    # stored string.
+    assert entry.title == "patients.timeline.titles.appointmentScheduled"
+    assert entry.event_data["treatment"] == "Limpieza"
 
 
 @pytest.mark.asyncio
@@ -144,7 +148,8 @@ async def test_on_appointment_cancelled_inserts_visit(
     await timeline_events.on_appointment_cancelled(payload)
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
-    assert "cancelada" in entries[0].title.lower()
+    assert entries[0].title == "patients.timeline.titles.appointmentCancelled"
+    assert entries[0].event_data["treatment"] == "Endodoncia"
 
 
 @pytest.mark.asyncio
@@ -178,8 +183,12 @@ async def test_on_tooth_treatment_performed_inserts_treatment(
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
     assert entries[0].event_category == "treatment"
-    assert "Obturación" in entries[0].title
-    assert "16" in (entries[0].description or "")
+    assert entries[0].title == "patients.timeline.titles.treatmentPerformed"
+    assert entries[0].event_data["name"] == "Obturación"
+    # No separate description any more — the same tooth_numbers already
+    # render as their own meta chip in the frontend (GitHub #105 follow-up).
+    assert entries[0].description is None
+    assert entries[0].event_data["tooth_numbers"] == ["16", "17"]
 
 
 @pytest.mark.asyncio
@@ -211,7 +220,8 @@ async def test_on_plan_item_completed_inserts_treatment(
     await timeline_events.on_plan_item_completed(payload)
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
-    assert "Empaste 16" in entries[0].title
+    assert entries[0].title == "patients.timeline.titles.planItemCompleted"
+    assert entries[0].event_data["name"] == "Empaste 16"
 
 
 @pytest.mark.asyncio
@@ -243,7 +253,35 @@ async def test_on_budget_accepted_inserts_financial(
     await timeline_events.on_budget_accepted(payload)
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
-    assert "aceptado" in entries[0].title.lower()
+    assert entries[0].title == "patients.timeline.titles.budgetAccepted"
+    assert entries[0].event_data["number"] == "PRES-2026-0002"
+
+
+@pytest.mark.asyncio
+async def test_on_budget_reminder_sent_never_claims_delivery(
+    db_session: AsyncSession, test_clinic: Clinic, test_patient: Patient
+):
+    """GitHub #105 (DF-104): this fires the instant the milestone columns
+    are stamped — strictly before the separate `notifications` subscriber
+    even attempts to queue a message, let alone before it's actually
+    delivered, skipped, or fails. The title must never say "enviado"
+    (sent) for what is really only "triggered"."""
+    payload = {
+        **_base_payload(test_clinic, test_patient),
+        "budget_id": str(uuid4()),
+        "budget_number": "PRES-2026-0003",
+        "milestone_days": 7,
+        "sent_at": datetime.now(UTC).isoformat(),
+    }
+    await timeline_events.on_budget_reminder_sent(payload)
+    entries = await _entries_for(db_session, test_patient.id)
+    assert len(entries) == 1
+    # title is an i18n key (GitHub #105 follow-up) — asserting the key name
+    # itself never says "Sent" is the honest equivalent of the old
+    # literal-text "never says enviado" check.
+    assert entries[0].title == "patients.timeline.titles.budgetReminderRequested"
+    assert "sent" not in entries[0].title.lower()
+    assert entries[0].event_data["milestone_days"] == 7
 
 
 @pytest.mark.asyncio
@@ -275,7 +313,8 @@ async def test_on_invoice_paid_inserts_financial(
     await timeline_events.on_invoice_paid(payload)
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
-    assert "pagada" in entries[0].title.lower()
+    assert entries[0].title == "patients.timeline.titles.invoicePaid"
+    assert entries[0].event_data["number"] == "F-2026-0002"
 
 
 @pytest.mark.asyncio
@@ -294,7 +333,9 @@ async def test_on_notification_sent_inserts_communication(
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
     assert entries[0].event_category == "communication"
-    assert entries[0].title.startswith("Email enviado")
+    assert entries[0].title == "patients.timeline.titles.notificationSent"
+    assert entries[0].event_data["channel_label"] == "Email"
+    assert entries[0].event_data["subject"] == "Recordatorio de cita"
 
 
 @pytest.mark.asyncio
@@ -313,8 +354,11 @@ async def test_on_notification_sent_records_whatsapp(
     await timeline_events.on_notification_sent(payload)
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
-    assert entries[0].title == "WhatsApp enviado: budget_sent"
+    assert entries[0].title == "patients.timeline.titles.notificationSent"
     assert entries[0].event_data["channel"] == "whatsapp"
+    assert entries[0].event_data["channel_label"] == "WhatsApp"
+    # No explicit subject — falls back to the raw template_key.
+    assert entries[0].event_data["subject"] == "budget_sent"
 
 
 @pytest.mark.asyncio
@@ -367,7 +411,10 @@ async def test_on_document_uploaded_inserts_document(
     entries = await _entries_for(db_session, test_patient.id)
     assert len(entries) == 1
     assert entries[0].event_category == "document"
-    assert "Radiografía" in entries[0].title
+    assert entries[0].title == "patients.timeline.titles.documentUploaded"
+    # The document's own stored title is free text — never translated,
+    # passed straight through as an interpolation param.
+    assert entries[0].event_data["title"] == "Radiografía panorámica"
 
 
 # ---------------------------------------------------------------------------

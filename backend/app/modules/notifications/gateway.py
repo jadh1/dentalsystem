@@ -792,13 +792,33 @@ class NotificationGateway:
 
         appointment_id = (msg.context_data or {}).get("appointment_id")
         if appointment_id:
-            from app.modules.agenda.models import Appointment
+            from app.modules.agenda.models import TERMINAL_APPOINTMENT_STATUSES, Appointment
 
             appointment = (
-                await db.execute(select(Appointment).where(Appointment.id == appointment_id))
+                await db.execute(
+                    select(Appointment)
+                    .where(Appointment.id == appointment_id)
+                    # populate_existing=True (GitHub #122): if this session
+                    # already loaded this appointment earlier (e.g. a caller
+                    # sharing one long-lived session across a request and a
+                    # dispatch), SQLAlchemy's identity map would otherwise
+                    # return that same stale object instead of refreshing it
+                    # from this row — silently defeating this whole check.
+                    .execution_options(populate_existing=True)
+                )
             ).scalar_one_or_none()
-            if appointment is not None and appointment.start_time <= datetime.now(UTC):
-                return False, None, "appointment_deadline_passed"
+            if appointment is not None:
+                if appointment.start_time <= datetime.now(UTC):
+                    return False, None, "appointment_deadline_passed"
+                # GitHub #122 (DF-119): the deadline check alone doesn't
+                # catch a cancellation that landed well before the visit's
+                # own start_time — a second line of defense alongside
+                # tasks.py's own pre-enqueue recheck, for any reminder that
+                # slips through some other path. Only the terminal statuses
+                # block it — "confirmed"/"checked_in" are real, non-terminal
+                # transitions a scheduled visit still deserves a reminder for.
+                if appointment.status in TERMINAL_APPOINTMENT_STATUSES:
+                    return False, None, "appointment_no_longer_scheduled"
 
         resolved = await NotificationGateway._resolve_channel(
             db,
@@ -1101,6 +1121,7 @@ class NotificationGateway:
         from_address: str,
         body: str,
         patient_id: UUID | None = None,
+        ambiguous_candidate_ids: list[UUID] | None = None,
         provider_message_id: str | None = None,
         dedup_key: str | None = None,
         occurred_at: datetime | None = None,
@@ -1124,6 +1145,26 @@ class NotificationGateway:
         The concurrent-duplicate `IntegrityError` guard then re-raises
         instead of swallowing it, since there's no commit boundary here to
         roll back to — the caller's own `SAVEPOINT` handles that.
+
+        **``commit=False`` does NOT publish ``NOTIFICATION_REPLY_RECEIVED``
+        (fixed 2026-12-19, GitHub #120, DF-117).** `patient_timeline`'s own
+        subscriber for this event is deliberately own-session (ADR 0019) —
+        it opens its own session and commits a durable outbox row
+        immediately, independent of this call's caller. Publishing inline
+        here, before the caller's own wider transaction (the `SAVEPOINT`
+        this flush lives inside) has actually committed, let a crash or a
+        genuine error *after* this call but *before* the caller's outer
+        commit roll back the `CommunicationMessage` row while the timeline
+        entry it pointed to had already landed durably — an orphaned
+        timeline entry with no matching source message. The caller is
+        responsible for calling ``publish_reply_received(msg)`` itself,
+        once it knows its own outer transaction actually committed.
+
+        ``ambiguous_candidate_ids`` (GitHub #119, DF-116): when the
+        caller's own phone/address resolution
+        (``resolve_patient_by_phone``) found more than one candidate
+        patient, it passes ``patient_id=None`` *and* the candidate list
+        here — recorded for the unassigned inbox, never used to guess.
         """
         key = dedup_key or provider_message_id
         if key:
@@ -1139,6 +1180,7 @@ class NotificationGateway:
                 return None
 
         occurred = occurred_at or datetime.now(UTC)
+        opted_out = _is_opt_out_message(body)
         msg = CommunicationMessage(
             clinic_id=clinic_id,
             channel=channel,
@@ -1153,6 +1195,13 @@ class NotificationGateway:
             provider_message_id=provider_message_id,
             dedup_key=key,
             sent_at=occurred,
+            # Recorded regardless of whether patient_id resolved — an
+            # ambiguous/unknown sender's opt-out keyword must never be
+            # lost, just never guessed at (GitHub #119, DF-116).
+            is_opt_out_keyword=opted_out,
+            ambiguous_candidate_ids=(
+                [str(pid) for pid in ambiguous_candidate_ids] if ambiguous_candidate_ids else None
+            ),
         )
         db.add(msg)
         # Flush this insert immediately, before anything else touches the
@@ -1186,7 +1235,12 @@ class NotificationGateway:
         # consent flag is deliberately a hard block even under force_send,
         # so sending one more message after setting it would contradict the
         # rule this very code enforces for every other caller.
-        if patient_id and _is_opt_out_message(body):
+        #
+        # Only applied when `patient_id` actually resolved — an ambiguous
+        # or unknown sender's STOP is recorded (`is_opt_out_keyword` above)
+        # but never guessed onto an arbitrary patient; it's applied once a
+        # human (or `resolve_unassigned`) actually identifies who sent it.
+        if patient_id and opted_out:
             patient = await NotificationGateway._load_patient(db, clinic_id, patient_id)
             if patient is not None and not patient.do_not_contact:
                 patient.do_not_contact = True
@@ -1221,7 +1275,9 @@ class NotificationGateway:
             await db.execute(
                 update(NotificationPreference)
                 .where(NotificationPreference.id == prefs.id)
-                .values(last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred))
+                .values(
+                    last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred)
+                )
             )
         if commit:
             await db.commit()
@@ -1229,53 +1285,94 @@ class NotificationGateway:
             await db.flush()
         await db.refresh(msg)
 
-        await event_bus.publish(
-            EventType.NOTIFICATION_REPLY_RECEIVED,
-            {
-                "clinic_id": str(clinic_id),
-                "patient_id": str(patient_id) if patient_id else None,
-                "message_id": str(msg.id),
-                "channel": channel,
-                "from_address": from_address,
-                "reply_text": body,
-                "occurred_at": occurred.isoformat(),
-            },
-        )
+        if commit:
+            await NotificationGateway.publish_reply_received(msg)
         return msg
 
     @staticmethod
-    async def resolve_patient_by_phone(db: AsyncSession, clinic_id: UUID, phone: str):
-        """Resolve a clinic patient by phone, ignoring formatting.
+    async def publish_reply_received(msg: CommunicationMessage) -> None:
+        """Publish ``NOTIFICATION_REPLY_RECEIVED`` for an already-durable inbound row.
 
-        Exact match first, then a last-9-digits match so ``+34 600 11 22 33``
-        finds a patient stored as ``600112233``. Clinic-scoped.
+        Used internally by ``record_inbound_reply`` when ``commit=True``
+        (right after its own commit succeeds). A ``commit=False`` caller
+        (e.g. ``whatsapp_kapso.service.process_staged_events``, which runs
+        this inside a per-item `SAVEPOINT` of its own wider, batch-level
+        transaction) must call this itself, only once it knows its own
+        outer transaction has actually committed — see
+        ``record_inbound_reply``'s own docstring for why (GitHub #120).
+        """
+        await event_bus.publish(
+            EventType.NOTIFICATION_REPLY_RECEIVED,
+            {
+                "clinic_id": str(msg.clinic_id),
+                "patient_id": str(msg.patient_id) if msg.patient_id else None,
+                "message_id": str(msg.id),
+                "channel": msg.channel,
+                "from_address": msg.to_address,
+                "reply_text": msg.body_text,
+                "occurred_at": (msg.sent_at or msg.created_at).isoformat(),
+            },
+        )
+
+    @staticmethod
+    async def resolve_patient_by_phone(db: AsyncSession, clinic_id: UUID, phone: str) -> list:
+        """Resolve a clinic patient by phone, ignoring formatting. Clinic-scoped.
+
+        **Always returns a list — never a single guess** (GitHub #119,
+        DF-116). ``Patient.phone`` has no uniqueness constraint and never
+        should: a shared household/family line legitimately maps to more
+        than one real patient. The old version used ``scalar_one_or_none()``
+        for the exact match (raising `MultipleResultsFound` on a genuine
+        shared number) and ``.first()`` with no deterministic order for the
+        suffix fallback (silently picking an arbitrary patient on a
+        formatting-only collision) — both let an inbound reply land on the
+        wrong chart, flip the wrong patient's `do_not_contact`, or open a
+        reply window for the wrong person. Every caller must now handle
+        all three cases explicitly: ``[]`` (no match — genuinely unknown
+        sender), one element (unambiguous), or more than one (ambiguous —
+        must route to the unassigned inbox, never pick arbitrarily).
+
+        Exact match first; only when that finds *nothing* does a
+        last-9-digits match run so ``+34 600 11 22 33`` finds a patient
+        stored as ``600112233``. The two tiers are never merged — an exact
+        match (even an ambiguous one) is strictly more precise evidence
+        than a suffix collision, so a suffix match is only ever consulted
+        as a fallback, not added on top.
         """
         from app.modules.patients.models import Patient
 
         exact = (
-            await db.execute(
-                select(Patient).where(Patient.clinic_id == clinic_id, Patient.phone == phone)
+            (
+                await db.execute(
+                    select(Patient)
+                    .where(Patient.clinic_id == clinic_id, Patient.phone == phone)
+                    .order_by(Patient.id)
+                )
             )
-        ).scalar_one_or_none()
+            .scalars()
+            .all()
+        )
         if exact:
-            return exact
+            return list(exact)
 
         digits = re.sub(r"\D", "", phone or "")
         if len(digits) < 6:
-            return None
+            return []
         suffix = digits[-9:]
-        return (
+        return list(
             (
                 await db.execute(
-                    select(Patient).where(
+                    select(Patient)
+                    .where(
                         Patient.clinic_id == clinic_id,
                         Patient.phone.is_not(None),
                         func.regexp_replace(Patient.phone, r"\D", "", "g").like(f"%{suffix}"),
                     )
+                    .order_by(Patient.id)
                 )
             )
             .scalars()
-            .first()
+            .all()
         )
 
     # ------------------------------------------------------------------ helpers

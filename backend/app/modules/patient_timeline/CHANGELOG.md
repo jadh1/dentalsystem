@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- fix(GitHub #105, DF-104): `on_budget_reminder_sent` recorded "Recordatorio
+  enviado" (reminder *sent*) the instant `budget.workflow.send_reminder`
+  stamped its milestone-eligibility columns — strictly before
+  `notifications.handlers.on_budget_reminder_sent` (a separate subscriber to
+  the same event) even attempted to queue a message, let alone before it was
+  actually delivered, skipped (no contact, opted out, disabled channel), or
+  failed. A missing-contact patient's reminder vanished with zero trace on
+  the `notifications` side (see that module's own changelog) while this
+  module still claimed "sent" regardless. Retitled to "Recordatorio de
+  presupuesto solicitado" (requested/triggered, never a delivery claim) —
+  the real outcome already lands separately via the existing generic
+  `on_notification_sent`/`on_notification_failed` handlers below, tagged
+  `triggered_by_event="budget.reminder_sent"`.
+- fix (same ticket, broader follow-up, explicit product-owner authorization
+  2026-12-19): every title in this file was hardcoded Spanish display text
+  with no i18n at all — the frontend (`PatientTimeline.vue`) rendered
+  `entry.title` verbatim regardless of the viewer's selected language,
+  contradicting this product's English-default/English-Arabic-French
+  policy. All ~30 handlers now set `title` to a frontend i18n key under
+  `patients.timeline.titles.*` (`frontend/i18n/locales/{en,ar,fr}.json`,
+  fully translated; other locales carry a documented, dated partial-
+  translation exception in `frontend/tests/i18n/locale-parity.test.ts`,
+  same mechanism as every other recent translation batch) instead of
+  literal text; interpolation params live in the already-flexible
+  `event_data` dict. `description` is untouched — every current use
+  (`reply_text`, `error_message`, clinical-note excerpts, appointment
+  notes, the medical-update `summary`) is genuine freeform content
+  authored elsewhere, not this module's own boilerplate. See this file's
+  own module docstring for the full convention.
+
 - fix(GitHub #23, DF-22/CL-02): the B15 outbox design (below) already
   made the *apply* sweep robust, but the *enqueue* commit in
   `events._record()` had no retry at all — a single transient failure

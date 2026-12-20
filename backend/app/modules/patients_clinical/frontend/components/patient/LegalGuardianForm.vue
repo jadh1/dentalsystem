@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { LegalGuardian } from '~~/app/types'
+import type { PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 
 interface Props {
   modelValue: LegalGuardian | null | undefined
@@ -74,6 +75,15 @@ function clearGuardian() {
   localGuardian.value = { ...emptyGuardian }
   hasGuardian.value = false
 }
+
+// GitHub #139 (DF-138): same forwarding pattern as EmergencyContactForm.vue.
+// `readonly`/no-guardian both mean there's no editable PhoneInput to check.
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
+const isValid = computed(() => props.readonly || !hasGuardian.value || (phoneRef.value?.isValid ?? true))
+function markPhoneTouched() {
+  phoneRef.value?.markTouched()
+}
+defineExpose({ isValid, markPhoneTouched })
 </script>
 
 <template>
@@ -157,6 +167,7 @@ function clearGuardian() {
           </template>
           <template v-else>
             <PhoneInput
+              ref="phoneRef"
               v-model="localGuardian.phone"
               :placeholder="t('patients.legalGuardian.phonePlaceholder')"
             />

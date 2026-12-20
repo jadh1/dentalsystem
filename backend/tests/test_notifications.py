@@ -1049,7 +1049,10 @@ async def test_manual_send_whatsapp_with_approved_hsm_queues(
             clinic_id=test_clinic.id,
             channel="whatsapp",
             template_key="welcome",
-            locale="es",
+            # Matches notifications.service.DEFAULT_COMMUNICATION_LOCALE
+            # ("en", corrected 2026-12-19) — test_clinic sets no explicit
+            # communication_language.
+            locale="en",
             provider_template_name="hsm_welcome",
             provider_template_status="approved",
             is_system=False,

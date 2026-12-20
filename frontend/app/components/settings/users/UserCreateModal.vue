@@ -16,7 +16,7 @@ const emit = defineEmits<{ (e: 'update:open', v: boolean): void, (e: 'saved'): v
 const { t } = useI18n()
 const { formatDate } = useOrgDateTime()
 const toast = useToast()
-const { availableRoles, fetchAvailableRoles, createUser, createInviteLink } = useUsers()
+const { availableRoles, rolesFetchError, fetchAvailableRoles, createUser, createInviteLink } = useUsers()
 const { public: { productName } } = useRuntimeConfig()
 
 const isOpen = computed({
@@ -31,11 +31,23 @@ function isSystemRole(role: UserRole): boolean {
 // Custom role names are clinic-authored free text, same convention
 // RolesPage.vue already uses — only the 5 system roles have an i18n
 // key to translate (RBAC_FROM_DB, Phase 4 Batch 8).
+//
+// GitHub #144 (DF-143): `UserCreate` has no `department_id` field
+// (ADR 0046's documented gap — a brand-new membership always starts
+// unassigned), so a department-scoped role can never be assigned at
+// creation; the backend rejects it with a 422. Disabling the option
+// here surfaces that up front instead of letting the admin fill out
+// the whole form and submit before discovering it.
 const translatedRoles = computed(() =>
   availableRoles.value.map(role => ({
     value: role.value,
-    label: isSystemRole(role.value) ? t(`settings.roles.${role.value}`) : role.value
+    label: isSystemRole(role.value) ? t(`settings.roles.${role.value}`) : role.value,
+    disabled: role.department_id !== null
   }))
+)
+
+const hasDepartmentScopedRole = computed(() =>
+  availableRoles.value.some(role => role.department_id !== null)
 )
 
 const PROFESSIONAL_ROLES: UserRole[] = ['dentist', 'hygienist']
@@ -206,7 +218,18 @@ const expiresLabel = computed(() =>
             />
           </UFormField>
 
-          <UFormField :label="t('common.role')">
+          <UAlert
+            v-if="rolesFetchError"
+            color="error"
+            variant="soft"
+            :title="rolesFetchError"
+            :actions="[{ label: t('common.retry'), onClick: fetchAvailableRoles }]"
+          />
+
+          <UFormField
+            :label="t('common.role')"
+            :help="hasDepartmentScopedRole ? t('settings.departmentScopedRoleDisabledHelp') : undefined"
+          >
             <USelect
               v-model="role"
               :items="translatedRoles"

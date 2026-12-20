@@ -277,3 +277,88 @@ async def test_appointment_reminder_dispatch_after_appointment_started_is_skippe
     await db_session.refresh(msg)
     assert msg.status == "skipped"
     assert msg.error_message == "appointment_deadline_passed"
+
+
+@pytest.mark.asyncio
+async def test_appointment_cancelled_well_before_start_time_blocks_dispatch(
+    db_session, test_clinic, test_patient
+):
+    """GitHub #122 (DF-119): the deadline check alone misses a
+    cancellation that lands long before the visit's own start_time —
+    this is the second line of defense (tasks.py's own pre-enqueue
+    recheck is the first) for any reminder that reaches dispatch anyway."""
+    appointment = Appointment(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        professional_id=await _member_user_id(db_session, test_clinic),
+        start_time=datetime.now(UTC) + timedelta(hours=12),
+        end_time=datetime.now(UTC) + timedelta(hours=13),
+    )
+    db_session.add(appointment)
+    await db_session.commit()
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_reminder",
+        context={"appointment_id": str(appointment.id)},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg.status == "queued"
+
+    # Direct status mutation (same convention as the deadline-check test
+    # above), not a full AppointmentService.transition() call: that path
+    # already retracts a queued reminder synchronously via
+    # on_appointment_cancelled, which would make this test pass for the
+    # wrong reason. This exercises the gateway's OWN independent check —
+    # the backstop for a reminder that reaches dispatch despite the
+    # appointment no longer being scheduled, through any other path.
+    appointment.status = "cancelled"
+    await db_session.commit()
+
+    attempted = await NotificationGateway.dispatch_outbox(db_session)
+    assert attempted == 1
+    await db_session.refresh(msg)
+    assert msg.status == "skipped"
+    assert msg.error_message == "appointment_no_longer_scheduled"
+
+
+@pytest.mark.asyncio
+async def test_appointment_confirmed_before_dispatch_still_sends_the_reminder(
+    db_session, test_clinic, test_patient
+):
+    """ "confirmed" is a real, non-terminal transition a scheduled visit
+    can take (patient confirmed attendance) — it must never be treated
+    the same as a cancellation."""
+    appointment = Appointment(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        professional_id=await _member_user_id(db_session, test_clinic),
+        start_time=datetime.now(UTC) + timedelta(hours=12),
+        end_time=datetime.now(UTC) + timedelta(hours=13),
+    )
+    db_session.add(appointment)
+    await db_session.commit()
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_reminder",
+        context={"appointment_id": str(appointment.id)},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg.status == "queued"
+
+    from app.modules.agenda.service import AppointmentService
+
+    await AppointmentService.transition(db_session, appointment, "confirmed", changed_by=None)
+    await db_session.commit()
+
+    attempted = await NotificationGateway.dispatch_outbox(db_session)
+    assert attempted == 1
+    await db_session.refresh(msg)
+    assert msg.status != "skipped"

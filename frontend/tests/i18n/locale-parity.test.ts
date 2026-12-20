@@ -54,6 +54,11 @@ const OVERLAY_LOCALES = new Set(['pt-BR.json'])
 // the install/uninstall/upgrade/apply progress-verb labels shipped in
 // en/es only — translator review pending for the rest, same mechanism.
 const MODULES_PARTIAL_KEYS = new Set([
+  // GitHub #148 (DF-147): distinguish a genuine no-op install/upgrade
+  // from a real schedule, and surface a stale-list warning separately
+  // from a rejected mutation.
+  'settings.modules.toasts.noChanges',
+  'settings.modules.toasts.staleList',
   'settings.modules.restart.statusUnknown',
   'settings.modules.restart.inProgressDetail',
   'settings.modules.filterInstallStatus',
@@ -209,6 +214,11 @@ const B19_ROLE_MANAGEMENT_KEYS = new Set([
 const BATCH6_AND_10_ORGANIZATION_KEYS = new Set([
   'settings.roles.clinicWide',
   'settings.roles.departmentScopeHelp',
+  // GitHub #144 (DF-143): department-scoped role confinement in the
+  // user create/edit forms — same en/ar/fr-only shipping convention.
+  'settings.departmentScopedRoleDisabledHelp',
+  'settings.roleDepartmentMismatch',
+  'settings.errors.loadRoles',
   'settings.organization.title',
   'settings.organization.description',
   'settings.organization.newMember',
@@ -218,6 +228,11 @@ const BATCH6_AND_10_ORGANIZATION_KEYS = new Set([
   'settings.organization.noOrganization',
   'settings.organization.accessDenied',
   'settings.organization.noMembers',
+  // GitHub #146: translated org-member role labels/descriptions.
+  'settings.organization.roleName.org_admin',
+  'settings.organization.roleName.org_reporting_viewer',
+  'settings.organization.roleDescription.org_admin',
+  'settings.organization.roleDescription.org_reporting_viewer',
   'settings.organization.added',
   'settings.organization.saved',
   'settings.organization.removed',
@@ -232,6 +247,16 @@ const BATCH6_AND_10_ORGANIZATION_KEYS = new Set([
   'reports.organization.clinic',
   'reports.organization.noClinics',
   'reports.organization.noOrganization'
+])
+
+// GitHub #137 (DF-136): explicit unset-state prompts for three
+// previously placeholder-less selects (patient ID type, alcohol
+// history, organization secondary currency) — en/ar/fr only, same
+// convention as every set in this file.
+const DF137_DROPDOWN_UNSET_STATE_KEYS = new Set([
+  'patients.nationalIdTypeSelect',
+  'patients.medicalHistory.alcohol.notRecorded',
+  'settings.organizationFinancial.secondaryCurrencyPlaceholder'
 ])
 
 // Phase 4 Batch 4 (DepartmentsPage.vue) shipped en/ar/fr only — never
@@ -285,6 +310,11 @@ const BATCH3_SHARED_LOCATIONS_KEYS = new Set([
 const B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS = new Set([
   'settings.brandColor',
   'settings.brandColorHelp',
+  // GitHub #151 (DF-150): neutral "pick a color" affordance for the
+  // unset state, replacing a bare `<input type="color">` whose browser
+  // default (black) was indistinguishable from a deliberately-chosen
+  // black accent.
+  'settings.brandColorPick',
   'settings.agentApprovals.title',
   'settings.agentApprovals.description',
   'settings.agentApprovals.empty',
@@ -352,7 +382,54 @@ const INTEGRATION_HEALTH_KEYS = new Set([
   'settings.integrationHealth.state.degraded',
   'settings.integrationHealth.state.not_configured',
   'settings.integrationHealth.state.error',
-  'settings.integrationHealth.errors.fetchFailed'
+  'settings.integrationHealth.errors.fetchFailed',
+  // GitHub #112 (DF-111): channel title / reason_code description /
+  // count-badge label translation — en/ar/fr only, same mechanism as
+  // the rest of this set.
+  'settings.integrationHealth.channel.email',
+  'settings.integrationHealth.channel.whatsapp',
+  'settings.integrationHealth.channel.sms',
+  'settings.integrationHealth.channel.telephony',
+  'settings.integrationHealth.channel.calendar',
+  'settings.integrationHealth.channel.copilot',
+  'settings.integrationHealth.reasons.email_not_configured',
+  'settings.integrationHealth.reasons.email_failed_none_sent',
+  'settings.integrationHealth.reasons.email_degraded_failures',
+  'settings.integrationHealth.reasons.email_degraded_unverified',
+  'settings.integrationHealth.reasons.email_ok',
+  'settings.integrationHealth.reasons.telephony_not_configured',
+  'settings.integrationHealth.reasons.telephony_ok_no_calls_yet',
+  'settings.integrationHealth.reasons.telephony_ok_calls_logged',
+  'settings.integrationHealth.reasons.calendar_not_configured',
+  'settings.integrationHealth.reasons.calendar_error_none_connected',
+  'settings.integrationHealth.reasons.calendar_degraded_some_errored',
+  'settings.integrationHealth.reasons.calendar_ok',
+  'settings.integrationHealth.reasons.copilot_not_configured',
+  'settings.integrationHealth.reasons.copilot_degraded_usage_sync_failed',
+  'settings.integrationHealth.reasons.copilot_ok',
+  'settings.integrationHealth.reasons.sms_not_configured',
+  'settings.integrationHealth.reasons.sms_degraded_failures',
+  'settings.integrationHealth.reasons.sms_ok',
+  'settings.integrationHealth.reasons.integration_health_check_failed',
+  'settings.integrationHealth.counts.sent',
+  'settings.integrationHealth.counts.failed',
+  'settings.integrationHealth.counts.needs_manual_review',
+  'settings.integrationHealth.counts.delivered',
+  'settings.integrationHealth.counts.queued',
+  'settings.integrationHealth.counts.sending',
+  'settings.integrationHealth.counts.simulated',
+  'settings.integrationHealth.counts.skipped',
+  'settings.integrationHealth.counts.read',
+  'settings.integrationHealth.counts.delivery_failed',
+  'settings.integrationHealth.counts.bounced',
+  'settings.integrationHealth.counts.complained',
+  'settings.integrationHealth.counts.ringing',
+  'settings.integrationHealth.counts.answered',
+  'settings.integrationHealth.counts.ended',
+  'settings.integrationHealth.counts.missed',
+  'settings.integrationHealth.counts.connected',
+  'settings.integrationHealth.counts.error',
+  'settings.integrationHealth.counts.disconnected'
 ])
 
 // 2026-12-08: patient CSV/Excel import hardening (Tasks 4/9/10/11) shipped
@@ -420,6 +497,19 @@ const DEC06_CONFIRM_DIALOG_SYNC_KEYS = new Set([
 // as every other partial-translation batch above.
 const DF84_DELIVERY_FAILED_KEYS = new Set(['notifications.logsPage.status.delivery_failed'])
 
+// GitHub #105 (DF-104 follow-up, 2026-12-19): patient_timeline's event
+// titles were hardcoded Spanish text with no i18n at all; fixed to render
+// via frontend i18n keys under patients.timeline.titles.* (en/ar/fr fully
+// translated). The secondary locales below have no translator review
+// scheduled for this batch yet, same mechanism as every other partial-
+// translation batch in this file.
+const DF105_PATIENT_TIMELINE_TITLES_KEYS = new Set(['patients.timeline.titles.appointmentScheduled', 'patients.timeline.titles.appointmentScheduledGeneric', 'patients.timeline.titles.appointmentCompleted', 'patients.timeline.titles.appointmentCompletedGeneric', 'patients.timeline.titles.appointmentCancelled', 'patients.timeline.titles.appointmentCancelledGeneric', 'patients.timeline.titles.appointmentNoShow', 'patients.timeline.titles.appointmentNoShowGeneric', 'patients.timeline.titles.appointmentConfirmed', 'patients.timeline.titles.appointmentConfirmedGeneric', 'patients.timeline.titles.appointmentCheckedIn', 'patients.timeline.titles.appointmentCheckedInGeneric', 'patients.timeline.titles.appointmentInTreatment', 'patients.timeline.titles.appointmentInTreatmentGeneric', 'patients.timeline.titles.treatmentPerformed', 'patients.timeline.titles.treatmentPerformedGeneric', 'patients.timeline.titles.planCreated', 'patients.timeline.titles.planCreatedGeneric', 'patients.timeline.titles.planItemCompleted', 'patients.timeline.titles.planItemCompletedGeneric', 'patients.timeline.titles.budgetSent', 'patients.timeline.titles.budgetSentGeneric', 'patients.timeline.titles.budgetAccepted', 'patients.timeline.titles.budgetAcceptedGeneric', 'patients.timeline.titles.budgetRejected', 'patients.timeline.titles.budgetRejectedGeneric', 'patients.timeline.titles.budgetExpired', 'patients.timeline.titles.budgetExpiredGeneric', 'patients.timeline.titles.budgetRenegotiated', 'patients.timeline.titles.budgetViewed', 'patients.timeline.titles.budgetReminderRequested', 'patients.timeline.titles.budgetReminderRequestedGeneric', 'patients.timeline.titles.planConfirmed', 'patients.timeline.titles.planConfirmedGeneric', 'patients.timeline.titles.planClosed', 'patients.timeline.titles.planReactivated', 'patients.timeline.titles.invoiceIssued', 'patients.timeline.titles.invoiceIssuedGeneric', 'patients.timeline.titles.invoicePaid', 'patients.timeline.titles.invoicePaidGeneric', 'patients.timeline.titles.notificationSent', 'patients.timeline.titles.notificationSentNoSubject', 'patients.timeline.titles.notificationSentGenericChannel', 'patients.timeline.titles.notificationSentGeneric', 'patients.timeline.titles.notificationReplyReceived', 'patients.timeline.titles.notificationFailed', 'patients.timeline.titles.notificationFailedNoSubject', 'patients.timeline.titles.notificationFailedGenericChannel', 'patients.timeline.titles.notificationFailedGeneric', 'patients.timeline.titles.medicalUpdatedGeneric', 'patients.timeline.titles.documentUploaded', 'patients.timeline.titles.documentUploadedGeneric', 'patients.timeline.titles.photoUploadedXray', 'patients.timeline.titles.photoUploadedXrayGeneric', 'patients.timeline.titles.photoUploadedPhoto', 'patients.timeline.titles.photoUploadedPhotoGeneric', 'patients.timeline.titles.pairCreated', 'patients.timeline.titles.noteAdministrative', 'patients.timeline.titles.noteDiagnosis', 'patients.timeline.titles.noteTreatment', 'patients.timeline.titles.notePlan', 'patients.timeline.titles.noteGeneric', 'patients.timeline.titles.noteDiagnosisWithTooth', 'patients.timeline.titles.visitNoteUpdated', 'patients.timeline.titles.itemCompletedWithoutNote', 'patients.timeline.titles.itemCompletedWithoutNoteGeneric', 'patients.timeline.titles.prescriptionIssued', 'patients.timeline.titles.prescriptionCancelled', 'patients.timeline.titles.imagingStudyIndexed', 'patients.timeline.titles.orthoCaseCreated', 'patients.timeline.titles.orthoCaseStatusChanged', 'patients.timeline.titles.orthoControlRegistered'])
+
+// GitHub #119 (DF-116): the unassigned-communications-inbox UI shipped
+// en/ar/fr only — translator review pending for the rest, same
+// mechanism as DF105_PATIENT_TIMELINE_TITLES_KEYS above.
+const DF119_UNASSIGNED_INBOX_KEYS = new Set(['notifications.unassignedPage.title', 'notifications.unassignedPage.description', 'notifications.unassignedPage.empty', 'notifications.unassignedPage.assign', 'notifications.unassignedPage.dismiss', 'notifications.unassignedPage.assigned', 'notifications.unassignedPage.dismissed', 'notifications.unassignedPage.optOutBadge', 'notifications.unassignedPage.ambiguousBadge', 'notifications.unassignedPage.possiblySenders', 'notifications.unassignedPage.assignTitle', 'notifications.unassignedPage.pickCandidate', 'notifications.unassignedPage.searchLabel', 'notifications.unassignedPage.searchPlaceholder', 'notifications.unassignedPage.confirmAssign', 'notifications.unassignedPage.errors.fetchFailed', 'notifications.unassignedPage.errors.assignFailed', 'notifications.unassignedPage.errors.dismissFailed'])
+
 const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
   // GitHub #46 (DF-45): ar/fr were exempted from the business-category/
   // progress-verb batch (shipped en/es only) — but ar/fr are two of this
@@ -430,15 +520,15 @@ const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
   // fr.json and removing both from this map — MODULES_PARTIAL_KEYS stays
   // registered for the secondary locales below, where the policy allows
   // the gap.
-  'host/de.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/es.json': union(MODULES_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/hi.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/hu.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/it.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/pl.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/pt.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/ta.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS),
-  'host/te.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS)
+  'host/de.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF137_DROPDOWN_UNSET_STATE_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/es.json': union(MODULES_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/hi.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/hu.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/it.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/pl.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/pt.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/ta.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS),
+  'host/te.json': union(MODULES_PARTIAL_KEYS, DATE_PICKER_PARTIAL_KEYS, PASSWORD_RECOVERY_PARTIAL_KEYS, NOV20_HOST_UI_POLISH_KEYS, LOGO_AND_PHONE_INPUT_PARTIAL_KEYS, B34_NOTIFICATION_TYPES_KEYS, BATCH5_CLINIC_SWITCHER_KEYS, B19_ROLE_MANAGEMENT_KEYS, BATCH6_AND_10_ORGANIZATION_KEYS, BATCH4_DEPARTMENTS_KEYS, BATCH3_SHARED_LOCATIONS_KEYS, B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS, QUIET_HOURS_KEYS, EMAIL_VERIFICATION_KEYS, INTEGRATION_HEALTH_KEYS, PATIENT_IMPORT_UI_KEYS, PATIENT_XLSX_IMPORT_KEYS, PATIENT_DUPLICATE_REVIEW_KEYS, DEC06_CONFIRM_DIALOG_SYNC_KEYS, DF84_DELIVERY_FAILED_KEYS, DF105_PATIENT_TIMELINE_TITLES_KEYS, DF119_UNASSIGNED_INBOX_KEYS)
 }
 
 // 2026-11-20: the same UI-polish pass touched a batch of module layers
@@ -622,6 +712,22 @@ for (const localeFile of NOV20_MODULE_PARTIAL_LOCALES) {
   PARTIAL_TRANSLATION_EXCEPTIONS[key] = union(
     PARTIAL_TRANSLATION_EXCEPTIONS[key] ?? new Set(),
     DF81_ACTIVITY_JOURNAL_PARTIAL_KEYS
+  )
+}
+
+// GitHub #140 (DF-139): the orthodontics plan-link picker's new loading/
+// error/empty-state prompts shipped en/ar/fr only, same policy as above.
+const DF139_ORTHO_PLAN_ITEM_PARTIAL_KEYS = new Set([
+  'orthodontics.plan.selectItem',
+  'orthodontics.plan.loadingItems',
+  'orthodontics.plan.loadItemsFailed',
+  'orthodontics.plan.noItems'
+])
+for (const localeFile of NOV20_MODULE_PARTIAL_LOCALES) {
+  const key = `orthodontics/${localeFile}`
+  PARTIAL_TRANSLATION_EXCEPTIONS[key] = union(
+    PARTIAL_TRANSLATION_EXCEPTIONS[key] ?? new Set(),
+    DF139_ORTHO_PLAN_ITEM_PARTIAL_KEYS
   )
 }
 

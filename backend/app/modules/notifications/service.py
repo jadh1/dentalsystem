@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,9 +23,21 @@ from .models import (
 )
 
 # Default locale used for patient-facing communications when neither a
-# clinic preference nor a patient preference is set. Matches the
-# project's primary user base (Spain).
-DEFAULT_COMMUNICATION_LOCALE = "es"
+# clinic preference nor a patient preference is set.
+#
+# Corrected 2026-12-19: this was "es", on the stale assumption that
+# Spain was the project's primary user base. Root CLAUDE.md's own
+# standing correction ("Default UI language is English, not Spanish")
+# already applies this project-wide for UI copy; budget's PDF locale
+# fallback was independently fixed the same way for issue #485
+# ("English is the fallback for a locale we have not translated yet").
+# This constant was the one place that correction never reached —
+# a clinic with no `communication_language` set defaulted every
+# patient-facing email to Spanish regardless of the clinic's actual
+# locale. English is the correct default absent any clinic/patient
+# preference; the clinic's own setting (read above this constant in
+# the resolution order) always wins when present.
+DEFAULT_COMMUNICATION_LOCALE = "en"
 
 # Locale strings for NotificationService.test_email_connection (GitHub #31,
 # DF-30 · A1c-L). Same per-locale-dict shape as payments.receipt._LABELS.
@@ -935,6 +947,26 @@ class NotificationService:
         clinic-scoped so two admins (or an admin racing a scheduler tick
         that somehow still holds the row) cannot both resolve the same
         ambiguous send differently.
+
+        GitHub #127 (DF-123): a row only ever reaches ``needs_manual_
+        review`` via ``recover_stuck_sending`` — i.e. it crashed *after*
+        ``_dispatch_one`` had already committed ``attempts += 1`` for
+        that attempt, but before the network call's own terminal-status
+        commit. If that crashed attempt was the row's last allowed one
+        (``attempts == max_attempts``), requeuing used to leave
+        ``attempts`` untouched — ``dispatch_outbox``'s own ``attempts <
+        max_attempts`` selection guard then excludes the row forever, so
+        it sits ``queued`` in the UI (and to a confused operator) while
+        never actually being picked up again. A human has just
+        explicitly confirmed, by name and timestamp
+        (``resolved_by_user_id``/``resolved_at``/``resolution_action``,
+        set below), that this specific attempt never left the building —
+        that confirmation is itself the audit trail justifying exactly
+        one more real attempt, so ``attempts`` is clamped down by at most
+        one (never increased, never reset to 0) to guarantee the next
+        tick can select it. A row resolved before exhausting its budget
+        (e.g. attempt 4 of 5) is untouched — it already had room and gets
+        no bonus attempt from this path.
         """
         if action not in ("confirmed_sent", "confirmed_not_sent_requeued"):
             raise ValueError(f"unknown resolution action: {action}")
@@ -965,6 +997,163 @@ class NotificationService:
             msg.status = "queued"
             msg.next_attempt_at = datetime.now(UTC)
             msg.error_message = None
+            # Grant exactly one more real attempt when the crashed send
+            # had already exhausted the budget — never more than one,
+            # never for a row that still had room of its own.
+            if msg.attempts >= msg.max_attempts:
+                msg.attempts = msg.max_attempts - 1
+        await db.commit()
+        await db.refresh(msg)
+        return msg
+
+    # ========================================================================
+    # Unassigned inbox (GitHub #119, DF-116)
+    # ========================================================================
+
+    @staticmethod
+    async def list_unassigned_messages(
+        db: AsyncSession,
+        clinic_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[CommunicationMessage], int]:
+        """Clinic-scoped inbound replies never attributed to a patient —
+        either genuinely unknown senders or ones ambiguous across more
+        than one patient (``ambiguous_candidate_ids`` set). Excludes
+        ``dismissed`` rows (staff already reviewed and closed them out).
+        Newest first, same shape as :meth:`list_logs`.
+        """
+        conditions = [
+            CommunicationMessage.clinic_id == clinic_id,
+            CommunicationMessage.direction == "inbound",
+            CommunicationMessage.patient_id.is_(None),
+            CommunicationMessage.status != "dismissed",
+        ]
+
+        count_query = select(func.count()).select_from(CommunicationMessage)
+        for condition in conditions:
+            count_query = count_query.where(condition)
+        total = (await db.execute(count_query)).scalar() or 0
+
+        query = select(CommunicationMessage).order_by(
+            CommunicationMessage.created_at.desc(), CommunicationMessage.id
+        )
+        for condition in conditions:
+            query = query.where(condition)
+        query = query.offset((page - 1) * page_size).limit(page_size)
+        items = list((await db.execute(query)).scalars().all())
+
+        return items, total
+
+    @staticmethod
+    async def assign_unassigned_message(
+        db: AsyncSession,
+        clinic_id: UUID,
+        message_id: UUID,
+        patient_id: UUID,
+        assigned_by_user_id: UUID,
+    ) -> CommunicationMessage:
+        """A human has identified who an ambiguous/unknown inbound reply
+        actually came from. Row-locked and clinic-scoped (mirrors
+        ``resolve_manual_review``'s own concurrency-safety shape) so two
+        staff cannot assign the same message to two different patients.
+
+        Sets ``patient_id`` (so the message now appears in that patient's
+        own conversation thread/timeline, same as if it had resolved
+        unambiguously at ingestion), opens the 24h session window, and —
+        only now that the sender is actually known — applies
+        ``do_not_contact`` if the original body was an opt-out keyword
+        (``is_opt_out_keyword``, recorded at ingestion but never guessed
+        onto a patient until this point). Publishes
+        ``NOTIFICATION_REPLY_RECEIVED`` so the timeline records it
+        retroactively, dated by the message's own ``sent_at`` — not the
+        (possibly much later) moment it was assigned.
+        """
+        from app.modules.patients.models import Patient
+
+        msg = (
+            await db.execute(
+                select(CommunicationMessage)
+                .where(
+                    CommunicationMessage.id == message_id,
+                    CommunicationMessage.clinic_id == clinic_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if msg is None:
+            raise LookupError("message not found for this clinic")
+        if msg.direction != "inbound" or msg.patient_id is not None:
+            raise ValueError("message is not an unassigned inbound reply")
+
+        patient = (
+            await db.execute(
+                select(Patient).where(Patient.id == patient_id, Patient.clinic_id == clinic_id)
+            )
+        ).scalar_one_or_none()
+        if patient is None:
+            raise LookupError("patient not found for this clinic")
+
+        msg.patient_id = patient.id
+        msg.assigned_by_user_id = assigned_by_user_id
+        msg.assigned_at = datetime.now(UTC)
+
+        if msg.is_opt_out_keyword and not patient.do_not_contact:
+            patient.do_not_contact = True
+            logger.info(
+                "patient %s opted out via a previously-unassigned inbound message, "
+                "applied on assignment",
+                patient.id,
+            )
+
+        prefs = await NotificationService.get_or_create_patient_preferences(
+            db, clinic_id, patient.id, commit=False
+        )
+        occurred = msg.sent_at or msg.created_at
+        await db.execute(
+            update(NotificationPreference)
+            .where(NotificationPreference.id == prefs.id)
+            .values(last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred))
+        )
+        await db.commit()
+        await db.refresh(msg)
+
+        from app.modules.notifications.gateway import NotificationGateway
+
+        await NotificationGateway.publish_reply_received(msg)
+        return msg
+
+    @staticmethod
+    async def dismiss_unassigned_message(
+        db: AsyncSession,
+        clinic_id: UUID,
+        message_id: UUID,
+        dismissed_by_user_id: UUID,
+    ) -> CommunicationMessage:
+        """Staff reviewed an unassigned message and determined it will
+        never be assignable (wrong number, spam, a one-off misdial) —
+        removes it from the inbox without guessing a patient. Never
+        deletes the row: it stays the audit record of what arrived."""
+        msg = (
+            await db.execute(
+                select(CommunicationMessage)
+                .where(
+                    CommunicationMessage.id == message_id,
+                    CommunicationMessage.clinic_id == clinic_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if msg is None:
+            raise LookupError("message not found for this clinic")
+        if msg.direction != "inbound" or msg.patient_id is not None:
+            raise ValueError("message is not an unassigned inbound reply")
+
+        msg.status = "dismissed"
+        msg.assigned_by_user_id = dismissed_by_user_id
+        msg.assigned_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(msg)
         return msg
@@ -976,22 +1165,62 @@ class NotificationService:
         patient_id: UUID,
         channel: str | None = None,
         limit: int = 200,
-    ) -> list[CommunicationMessage]:
-        """Return a patient's message thread (inbound + outbound) in order."""
+        before_id: UUID | None = None,
+    ) -> tuple[list[CommunicationMessage], bool]:
+        """Return one page of a patient's message thread (inbound +
+        outbound), oldest-first within the page, plus whether an older
+        page exists.
+
+        GitHub #128 (DF-124): the old unconditional ``ORDER BY
+        created_at ASC LIMIT`` always returned the SAME oldest ``limit``
+        messages for a thread past that size — the newest activity in a
+        long-running conversation was permanently unreachable, with no
+        way to page further. Pagination now walks backward from the
+        newest message: no ``before_id`` returns the latest ``limit``
+        messages (so recent activity is reachable by default); passing
+        the id of the oldest message already seen fetches the next page
+        further into history. ``(created_at, id)`` is the deterministic
+        cursor — ``id`` breaks ties between messages sharing a timestamp,
+        which a plain ``created_at`` cursor alone could skip or repeat.
+        """
         conditions = [
             CommunicationMessage.clinic_id == clinic_id,
             CommunicationMessage.patient_id == patient_id,
         ]
         if channel:
             conditions.append(CommunicationMessage.channel == channel)
+
+        if before_id is not None:
+            anchor = await db.get(CommunicationMessage, before_id)
+            if (
+                anchor is not None
+                and anchor.clinic_id == clinic_id
+                and anchor.patient_id == patient_id
+            ):
+                conditions.append(
+                    or_(
+                        CommunicationMessage.created_at < anchor.created_at,
+                        and_(
+                            CommunicationMessage.created_at == anchor.created_at,
+                            CommunicationMessage.id < anchor.id,
+                        ),
+                    )
+                )
+
+        # Fetch one extra row to learn whether an older page exists
+        # without a second COUNT query.
         query = (
             select(CommunicationMessage)
             .where(*conditions)
-            .order_by(CommunicationMessage.created_at.asc())
-            .limit(limit)
+            .order_by(CommunicationMessage.created_at.desc(), CommunicationMessage.id.desc())
+            .limit(limit + 1)
         )
         result = await db.execute(query)
-        return list(result.scalars().all())
+        rows = list(result.scalars().all())
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        page.reverse()  # chronological (oldest-first) within the page
+        return page, has_more
 
     # ========================================================================
     # Consent gate (used by the gateway)

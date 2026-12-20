@@ -6,40 +6,24 @@
  * in 4 places (AppointmentCalendar/DailyView/MobileTimeline,
  * ProfessionalsStrip), so any admin-picked colour lighter than mid-tone
  * (axe-core measured 3.67:1 on one seeded professional colour, a
- * Tailwind blue-500) fails contrast. Computes WCAG relative luminance
- * for both white and this app's established dark token
- * (`--color-primary-solid-text`, already proven ≥6.8:1 against every
- * brand colour) and returns whichever wins against the given
- * background — same approach browsers' own devtools contrast checkers
- * use, not a guess.
+ * Tailwind blue-500) fails contrast.
+ *
+ * GitHub #133 (DF-129): this used to be an independent, hand-rolled
+ * copy of the same relative-luminance math as the host's
+ * `readableTextColor` (`~~/app/composables/useReadableTextColor`), but
+ * picked "whichever of white/dark-token wins" rather than "whichever
+ * actually clears 4.5:1" — with no further fallback once neither did.
+ * For a purple professional colour (`#8b5cf6`), BOTH white (4.23:1) and
+ * the dark token (4.46:1) undershoot 4.5:1, so the old "pick the
+ * winner" logic returned the dark token anyway, still failing
+ * (confirmed live: axe-core measured 4.45:1 on the Schedule page's
+ * professional-initials avatar). The host's helper already fixed this
+ * exact bug class for a different call site (GitHub #136, QA-LIVE-4):
+ * fall through to pure black, which provably clears 4.5:1 across the
+ * entire luminance band where both white and the near-black token
+ * undershoot. Delegating here instead of re-deriving the fix keeps the
+ * two copies from drifting apart again.
  */
-function relativeLuminance(hex: string): number | null {
-  const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(hex.trim())
-  if (!m) return null
-  let value = m[1]!
-  if (value.length === 3) {
-    value = value.split('').map(c => c + c).join('')
-  }
-  const r = Number.parseInt(value.slice(0, 2), 16) / 255
-  const g = Number.parseInt(value.slice(2, 4), 16) / 255
-  const b = Number.parseInt(value.slice(4, 6), 16) / 255
-  const channel = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-}
-
-const WHITE_LUMINANCE = 1
-const DARK_TOKEN_LUMINANCE = 0.005606 // --color-primary-solid-text, #0F1116
-
-function contrastRatio(l1: number, l2: number): number {
-  const [lighter, darker] = l1 > l2 ? [l1, l2] : [l2, l1]
-  return (lighter + 0.05) / (darker + 0.05)
-}
-
-/** Returns the CSS colour value (white or the dark token) to use as text over `bgHex`. */
 export function useContrastText(bgHex: string | null | undefined): string {
-  const bgLuminance = bgHex ? relativeLuminance(bgHex) : null
-  if (bgLuminance === null) return '#ffffff' // unparseable — keep prior behaviour
-  const whiteContrast = contrastRatio(WHITE_LUMINANCE, bgLuminance)
-  const darkContrast = contrastRatio(DARK_TOKEN_LUMINANCE, bgLuminance)
-  return darkContrast > whiteContrast ? 'var(--color-primary-solid-text)' : '#ffffff'
+  return readableTextColor(bgHex)
 }

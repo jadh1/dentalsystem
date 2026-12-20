@@ -42,14 +42,19 @@ async def telephony_integration_health(
     counts = {status: count for status, count in rows}
     last_activity_at = settings.last_event_at if settings is not None else None
 
+    reason_params: dict[str, str | int] | None = None
     if not configured:
         state = "not_configured"
+        reason_code = "telephony.not_configured"
         detail = "Telephony is not configured for this clinic."
     elif last_activity_at is None:
         state = "ok"
+        reason_code = "telephony.ok_no_calls_yet"
         detail = "Configured; no calls received yet."
     else:
         state = "ok"
+        reason_code = "telephony.ok_calls_logged"
+        reason_params = {"count": sum(counts.values())}
         detail = f"{sum(counts.values())} call(s) logged in the last 7 days."
 
     return IntegrationHealthStatus(
@@ -59,6 +64,8 @@ async def telephony_integration_health(
         configured=configured,
         verified=None,
         detail=detail,
+        reason_code=reason_code,
+        reason_params=reason_params,
         last_activity_at=last_activity_at,
         counts=counts or None,
     )

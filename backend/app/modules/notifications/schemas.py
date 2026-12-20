@@ -81,7 +81,9 @@ class NotificationPreferenceBase(BaseModel):
     sms_enabled: bool = True
     push_enabled: bool = True
     preferences: dict = Field(default_factory=default_type_preferences)
-    preferred_locale: str = Field(default="es", max_length=5)
+    # Corrected 2026-12-19: was "es" — matches
+    # notifications.service.DEFAULT_COMMUNICATION_LOCALE ("en").
+    preferred_locale: str = Field(default="en", max_length=5)
 
 
 class NotificationPreferenceCreate(NotificationPreferenceBase):
@@ -307,6 +309,18 @@ class ConversationMessageResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ConversationPageResponse(BaseModel):
+    """One cursor page of a patient conversation thread (GitHub #128).
+
+    ``has_more`` is true when an older page exists — the client pages
+    further into history by passing the id of the oldest message in
+    ``messages`` as the next request's ``before_id``.
+    """
+
+    messages: list[ConversationMessageResponse]
+    has_more: bool
+
+
 class ConversationReplyRequest(BaseModel):
     """Free-form reply to a patient within the channel's session window."""
 
@@ -439,6 +453,46 @@ class ResolveManualReviewRequest(BaseModel):
             "not go out — requeue it on its original channel."
         ),
     )
+
+
+# ============================================================================
+# Unassigned Inbox Schemas (GitHub #119, DF-116)
+# ============================================================================
+
+
+class UnassignedCandidateResponse(BaseModel):
+    """One ambiguous candidate — enough to tell two same-number patients
+    apart in the UI without a second round-trip."""
+
+    id: UUID
+    first_name: str
+    last_name: str
+
+    model_config = {"from_attributes": True}
+
+
+class UnassignedMessageResponse(BaseModel):
+    """An inbound reply never attributed to a patient — either no match
+    at all, or ambiguous across more than one (``candidates`` non-empty).
+    """
+
+    id: UUID
+    clinic_id: UUID
+    channel: str
+    to_address: str
+    body_text: str | None
+    is_opt_out_keyword: bool
+    candidates: list[UnassignedCandidateResponse] = Field(default_factory=list)
+    created_at: datetime
+    sent_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class AssignUnassignedMessageRequest(BaseModel):
+    """Staff has identified who an unassigned inbound reply came from."""
+
+    patient_id: UUID
 
 
 # ============================================================================

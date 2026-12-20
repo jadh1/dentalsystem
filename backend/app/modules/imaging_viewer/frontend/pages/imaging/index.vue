@@ -24,22 +24,42 @@ const selectedId = ref<string | null>(null)
 const patientId = computed(() => String(route.query.patient_id ?? ''))
 
 interface PatientOption { label: string, value: string }
+// Transient, search-driven results only — never the source of truth for
+// the currently selected patient's label (see `selectedPatientOption`
+// below). GitHub #141 (DF-140): a fresh search's 20 results can easily
+// exclude the already-selected patient; if that selection's own option
+// isn't kept somewhere else, Nuxt UI's `USelectMenu` has nothing to
+// resolve the model value against and falls back to rendering the raw
+// id string.
 const patientOptions = ref<PatientOption[]>([])
+// The one option that must always resolve `patientId`'s label, kept
+// independent of whatever the live search currently returns. `null`
+// while no patient is selected or its name hasn't resolved yet.
+const selectedPatientOption = ref<PatientOption | null>(null)
 const resolvingPatient = ref(false)
 const canListPatients = computed(() => can(PERMISSIONS.patients.read))
 
+// Request-sequencing guards (#141): typing quickly, or a route change
+// landing mid-search, must never let an older response overwrite a
+// newer one.
+let searchRequestId = 0
+let resolveRequestId = 0
+
 async function searchPatients(term: string) {
   if (!canListPatients.value) return
+  const requestId = ++searchRequestId
   try {
     const res = await api.get<PaginatedResponse<{ id: string, first_name: string, last_name: string }>>(
       '/api/v1/patients',
       { query: { search: term || undefined, page: 1, page_size: 20 }, errorToast: false }
     )
+    if (requestId !== searchRequestId) return // superseded by a later search
     patientOptions.value = res.data.map(p => ({
       label: `${p.last_name}, ${p.first_name}`,
       value: p.id
     }))
   } catch {
+    if (requestId !== searchRequestId) return
     patientOptions.value = []
   }
 }
@@ -53,32 +73,64 @@ onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
 })
 
+// `items` the select actually renders: the live search results, plus
+// the selected option whenever it isn't already among them (deduped by
+// id) — so the trigger can always resolve a real label for `patientId`,
+// regardless of what the current search term turned up.
+const displayedPatientOptions = computed(() => {
+  const selected = selectedPatientOption.value
+  if (!selected || patientOptions.value.some(o => o.value === selected.value)) {
+    return patientOptions.value
+  }
+  return [selected, ...patientOptions.value]
+})
+
 async function resolvePickedName(id: string) {
   resolvingPatient.value = true
+  const requestId = ++resolveRequestId
   try {
     const res = await api.get<ApiResponse<{ id: string, first_name: string, last_name: string }>>(
       `/api/v1/patients/${id}`,
       { errorToast: false }
     )
-    patientOptions.value = [{
+    if (requestId !== resolveRequestId) return // superseded by a later navigation
+    selectedPatientOption.value = {
       label: `${res.data.last_name}, ${res.data.first_name}`,
       value: res.data.id
-    }]
+    }
   } catch {
+    if (requestId !== resolveRequestId) return
     // Never render the raw id as a label: an unresolvable ?patient_id=
     // shows a human-readable fallback instead.
-    patientOptions.value = [{ label: t('imagingViewer.list.unknownPatient'), value: id }]
+    selectedPatientOption.value = { label: t('imagingViewer.list.unknownPatient'), value: id }
   } finally {
-    resolvingPatient.value = false
+    if (requestId === resolveRequestId) resolvingPatient.value = false
   }
 }
 
 function pickPatient(id: string | undefined) {
+  // Reflect the pick immediately from what's already on screen — the
+  // `patientId` watch below still re-resolves it from the server, but
+  // this avoids a flash of "unknown patient" while that request is
+  // in flight.
+  selectedPatientOption.value = id
+    ? (displayedPatientOptions.value.find(o => o.value === id) ?? null)
+    : null
   void router.replace({ query: { ...route.query, patient_id: id || undefined } })
 }
 
 if (patientId.value) void resolvePickedName(patientId.value)
 else void searchPatients('')
+
+// GitHub #141: the old code only resolved the label once, at setup —
+// navigating between `?patient_id=` values (back/forward, or any other
+// in-page navigation) left the previous patient's name on screen, or a
+// raw id once a search had already replaced `patientOptions`. Every
+// route change now re-resolves it the same way initial load does.
+watch(patientId, (id) => {
+  if (id) void resolvePickedName(id)
+  else selectedPatientOption.value = null
+})
 
 const queue = ref<RvgImport[]>([])
 const queueTotal = ref(0)
@@ -356,7 +408,7 @@ onMounted(() => {
       <USelectMenu
         v-if="canListPatients"
         :model-value="resolvingPatient ? undefined : (patientId || undefined)"
-        :items="patientOptions"
+        :items="displayedPatientOptions"
         :loading="resolvingPatient"
         value-key="value"
         :placeholder="t('imagingViewer.list.pickPatient')"

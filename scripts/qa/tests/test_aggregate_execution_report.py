@@ -15,6 +15,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aggregate_execution_report import (  # noqa: E402
@@ -23,13 +25,14 @@ from aggregate_execution_report import (  # noqa: E402
     build_backend_suite,
     build_simple_suite,
     dedupe_junit_tests,
-    main,
+    main as aggregate_main,
     parse_junit,
     parse_playwright,
     parse_pyright,
     parse_sarif,
     parse_vitest,
 )
+from render_dashboard import main as render_main  # noqa: E402
 
 JUNIT_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
 <testsuites><testsuite name="pytest" tests="{count}">
@@ -113,8 +116,9 @@ def test_parse_vitest_basic(tmp_path):
             }
         )
     )
-    tests = parse_vitest(p)
+    tests, errors = parse_vitest(p)
     assert len(tests) == 2
+    assert errors == []
 
 
 def test_parse_playwright_retries_recorded_not_duplicated(tmp_path):
@@ -148,10 +152,11 @@ def test_parse_playwright_retries_recorded_not_duplicated(tmp_path):
             }
         )
     )
-    tests = parse_playwright(p)
+    tests, errors = parse_playwright(p)
     assert len(tests) == 1
     assert tests[0]["status"] == "passed"
     assert tests[0]["retries"] == 2
+    assert errors == []
 
 
 # ------------------------------------------------------- dedup / shards
@@ -282,16 +287,17 @@ def test_parse_sarif_maps_error_results_to_failed(tmp_path):
     }
     path = tmp_path / "x.sarif"
     path.write_text(json.dumps(sarif))
-    tests = parse_sarif(path)
+    tests, errors = parse_sarif(path)
     assert tests[0] == {"name": "R1 @ a.py:10", "status": "failed", "duration_s": 0.0}
     assert tests[1]["status"] == "skipped"
+    assert errors == []
 
 
 def test_parse_sarif_result_with_no_location_falls_back(tmp_path):
     sarif = {"runs": [{"results": [{"ruleId": "R3", "level": "error", "locations": []}]}]}
     path = tmp_path / "x.sarif"
     path.write_text(json.dumps(sarif))
-    tests = parse_sarif(path)
+    tests, _ = parse_sarif(path)
     assert tests[0]["name"] == "R3 @ ?:0"
 
 
@@ -315,10 +321,11 @@ def test_parse_pyright_maps_error_severity_to_failed(tmp_path):
     }
     path = tmp_path / "pyright.json"
     path.write_text(json.dumps(report))
-    tests = parse_pyright(path)
+    tests, errors = parse_pyright(path)
     assert tests[0]["status"] == "failed"
     assert tests[0]["name"] == "reportGeneralTypeIssues @ x.py:10"
     assert tests[1]["status"] == "skipped"
+    assert errors == []
 
 
 def test_expected_suites_now_includes_security_and_typecheck_and_a11y():
@@ -326,7 +333,7 @@ def test_expected_suites_now_includes_security_and_typecheck_and_a11y():
         "backend_pytest",
         "frontend_vitest",
         "frontend_playwright",
-        "frontend_playwright_a11y",
+        "frontend_accessibility",
         "security_semgrep",
         "security_trivy",
         "typecheck_pyright",
@@ -338,7 +345,7 @@ def test_every_suite_category_key_matches_expected_suites():
 
 
 def test_a11y_is_categorized_as_test_not_a_separate_domain():
-    assert SUITE_CATEGORY["frontend_playwright_a11y"] == "test"
+    assert SUITE_CATEGORY["frontend_accessibility"] == "test"
     assert SUITE_CATEGORY["security_semgrep"] == "security"
     assert SUITE_CATEGORY["security_trivy"] == "security"
     assert SUITE_CATEGORY["typecheck_pyright"] == "typecheck"
@@ -347,10 +354,10 @@ def test_a11y_is_categorized_as_test_not_a_separate_domain():
 def test_main_wires_new_suites_as_not_executed_when_absent(tmp_path, monkeypatch):
     out = tmp_path / "execution.json"
     monkeypatch.setattr(sys, "argv", ["prog", "--out", str(out)])
-    main()
+    aggregate_main()
     report = json.loads(out.read_text())
     for name in (
-        "frontend_playwright_a11y",
+        "frontend_accessibility",
         "security_semgrep",
         "security_trivy",
         "typecheck_pyright",
@@ -378,8 +385,359 @@ def test_main_ingests_a_pyright_report_into_the_typecheck_category(tmp_path, mon
     )
     out = tmp_path / "execution.json"
     monkeypatch.setattr(sys, "argv", ["prog", "--pyright", str(pyright_path), "--out", str(out)])
-    main()
+    aggregate_main()
     report = json.loads(out.read_text())
     assert report["suites"]["typecheck_pyright"]["status"] == "ok"
     assert report["suites"]["typecheck_pyright"]["category"] == "typecheck"
     assert report["suites"]["typecheck_pyright"]["failed"] == 1
+
+# ------------------------------- runner-level failures outside individual
+# ------------------------------- test results (GitHub #134, DF-130)
+#
+# Before this fix, a runner-level problem that wasn't attached to any
+# individual test record — a Vitest file that crashed before producing any
+# assertion, a Playwright worker that was interrupted mid-test, a global
+# setup error in Playwright's own top-level `errors[]`, or a valid-JSON
+# report simply missing the collection this script reads — was invisible:
+# it either silently dropped out of the counts (contributing nothing, no
+# warning) or got miscategorized as a harmless "skipped"/"empty" result.
+# These four tests are exactly the ticket's acceptance-criteria scenarios.
+
+
+def test_vitest_global_level_oddity_does_not_hide_a_real_passing_test(tmp_path):
+    # "a passed test plus a global error" — Playwright's shape, covered by
+    # the mirror test below for parse_playwright; this one is the Vitest
+    # side of the same principle: a passing assertion in one file must
+    # survive even though this suite overall also recorded a problem.
+    p = tmp_path / "v.json"
+    p.write_text(
+        json.dumps(
+            {
+                "success": True,
+                "testResults": [
+                    {
+                        "name": "ok.test.ts",
+                        "status": "passed",
+                        "assertionResults": [
+                            {"title": "renders", "status": "passed", "duration": 5},
+                        ],
+                    }
+                ],
+            }
+        )
+    )
+    tests, errors = parse_vitest(p)
+    assert len(tests) == 1
+    assert tests[0]["status"] == "passed"
+    assert errors == []
+
+
+def test_failed_vitest_file_without_assertions_is_reported_as_an_error_not_silently_dropped(tmp_path):
+    # The actual #134 finding: a file that crashed before any `it(...)`
+    # ran still appears in `testResults` with status "failed" and an
+    # empty/missing `assertionResults` — iterating zero assertions used to
+    # contribute literally nothing, anywhere.
+    p = tmp_path / "v.json"
+    p.write_text(
+        json.dumps(
+            {
+                "success": False,
+                "testResults": [
+                    {
+                        "name": "crashed.test.ts",
+                        "status": "failed",
+                        "message": "SyntaxError: Unexpected token",
+                        "assertionResults": [],
+                    },
+                    {
+                        "name": "fine.test.ts",
+                        "status": "passed",
+                        "assertionResults": [{"title": "still works", "status": "passed", "duration": 2}],
+                    },
+                ],
+            }
+        )
+    )
+    tests, errors = parse_vitest(p)
+    assert len(tests) == 1, "the crashed file contributes zero test records, not a fabricated one"
+    assert tests[0]["name"] == "fine.test.ts::still works"
+    assert len(errors) == 1
+    assert "crashed.test.ts" in errors[0]
+    assert "SyntaxError" in errors[0]
+
+    suite, _ = build_simple_suite(str(p), parse_vitest)
+    assert suite["status"] == "incomplete", "a runner-level failure must never look like a clean 'ok'/'empty' suite"
+    assert suite["total"] == 1
+    assert suite["passed"] == 1
+    assert suite["errors"] == errors
+
+
+def test_playwright_interrupted_result_counts_as_failed_not_skipped(tmp_path):
+    p = tmp_path / "pw.json"
+    p.write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {
+                        "title": "smoke.spec.ts",
+                        "specs": [
+                            {
+                                "title": "worker crashed mid-test",
+                                "tests": [
+                                    {"results": [{"status": "interrupted", "duration": 50, "attachments": []}]}
+                                ],
+                            }
+                        ],
+                        "suites": [],
+                    }
+                ],
+            }
+        )
+    )
+    tests, errors = parse_playwright(p)
+    assert len(tests) == 1
+    assert tests[0]["status"] == "failed", "interrupted must never default to the same bucket as a voluntary skip"
+    assert errors == []
+
+
+def test_playwright_passing_test_plus_a_global_error_both_surface(tmp_path):
+    # "a passed test plus a global error" — Playwright's own top-level
+    # `errors[]` (e.g. a global setup/teardown failure) is not attached to
+    # any individual test, so it used to be read nowhere at all.
+    p = tmp_path / "pw.json"
+    p.write_text(
+        json.dumps(
+            {
+                "errors": [{"message": "global setup: could not reach the dev server"}],
+                "suites": [
+                    {
+                        "title": "smoke.spec.ts",
+                        "specs": [
+                            {
+                                "title": "logs in",
+                                "tests": [{"results": [{"status": "passed", "duration": 30, "attachments": []}]}],
+                            }
+                        ],
+                        "suites": [],
+                    }
+                ],
+            }
+        )
+    )
+    tests, errors = parse_playwright(p)
+    assert len(tests) == 1
+    assert tests[0]["status"] == "passed", "the global error must not suppress the real passing test"
+    assert len(errors) == 1
+    assert "global setup" in errors[0]
+
+    suite, _ = build_simple_suite(str(p), parse_playwright)
+    assert suite["status"] == "incomplete"
+    assert suite["total"] == 1
+    assert suite["passed"] == 1
+    assert suite["errors"] == errors
+
+    html = render_dashboard_html_from_suite("frontend_playwright", suite)
+    assert "incomplete" in html
+    assert "global setup: could not reach the dev server" in html
+    assert "logs in" in html, "the one real passing test must still be rendered, not hidden by the error banner"
+
+
+@pytest.mark.parametrize(
+    ("parse_fn_name", "required_key"),
+    [("vitest", "testResults"), ("playwright", "suites")],
+)
+def test_valid_json_missing_required_collection_is_error_not_empty(tmp_path, parse_fn_name, required_key):
+    # A bare `{}` (or any object missing the collection this script reads)
+    # is a wrong-shaped report, not a legitimately empty run — `.get(key,
+    # [])` used to make the two indistinguishable.
+    parse_fn = {"vitest": parse_vitest, "playwright": parse_playwright}[parse_fn_name]
+    p = tmp_path / "bad_shape.json"
+    p.write_text(json.dumps({"unrelated": "field"}))
+    suite, _ = build_simple_suite(str(p), parse_fn)
+    assert suite["status"] == "error"
+    assert required_key in suite["error"]
+
+
+def render_dashboard_html_from_suite(name: str, suite: dict) -> str:
+    execution = {
+        "run_id": "local",
+        "commit": "local",
+        "branch": "local",
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "environment": "local",
+        "suites": {name: suite},
+        "totals": {
+            "total": suite["total"],
+            "passed": suite["passed"],
+            "failed": suite["failed"],
+            "skipped": suite["skipped"],
+        },
+        "integrity_warnings": [],
+    }
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        execution_path = Path(tmp) / "execution.json"
+        execution_path.write_text(json.dumps(execution))
+        return render_dashboard_html(execution_path)
+
+
+# ------------------------------------------- accessibility suite (GitHub #130)
+#
+# The axe-core a11y run is a separate Playwright invocation (its own JSON
+# report file) from the main e2e run, and CI runs it with
+# `continue-on-error: true` — advisory, never gating. Before this fix, only
+# `--playwright` (the main e2e report) was ever passed into the aggregator,
+# so a failing or entirely missing accessibility run was invisible in
+# execution.json and the rendered dashboard. These tests cover the four
+# cases from the ticket's acceptance criteria: passing e2e alongside a
+# failing a11y run, a missing a11y report, both present and passing, and
+# that neither suite's test count ever leaks into the other's.
+
+
+def write_playwright(path: Path, spec_title: str, status: str) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {
+                        "title": "suite.spec.ts",
+                        "specs": [
+                            {
+                                "title": spec_title,
+                                "tests": [{"results": [{"status": status, "duration": 10, "attachments": []}]}],
+                            }
+                        ],
+                        "suites": [],
+                    }
+                ]
+            }
+        )
+    )
+    return path
+
+
+def test_accessibility_report_parsed_as_its_own_suite_independent_of_playwright(tmp_path):
+    a11y = write_playwright(tmp_path / "a11y.json", "no color-contrast violations", "failed")
+    suite, _ = build_simple_suite(str(a11y), parse_playwright)
+    assert suite["status"] == "ok"
+    assert suite["total"] == 1
+    assert suite["failed"] == 1
+
+
+def test_missing_accessibility_report_is_not_executed_never_merged_into_playwright(tmp_path):
+    e2e = write_playwright(tmp_path / "e2e.json", "admin sees nav", "passed")
+    out = tmp_path / "execution.json"
+    aggregate_main_with_args(
+        [
+            "--vitest",
+            str(write_vitest_empty(tmp_path)),
+            "--playwright",
+            str(e2e),
+            "--out",
+            str(out),
+        ]
+    )
+    report = json.loads(out.read_text())
+    assert report["suites"]["frontend_accessibility"]["status"] == "not_executed"
+    assert report["suites"]["frontend_accessibility"]["total"] == 0
+    # The real e2e suite's own passing test must still be counted —
+    # a missing accessibility report must never suppress or merge into it.
+    assert report["suites"]["frontend_playwright"]["total"] == 1
+    assert report["suites"]["frontend_playwright"]["passed"] == 1
+
+
+def test_passing_e2e_and_failing_accessibility_are_both_visible_not_merged(tmp_path):
+    e2e = write_playwright(tmp_path / "e2e.json", "admin sees nav", "passed")
+    a11y = write_playwright(tmp_path / "a11y.json", "login page has no violations", "failed")
+    out = tmp_path / "execution.json"
+    aggregate_main_with_args(
+        [
+            "--vitest",
+            str(write_vitest_empty(tmp_path)),
+            "--playwright",
+            str(e2e),
+            "--accessibility",
+            str(a11y),
+            "--out",
+            str(out),
+        ]
+    )
+    report = json.loads(out.read_text())
+    # A passing e2e run must never hide a failing accessibility run — each
+    # suite carries its own independent status.
+    assert report["suites"]["frontend_playwright"]["status"] == "ok"
+    assert report["suites"]["frontend_playwright"]["failed"] == 0
+    assert report["suites"]["frontend_accessibility"]["status"] == "ok"
+    assert report["suites"]["frontend_accessibility"]["failed"] == 1
+    # Totals count each suite's own test once — no double counting across
+    # the two Playwright-shaped suites.
+    assert report["totals"]["total"] == 2
+    assert report["totals"]["passed"] == 1
+    assert report["totals"]["failed"] == 1
+
+    html = render_dashboard_html(out)
+    assert "frontend_playwright" in html
+    assert "frontend_accessibility" in html
+    assert html.count("admin sees nav") == 1
+    assert html.count("login page has no violations") == 1
+
+
+def test_both_playwright_suites_present_and_passing_counted_independently(tmp_path):
+    e2e = write_playwright(tmp_path / "e2e.json", "admin sees nav", "passed")
+    a11y = write_playwright(tmp_path / "a11y.json", "login page has no violations", "passed")
+    out = tmp_path / "execution.json"
+    aggregate_main_with_args(
+        [
+            "--vitest",
+            str(write_vitest_empty(tmp_path)),
+            "--playwright",
+            str(e2e),
+            "--accessibility",
+            str(a11y),
+            "--out",
+            str(out),
+        ]
+    )
+    report = json.loads(out.read_text())
+    assert report["suites"]["frontend_playwright"]["total"] == 1
+    assert report["suites"]["frontend_accessibility"]["total"] == 1
+    assert report["totals"]["total"] == 2
+    assert report["totals"]["passed"] == 2
+    assert report["totals"]["failed"] == 0
+
+
+def write_vitest_empty(tmp_path: Path) -> Path:
+    p = tmp_path / "vitest.json"
+    p.write_text(json.dumps({"testResults": []}))
+    return p
+
+
+def aggregate_main_with_args(argv: list[str]) -> None:
+    import sys as _sys
+
+    old_argv = _sys.argv
+    _sys.argv = ["aggregate_execution_report.py", *argv]
+    try:
+        aggregate_main()
+    finally:
+        _sys.argv = old_argv
+
+
+def render_dashboard_html(execution_path: Path) -> str:
+    import sys as _sys
+
+    out = execution_path.parent / "qa-dashboard.html"
+    old_argv = _sys.argv
+    _sys.argv = [
+        "render_dashboard.py",
+        "--execution",
+        str(execution_path),
+        "--out",
+        str(out),
+    ]
+    try:
+        render_main()
+    finally:
+        _sys.argv = old_argv
+    return out.read_text()

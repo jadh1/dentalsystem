@@ -71,15 +71,19 @@ def _resolve_receipt_locale(explicit_locale: str | None, clinic) -> str:
     locale`` reads for the emailed copy of this same receipt (payments
     cannot import that notifications-owned helper directly, ADR 0010/
     0003, but the logic is one dict lookup once the ``Clinic`` row is
-    already loaded). Falls back to "es" when neither is set, matching
-    ``DEFAULT_COMMUNICATION_LOCALE`` elsewhere."""
+    already loaded). Falls back to "en" when neither is set, matching
+    ``DEFAULT_COMMUNICATION_LOCALE`` elsewhere (corrected 2026-12-19 —
+    was "es"; a clinic with no setting at all used to get a Spanish
+    receipt but an English-or-whatever-else emailed copy, the exact
+    two-paths-diverge bug this ticket was filed against, just moved to
+    a different pair of locales)."""
     if explicit_locale:
         return explicit_locale
     if clinic is not None and clinic.settings:
         lang = clinic.settings.get("communication_language")
         if lang:
             return lang
-    return "es"
+    return "en"
 
 
 # --- Payments ---------------------------------------------------------

@@ -138,6 +138,7 @@ PAGE_TEMPLATE = """<!doctype html>
   .chip.good { background: var(--good-soft); color: var(--good); }
   .chip.crit { background: var(--crit-soft); color: var(--crit); }
   .chip.mute { background: var(--mute-soft); color: var(--mute); }
+  .chip.warn { background: var(--warn-soft); color: var(--warn); }
   table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
   thead th {
     text-align: left; padding: 8px 16px; font-size: 0.7rem; text-transform: uppercase;
@@ -230,9 +231,28 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         </details>
         """
 
-    chip = (
-        '<span class="chip crit">failing</span>' if failed else '<span class="chip good">passing</span>'
-    )
+    # GitHub #134 (DF-130): a runner-level error (a crashed Vitest file, an
+    # interrupted Playwright run, a global setup failure) is reported
+    # alongside whatever real per-test results the suite still has — never
+    # silently absorbed into a plain "passing" chip just because no
+    # individual test recorded it. This chip takes priority over "failing"
+    # too: an incomplete run is a distinct, worse signal than "something I
+    # can fully see failed."
+    errors = suite.get("errors") or []
+    if status == "incomplete":
+        chip = '<span class="chip warn">incomplete</span>'
+    elif failed:
+        chip = '<span class="chip crit">failing</span>'
+    else:
+        chip = '<span class="chip good">passing</span>'
+    errors_banner = ""
+    if errors:
+        items = "".join(f"<li>{e}</li>" for e in errors)
+        errors_banner = (
+            f'<div class="banner crit"><b>{len(errors)} runner-level error(s)</b> — '
+            f"outside any individual test; the counts above only reflect tests that "
+            f"actually ran:<ul>{items}</ul></div>"
+        )
     rows = []
     for t in suite.get("tests", []):
         evidence = t.get("evidence") or []
@@ -258,6 +278,7 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         <h3>{name} &mdash; {passed}/{total} passed, {failed} failed, {skipped} skipped</h3>
         {chip}
       </summary>
+      {errors_banner}
       {table}
     </details>
     """

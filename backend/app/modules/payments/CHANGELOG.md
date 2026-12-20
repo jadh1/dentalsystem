@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #10, DF-09 · CUR-DB): `payments.amount`/`base_currency_equivalent`,
+  `payment_allocations.amount` and `refunds.amount` were all `Numeric(12, 2)` — a 3-decimal
+  currency (KWD/BHD/OMR) couldn't be stored exactly, so a valid amount like 12.345 silently lost
+  its third digit on write (Postgres rounds a `NUMERIC(p, 2)` insert without raising). Widened to
+  `Numeric(13, 3)` (migration `pay_0012`, same widen pattern as `pay_0011`). Also fixed a second,
+  independent bug in the same area: `_resolve_currency_conversion` hardcoded
+  `.quantize(Decimal("0.01"))` when converting a secondary-currency payment to its base-currency
+  equivalent, regardless of what the base currency's own precision actually is — now uses
+  `minor_unit(base_currency)`, so a 3-decimal base currency's conversion keeps all 3 decimals
+  instead of being silently rounded to 2. Tests:
+  `test_currency_selection.py::test_payment_amount_round_trips_exactly_for_a_three_decimal_currency`
+  / `test_secondary_currency_conversion_preserves_three_decimal_base_currency` — both verify the
+  value actually persisted to Postgres (`expire_all()` + a raw-SQL re-read), not just the API
+  response echo, since the response reflects the in-memory ORM value and would not have caught
+  the storage-level truncation on its own.
+
 - feat(GitHub #74, DF-73 · logic-defect resolution program, Phase P2): `_refund_adjusted_
   allocation_total` (the FIN-03 proportional refund-netting helper, previously budget-only via
   `total_collected_for_budget`) gained an optional `patient_id` filter and a `reserved_only`

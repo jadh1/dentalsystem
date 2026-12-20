@@ -415,17 +415,47 @@ function viewDetails(name: string) {
   showDetail.value = true
 }
 
+// GitHub #148 (DF-147): `install`/`upgrade` can genuinely schedule
+// nothing (already installed, already pending/up to date) — the
+// backend's own 202 already distinguishes this via an empty
+// `scheduled` list (`requires_restart: bool(scheduled)`), but the UI
+// used to show the identical "scheduled" toast either way. Only
+// `install`/`upgrade` carry a reliable signal here; `uninstall`'s own
+// endpoint always reports `scheduled: [name]` even on its no-op path,
+// so it isn't included (a backend-side gap, out of this fix's scope).
+function notifyScheduled(scheduled: string[]) {
+  toast.add({
+    title: scheduled.length > 0
+      ? t('settings.modules.toasts.scheduled')
+      : t('settings.modules.toasts.noChanges'),
+    color: 'success'
+  })
+}
+
+// GitHub #148: the mutation above already succeeded — `admin.install`/
+// `uninstall`/`upgrade` no longer let a trailing refresh failure read
+// back as a rejected mutation (see `refreshAfterMutation` in
+// useModuleAdmin.ts), but that refresh failure is still real and the
+// displayed list can be stale. Surface it as its own warning with a
+// read-only retry, never by resubmitting the mutation.
+function notifyStaleListIfNeeded() {
+  if (!admin.error.value) return
+  toast.add({
+    title: t('settings.modules.toasts.staleList'),
+    color: 'warning',
+    actions: [{ label: t('common.retry'), onClick: () => admin.refresh() }]
+  })
+}
+
 async function onConfirm(force: boolean) {
   const name = confirmTargetName.value
   confirmLoading.value = true
   confirmError.value = null
   try {
     if (confirmVariant.value === 'install' && name) {
-      await admin.install(name, force)
-      toast.add({
-        title: t('settings.modules.toasts.scheduled'),
-        color: 'success'
-      })
+      const scheduled = await admin.install(name, force)
+      notifyScheduled(scheduled)
+      notifyStaleListIfNeeded()
       showConfirm.value = false
     } else if (confirmVariant.value === 'uninstall' && name) {
       await admin.uninstall(name, force)
@@ -433,13 +463,12 @@ async function onConfirm(force: boolean) {
         title: t('settings.modules.toasts.scheduled'),
         color: 'success'
       })
+      notifyStaleListIfNeeded()
       showConfirm.value = false
     } else if (confirmVariant.value === 'upgrade' && name) {
-      await admin.upgrade(name)
-      toast.add({
-        title: t('settings.modules.toasts.scheduled'),
-        color: 'success'
-      })
+      const scheduled = await admin.upgrade(name)
+      notifyScheduled(scheduled)
+      notifyStaleListIfNeeded()
       showConfirm.value = false
     } else if (confirmVariant.value === 'apply') {
       // Close the modal BEFORE awaiting the long restart/poll: `restarting`
@@ -485,6 +514,7 @@ async function onBulkConfirm(variant: 'bulk-install' | 'bulk-uninstall', force: 
       title: t('settings.modules.toasts.scheduled'),
       color: 'success'
     })
+    notifyStaleListIfNeeded()
     showConfirm.value = false
     return
   }

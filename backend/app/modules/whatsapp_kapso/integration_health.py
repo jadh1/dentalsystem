@@ -1,5 +1,15 @@
 """Integration-health contributor for whatsapp_kapso (B24).
 
+NOTE (2026-12-19, product owner): Kapso/WhatsApp is being retired — this
+integration will not be used going forward. The reason_code/reason_params
+fields below were added for GitHub #112 (DF-111)'s i18n pass alongside
+every other channel's contributor, since the shared
+``IntegrationHealthStatus`` schema requires them — but no further Kapso-
+specific work (i18n keys for the ``whatsapp.*`` codes, readiness.py's own
+free-text refactor, etc.) should be done here. The frontend's unknown-
+code fallback to ``detail`` (plain English) covers this channel
+adequately until it's removed.
+
 Owns the ``whatsapp`` channel entry. Delegates the actual readiness
 judgment to :mod:`readiness` (the Phase 2 authoritative mechanism) and
 maps its richer, evidence-based dimensions down onto the shared
@@ -63,17 +73,35 @@ async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> Inte
     )
     verified = readiness.outbound_evidence.state == ReadinessState.VERIFIED
 
+    # GitHub #112 (DF-111): `readiness.operational_detail`/
+    # `.event_processing_health.detail` are themselves free English prose
+    # generated deep inside `readiness.py` — unlike every other
+    # module here, there is no small, closed set of states to name as
+    # reason codes without a second, separate refactor of that module's
+    # own text generation (out of scope for this pass; flagged, not
+    # silently left). Passed through as a `detail` reason_param instead:
+    # the frontend's translated sentence names the category
+    # ("WhatsApp is not operational: {detail}"), with the untranslated
+    # readiness text interpolated in — honest about what's actually
+    # translated vs passed through, rather than claiming a fully
+    # localized sentence this module can't yet produce.
+    reason_params: dict[str, str | int] | None = None
     if not configured:
         state = "not_configured"
+        reason_code = "whatsapp.not_configured"
         detail = "WhatsApp (Kapso) is not configured for this clinic."
     elif readiness.connection.state == ReadinessState.BLOCKED or any(
         dim.state == ReadinessState.BLOCKED
         for dim in (readiness.payment_eligibility, readiness.provider_availability)
     ):
         state = "error"
+        reason_code = "whatsapp.error_blocked"
+        reason_params = {"detail": readiness.operational_detail}
         detail = readiness.operational_detail
     elif readiness.operational and not dead_letter_counts:
         state = "ok"
+        reason_code = "whatsapp.ok"
+        reason_params = {"detail": readiness.operational_detail}
         detail = readiness.operational_detail
     elif readiness.operational:
         # Operational by every gating signal, but a dead-lettered event
@@ -81,9 +109,13 @@ async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> Inte
         # Phase 6). Surfaced as "degraded" rather than silently "ok" so
         # it isn't invisible on the unified health view.
         state = "degraded"
+        reason_code = "whatsapp.degraded_dead_letter"
+        reason_params = {"detail": readiness.event_processing_health.detail}
         detail = readiness.event_processing_health.detail
     else:
         state = "degraded"
+        reason_code = "whatsapp.degraded_not_operational"
+        reason_params = {"detail": readiness.operational_detail}
         detail = readiness.operational_detail
 
     return IntegrationHealthStatus(
@@ -93,6 +125,8 @@ async def whatsapp_integration_health(db: AsyncSession, clinic_id: UUID) -> Inte
         configured=configured,
         verified=verified,
         detail=detail,
+        reason_code=reason_code,
+        reason_params=reason_params,
         last_activity_at=last_activity_at,
         counts=counts or None,
     )

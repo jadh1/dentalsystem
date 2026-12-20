@@ -165,7 +165,9 @@ async def test_budget_reminder_respects_clinic_type_toggle(
 async def test_budget_reminder_skips_patient_without_contact(
     db_session: AsyncSession, reminder_setup: dict
 ):
-    """No email and no phone → the handler bails before enqueue (no row)."""
+    """No email and no phone → a real, reason-carrying `skipped` row, not
+    silence (GitHub #105, DF-104: this used to bail before enqueue with
+    zero trace of the attempt)."""
     clinic = reminder_setup["clinic"]
     patient = reminder_setup["patient"]
     budget = reminder_setup["budget"]
@@ -177,4 +179,7 @@ async def test_budget_reminder_skips_patient_without_contact(
     await BudgetWorkflowService.send_reminder(db_session, budget, milestone_days=7)
 
     rows = await _reminder_rows(db_session, clinic.id)
-    assert rows == []
+    assert len(rows) == 1
+    assert rows[0].status == "skipped"
+    assert rows[0].error_message == "no_viable_channel"
+    assert rows[0].patient_id == patient.id

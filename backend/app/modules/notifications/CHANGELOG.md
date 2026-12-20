@@ -2,6 +2,141 @@
 
 ## Unreleased
 
+- fix(GitHub #29, DF-28 · B34-TX): `on_treatment_plan_treatment_completed` was own-session — it
+  opened its own connection and committed the queued "treatment completed" message immediately,
+  independent of whatever transaction the publisher (`treatment_plan`) was still running. A later
+  failure in the same request (the plan's own auto-complete check, or the route's final commit)
+  rolled the clinical completion back while the notification had already durably landed. Converted
+  to transactional (declares `db`, runs inside the publisher's session via `begin_nested()` — same
+  shape as the sibling `on_credit_note_issued`): a notification-enqueue failure still can't block
+  the real clinical completion, but a rollback of the outer transaction now correctly takes this
+  queued message down with it too. `treatment_plan/service.py`'s `_finalize_item` (the one
+  publisher of this event that didn't already pass `db=db`) now does. Regression:
+  `tests/modules/notifications/test_b34_handlers.py::test_treatment_plan_treatment_completed_
+  notification_never_survives_a_rollback` — exercises the real `NotificationGateway.enqueue` (no
+  monkeypatch) and asserts zero `CommunicationMessage` row survives an outer rollback; confirmed to
+  fail against the pre-fix own-session signature (`TypeError`, since it couldn't even accept `db=`).
+
+- fix(#119, DF-116) + feat: `NotificationGateway.resolve_patient_by_phone` could
+  misattribute an inbound reply two ways: its exact-match lookup used
+  `scalar_one_or_none()`, which raises `MultipleResultsFound` (crashing the
+  whole processing tick) when a shared household/family phone number
+  genuinely maps to more than one patient — `Patient.phone` has no
+  uniqueness constraint, by design; and its suffix-fallback lookup used
+  `.first()` with no deterministic ordering, silently picking an arbitrary
+  patient on a formatting-only collision (e.g. `+34 600 11 22 33` vs
+  `0034600112233` colliding with an unrelated third number). Either bug
+  could land a reply on the wrong chart, flip the wrong patient's
+  `do_not_contact`, or open a 24h reply window for the wrong person.
+  Fixed: the resolver now always returns a list (`[]` / one match /
+  ambiguous), never guesses, and the exact tier is never combined with the
+  suffix tier (an exact match — even an ambiguous one — is strictly more
+  precise evidence). Both real callers (`whatsapp_kapso`'s staged-event
+  processor and its retired synchronous rollback path) updated to route an
+  ambiguous or unknown sender to a new **unassigned inbox** instead of
+  guessing: `record_inbound_reply` gained `ambiguous_candidate_ids`, and a
+  new `is_opt_out_keyword` column records a STOP/opt-out keyword at
+  ingestion *regardless* of resolution — never guessed onto a patient, but
+  never lost either; it's applied via the new
+  `NotificationService.assign_unassigned_message` once a human (or a future
+  resolution) identifies the real sender. New
+  `list_unassigned_messages`/`assign_unassigned_message`/
+  `dismiss_unassigned_message` service methods, `GET /unassigned` +
+  `POST /unassigned/{id}/assign` + `POST /unassigned/{id}/dismiss` endpoints
+  (new `unassigned.read`/`unassigned.resolve` permissions, admin-only via
+  `role_permissions` — same treatment as the existing `logs.resolve`), and
+  a new clinic-communications settings page
+  (`UnassignedInboxPage.vue`/`useUnassignedInbox.ts`) to review and resolve
+  them. Migration `notif_0023` (additive, nullable columns — zero behavior
+  change for every existing row). Regression:
+  `tests/test_notifications_gateway.py` (resolver ambiguity/no-match/
+  cross-clinic-isolation unit tests, opt-out-without-guessing, the three
+  new service methods) and
+  `tests/modules/whatsapp_kapso/test_identity_resolution.py` (full
+  staged-event integration: shared exact numbers, differently-formatted
+  suffix collisions, STOP from a shared number, cross-clinic isolation) —
+  every new test confirmed to genuinely fail against the pre-fix code.
+
+- fix(#127): `resolve_manual_review`'s `confirmed_not_sent_requeued` action set
+  `status="queued"` but left `attempts` untouched. A row only ever reaches
+  `needs_manual_review` via `recover_stuck_sending`, which only fires after
+  `_dispatch_one` already committed `attempts += 1` for the crashed attempt —
+  if that was the row's last allowed attempt (`attempts == max_attempts`),
+  the requeue left it stuck: `dispatch_outbox`'s own `attempts < max_attempts`
+  selection guard excluded it forever, so it sat `queued` in the UI while
+  never actually being retried. Fixed by clamping `attempts` down to
+  `max_attempts - 1` only when it was already at or past the cap — a row
+  resolved with room still left (e.g. attempt 4 of 5) is untouched, and the
+  clamp never grants more than exactly one additional attempt. The human
+  resolution itself (`resolved_by_user_id`/`resolved_at`/`resolution_action`,
+  already recorded) is the audit trail justifying that one attempt.
+  Regression: `tests/test_notifications_gateway.py` (attempts preserved with
+  room left, clamped at the cap, and a full dispatch-cycle proof that the
+  requeued row is genuinely sent exactly once and never twice).
+
+- fix(#105): `on_budget_reminder_sent` returned early with zero trace
+  (`if not _has_contact(patient): return`) for a patient with neither an
+  email nor a phone — no `CommunicationMessage` row, no event, nothing an
+  operator could ever see, even though `patient_timeline` still recorded a
+  "reminder sent" entry for the same attempt (see that module's own
+  changelog). `enqueue()` already resolves a contactless patient to its own
+  `_skip(..., "no_viable_channel", ...)` — every channel in
+  `_resolve_channel` requires a non-empty address — so the premature guard
+  is gone and the case now falls through to the same reason-carrying
+  `skipped` row every other skip reason (opted out, channel disabled,
+  rate-limited) already produces.
+
+- fix(#120): `NotificationGateway.record_inbound_reply(..., commit=False)` — used by
+  `whatsapp_kapso.service.process_staged_events`, which runs it inside its own per-item
+  `SAVEPOINT` — unconditionally published `NOTIFICATION_REPLY_RECEIVED` regardless of `commit`.
+  `patient_timeline`'s subscriber for that event is own-session (ADR 0019): it opens its own
+  session and durably commits a `patient_timeline_outbox` row immediately, independent of the
+  caller. A crash or a later sibling item's failure rolling back the SAVEPOINT (or the whole
+  tick, before `process_staged_events`' own final `db.commit()`) could therefore leave a
+  durably-recorded timeline entry pointing at a `CommunicationMessage` row that was never
+  actually committed — an orphaned history item with no matching source message. Fixed by
+  deferring the publish: `record_inbound_reply` only publishes inline when `commit=True`; a new
+  `NotificationGateway.publish_reply_received(msg)` lets a `commit=False` caller publish once it
+  knows its own outer transaction has actually committed.
+  `whatsapp_kapso.service.process_staged_events`/`_process_item`/`_process_inbound_message` now
+  thread the newly-recorded message back up through each per-item `SAVEPOINT`, collecting it into
+  `pending_reply_events` and publishing every one of them only after the tick's whole transaction
+  commits — correctly idempotent on replay, since a duplicate delivery's `record_inbound_reply`
+  call returns `None` (caught by the existing `dedup_key` check) and is never added to the list.
+  Regression: `tests/modules/whatsapp_kapso/test_inbound_reply_durable_publish.py` (rollback
+  leaves zero timeline footprint, a successful tick still publishes exactly once, and a
+  replayed/duplicated delivery publishes exactly once, not twice).
+
+- fix(#122): the appointment-reminder sweep (`tasks.py`) could enqueue a reminder for an
+  appointment that a *concurrent* cancellation/reschedule committed between the sweep's own
+  candidate query and its provider-facing `enqueue()` call — `on_appointment_cancelled`'s own
+  retraction only catches an *already-queued* reminder, not one that doesn't exist yet to
+  retract. Fixed with two independent layers: (1) `tasks.py` re-reads the appointment fresh
+  (`populate_existing=True` — otherwise SQLAlchemy's identity map silently returns the same
+  already-loaded, stale object) immediately before `enqueue()`, skipping if its status is now
+  terminal or its revision changed; (2) `gateway.py`'s `_revalidate_before_dispatch` (the shared
+  #86/#114/#117/#123/#124/#126 guard) gained the same terminal-status check as a second line of
+  defense at actual dispatch time, for any reminder that slips through some other path. Both
+  checks use `TERMINAL_APPOINTMENT_STATUSES` (cancelled/completed/no_show) — `confirmed`/
+  `checked_in` are real, non-terminal transitions that still deserve their reminder.
+
+- fix(#128): `GET /conversations/{patient_id}` (`NotificationService.list_conversation`)
+  unconditionally returned the oldest 200 messages, ordered ascending — for a thread past that
+  size, the same oldest 200 came back on every request with no way to reach anything newer. Now
+  cursor-paginated: no `before_id` returns the latest `limit` messages (so recent activity is
+  reachable by default), and `before_id` (the oldest message id already seen) walks further back
+  into history. The cursor is `(created_at, id)` — `id` breaks ties between messages sharing a
+  timestamp, which a plain `created_at` cursor alone could skip or double-return. Response shape
+  changed from a bare list to `{messages, has_more}` (new `ConversationPageResponse`) — no
+  existing frontend consumer, confirmed before changing it.
+
+- fix(#129): the appointment-reminder sweep (`tasks.py::process_appointment_reminders`) logged
+  the patient's raw recipient address (`f"... to {msg.to_address}"`) at info level, and counted
+  a message as `reminders_sent` the moment it was enqueued — before the outbox had dispatched it
+  or any provider had accepted it. Now logs only an opaque `message_id` + `channel` (same
+  convention as `core/email/providers/smtp.py`'s own logging), and the counter/summary line are
+  renamed `reminders_queued` throughout to describe what this function actually observes.
+
 - fix(GitHub #108, #104, #95 · logic-defect resolution program, Phase P6): three email-path
   defects sharing one evidence trail through `core/email/service.py` and this module's
   `integration_health.py`/`handlers.py`.

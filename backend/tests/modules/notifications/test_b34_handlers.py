@@ -189,7 +189,8 @@ async def test_treatment_plan_treatment_completed_enqueues(
             # publishers) — also the dedup_key source now.
             "item_id": str(uuid4()),
             "item_name": "Root canal",
-        }
+        },
+        db=db_session,
     )
 
     assert len(calls) == 1
@@ -204,10 +205,62 @@ async def test_treatment_plan_treatment_completed_skips_without_patient(
     calls = _record_enqueues(monkeypatch)
 
     await NotificationHandlers.on_treatment_plan_treatment_completed(
-        {"clinic_id": str(test_clinic.id), "patient_id": None, "item_name": "Root canal"}
+        {"clinic_id": str(test_clinic.id), "patient_id": None, "item_name": "Root canal"},
+        db=db_session,
     )
 
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_treatment_plan_treatment_completed_notification_never_survives_a_rollback(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """GitHub #29, DF-28 (B34-TX): the previous own-session version opened
+    its own connection and committed the queued message immediately,
+    independent of whatever transaction the publisher (treatment_plan)
+    was still running — so a later failure in that same request (e.g. the
+    plan's own auto-complete check, or the route's final commit) rolled
+    the clinical completion back while the "your treatment is complete"
+    notification had already durably landed. Exercises the real
+    `NotificationGateway.enqueue` (no monkeypatch) so a real
+    `CommunicationMessage` row would really be committed if this
+    regressed back to own-session.
+    """
+    from sqlalchemy import select
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+
+    item_id = str(uuid4())
+    await NotificationHandlers.on_treatment_plan_treatment_completed(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "item_id": item_id,
+            "item_name": "Root canal",
+        },
+        db=db_session,
+    )
+
+    # Simulates a later step in the same request failing after this
+    # handler ran — e.g. treatment_plan's own `_check_and_complete_plan`,
+    # or the route's final commit.
+    await db_session.rollback()
+
+    surviving = (
+        await db_session.execute(
+            select(CommunicationMessage).where(
+                CommunicationMessage.dedup_key == f"treatment_completed:{item_id}"
+            )
+        )
+    ).scalar_one_or_none()
+    assert surviving is None, (
+        "the queued completion notification must never independently survive a "
+        "rollback of the clinical completion it describes"
+    )
 
 
 @pytest.mark.asyncio

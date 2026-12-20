@@ -49,6 +49,25 @@ async def test_create_and_list_custom_role(client, auth_headers, test_clinic):
     assert "frontdesk" in names
 
 
+async def test_list_roles_excludes_organization_and_platform_system_roles(
+    client, auth_headers, test_clinic
+):
+    """GitHub #145 (DF-144): `seed_rbac` (the autouse `_seeded` fixture)
+    seeds all three scopes — clinic, organization, platform — and the
+    organization/platform system roles share the exact same
+    `clinic_id IS NULL` shape the five clinic system roles use. The
+    clinic role directory must list exactly the five clinic system
+    names (+ any clinic custom roles), never `org_admin`/
+    `org_reporting_viewer`/`platform_owner`/`platform_admin`."""
+    resp = await client.get("/api/v1/roles", headers=auth_headers)
+    assert resp.status_code == 200
+    names = [r["name"] for r in resp.json()["data"]]
+
+    assert set(names) == {"admin", "dentist", "hygienist", "assistant", "receptionist"}
+    for leaked in ("org_admin", "org_reporting_viewer", "platform_owner", "platform_admin"):
+        assert leaked not in names
+
+
 async def test_create_rejects_system_role_name(client, auth_headers, test_clinic):
     resp = await client.post(
         "/api/v1/roles",

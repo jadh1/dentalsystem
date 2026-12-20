@@ -160,8 +160,17 @@ const allCountries = computed(() => countryOptions(locale.value))
 const filteredCountries = computed(() => {
   const q = countrySearch.value.trim().toLowerCase()
   if (!q) return allCountries.value
+  // GitHub #142 (DF-141): the dropdown displays each option's own calling
+  // code (`+{{ callingCodeFor(c.value) }}`) but search never matched it —
+  // "961" or "+961" couldn't find Lebanon despite "+961" being right there
+  // on the row. Normalize both sides (strip a leading "+") so a shared
+  // prefix (e.g. "+1") still matches every country that uses it, not just
+  // one.
+  const qDigits = q.replace(/^\+/, '')
   return allCountries.value.filter(c =>
-    c.label.toLowerCase().includes(q) || c.value.toLowerCase().includes(q)
+    c.label.toLowerCase().includes(q)
+    || c.value.toLowerCase().includes(q)
+    || (qDigits.length > 0 && callingCodeFor(c.value).startsWith(qDigits))
   )
 })
 
@@ -190,11 +199,46 @@ function selectCountry(iso: string) {
   emitFromRaw()
 }
 
+// GitHub #142: dismissing the popover without picking anything (click
+// outside, Escape — both flow through UPopover's own `open` state, same
+// as a real selection) used to leave `countrySearch` exactly as typed.
+// Reopening then showed the same (often zero-result) filtered list
+// instead of the full one — neither the selected country nor the phone
+// number are touched here, only the search box.
+watch(countryMenuOpen, (open) => {
+  if (!open) countrySearch.value = ''
+})
+
 const showInvalid = computed(() =>
   touched.value && rawInput.value.trim().length > 0 && !isValidPhoneNumber(rawInput.value, country.value)
 )
 
+// GitHub #139 (DF-138): `isValid` is `showInvalid`'s own check minus the
+// `touched` gate — a submit handler must be able to block a nonempty,
+// invalid number even when the field was never blurred (paste, autofill,
+// or an immediate submit right after typing). A parent can't reliably
+// derive this from the emitted `modelValue` alone: `emitFromRaw` can emit
+// an E.164-shaped string for a number libphonenumber can *parse* but
+// still considers invalid (wrong length/pattern for its country) — the
+// same distinction `showInvalid` already draws internally. Exposed so
+// every call site gates its own submit the same way this component
+// already gates its own red border, instead of re-deriving validity from
+// a string that doesn't carry enough information on its own.
+const isValid = computed(() =>
+  rawInput.value.trim().length === 0 || isValidPhoneNumber(rawInput.value, country.value)
+)
+
 const placeholderText = computed(() => props.placeholder ?? t('shared.phoneInput.placeholder'))
+
+// A submit-gate that rejects an invalid value needs to show the same red
+// border `showInvalid` already renders on blur — without this, a reject
+// triggered by an immediate submit (before the field was ever blurred)
+// would block saving with no visible reason on the field itself.
+function markTouched() {
+  touched.value = true
+}
+
+defineExpose({ isValid, markTouched })
 </script>
 
 <template>

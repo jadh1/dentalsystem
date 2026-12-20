@@ -27,10 +27,23 @@ const organizationOptions = computed(() =>
   organizations.value.map(o => ({ value: o.organization_id, label: o.organization_name }))
 )
 
-const roleOptions: { value: OrgRoleName, label: string }[] = [
-  { value: 'org_admin', label: 'org_admin' },
-  { value: 'org_reporting_viewer', label: 'org_reporting_viewer' }
-]
+// GitHub #146: these two raw API values used to double as the DISPLAYED
+// label too — an admin saw the literal string "org_admin" regardless of
+// UI language. The API value (submitted on change/add) stays stable;
+// only the label is translated — same pattern UserCreateModal.vue's own
+// `translatedRoles` already uses for clinic system roles.
+const roleOptions = computed<{ value: OrgRoleName, label: string, description: string }[]>(() => [
+  {
+    value: 'org_admin',
+    label: t('settings.organization.roleName.org_admin'),
+    description: t('settings.organization.roleDescription.org_admin')
+  },
+  {
+    value: 'org_reporting_viewer',
+    label: t('settings.organization.roleName.org_reporting_viewer'),
+    description: t('settings.organization.roleDescription.org_reporting_viewer')
+  }
+])
 
 const sortedMembers = computed<OrganizationMember[]>(() =>
   [...members.value].sort((a, b) => a.full_name.localeCompare(b.full_name))
@@ -181,6 +194,7 @@ async function confirmRemove() {
               value-key="value"
               label-key="label"
               class="w-44"
+              :title="roleOptions.find(r => r.value === member.role)?.description"
               @update:model-value="(role: OrgRoleName) => changeRole(member, role)"
             />
             <UButton
@@ -218,7 +232,10 @@ async function confirmRemove() {
                 autofocus
               />
             </UFormField>
-            <UFormField :label="t('settings.organization.role')">
+            <UFormField
+              :label="t('settings.organization.role')"
+              :help="roleOptions.find(r => r.value === formRole)?.description"
+            >
               <USelectMenu
                 v-model="formRole"
                 :items="roleOptions"

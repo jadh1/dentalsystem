@@ -17,6 +17,9 @@ Returned by `NotificationsModule.get_permissions()`
 | `notifications.preferences.read` | _Describe what this allows._ | _List the endpoints._ |
 | `notifications.preferences.write` | _Describe what this allows._ | _List the endpoints._ |
 | `notifications.logs.read` | Read message logs, a patient's conversation thread, and which channels are configured for the clinic. | `GET /notifications/conversations/{patient_id}`, `GET /notifications/channels` (#207), plus the log-listing endpoints. |
+| `notifications.logs.resolve` | Resolve a `needs_manual_review` message (confirm it sent, or requeue it) — admin-only via `role_permissions`. | `POST /notifications/logs/{message_id}/resolve` |
+| `notifications.unassigned.read` | View the unassigned-communications inbox — inbound replies never attributed to a patient (GitHub #119, DF-116) — admin-only via `role_permissions`. | `GET /notifications/unassigned` |
+| `notifications.unassigned.resolve` | Assign an unassigned inbound message to a patient, or dismiss it as never-assignable (GitHub #119, DF-116) — admin-only via `role_permissions`. | `POST /notifications/unassigned/{message_id}/assign`, `POST /notifications/unassigned/{message_id}/dismiss` |
 | `notifications.send` | _Describe what this allows._ | _List the endpoints._ |
 | `notifications.push.read` | View a patient's push subscriptions + the deployment VAPID public key. | `GET /api/v1/notifications/push/subscriptions`, `GET /api/v1/notifications/push/vapid-public-key` |
 | `notifications.push.write` | Register/remove a patient's browser push subscription; mint patient subscribe tokens. | `POST /api/v1/notifications/push/subscriptions`, `DELETE /api/v1/notifications/push/subscriptions/{id}`, `POST /api/v1/notifications/push/subscribe-tokens` |

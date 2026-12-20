@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
+from app.core.phone import normalize_phone_number_strict
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
@@ -44,6 +45,38 @@ from .schemas import (
 from .service import DuplicatePatientError, PatientService
 
 router = APIRouter()
+
+
+def _default_country(ctx: ClinicContext) -> str:
+    """Same clinic-settings-country fallback ``PatientService`` itself
+    uses for normalization/matching — kept consistent so a number this
+    router accepts is judged by the identical country ``service.py``
+    will later normalize it against."""
+    settings = ctx.clinic.settings or {}
+    return settings.get("country") or "LB"
+
+
+def _reject_invalid_phone(phone: str | None, default_country: str) -> None:
+    """422 when ``phone`` is nonempty but not a real, validatable number.
+
+    GitHub #139 (DF-138): API-boundary-only — deliberately never applied
+    inside ``PatientService.create_patient``/``update_patient`` (those
+    stay on the lenient ``normalize_phone_number``, by design, since they
+    are also the CSV/XLSX import and leads-conversion paths, where an
+    unusual-but-intentional number must never be silently dropped). A
+    brand-new write arriving through this router is the one place a
+    malformed number — letters, mixed text, multiple ``+`` signs,
+    punctuation alone, an incomplete/impossible number — can still be
+    caught before it reaches reminders/matching. Empty/omitted phone is
+    always allowed through untouched.
+    """
+    if not phone or not phone.strip():
+        return
+    if normalize_phone_number_strict(phone, default_country) is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Invalid phone number.",
+        )
 
 
 @router.get("/recent", response_model=ApiResponse[list[PatientResponse]])
@@ -124,6 +157,7 @@ async def create_patient(
     through so an override is audited with the real actor via the
     ``patient.created`` event payload.
     """
+    _reject_invalid_phone(data.phone, _default_country(ctx))
     try:
         patient = await PatientService.create_patient(
             db,
@@ -332,6 +366,7 @@ async def update_patient(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[PatientResponse]:
     """Update a patient."""
+    _reject_invalid_phone(data.phone, _default_country(ctx))
     patient = await PatientService.get_patient(
         db, ctx.clinic_id, patient_id, required_scope="treatment"
     )
@@ -518,6 +553,7 @@ async def update_patient_extended(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[PatientExtendedResponse]:
     """Update patient with extended demographic fields."""
+    _reject_invalid_phone(data.phone, _default_country(ctx))
     patient = await PatientService.get_patient(db, ctx.clinic_id, patient_id)
     if not patient:
         raise HTTPException(

@@ -252,6 +252,8 @@ class NotificationsModule(BaseModule):
             "preferences.write",  # Edit notification preferences
             "logs.read",  # View email logs
             "logs.resolve",  # Resolve a needs_manual_review message (bug A2 closure; admin-only via role_permissions)
+            "unassigned.read",  # View the unassigned-inbox list (GitHub #119, DF-116; admin-only via role_permissions)
+            "unassigned.resolve",  # Assign/dismiss an unassigned inbound message (GitHub #119, DF-116; admin-only via role_permissions)
             "send",  # Send emails manually
             "push.read",  # View push subscriptions
             "push.write",  # Register/remove push subscriptions

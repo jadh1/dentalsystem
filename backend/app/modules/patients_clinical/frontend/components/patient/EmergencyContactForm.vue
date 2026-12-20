@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { EmergencyContact } from '~~/app/types'
+import type { PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 
 interface Props {
   modelValue: EmergencyContact | null | undefined
@@ -69,6 +70,17 @@ function clearContact() {
   localContact.value = { ...emptyContact }
   hasContact.value = false
 }
+
+// GitHub #139 (DF-138): forwards the inner PhoneInput's own validity so
+// PatientSectionEditModal.vue's submit handler can gate on it the same
+// way every other PhoneInput call site does — `true` when there's no
+// contact at all (nothing to validate).
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
+const isValid = computed(() => !hasContact.value || (phoneRef.value?.isValid ?? true))
+function markPhoneTouched() {
+  phoneRef.value?.markTouched()
+}
+defineExpose({ isValid, markPhoneTouched })
 </script>
 
 <template>
@@ -119,6 +131,7 @@ function clearContact() {
           required
         >
           <PhoneInput
+            ref="phoneRef"
             v-model="localContact.phone"
             :placeholder="t('patients.emergencyContact.phonePlaceholder')"
             :disabled="readonly"

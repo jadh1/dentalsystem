@@ -54,6 +54,10 @@ async def get_integration_health(
                     state="error",
                     configured=False,
                     detail="Health check failed for this integration.",
+                    # GitHub #112 (DF-111): translated even for this
+                    # generic fallback row — a crashing contributor is a
+                    # real, user-visible state, not just a debug detail.
+                    reason_code="integration.health_check_failed",
                 )
             )
     return ApiResponse(data=statuses)

@@ -45,6 +45,18 @@ export default defineNuxtPlugin(() => {
   })
 
   registerSettingsPage({
+    path: 'unassigned',
+    category: 'communications',
+    labelKey: 'notifications.unassignedPage.title',
+    descriptionKey: 'notifications.unassignedPage.description',
+    icon: 'i-lucide-inbox',
+    permission: PERMISSIONS.notifications.unassignedRead,
+    component: () => import('../components/settings/UnassignedInboxPage.vue'),
+    searchKeywords: ['unassigned', 'sin asignar', 'inbox', 'bandeja', 'ambiguous'],
+    order: 25
+  })
+
+  registerSettingsPage({
     path: 'language',
     category: 'communications',
     labelKey: 'notifications.communications.language.cardTitle',

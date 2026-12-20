@@ -4,6 +4,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import (
@@ -25,10 +26,12 @@ from .domain_reconciliation import get_platform_max_total_domains, set_platform_
 from .gateway import NotificationGateway
 from .models import OrganizationEmailQuota
 from .schemas import (
+    AssignUnassignedMessageRequest,
     ChannelAvailabilityResponse,
     ClinicNotificationSettingsResponse,
     ClinicNotificationSettingsUpdate,
     ConversationMessageResponse,
+    ConversationPageResponse,
     ConversationReplyRequest,
     EmailLogResponse,
     EmailTemplateCreate,
@@ -58,6 +61,8 @@ from .schemas import (
     StaffPushSubscriptionCreate,
     TestEmailRequest,
     TestEmailResponse,
+    UnassignedCandidateResponse,
+    UnassignedMessageResponse,
 )
 from .service import NotificationService, budget_treatments_context
 
@@ -728,6 +733,116 @@ async def resolve_manual_review(
 
 
 # ============================================================================
+# Unassigned Inbox (GitHub #119, DF-116)
+# ============================================================================
+
+
+@router.get("/unassigned", response_model=PaginatedApiResponse[UnassignedMessageResponse])
+async def list_unassigned_messages(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.unassigned.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> PaginatedApiResponse[UnassignedMessageResponse]:
+    """Clinic-scoped inbound replies never attributed to a patient —
+    genuinely unknown senders, or ones ambiguous across more than one
+    patient sharing the same address (GitHub #119, DF-116)."""
+    from app.modules.patients.models import Patient
+
+    messages, total = await NotificationService.list_unassigned_messages(
+        db, ctx.clinic_id, page, page_size
+    )
+
+    all_candidate_ids = {
+        UUID(pid) for msg in messages for pid in (msg.ambiguous_candidate_ids or [])
+    }
+    patients_by_id = {}
+    if all_candidate_ids:
+        rows = (
+            (
+                await db.execute(
+                    select(Patient).where(
+                        Patient.clinic_id == ctx.clinic_id, Patient.id.in_(all_candidate_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        patients_by_id = {p.id: p for p in rows}
+
+    data = []
+    for msg in messages:
+        candidates = [
+            UnassignedCandidateResponse.model_validate(patients_by_id[UUID(pid)])
+            for pid in (msg.ambiguous_candidate_ids or [])
+            if UUID(pid) in patients_by_id
+        ]
+        data.append(
+            UnassignedMessageResponse(
+                id=msg.id,
+                clinic_id=msg.clinic_id,
+                channel=msg.channel,
+                to_address=msg.to_address,
+                body_text=msg.body_text,
+                is_opt_out_keyword=msg.is_opt_out_keyword,
+                candidates=candidates,
+                created_at=msg.created_at,
+                sent_at=msg.sent_at,
+            )
+        )
+
+    return PaginatedApiResponse(data=data, total=total, page=page, page_size=page_size)
+
+
+@router.post("/unassigned/{message_id}/assign", response_model=ApiResponse[EmailLogResponse])
+async def assign_unassigned_message(
+    message_id: UUID,
+    data: AssignUnassignedMessageRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_permission("notifications.unassigned.resolve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailLogResponse]:
+    """A human has identified who an unassigned inbound reply actually
+    came from. Clinic-scoped for both the message and the target patient
+    — never leaks existence across tenants, never assigns to a patient
+    outside this clinic."""
+    try:
+        msg = await NotificationService.assign_unassigned_message(
+            db, ctx.clinic_id, message_id, data.patient_id, current_user.id
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    return ApiResponse(data=EmailLogResponse.model_validate(msg))
+
+
+@router.post("/unassigned/{message_id}/dismiss", response_model=ApiResponse[EmailLogResponse])
+async def dismiss_unassigned_message(
+    message_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    _: Annotated[None, Depends(require_permission("notifications.unassigned.resolve"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailLogResponse]:
+    """Staff reviewed an unassigned message and determined it will never
+    be assignable (wrong number, spam) — removes it from the inbox
+    without guessing a patient."""
+    try:
+        msg = await NotificationService.dismiss_unassigned_message(
+            db, ctx.clinic_id, message_id, current_user.id
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    return ApiResponse(data=EmailLogResponse.model_validate(msg))
+
+
+# ============================================================================
 # Manual Send Endpoints
 # ============================================================================
 
@@ -968,7 +1083,7 @@ async def list_available_channels(
 
 @router.get(
     "/conversations/{patient_id}",
-    response_model=ApiResponse[list[ConversationMessageResponse]],
+    response_model=ApiResponse[ConversationPageResponse],
 )
 async def get_conversation(
     patient_id: UUID,
@@ -976,12 +1091,26 @@ async def get_conversation(
     _: Annotated[None, Depends(require_permission("notifications.logs.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     channel: str | None = Query(default=None, max_length=20),
-) -> ApiResponse[list[ConversationMessageResponse]]:
-    """Return a patient's message thread (inbound + outbound), oldest first."""
-    messages = await NotificationService.list_conversation(
-        db, ctx.clinic_id, patient_id, channel=channel
+    limit: int = Query(default=200, ge=1, le=200),
+    before_id: UUID | None = Query(default=None),
+) -> ApiResponse[ConversationPageResponse]:
+    """Return one page of a patient's message thread (inbound +
+    outbound), oldest-first within the page.
+
+    GitHub #128 (DF-124): no ``before_id`` returns the latest ``limit``
+    messages, not the oldest — a long thread's most recent activity is
+    reachable by default. Page further into history by passing the id
+    of the oldest message already seen as ``before_id``.
+    """
+    messages, has_more = await NotificationService.list_conversation(
+        db, ctx.clinic_id, patient_id, channel=channel, limit=limit, before_id=before_id
     )
-    return ApiResponse(data=[ConversationMessageResponse.model_validate(m) for m in messages])
+    return ApiResponse(
+        data=ConversationPageResponse(
+            messages=[ConversationMessageResponse.model_validate(m) for m in messages],
+            has_more=has_more,
+        )
+    )
 
 
 @router.post(

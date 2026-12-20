@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(#66): a document independently deleted (`DELETE /documents/{id}`) before its
+  patient was ever archived could come back active after an unrelated patient
+  archive/restore cycle — `unarchive_patient_documents` restored every archived
+  document for the patient regardless of why it was archived. New `Document
+  .archived_via_patient_cascade` (migration `med_0003`, nullable — `True` for the
+  cascade's own archival, `False` for an independent deletion, `NULL`/unknown for
+  pre-existing rows, never auto-restored) is stamped by `archive_patient_documents`
+  and checked by `unarchive_patient_documents`. `delete_document` also revokes
+  cascade-restore eligibility if the document was already cascade-archived.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `DocumentGallery.vue`'s edit-document-type `USelectMenu` was missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.

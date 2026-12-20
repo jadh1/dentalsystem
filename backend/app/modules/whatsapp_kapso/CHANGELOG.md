@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- fix(GitHub #119, DF-116): `_process_inbound_message`/the retired
+  `router._process_event` rollback path called
+  `NotificationGateway.resolve_patient_by_phone` expecting at most one
+  match — a shared family/household WhatsApp number could crash the whole
+  processing tick (`MultipleResultsFound`) or, on a formatting-only
+  suffix collision, silently attach the reply to an arbitrary patient.
+  Both call sites now handle the resolver's real contract (a list — zero,
+  one, or more matches) and route an ambiguous/unknown sender to
+  `notifications`' new unassigned inbox instead of guessing. See that
+  module's own CHANGELOG for the full fix.
+
+- fix(GitHub #120, DF-117): `process_staged_events`'s per-item processing could durably record a
+  `patient_timeline` entry for an inbound reply whose own `CommunicationMessage` row later rolled
+  back (a later sibling item's failure, or a crash before the tick's own final `db.commit()`) —
+  an orphaned history item with no matching source message. `_process_item`/
+  `_process_inbound_message` now return the newly-recorded message instead of letting
+  `NotificationGateway.record_inbound_reply` publish inline; `process_staged_events` collects
+  them into `pending_reply_events` and only calls the new `NotificationGateway
+  .publish_reply_received(msg)` for each one after its own commit has actually succeeded. See
+  `notifications/CHANGELOG.md` for the gateway-side half of this fix. Regression:
+  `tests/modules/whatsapp_kapso/test_inbound_reply_durable_publish.py`.
+
 - fix(GitHub #109, DF-108): `whatsapp_integration_health` called `get_readiness` with
   `organization_id=None` unconditionally — a stale comment claimed this was safe because
   "organization_quota only affects the operational rollup, already folded into

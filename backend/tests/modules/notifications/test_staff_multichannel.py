@@ -102,10 +102,14 @@ async def test_staff_recipient_resolves_whatsapp_via_to_address(
             clinic_id=None,
             channel="whatsapp",
             template_key="staff_task_created",
-            locale="es",
-            body_text="Nueva tarea: {{task_title}}",
+            # Matches notifications.service.DEFAULT_COMMUNICATION_LOCALE
+            # ("en", corrected 2026-12-19) — test_clinic sets no explicit
+            # communication_language, so the gateway resolves to that
+            # default when looking up which locale's HSM to use.
+            locale="en",
+            body_text="New task: {{task_title}}",
             is_system=True,
-            provider_template_name="staff_task_created_es",
+            provider_template_name="staff_task_created_en",
             provider_template_status="approved",
         )
     )

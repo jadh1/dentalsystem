@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { ApiResponse } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
+import { checkPhoneValid, type PhoneInputHandle } from '~~/app/utils/phoneInputGate'
 
 const { t } = useI18n()
 const api = useApi()
 const toast = useToast()
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 
 const loading = ref(true)
 const saving = ref(false)
@@ -46,6 +48,10 @@ async function fetch(): Promise<void> {
 }
 
 async function save(): Promise<void> {
+  if (!checkPhoneValid(phoneRef.value)) {
+    toast.add({ title: t('validation.phone'), color: 'error' })
+    return
+  }
   saving.value = true
   try {
     await api.put<ApiResponse<Record<string, unknown>>>('/api/v1/documents/settings/letterhead', {
@@ -114,7 +120,10 @@ onMounted(fetch)
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <UFormField :label="t('documents.settings.letterhead.phone')">
-          <PhoneInput v-model="form.phone" />
+          <PhoneInput
+            ref="phoneRef"
+            v-model="form.phone"
+          />
         </UFormField>
 
         <UFormField :label="t('documents.settings.letterhead.email')">

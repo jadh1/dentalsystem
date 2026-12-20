@@ -466,7 +466,10 @@ async def download_public_signed_budget_pdf(
     clinic_settings = (
         clinic.settings if clinic and isinstance(clinic.settings, dict) else {}
     ) or {}
-    locale = str(clinic_settings.get("communication_language") or "es")
+    # Default "en" when the clinic has no communication_language set —
+    # matches notifications.service.DEFAULT_COMMUNICATION_LOCALE (can't
+    # import it directly, ADR 0010/0003); see that module's CLAUDE.md.
+    locale = str(clinic_settings.get("communication_language") or "en")
 
     pdf_bytes = await BudgetPDFService.generate_pdf(
         full_budget,

@@ -75,21 +75,24 @@ test.describe('custom role management', () => {
     await expect(loggedIn.getByText(roleName, { exact: true })).toHaveCount(0, { timeout: 10_000 })
   })
 
-  test('a non-admin role manager cannot grant a permission they do not themselves hold', async ({ loggedIn }) => {
-    // E5-dep.role_grant_confinement, exercised through the real browser
-    // UI rather than the API directly (backend-level coverage already
-    // exists in test_rbac_privilege_escalation.py) — the create-role
-    // form itself must surface the backend's 422 refusal, not silently
-    // appear to succeed.
+  test('a rejected save (system-role name collision) keeps the editor open with the draft intact', async ({ loggedIn }) => {
+    // GitHub #143 (DF-142): this test used to be titled as covering
+    // "a non-admin role manager cannot grant a permission they do not
+    // themselves hold" (E5-dep.role_grant_confinement) but never
+    // actually exercised that — admin@demo.clinic holds '*' and can
+    // grant anything, so no permission-confinement rejection is
+    // reachable from this session at all. What it really drove was a
+    // role-name collision (409), which is a real, useful rejection
+    // path in its own right — retitled to describe that accurately.
+    // Permission-confinement itself already has backend-level coverage
+    // in test_rbac_privilege_escalation.py; a genuine browser-level
+    // version of it needs a second, lesser-privileged login, which
+    // this fixture doesn't provide today — tracked separately, not
+    // silently claimed here.
     await loggedIn.goto('/settings/people/roles')
     await loggedIn.waitForLoadState('networkidle')
     await expect(loggedIn.getByRole('button', { name: /new role/i })).toBeVisible({ timeout: 10_000 })
 
-    // admin@demo.clinic holds '*' and can grant anything — this test
-    // instead confirms the UI surfaces a real backend rejection when
-    // one occurs, using a role name collision (a guaranteed 409) as
-    // the simplest real-backend-rejection path reachable from a plain
-    // admin session without a second, lesser-privileged login.
     await loggedIn.getByRole('button', { name: /new role/i }).click()
     const dialog = loggedIn.getByRole('dialog')
     await dialog.getByLabel(/^name$/i).fill('admin')
@@ -97,18 +100,27 @@ test.describe('custom role management', () => {
 
     // 'admin' is a system role name — the backend's own 409 "system
     // role name; choose another" must surface as a real, visible error
-    // toast (`useRoles.ts`'s `createRole` catches and toasts, it never
-    // re-throws — the dialog itself closes either way, so the toast is
-    // the only place this is observable), not a silently-successful,
-    // falsely-created role.
+    // toast (`useRoles.ts`'s `createRole` catches and toasts, then
+    // returns null — it never re-throws).
     await expect(
       loggedIn.locator('[role="alert"]', { hasText: /system role/i })
     ).toBeVisible({ timeout: 5_000 })
+
+    // GitHub #143's actual fix: `RolesPage.vue`'s `saveRole()` used to
+    // close the editor unconditionally, discarding the draft on every
+    // rejection — including this one. A rejected save (a null return
+    // from `createRole`) must now leave the dialog open, with the
+    // offending name still in the field, so the admin can correct it
+    // in place instead of having to start over.
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByLabel(/^name$/i)).toHaveValue('admin')
 
     // Confirm no duplicate "admin" role was actually created — only the
     // one real system role's row exists (its label is the translated
     // "Administrator", not the raw string "admin"; a second, rejected
     // custom role would have shown up literally as "admin").
+    await dialog.getByRole('button', { name: /^cancel$/i }).click()
+    await expect(dialog).toBeHidden({ timeout: 5_000 })
     await expect(loggedIn.getByText('admin', { exact: true })).toHaveCount(0)
   })
 })

@@ -854,11 +854,20 @@ class NotificationHandlers:
                     )
                 )
                 patient = result.scalar_one_or_none()
-                if not _has_contact(patient):
-                    logger.info(
-                        f"Patient has no email or phone, skipping budget reminder: {budget_id}"
-                    )
+                if patient is None:
                     return
+                # GitHub #105 (DF-104): this used to short-circuit on
+                # `not _has_contact(patient)` and return with zero trace —
+                # no CommunicationMessage row, no event, nothing an
+                # operator could ever see. `enqueue()` below already
+                # resolves a contactless patient to its own
+                # `_skip(..., "no_viable_channel", ...)` (every channel in
+                # `_resolve_channel` requires a non-empty address), which
+                # writes a real, reason-carrying `skipped` row — so this
+                # case is just allowed to fall through to the same path
+                # every other skip reason (opted out, channel disabled,
+                # rate-limited) already takes, instead of being a special,
+                # silent exception to it.
 
                 # Get clinic info
                 from app.core.auth.models import Clinic
@@ -879,8 +888,17 @@ class NotificationHandlers:
 
                 # No force_send: the clinic-level budget_reminder toggle and
                 # the patient's per-type opt-out both apply. A skip still
-                # writes an outbox row with the real reason, so "reminder
-                # sent" on the timeline is never silent again.
+                # writes a `skipped` row with the real reason (GitHub #105)
+                # instead of vanishing silently. No `dedup_key` here,
+                # deliberately: unlike the appointment-reminder sweep
+                # (keyed on appointment+revision, #88/#122), this same
+                # handler backs both the cron's own milestone-gated path
+                # (already idempotent per-milestone via `reminder_Xd_
+                # sent_at`, checked before `send_reminder` is ever called
+                # again) AND the manual "prod the patient again" endpoint,
+                # which is explicitly meant to be callable repeatedly for
+                # the same budget — a dedup_key here would silently turn
+                # a legitimate second manual reminder into a no-op.
                 await NotificationGateway.enqueue(
                     db=db,
                     clinic_id=clinic_id,
@@ -1182,7 +1200,9 @@ class NotificationHandlers:
             logger.error(f"Error handling credit_note.issued: {e}", exc_info=True)
 
     @staticmethod
-    async def on_treatment_plan_treatment_completed(data: dict[str, Any]) -> None:
+    async def on_treatment_plan_treatment_completed(
+        data: dict[str, Any], *, db: AsyncSession
+    ) -> None:
         """Handle treatment_plan.treatment_completed event (B34).
 
         This is the event that actually fires for a completed treatment —
@@ -1194,10 +1214,27 @@ class NotificationHandlers:
         literal token anywhere in a file that publishes dynamically,
         which would misattribute this comment as a real publisher.)
 
-        Own-session (ADR 0019): ``treatment_plan/service.py`` publishes
-        without ``db=``, same reasoning as `on_payment_recorded` above.
+        Transactional (ADR 0019), closed 2026-12-20 (GitHub #29, DF-28 ·
+        B34-TX). Previously own-session: it opened its own connection and
+        committed a queued "treatment completed" message immediately,
+        independent of the publisher's own transaction — all three
+        publishers of this event (``treatment_plan/events.py``'s
+        ``on_appointment_completed``/``on_treatment_performed``, and
+        ``treatment_plan/service.py``'s ``_finalize_item``) can still fail
+        *after* this point in the same request (e.g. the subsequent
+        ``_check_and_complete_plan`` call, or the route's own final
+        commit) and roll the clinical completion back — but the
+        already-committed notification survived regardless, so a patient
+        could receive a "your treatment is complete" message for work
+        that was never actually finalized. Now runs inside the
+        publisher's own session via ``begin_nested()`` (same shape as the
+        sibling ``on_credit_note_issued`` above): a notification-enqueue
+        failure can't block the real clinical completion (the savepoint
+        rolls back on its own, caught and logged below, never
+        propagated), but a later rollback of the *outer* transaction now
+        correctly takes this queued message down with it too, since it
+        was never independently committed.
         """
-        from app.database import async_session_maker
         from app.modules.notifications.gateway import NotificationGateway
         from app.modules.patients.models import Patient
 
@@ -1213,7 +1250,7 @@ class NotificationHandlers:
             return
 
         try:
-            async with async_session_maker() as db:
+            async with db.begin_nested():
                 result = await db.execute(
                     select(Patient).where(Patient.clinic_id == clinic_id, Patient.id == patient_id)
                 )
@@ -1240,16 +1277,15 @@ class NotificationHandlers:
                     context=context,
                     patient_id=patient.id,
                     triggered_by_event="treatment_plan.treatment_completed",
-                    # E4: own-session — a double-submitted "complete
-                    # treatment" request publishes this event twice for
-                    # one real completion; dedup on the plan item's own
-                    # id (unique by construction, one notification per
-                    # item ever completed).
+                    # E4: a double-submitted "complete treatment" request
+                    # publishes this event twice for one real completion;
+                    # dedup on the plan item's own id (unique by
+                    # construction, one notification per item ever
+                    # completed).
                     dedup_key=f"treatment_completed:{item_id}",
                 )
-                await db.commit()
 
-        except Exception as e:  # noqa: BLE001 — own-session, never raise
+        except Exception as e:
             logger.error(f"Error handling treatment_plan.treatment_completed: {e}", exc_info=True)
 
     @staticmethod

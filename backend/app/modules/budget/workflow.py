@@ -293,7 +293,9 @@ class BudgetWorkflowService:
                 clinic_settings = (
                     clinic.settings if isinstance(clinic.settings, dict) else {}
                 ) or {}
-                locale = str(clinic_settings.get("communication_language") or "es")
+                # Default "en" when unset — matches
+                # notifications.service.DEFAULT_COMMUNICATION_LOCALE.
+                locale = str(clinic_settings.get("communication_language") or "en")
                 # Re-fetch budget with items eagerly loaded for the PDF.
                 from .models import Budget as _Budget
 

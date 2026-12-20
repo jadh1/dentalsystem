@@ -103,6 +103,10 @@
     },
     "plan": {
       "title": "Plan de traitement",
+      "selectItem": "Sélectionner un élément",
+      "loadingItems": "Chargement des éléments du plan…",
+      "loadItemsFailed": "Impossible de charger les éléments de ce plan.",
+      "noItems": "Ce plan ne comporte aucun élément.",
       "link": "Lier le plan",
       "unlink": "Dissocier le plan",
       "noLink": "Aucun plan lié (les patients transférés peuvent être suivis sans plan)",

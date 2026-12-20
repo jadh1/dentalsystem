@@ -179,13 +179,17 @@ async def process_appointment_reminders() -> None:
     The reminder window is: now < start_time <= now + hours_before
     """
     from app.core.auth.models import Clinic, User
-    from app.modules.agenda.models import Appointment
+    from app.modules.agenda.models import TERMINAL_APPOINTMENT_STATUSES, Appointment
     from app.modules.notifications.gateway import NotificationGateway
     from app.modules.notifications.models import ClinicNotificationSettings
     from app.modules.patients.models import Patient
 
     logger.debug("Processing appointment reminders...")
-    reminders_sent = 0
+    # GitHub #129 (DF-125): this sweep only enqueues — the outbox dispatches
+    # separately, so "sent" was never accurate (a queued row can still fail,
+    # be skipped at dispatch-time revalidation, or sit retrying). Renamed
+    # throughout to reflect what this function actually observes.
+    reminders_queued = 0
     reminders_skipped = 0
 
     try:
@@ -290,6 +294,40 @@ async def process_appointment_reminders() -> None:
                         )
                     )
 
+                    # GitHub #122 (DF-119): the appointment list above is a
+                    # snapshot taken once at the top of this clinic's loop —
+                    # everything since (patient/professional/clinic lookups,
+                    # the check-in token mint, the ICS build) is time a
+                    # concurrent cancellation can land in. A plain re-read
+                    # under this session's open transaction (READ COMMITTED:
+                    # each new SELECT sees the latest committed row, even one
+                    # already read earlier in this same transaction) catches
+                    # a cancel/reschedule/reassignment that committed in that
+                    # window, right before the one place that matters: the
+                    # provider-facing enqueue call. ``on_appointment_cancelled``
+                    # retracts an *already-queued* reminder; this is the other
+                    # half — a reminder that doesn't exist yet to retract.
+                    current = (
+                        await db.execute(
+                            select(Appointment)
+                            .where(Appointment.id == appointment.id)
+                            # populate_existing=True: `appointment` is already
+                            # in this session's identity map from the candidate
+                            # query above — without this, SQLAlchemy returns
+                            # that SAME already-loaded object with its STALE
+                            # attributes instead of refreshing them from this
+                            # new row, silently defeating the whole re-check.
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one_or_none()
+                    if (
+                        current is None
+                        or current.status in TERMINAL_APPOINTMENT_STATUSES
+                        or current.revision != appointment.revision
+                    ):
+                        reminders_skipped += 1
+                        continue
+
                     # Enqueue reminder — dedup_key keeps the 5-min re-runs idempotent
                     # (replaces the old context_data["appointment_id"] log scan).
                     # Keyed on the appointment's REVISION (GitHub #88, DF-87), not
@@ -322,10 +360,13 @@ async def process_appointment_reminders() -> None:
                     if msg is None or msg.status == "skipped":
                         reminders_skipped += 1
                     else:
-                        reminders_sent += 1
+                        reminders_queued += 1
+                        # GitHub #129: never the raw recipient (email/phone) —
+                        # same convention as core/email/providers/smtp.py's
+                        # own logging, an opaque message id + channel only.
                         logger.info(
-                            f"Queued reminder for appointment {appointment.id} "
-                            f"via {msg.channel} to {msg.to_address}"
+                            "Queued appointment reminder",
+                            extra={"message_id": str(msg.id), "channel": msg.channel},
                         )
 
             # This job owns its session, so it commits what ``enqueue``
@@ -333,9 +374,9 @@ async def process_appointment_reminders() -> None:
             # re-run after a failure a no-op.
             await db.commit()
 
-        if reminders_sent > 0 or reminders_skipped > 0:
+        if reminders_queued > 0 or reminders_skipped > 0:
             logger.info(
-                f"Reminder job complete: {reminders_sent} sent, {reminders_skipped} skipped"
+                f"Reminder job complete: {reminders_queued} queued, {reminders_skipped} skipped"
             )
 
     except Exception as e:

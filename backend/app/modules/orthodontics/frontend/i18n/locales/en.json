@@ -103,6 +103,10 @@
     },
     "plan": {
       "title": "Treatment plan",
+      "selectItem": "Select item",
+      "loadingItems": "Loading plan items…",
+      "loadItemsFailed": "Could not load this plan's items.",
+      "noItems": "This plan has no items.",
       "link": "Link plan",
       "unlink": "Unlink plan",
       "noLink": "No plan linked (transfer patients can track without one)",

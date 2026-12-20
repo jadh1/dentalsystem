@@ -111,22 +111,26 @@ async function saveRole() {
   try {
     const permissions = [...formChecked.value]
     const department_id = formDepartmentId.value || null
-    if (editingRole.value) {
-      await updateRole(editingRole.value.id, {
-        name: formName.value.trim(),
-        description: formDescription.value.trim() || undefined,
-        permissions,
-        department_id
-      })
-    } else {
-      await createRole({
-        name: formName.value.trim(),
-        description: formDescription.value.trim() || undefined,
-        permissions,
-        department_id
-      })
-    }
-    showEditor.value = false
+    // GitHub #143: useRoles.ts's createRole/updateRole already toast the
+    // error and return null on a rejected save (e.g. a duplicate name,
+    // 409) — but this used to ignore that return value and close the
+    // editor unconditionally, discarding the user's draft on every
+    // rejection instead of letting them fix it in place. Only a
+    // successful save (a non-null Role back) may close it now.
+    const saved = editingRole.value
+      ? await updateRole(editingRole.value.id, {
+          name: formName.value.trim(),
+          description: formDescription.value.trim() || undefined,
+          permissions,
+          department_id
+        })
+      : await createRole({
+          name: formName.value.trim(),
+          description: formDescription.value.trim() || undefined,
+          permissions,
+          department_id
+        })
+    if (saved) showEditor.value = false
   } finally {
     isSaving.value = false
   }

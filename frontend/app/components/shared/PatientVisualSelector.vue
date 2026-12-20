@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { Patient, PaginatedResponse, ApiResponse } from '~/types'
 import { PERMISSIONS } from '~/config/permissions'
+import { checkPhoneValid, type PhoneInputHandle } from '~/utils/phoneInputGate'
 import { splitName, normalizePhone } from './patientSelectorUtils'
 
 const props = defineProps<{
@@ -49,6 +50,7 @@ const duplicateMatch = ref<Patient | null>(null)
 let dupLookupCtrl: AbortController | null = null
 let dupLookupTimer: ReturnType<typeof setTimeout> | null = null
 let createCtrl: AbortController | null = null
+const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 
 const canSubmit = computed(
   () => form.first_name.trim().length > 0 && form.last_name.trim().length > 0 && !isSubmitting.value
@@ -185,6 +187,10 @@ function useExisting() {
 
 async function submitCreate() {
   if (!canSubmit.value) return
+  if (!checkPhoneValid(phoneRef.value)) {
+    createError.value = t('validation.phone')
+    return
+  }
   isSubmitting.value = true
   createError.value = null
   createCtrl?.abort()
@@ -362,7 +368,10 @@ async function submitCreate() {
         :label="t('patientSelector.createForm.phone')"
         :description="t('patientSelector.createForm.phoneHint')"
       >
-        <PhoneInput v-model="form.phone" />
+        <PhoneInput
+          ref="phoneRef"
+          v-model="form.phone"
+        />
       </UFormField>
 
       <div
