@@ -58,8 +58,15 @@ export function useCurrency() {
   function decimals(): number {
     const currency = currentClinic.value?.currency ?? 'USD'
     try {
-      return new Intl.NumberFormat(currentLocale.value, { style: 'currency', currency })
-        .resolvedOptions().maximumFractionDigits
+      // TS2322 (recorded in docs/technical/qa-known-application-defects.md):
+      // TypeScript's own lib.es5.d.ts types maximumFractionDigits as
+      // `number | undefined`, even though Intl only ever omits it when
+      // `style` isn't 'currency'/'percent' — never the case here. The `?? 2`
+      // matches this function's own existing catch-all fallback exactly.
+      return (
+        new Intl.NumberFormat(currentLocale.value, { style: 'currency', currency })
+          .resolvedOptions().maximumFractionDigits ?? 2
+      )
     } catch {
       return 2
     }

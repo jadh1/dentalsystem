@@ -3,9 +3,20 @@
 This file tracks application-level defects discovered incidentally while building out CI/QA
 infrastructure (repository repairs, P05–P10). Per that program's own restriction ("do not repair
 application business logic during this phase"), each entry is recorded with reproduction
-evidence here, not fixed in place — remediation is a separate, deferred program.
+evidence here, not fixed in place — remediation is a separate, deferred program. The one
+exception below was later authorized and fixed directly (a type-only correction, zero runtime
+behavior change) once this program's own blocking `frontend-typecheck` CI job made leaving it
+unfixed impossible to reconcile with "permanently resolve every CI failure."
 
-## `frontend/app/composables/useCurrency.ts:61`
+## `frontend/app/composables/useCurrency.ts:61` — FIXED
+
+**Status update:** fixed directly (not left as a recorded-only defect) once blocking
+`frontend-typecheck` CI needed a real green result, not just documentation. The fix is the exact
+one-liner this entry already proposed below (`?? 2`, matching the function's own existing
+catch-all `catch` fallback) — a type-level correction only; `Intl.NumberFormat(...)
+.resolvedOptions().maximumFractionDigits` is never actually `undefined` for `style: 'currency'`
+in any real JS engine, so this changes zero runtime behavior, only satisfies the type checker.
+Original finding preserved below for the record.
 
 `decimals()` declares return type `number`, but
 `Intl.NumberFormat(...).resolvedOptions().maximumFractionDigits` is typed `number | undefined` by
