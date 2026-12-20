@@ -41,6 +41,17 @@ jobs:
           esac
       - name: Run CrossHair contract checks (report-only, execution-failures still fail the step)
         shell: bash
+        env:
+          # Unlike Pyright above (pure static AST analysis, never
+          # imports the app), CrossHair actually imports
+          # crosshair_contracts.py at runtime, which transitively
+          # imports app.config — Settings() raises ValidationError
+          # without these two required fields. Nothing here ever
+          # connects to this URL; minor_unit has no DB dependency of
+          # its own, same unreachable-stub convention already used by
+          # ci.yml's manifest/catalog jobs (DATABASE_URL=.../stub).
+          DATABASE_URL: postgresql+asyncpg://dental:testpass@localhost:5432/stub
+          SECRET_KEY: ci-stub
         run: |
           status=0
           backend/.venv/bin/crosshair check backend/tests/property/crosshair_contracts.py \
