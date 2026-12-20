@@ -85,7 +85,10 @@ class Payment(Base, TimestampMixin):
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
     patient_id: Mapped[UUID] = mapped_column(ForeignKey("patients.id"), index=True)
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    # Numeric(13, 3), not (12, 2) (GitHub #10, DF-09 CUR-DB): a 3-decimal
+    # currency (KWD/BHD/OMR) couldn't be stored exactly at 2 decimal
+    # places — see this module's CHANGELOG for the full writeup.
+    amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))
     currency: Mapped[str] = mapped_column(String(3))  # snapshot of Clinic.currency
     # CUR-04 — null when currency already is the organization's base
     # currency (the overwhelmingly common case; also every payment
@@ -98,7 +101,7 @@ class Payment(Base, TimestampMixin):
     # Equal to `amount` exactly when `currency` already is the base
     # currency. This, not `amount`, is what every `PaymentAllocation`
     # for this payment must sum to.
-    base_currency_equivalent: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    base_currency_equivalent: Mapped[Decimal] = mapped_column(Numeric(13, 3))
     # §11 (mixed-currency checkout) — a plain grouping key shared by every
     # Payment row created from one Collect Payment action with more than
     # one currency/method portion. Null for an ordinary single-portion
@@ -205,7 +208,7 @@ class PaymentAllocation(Base, TimestampMixin):
         ForeignKey("budgets.id", ondelete="RESTRICT"), nullable=True, default=None, index=True
     )
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))  # GitHub #10, DF-09 CUR-DB
 
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
 
@@ -263,7 +266,7 @@ class Refund(Base, TimestampMixin):
         ForeignKey("payments.id", ondelete="RESTRICT"), index=True
     )
 
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))  # GitHub #10, DF-09 CUR-DB
     method: Mapped[str] = mapped_column(String(30))  # may differ from original payment method
     reason_code: Mapped[str] = mapped_column(String(30))
     reason_note: Mapped[str | None] = mapped_column(Text, default=None)

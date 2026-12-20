@@ -13,7 +13,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import (
@@ -492,3 +492,157 @@ async def test_mixed_currency_checkout_rejects_a_remainder_beyond_tolerance(
         ],
     )
     assert resp.status_code == 422, resp.text
+
+
+# ------------------------------------------- three-decimal currencies
+# ------------------------------------------- (GitHub #10, DF-09 CUR-DB)
+#
+# KWD/BHD/OMR use 3 decimal places (babel's get_currency_precision), not
+# the 2 this module's amount columns assumed. Before the fix, a valid
+# 3-decimal amount silently lost its third digit on write — Postgres
+# rounds a NUMERIC(p, 2) insert to 2 decimals without raising, so this
+# was invisible at the API layer too.
+
+
+async def _setup_kwd_with_usd_secondary(db: AsyncSession, *, rate: Decimal) -> dict:
+    """Same recipe as `_setup`, but base=KWD (3 decimals), secondary=USD —
+    for proving the conversion path preserves the base currency's own
+    precision, not a hardcoded 2 decimals."""
+    org = Organization(
+        id=uuid4(),
+        name="KWD Currency Precision Test Org",
+        base_currency="KWD",
+        secondary_currency="USD",
+    )
+    db.add(org)
+    await db.flush()
+
+    db.add(
+        OrganizationExchangeRateHistory(
+            id=uuid4(),
+            organization_id=org.id,
+            base_currency="KWD",
+            secondary_currency="USD",
+            rate=rate,
+            effective_from=datetime.now(UTC),
+        )
+    )
+
+    user = User(
+        id=uuid4(),
+        email=f"curdb-{uuid4().hex[:8]}@example.com",
+        password_hash=hash_password("Str0ngPassw0rd!!"),
+        first_name="CurDb",
+        last_name="Tester",
+    )
+    db.add(user)
+    await db.flush()
+
+    role = (
+        await db.execute(select(Role).where(Role.name == "org_admin", Role.scope == "organization"))
+    ).scalar_one()
+    db.add(
+        OrganizationMembership(id=uuid4(), user_id=user.id, organization_id=org.id, role_id=role.id)
+    )
+
+    clinic = Clinic(
+        id=uuid4(),
+        name="KWD Currency Precision Test Clinic",
+        tax_id=f"B{uuid4().int % 10**8:08d}",
+        organization_id=org.id,
+        address={},
+        settings={},
+    )
+    db.add(clinic)
+    await db.flush()
+    db.add(ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=clinic.id, role="admin"))
+
+    patient = Patient(
+        id=uuid4(),
+        clinic_id=clinic.id,
+        first_name="CurDb",
+        last_name="Patient",
+        billing_tax_id=f"X{uuid4().int % 10**7:07d}Z",
+    )
+    db.add(patient)
+    await db.commit()
+
+    return {
+        "headers": _headers(user),
+        "clinic_id": str(clinic.id),
+        "patient_id": str(patient.id),
+    }
+
+
+async def test_payment_amount_round_trips_exactly_for_a_three_decimal_currency(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """A direct KWD payment (no conversion — currency == base currency)
+    must preserve all 3 decimal places. Numeric(12, 2) would have
+    silently rounded 12.345 to 12.35 (or 12.34, depending on the
+    driver's rounding mode) with no error raised anywhere."""
+    ctx = await _setup_kwd_with_usd_secondary(db_session, rate=Decimal("0.308"))
+    resp = await _pay(
+        client,
+        ctx,
+        {
+            "amount": "12.345",
+            "currency": "KWD",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "12.345"}],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()["data"]
+    assert Decimal(data["amount"]) == Decimal("12.345")
+    assert Decimal(data["base_currency_equivalent"]) == Decimal("12.345")
+
+    # The JSON response alone isn't proof: `client`'s `get_db` override
+    # hands the request the *same* `db_session` object this test holds, so
+    # the response echoes whatever Python Decimal was assigned to the ORM
+    # object in memory — never refreshed from Postgres after INSERT since
+    # this column has no server-computed default. A column that silently
+    # rounds on write would still show the original unrounded value here.
+    # `expire_all()` forces the next read to hit Postgres for real.
+    db_session.expire_all()
+    row = (
+        await db_session.execute(
+            text("SELECT amount, base_currency_equivalent FROM payments WHERE id = :id"),
+            {"id": data["id"]},
+        )
+    ).one()
+    assert row.amount == Decimal("12.345"), "the value actually persisted to Postgres, not just echoed back"
+    assert row.base_currency_equivalent == Decimal("12.345")
+
+
+async def test_secondary_currency_conversion_preserves_three_decimal_base_currency(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #10: `_resolve_currency_conversion` used to hardcode
+    `.quantize(Decimal("0.01"))` regardless of the base currency's own
+    precision. 27 USD at a rate of 8 (secondary units per 1 base unit)
+    converts to exactly 3.375 KWD — the old hardcoded 2-decimal quantize
+    would have rounded that to 3.38, silently discarding a real digit."""
+    ctx = await _setup_kwd_with_usd_secondary(db_session, rate=Decimal("8"))
+    resp = await _pay(
+        client,
+        ctx,
+        {
+            "amount": "27",
+            "currency": "USD",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "3.375"}],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()["data"]
+    assert Decimal(data["base_currency_equivalent"]) == Decimal("3.375")
+
+    db_session.expire_all()
+    row = (
+        await db_session.execute(
+            text("SELECT base_currency_equivalent FROM payments WHERE id = :id"),
+            {"id": data["id"]},
+        )
+    ).one()
+    assert row.base_currency_equivalent == Decimal("3.375")
