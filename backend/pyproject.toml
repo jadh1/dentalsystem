@@ -123,6 +123,10 @@ dev = [
     # `uv sync`/`uv run` but never reach CI, silently skipping every
     # respx-based test there.
     "respx>=0.23.1",
+    # Property-based tests (backend/tests/property/) — exact-pinned per
+    # this program's own dependency policy (never >=/^ for a new
+    # scanner/test dependency, lockfile regenerated in the same commit).
+    "hypothesis==6.177.1",
 ]
 
 [project.entry-points."dentisflow.modules"]
