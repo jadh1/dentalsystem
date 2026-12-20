@@ -135,6 +135,40 @@ eventually separate "coverage never established" from "the intended
 screen has a real defect" once it exists (tracked separately, GitHub
 #130/#134 — this file does not itself parse or aggregate suite output).
 
+## Discovery failures must never look like legitimate skips (GitHub #131, DF-127)
+
+`accessibility.spec.ts`'s own setup helpers — which modules are active
+(gates whether an `authenticated`/`dynamic` route is even reachable),
+which seeded row's id to substitute into a `dynamic` route's path —
+used to collapse *every* kind of failure (a 401 that didn't clear after
+retry, a 429, a 500, a malformed payload) into the exact same shape as
+a genuinely empty, successful response. A caller then read that as
+"module not installed" or "no seeded row available" and silently
+skipped the route via `test.skip` — a real infrastructure failure got
+mislabeled as a legitimate, uninteresting skip. Worse, the
+active-module lookup is memoized for the whole run, so one bad
+response permanently suppressed coverage for every
+authenticated/dynamic route afterward, not just the one request that
+failed.
+
+`frontend/tests/e2e/_discovery.ts` now has one function,
+`fetchJsonArray`, that every lookup goes through: a 401 gets exactly
+one retry behind a forced re-login (the pre-existing, already-correct
+behaviour); a 429 gets a few retries with backoff (rate limiting is
+transient); any other non-2xx, or a 2xx whose body doesn't have the
+expected array field, throws a clearly-labelled `DiscoveryError`
+instead of returning something a caller could mistake for "the list
+really is empty". A caller never needs to catch this — an uncaught
+throw inside a test body's `await` fails that test loudly, with the
+real cause in the message, instead of `test.skip`ing past it.
+`discovery.spec.ts` covers every case named above (valid empty list,
+populated list, 401-then-retry, persistent 401, 429-then-retry,
+persistent 429, 500, and a malformed/non-JSON 2xx body) against a
+throwaway local HTTP server rather than `page.route()` — the lookups
+go through Playwright's Node-side `APIRequestContext`
+(`page.context().request`), which never touches the browser's own
+network stack, so route interception can't see these requests at all.
+
 ## What the suite does NOT do
 
 - CRUD smoke for every entity. The backend pytest suite covers that,

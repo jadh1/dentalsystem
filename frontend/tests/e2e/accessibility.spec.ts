@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { login, test, expect, type Page } from './_fixtures'
+import { test, expect, type Page } from './_fixtures'
+import { activeModuleNames, firstId } from './_discovery'
 import { ROUTE_CATALOG, type RouteEntry } from './route-catalog'
 
 /**
@@ -59,32 +60,6 @@ function describeViolations(results: Awaited<ReturnType<typeof scan>>): string {
     .join('\n')
 }
 
-let activeModuleNamesPromise: Promise<Set<string>> | null = null
-
-/**
- * The real, authoritative "is this module actually active" signal is
- * the backend's own active-module list (`GET /api/v1/modules/-/active`
- * — what `useModules()` and the module-gate middleware itself read),
- * not the frontend's static `modules.json` baked-layer snapshot this
- * used to read. The two diverge for every `auto_install: False`
- * module (most of them): its frontend layer is baked (so it appears
- * in `modules.json`) long before anyone installs it in this backend's
- * DB. Reading the static file said "reachable" while the real route
- * still 404ed under the module-gate middleware (issue #326) — axe was
- * silently scanning the 404 page instead of the real screen for most
- * of the catalog. Fetched once per run (an authenticated call),
- * memoized.
- */
-async function activeModuleNames(page: Page): Promise<Set<string>> {
-  activeModuleNamesPromise ??= (async () => {
-    const res = await page.context().request.get(`${API_BASE}/api/v1/modules/-/active`)
-    if (!res.ok()) return new Set<string>()
-    const body = (await res.json()) as { data?: Array<{ name: string }> }
-    return new Set((body.data ?? []).map(m => m.name))
-  })()
-  return activeModuleNamesPromise
-}
-
 /**
  * `public`/`public-token` routes bypass the module-gate middleware by
  * design — it only gates once an active list has loaded, which never
@@ -93,38 +68,16 @@ async function activeModuleNames(page: Page): Promise<Set<string>> {
  * they're always reachable regardless of backend install state.
  * `authenticated`/`dynamic` routes ARE gated, so their reachability
  * must reflect the real backend state above, not a build-time file.
+ *
+ * GitHub #131 (DF-127): `activeModuleNames` (see `_discovery.ts`) now
+ * throws rather than silently returning an empty set on a discovery
+ * failure (401/429/500/malformed payload) — so this function, and
+ * every test awaiting it, fails loudly with the real cause instead of
+ * `test.skip`ing every authenticated/dynamic route as "not installed."
  */
 async function isReachable(route: RouteEntry, page: Page): Promise<boolean> {
   if (route.module === 'host' || route.kind === 'public' || route.kind === 'public-token') return true
-  return (await activeModuleNames(page)).has(route.module)
-}
-
-/**
- * A 401 gets exactly one retry behind a forced real re-login rather
- * than being silently read as "no seeded row available."
- *
- * Correction (2026-12-12): this was originally written on the theory
- * that the cached login cookie outlives `ACCESS_TOKEN_EXPIRE_MINUTES`
- * (15) on a full-catalog run, since this raw API probe bypasses the
- * app's own client-side refresh-on-401 flow. Measured directly against
- * a live login (curl, same credentials) instead of assumed: the actual
- * cause of every one of these 5 routes skipping was three wrong URLs
- * in `resolveDynamicPath` below (missing module prefixes — budget/
- * billing/treatment_plan all mount under their own module segment, not
- * bare `/api/v1/<resource>`), fixed there directly; the real responses
- * were 404s, never 401s. Kept this retry anyway — a real token expiry
- * on a slower run is still plausible and this is a correct, harmless
- * defense against it — but it was not what these 5 skips were.
- */
-async function firstId(page: Page, path: string): Promise<string | undefined> {
-  let res = await page.context().request.get(`${API_BASE}${path}?page=1&page_size=1`)
-  if (res.status() === 401) {
-    await login(page, 'admin', true)
-    res = await page.context().request.get(`${API_BASE}${path}?page=1&page_size=1`)
-  }
-  if (!res.ok()) return undefined
-  const body = (await res.json()) as { data?: Array<{ id: string }> }
-  return body.data?.[0]?.id
+  return (await activeModuleNames(page, API_BASE)).has(route.module)
 }
 
 /**
@@ -134,7 +87,7 @@ async function firstId(page: Page, path: string): Promise<string | undefined> {
  */
 async function resolveDynamicPath(page: Page, route: RouteEntry): Promise<string | undefined> {
   if (route.path.startsWith('/patients/')) {
-    const id = await firstId(page, '/api/v1/patients')
+    const id = await firstId(page, API_BASE, '/api/v1/patients')
     return id && route.path.replace(':id', id)
   }
   if (route.path.startsWith('/budgets/') || route.path.startsWith('/invoices/from-budget/')) {
@@ -142,19 +95,19 @@ async function resolveDynamicPath(page: Page, route: RouteEntry): Promise<string
     // (singular), not /api/v1/budgets — confirmed live (curl + login),
     // the actual root cause of these 5 routes silently skipping on
     // every full-catalog run rather than a session/auth issue.
-    const id = await firstId(page, '/api/v1/budget/budgets')
+    const id = await firstId(page, API_BASE, '/api/v1/budget/budgets')
     return id && route.path.replace(':id', id).replace(':budgetId', id)
   }
   if (route.path.startsWith('/invoices/')) {
-    const id = await firstId(page, '/api/v1/billing/invoices')
+    const id = await firstId(page, API_BASE, '/api/v1/billing/invoices')
     return id && route.path.replace(':id', id)
   }
   if (route.path.startsWith('/treatment-plans/')) {
-    const id = await firstId(page, '/api/v1/treatment_plan/treatment-plans')
+    const id = await firstId(page, API_BASE, '/api/v1/treatment_plan/treatment-plans')
     return id && route.path.replace(':id', id)
   }
   if (route.path.startsWith('/payroll/periods/')) {
-    const id = await firstId(page, '/api/v1/payroll/periods')
+    const id = await firstId(page, API_BASE, '/api/v1/payroll/periods')
     return id && route.path.replace(':id', id)
   }
   return undefined
