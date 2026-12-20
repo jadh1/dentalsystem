@@ -27,9 +27,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "invoice_items", sa.Column("earned_entry_id", sa.UUID(), nullable=True)
-    )
+    op.add_column("invoice_items", sa.Column("earned_entry_id", sa.UUID(), nullable=True))
     op.create_foreign_key(
         "fk_invoice_items_earned_entry_id",
         "invoice_items",
@@ -37,14 +35,10 @@ def upgrade() -> None:
         ["earned_entry_id"],
         ["id"],
     )
-    op.create_index(
-        "idx_invoice_items_earned_entry", "invoice_items", ["earned_entry_id"]
-    )
+    op.create_index("idx_invoice_items_earned_entry", "invoice_items", ["earned_entry_id"])
 
 
 def downgrade() -> None:
     op.drop_index("idx_invoice_items_earned_entry", table_name="invoice_items")
-    op.drop_constraint(
-        "fk_invoice_items_earned_entry_id", "invoice_items", type_="foreignkey"
-    )
+    op.drop_constraint("fk_invoice_items_earned_entry_id", "invoice_items", type_="foreignkey")
     op.drop_column("invoice_items", "earned_entry_id")

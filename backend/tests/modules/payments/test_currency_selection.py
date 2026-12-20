@@ -611,7 +611,9 @@ async def test_payment_amount_round_trips_exactly_for_a_three_decimal_currency(
             {"id": data["id"]},
         )
     ).one()
-    assert row.amount == Decimal("12.345"), "the value actually persisted to Postgres, not just echoed back"
+    assert row.amount == Decimal("12.345"), (
+        "the value actually persisted to Postgres, not just echoed back"
+    )
     assert row.base_currency_equivalent == Decimal("12.345")
 
 

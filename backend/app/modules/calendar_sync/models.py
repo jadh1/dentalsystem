@@ -93,7 +93,9 @@ class CalendarConnection(Base, TimestampMixin):
     # (token exchange + a live "list calendars" call both succeeded) —
     # transport/authentication evidence only, distinct from
     # `last_synced_at`'s "an appointment actually reached the provider".
-    last_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_connected_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
     last_error: Mapped[str | None] = mapped_column(Text, default=None)
 
     clinic: Mapped[Clinic] = relationship(foreign_keys=[clinic_id])

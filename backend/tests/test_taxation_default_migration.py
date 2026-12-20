@@ -68,7 +68,9 @@ def _seed_pre_migration_data() -> dict[str, uuid.UUID]:
     (a user who already opted out before this migration ran)."""
 
     async def _do(conn: asyncpg.Connection) -> dict[str, uuid.UUID]:
-        ids = {name: uuid.uuid4() for name in ("org_no_row", "org_explicit_true", "org_explicit_false")}
+        ids = {
+            name: uuid.uuid4() for name in ("org_no_row", "org_explicit_true", "org_explicit_false")
+        }
         for key in ids:
             await conn.execute(
                 "INSERT INTO organizations (id, name, base_currency, created_at, updated_at) "

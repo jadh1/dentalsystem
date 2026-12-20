@@ -1288,7 +1288,9 @@ class NotificationService:
         from app.core.email.providers.base import EmailMessage
 
         locale = await resolve_clinic_communication_locale(db, clinic_id)
-        copy = _TEST_CONNECTION_COPY.get(locale, _TEST_CONNECTION_COPY[DEFAULT_COMMUNICATION_LOCALE])
+        copy = _TEST_CONNECTION_COPY.get(
+            locale, _TEST_CONNECTION_COPY[DEFAULT_COMMUNICATION_LOCALE]
+        )
         product = app_settings.DENTISFLOW_PRODUCT_NAME
 
         message = EmailMessage(

@@ -1193,7 +1193,11 @@ async def test_vat_rate_precise_at_three_decimals(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rate", ["0", "19.123", "99.999", "100"])
 async def test_vat_rate_accepts_the_full_documented_range(
-    client: AsyncClient, auth_headers: dict, catalog_clinic_setup: dict, db_session: AsyncSession, rate: str
+    client: AsyncClient,
+    auth_headers: dict,
+    catalog_clinic_setup: dict,
+    db_session: AsyncSession,
+    rate: str,
 ):
     """GitHub #9 (DF-08, FIN-14 follow-up): ``VatType.rate`` was
     Numeric(5, 3), which only fits up to 99.999 — the documented upper
