@@ -1184,6 +1184,12 @@ class TreatmentPlanService:
                 "occurred_at": item.completed_at.isoformat() if item.completed_at else None,
                 "treatment_category_key": treatment_category_key,
             },
+            # GitHub #29, DF-28 (B34-TX): now that notifications'
+            # on_treatment_plan_treatment_completed is transactional, every
+            # publisher of this event must offer db — the other two
+            # (events.py's on_appointment_completed/on_treatment_performed)
+            # already did.
+            db=db,
         )
 
         await event_bus.publish(

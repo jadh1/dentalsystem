@@ -94,8 +94,8 @@ async def test_treatment_completed_double_publish_enqueues_once(
         "item_name": "Dental cleaning",
     }
 
-    await NotificationHandlers.on_treatment_plan_treatment_completed(payload)
-    await NotificationHandlers.on_treatment_plan_treatment_completed(payload)
+    await NotificationHandlers.on_treatment_plan_treatment_completed(payload, db=db_session)
+    await NotificationHandlers.on_treatment_plan_treatment_completed(payload, db=db_session)
 
     assert await _message_count(db_session, test_clinic.id, "treatment_completed") == 1
 

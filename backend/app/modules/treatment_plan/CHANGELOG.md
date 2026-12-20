@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #29, DF-28 · B34-TX): `_finalize_item`'s publish of
+  `EventType.TREATMENT_PLAN_TREATMENT_COMPLETED` now passes `db=db` — notifications'
+  `on_treatment_plan_treatment_completed` subscriber is transactional now (see that module's own
+  CHANGELOG), and every publisher of this event must offer a session. The other two publishers
+  (`events.py`'s `on_appointment_completed`/`on_treatment_performed`) already did.
+
 - fix(GitHub #11, DF-10 · CUR-LABEL): `ConfirmPlanModal.vue` and `PipelineTabPanel.vue` appended a
   literal `€` to `.toFixed(2)` totals regardless of the clinic's actual currency — a USD or LBP
   budget displayed as euros during plan confirmation and in the pipeline row. Both now call

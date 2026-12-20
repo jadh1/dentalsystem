@@ -84,10 +84,22 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   `assignee_id` / the lab order's `created_by`, resolved to a `User`),
   sent via `to_address` + `force_send=True` + `channels=["email"]`, same
   shape as `copilot_morning_digest` below — `patient_id` stays `None` so
-  the patient consent path never runs. `payment.recorded` and
-  `treatment_plan.treatment_completed` are **own-session** (their
-  publishers do not pass `db=`); the other four are transactional
-  (ADR 0019). Subscribing to the bare `EventType.TREATMENT_COMPLETED`
+  the patient consent path never runs. `payment.recorded` is
+  **own-session** (its publisher does not pass `db=`); the other five
+  — including `treatment_plan.treatment_completed`, converted
+  2026-12-20 (GitHub #29, DF-28 · B34-TX) — are transactional
+  (ADR 0019). `on_treatment_plan_treatment_completed` runs inside the
+  publisher's session via `begin_nested()` (same shape as
+  `on_credit_note_issued`): the prior own-session version could commit
+  a "treatment completed" notification that durably survived a later
+  rollback of the actual clinical completion in the same request — see
+  that handler's own docstring and `tests/modules/notifications/
+  test_b34_handlers.py::test_treatment_plan_treatment_completed_
+  notification_never_survives_a_rollback` for the full writeup and
+  regression coverage. All three publishers of this event
+  (`treatment_plan/events.py`'s `on_appointment_completed`/
+  `on_treatment_performed`, and `treatment_plan/service.py`'s
+  `_finalize_item`) now pass `db=db`. Subscribing to the bare `EventType.TREATMENT_COMPLETED`
   the original B34 roadmap doc named would be dead code — it has zero
   publishers anywhere in the codebase; `TREATMENT_PLAN_TREATMENT_COMPLETED`
   is the event that actually fires for a completed plan item. This module's

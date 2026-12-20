@@ -1200,7 +1200,9 @@ class NotificationHandlers:
             logger.error(f"Error handling credit_note.issued: {e}", exc_info=True)
 
     @staticmethod
-    async def on_treatment_plan_treatment_completed(data: dict[str, Any]) -> None:
+    async def on_treatment_plan_treatment_completed(
+        data: dict[str, Any], *, db: AsyncSession
+    ) -> None:
         """Handle treatment_plan.treatment_completed event (B34).
 
         This is the event that actually fires for a completed treatment —
@@ -1212,10 +1214,27 @@ class NotificationHandlers:
         literal token anywhere in a file that publishes dynamically,
         which would misattribute this comment as a real publisher.)
 
-        Own-session (ADR 0019): ``treatment_plan/service.py`` publishes
-        without ``db=``, same reasoning as `on_payment_recorded` above.
+        Transactional (ADR 0019), closed 2026-12-20 (GitHub #29, DF-28 ·
+        B34-TX). Previously own-session: it opened its own connection and
+        committed a queued "treatment completed" message immediately,
+        independent of the publisher's own transaction — all three
+        publishers of this event (``treatment_plan/events.py``'s
+        ``on_appointment_completed``/``on_treatment_performed``, and
+        ``treatment_plan/service.py``'s ``_finalize_item``) can still fail
+        *after* this point in the same request (e.g. the subsequent
+        ``_check_and_complete_plan`` call, or the route's own final
+        commit) and roll the clinical completion back — but the
+        already-committed notification survived regardless, so a patient
+        could receive a "your treatment is complete" message for work
+        that was never actually finalized. Now runs inside the
+        publisher's own session via ``begin_nested()`` (same shape as the
+        sibling ``on_credit_note_issued`` above): a notification-enqueue
+        failure can't block the real clinical completion (the savepoint
+        rolls back on its own, caught and logged below, never
+        propagated), but a later rollback of the *outer* transaction now
+        correctly takes this queued message down with it too, since it
+        was never independently committed.
         """
-        from app.database import async_session_maker
         from app.modules.notifications.gateway import NotificationGateway
         from app.modules.patients.models import Patient
 
@@ -1231,7 +1250,7 @@ class NotificationHandlers:
             return
 
         try:
-            async with async_session_maker() as db:
+            async with db.begin_nested():
                 result = await db.execute(
                     select(Patient).where(Patient.clinic_id == clinic_id, Patient.id == patient_id)
                 )
@@ -1258,16 +1277,15 @@ class NotificationHandlers:
                     context=context,
                     patient_id=patient.id,
                     triggered_by_event="treatment_plan.treatment_completed",
-                    # E4: own-session — a double-submitted "complete
-                    # treatment" request publishes this event twice for
-                    # one real completion; dedup on the plan item's own
-                    # id (unique by construction, one notification per
-                    # item ever completed).
+                    # E4: a double-submitted "complete treatment" request
+                    # publishes this event twice for one real completion;
+                    # dedup on the plan item's own id (unique by
+                    # construction, one notification per item ever
+                    # completed).
                     dedup_key=f"treatment_completed:{item_id}",
                 )
-                await db.commit()
 
-        except Exception as e:  # noqa: BLE001 — own-session, never raise
+        except Exception as e:
             logger.error(f"Error handling treatment_plan.treatment_completed: {e}", exc_info=True)
 
     @staticmethod

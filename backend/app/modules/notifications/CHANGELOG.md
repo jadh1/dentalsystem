@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(GitHub #29, DF-28 · B34-TX): `on_treatment_plan_treatment_completed` was own-session — it
+  opened its own connection and committed the queued "treatment completed" message immediately,
+  independent of whatever transaction the publisher (`treatment_plan`) was still running. A later
+  failure in the same request (the plan's own auto-complete check, or the route's final commit)
+  rolled the clinical completion back while the notification had already durably landed. Converted
+  to transactional (declares `db`, runs inside the publisher's session via `begin_nested()` — same
+  shape as the sibling `on_credit_note_issued`): a notification-enqueue failure still can't block
+  the real clinical completion, but a rollback of the outer transaction now correctly takes this
+  queued message down with it too. `treatment_plan/service.py`'s `_finalize_item` (the one
+  publisher of this event that didn't already pass `db=db`) now does. Regression:
+  `tests/modules/notifications/test_b34_handlers.py::test_treatment_plan_treatment_completed_
+  notification_never_survives_a_rollback` — exercises the real `NotificationGateway.enqueue` (no
+  monkeypatch) and asserts zero `CommunicationMessage` row survives an outer rollback; confirmed to
+  fail against the pre-fix own-session signature (`TypeError`, since it couldn't even accept `db=`).
+
 - fix(#119, DF-116) + feat: `NotificationGateway.resolve_patient_by_phone` could
   misattribute an inbound reply two ways: its exact-match lookup used
   `scalar_one_or_none()`, which raises `MultipleResultsFound` (crashing the
