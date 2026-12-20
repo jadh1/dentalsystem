@@ -39,6 +39,18 @@ jobs:
             0|1) ;;
             *) exit "$status" ;;
           esac
+      - name: Run CrossHair contract checks (report-only, execution-failures still fail the step)
+        shell: bash
+        run: |
+          status=0
+          backend/.venv/bin/crosshair check backend/tests/property/crosshair_contracts.py \
+            --per_condition_timeout=30 --report_all > static-reports/crosshair.txt || status=$?
+          echo "CrossHair exit: $status" >> "$GITHUB_STEP_SUMMARY"
+          test -s static-reports/crosshair.txt || echo "(no findings)" > static-reports/crosshair.txt
+          case "$status" in
+            0|1) ;;  # 0 = no counterexamples, 1 = counterexamples found (a finding, not a crash)
+            *) exit "$status" ;;  # anything else (bad import, timeout crash, etc.) is a real failure
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:

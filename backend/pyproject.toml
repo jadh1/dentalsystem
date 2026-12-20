@@ -127,6 +127,9 @@ dev = [
     # this program's own dependency policy (never >=/^ for a new
     # scanner/test dependency, lockfile regenerated in the same commit).
     "hypothesis==6.177.1",
+    # CrossHair symbolic-execution contract checks (backend/tests/property/
+    # crosshair_contracts.py) — exact-pinned, same policy as hypothesis above.
+    "crosshair-tool==0.0.118",
 ]
 
 [project.entry-points."dentisflow.modules"]
