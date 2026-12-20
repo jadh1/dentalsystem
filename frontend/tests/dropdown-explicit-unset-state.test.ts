@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // GitHub #137: a USelect/USelectMenu with an unset (`undefined`/`''`)
@@ -8,9 +7,17 @@ import { describe, expect, it } from 'vitest'
 // from "still loading" or a real, blank answer. Each of the three
 // screens below needs an explicit, translated prompt instead.
 
+// Mirrors vitest.config.ts's own moduleLayersPath resolution (same
+// convention as dropdown-width-convention.test.ts/uinput-width-
+// convention.test.ts) — the previous `fileURLToPath(new URL(...,
+// import.meta.url))` fallback threw "The URL must be of scheme file" on
+// GitHub Actions runners specifically (never reproduced in the Docker
+// dev environment, where /module_layers always exists and the fallback
+// branch never executes at all) — process.cwd() avoids the import.meta.url
+// scheme dependency entirely.
 const moduleLayersPath = existsSync('/module_layers')
   ? '/module_layers'
-  : fileURLToPath(new URL('../../backend/app/modules', import.meta.url))
+  : `${process.cwd()}/../backend/app/modules`
 
 describe('explicit unset-state prompts on previously placeholder-less selects', () => {
   it('PatientSectionEditModal.vue: national_id_type select has a placeholder', () => {
