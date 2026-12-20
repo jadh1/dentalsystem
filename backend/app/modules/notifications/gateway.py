@@ -1121,6 +1121,7 @@ class NotificationGateway:
         from_address: str,
         body: str,
         patient_id: UUID | None = None,
+        ambiguous_candidate_ids: list[UUID] | None = None,
         provider_message_id: str | None = None,
         dedup_key: str | None = None,
         occurred_at: datetime | None = None,
@@ -1158,6 +1159,12 @@ class NotificationGateway:
         timeline entry with no matching source message. The caller is
         responsible for calling ``publish_reply_received(msg)`` itself,
         once it knows its own outer transaction actually committed.
+
+        ``ambiguous_candidate_ids`` (GitHub #119, DF-116): when the
+        caller's own phone/address resolution
+        (``resolve_patient_by_phone``) found more than one candidate
+        patient, it passes ``patient_id=None`` *and* the candidate list
+        here — recorded for the unassigned inbox, never used to guess.
         """
         key = dedup_key or provider_message_id
         if key:
@@ -1173,6 +1180,7 @@ class NotificationGateway:
                 return None
 
         occurred = occurred_at or datetime.now(UTC)
+        opted_out = _is_opt_out_message(body)
         msg = CommunicationMessage(
             clinic_id=clinic_id,
             channel=channel,
@@ -1187,6 +1195,13 @@ class NotificationGateway:
             provider_message_id=provider_message_id,
             dedup_key=key,
             sent_at=occurred,
+            # Recorded regardless of whether patient_id resolved — an
+            # ambiguous/unknown sender's opt-out keyword must never be
+            # lost, just never guessed at (GitHub #119, DF-116).
+            is_opt_out_keyword=opted_out,
+            ambiguous_candidate_ids=(
+                [str(pid) for pid in ambiguous_candidate_ids] if ambiguous_candidate_ids else None
+            ),
         )
         db.add(msg)
         # Flush this insert immediately, before anything else touches the
@@ -1220,7 +1235,12 @@ class NotificationGateway:
         # consent flag is deliberately a hard block even under force_send,
         # so sending one more message after setting it would contradict the
         # rule this very code enforces for every other caller.
-        if patient_id and _is_opt_out_message(body):
+        #
+        # Only applied when `patient_id` actually resolved — an ambiguous
+        # or unknown sender's STOP is recorded (`is_opt_out_keyword` above)
+        # but never guessed onto an arbitrary patient; it's applied once a
+        # human (or `resolve_unassigned`) actually identifies who sent it.
+        if patient_id and opted_out:
             patient = await NotificationGateway._load_patient(db, clinic_id, patient_id)
             if patient is not None and not patient.do_not_contact:
                 patient.do_not_contact = True
@@ -1295,38 +1315,64 @@ class NotificationGateway:
         )
 
     @staticmethod
-    async def resolve_patient_by_phone(db: AsyncSession, clinic_id: UUID, phone: str):
-        """Resolve a clinic patient by phone, ignoring formatting.
+    async def resolve_patient_by_phone(db: AsyncSession, clinic_id: UUID, phone: str) -> list:
+        """Resolve a clinic patient by phone, ignoring formatting. Clinic-scoped.
 
-        Exact match first, then a last-9-digits match so ``+34 600 11 22 33``
-        finds a patient stored as ``600112233``. Clinic-scoped.
+        **Always returns a list — never a single guess** (GitHub #119,
+        DF-116). ``Patient.phone`` has no uniqueness constraint and never
+        should: a shared household/family line legitimately maps to more
+        than one real patient. The old version used ``scalar_one_or_none()``
+        for the exact match (raising `MultipleResultsFound` on a genuine
+        shared number) and ``.first()`` with no deterministic order for the
+        suffix fallback (silently picking an arbitrary patient on a
+        formatting-only collision) — both let an inbound reply land on the
+        wrong chart, flip the wrong patient's `do_not_contact`, or open a
+        reply window for the wrong person. Every caller must now handle
+        all three cases explicitly: ``[]`` (no match — genuinely unknown
+        sender), one element (unambiguous), or more than one (ambiguous —
+        must route to the unassigned inbox, never pick arbitrarily).
+
+        Exact match first; only when that finds *nothing* does a
+        last-9-digits match run so ``+34 600 11 22 33`` finds a patient
+        stored as ``600112233``. The two tiers are never merged — an exact
+        match (even an ambiguous one) is strictly more precise evidence
+        than a suffix collision, so a suffix match is only ever consulted
+        as a fallback, not added on top.
         """
         from app.modules.patients.models import Patient
 
         exact = (
-            await db.execute(
-                select(Patient).where(Patient.clinic_id == clinic_id, Patient.phone == phone)
+            (
+                await db.execute(
+                    select(Patient)
+                    .where(Patient.clinic_id == clinic_id, Patient.phone == phone)
+                    .order_by(Patient.id)
+                )
             )
-        ).scalar_one_or_none()
+            .scalars()
+            .all()
+        )
         if exact:
-            return exact
+            return list(exact)
 
         digits = re.sub(r"\D", "", phone or "")
         if len(digits) < 6:
-            return None
+            return []
         suffix = digits[-9:]
-        return (
+        return list(
             (
                 await db.execute(
-                    select(Patient).where(
+                    select(Patient)
+                    .where(
                         Patient.clinic_id == clinic_id,
                         Patient.phone.is_not(None),
                         func.regexp_replace(Patient.phone, r"\D", "", "g").like(f"%{suffix}"),
                     )
+                    .order_by(Patient.id)
                 )
             )
             .scalars()
-            .first()
+            .all()
         )
 
     # ------------------------------------------------------------------ helpers

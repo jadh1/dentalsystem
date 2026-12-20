@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+- fix(#119, DF-116) + feat: `NotificationGateway.resolve_patient_by_phone` could
+  misattribute an inbound reply two ways: its exact-match lookup used
+  `scalar_one_or_none()`, which raises `MultipleResultsFound` (crashing the
+  whole processing tick) when a shared household/family phone number
+  genuinely maps to more than one patient — `Patient.phone` has no
+  uniqueness constraint, by design; and its suffix-fallback lookup used
+  `.first()` with no deterministic ordering, silently picking an arbitrary
+  patient on a formatting-only collision (e.g. `+34 600 11 22 33` vs
+  `0034600112233` colliding with an unrelated third number). Either bug
+  could land a reply on the wrong chart, flip the wrong patient's
+  `do_not_contact`, or open a 24h reply window for the wrong person.
+  Fixed: the resolver now always returns a list (`[]` / one match /
+  ambiguous), never guesses, and the exact tier is never combined with the
+  suffix tier (an exact match — even an ambiguous one — is strictly more
+  precise evidence). Both real callers (`whatsapp_kapso`'s staged-event
+  processor and its retired synchronous rollback path) updated to route an
+  ambiguous or unknown sender to a new **unassigned inbox** instead of
+  guessing: `record_inbound_reply` gained `ambiguous_candidate_ids`, and a
+  new `is_opt_out_keyword` column records a STOP/opt-out keyword at
+  ingestion *regardless* of resolution — never guessed onto a patient, but
+  never lost either; it's applied via the new
+  `NotificationService.assign_unassigned_message` once a human (or a future
+  resolution) identifies the real sender. New
+  `list_unassigned_messages`/`assign_unassigned_message`/
+  `dismiss_unassigned_message` service methods, `GET /unassigned` +
+  `POST /unassigned/{id}/assign` + `POST /unassigned/{id}/dismiss` endpoints
+  (new `unassigned.read`/`unassigned.resolve` permissions, admin-only via
+  `role_permissions` — same treatment as the existing `logs.resolve`), and
+  a new clinic-communications settings page
+  (`UnassignedInboxPage.vue`/`useUnassignedInbox.ts`) to review and resolve
+  them. Migration `notif_0023` (additive, nullable columns — zero behavior
+  change for every existing row). Regression:
+  `tests/test_notifications_gateway.py` (resolver ambiguity/no-match/
+  cross-clinic-isolation unit tests, opt-out-without-guessing, the three
+  new service methods) and
+  `tests/modules/whatsapp_kapso/test_identity_resolution.py` (full
+  staged-event integration: shared exact numbers, differently-formatted
+  suffix collisions, STOP from a shared number, cross-clinic isolation) —
+  every new test confirmed to genuinely fail against the pre-fix code.
+
 - fix(#127): `resolve_manual_review`'s `confirmed_not_sent_requeued` action set
   `status="queued"` but left `attempts` untouched. A row only ever reaches
   `needs_manual_review` via `recover_stuck_sending`, which only fires after

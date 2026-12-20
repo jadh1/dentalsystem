@@ -522,13 +522,17 @@ async def test_out_of_order_inbound_never_shortens_the_session_window(
     assert _session_window_open(prefs) is True
 
     rows = (
-        await db_session.execute(
-            select(CommunicationMessage).where(
-                CommunicationMessage.clinic_id == test_patient.clinic_id,
-                CommunicationMessage.direction == "inbound",
+        (
+            await db_session.execute(
+                select(CommunicationMessage).where(
+                    CommunicationMessage.clinic_id == test_patient.clinic_id,
+                    CommunicationMessage.direction == "inbound",
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2
     # each message keeps its own original timestamp in history
     assert {row.sent_at for row in rows} == {older, newer}
@@ -2034,3 +2038,303 @@ async def test_duplicate_same_status_webhook_does_not_shift_delivered_at(db_sess
         db_session, test_patient.clinic_id, "re_dup_2", "delivered"
     )
     assert second.delivered_at == first_delivered_at
+
+
+# --------------------------------------------------------------------------- #
+# resolve_patient_by_phone / record_inbound_reply ambiguity safety
+# (GitHub #119, DF-116: a shared family/household number must never be
+# resolved to an arbitrary guess).
+# --------------------------------------------------------------------------- #
+async def _patient(db_session, clinic_id, *, phone, first_name="Fam", last_name="Ily"):
+    from app.modules.patients.models import Patient
+
+    patient = Patient(
+        id=uuid4(),
+        clinic_id=clinic_id,
+        first_name=first_name,
+        last_name=last_name,
+        phone=phone,
+    )
+    db_session.add(patient)
+    await db_session.commit()
+    return patient
+
+
+@pytest.mark.asyncio
+async def test_resolve_patient_by_phone_unique_exact_match(db_session, test_patient):
+    candidates = await NotificationGateway.resolve_patient_by_phone(
+        db_session, test_patient.clinic_id, test_patient.phone
+    )
+    assert [p.id for p in candidates] == [test_patient.id]
+
+
+@pytest.mark.asyncio
+async def test_resolve_patient_by_phone_no_match_returns_empty_list(db_session, test_clinic):
+    candidates = await NotificationGateway.resolve_patient_by_phone(
+        db_session, test_clinic.id, "+34600000000"
+    )
+    assert candidates == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_patient_by_phone_shared_exact_number_is_ambiguous_not_a_crash(
+    db_session, test_clinic
+):
+    """Two family members sharing one household line, same stored string.
+    The old `.scalar_one_or_none()` raised `MultipleResultsFound` here —
+    this must instead return every candidate, cleanly."""
+    shared = "+34600111222"
+    parent = await _patient(db_session, test_clinic.id, phone=shared, first_name="Maria")
+    child = await _patient(db_session, test_clinic.id, phone=shared, first_name="Jose")
+
+    candidates = await NotificationGateway.resolve_patient_by_phone(
+        db_session, test_clinic.id, shared
+    )
+    assert {p.id for p in candidates} == {parent.id, child.id}
+
+
+@pytest.mark.asyncio
+async def test_resolve_patient_by_phone_suffix_collision_is_ambiguous_not_arbitrary(
+    db_session, test_clinic
+):
+    """Two differently-formatted numbers that collide only on their last
+    9 digits. The old `.first()` (no ORDER BY) picked one arbitrarily —
+    this must surface both as candidates instead."""
+    a = await _patient(db_session, test_clinic.id, phone="+34600111222", first_name="A")
+    b = await _patient(db_session, test_clinic.id, phone="0034600111222", first_name="B")
+
+    candidates = await NotificationGateway.resolve_patient_by_phone(
+        db_session, test_clinic.id, "600111222"
+    )
+    assert {p.id for p in candidates} == {a.id, b.id}
+
+
+@pytest.mark.asyncio
+async def test_resolve_patient_by_phone_exact_tier_wins_over_suffix_tier(db_session, test_clinic):
+    """An exact match (even if it were ambiguous) is strictly more precise
+    evidence than a suffix collision — the suffix tier must never also be
+    consulted once the exact tier found something."""
+    exact = await _patient(db_session, test_clinic.id, phone="+34600111222", first_name="Exact")
+    # A different full number that merely collides on the last 9 digits —
+    # must NOT appear once an exact match already exists.
+    await _patient(db_session, test_clinic.id, phone="0034600111222", first_name="SuffixOnly")
+
+    candidates = await NotificationGateway.resolve_patient_by_phone(
+        db_session, test_clinic.id, "+34600111222"
+    )
+    assert [p.id for p in candidates] == [exact.id]
+
+
+@pytest.mark.asyncio
+async def test_resolve_patient_by_phone_never_leaks_across_clinics(db_session, test_clinic):
+    from app.core.auth.models import Clinic
+
+    other_clinic = Clinic(
+        id=uuid4(),
+        name="Other Clinic DF116",
+        tax_id="B88888881",
+        address={"street": "Otra", "city": "Madrid"},
+        settings={},
+    )
+    db_session.add(other_clinic)
+    await db_session.commit()
+
+    shared = "+34600333444"
+    mine = await _patient(db_session, test_clinic.id, phone=shared, first_name="Mine")
+    await _patient(db_session, other_clinic.id, phone=shared, first_name="TheirsNotMine")
+
+    candidates = await NotificationGateway.resolve_patient_by_phone(
+        db_session, test_clinic.id, shared
+    )
+    assert [p.id for p in candidates] == [mine.id]
+
+
+@pytest.mark.asyncio
+async def test_record_inbound_reply_stores_ambiguous_candidates_unassigned(db_session, test_clinic):
+    a = await _patient(db_session, test_clinic.id, phone="+34600555666", first_name="A")
+    b = await _patient(db_session, test_clinic.id, phone="+34600555666", first_name="B")
+
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_clinic.id,
+        channel="whatsapp",
+        from_address="+34600555666",
+        body="hola, soy yo",
+        patient_id=None,
+        ambiguous_candidate_ids=[a.id, b.id],
+        provider_message_id="wamid.df116.1",
+    )
+    assert msg.patient_id is None
+    assert set(msg.ambiguous_candidate_ids) == {str(a.id), str(b.id)}
+
+
+@pytest.mark.asyncio
+async def test_record_inbound_reply_opt_out_on_ambiguous_sender_never_guesses_a_patient(
+    db_session, test_clinic
+):
+    """GitHub #119 acceptance criterion: respect address-level opt-out
+    without selecting a patient arbitrarily. A STOP from an ambiguous
+    number must be recorded (`is_opt_out_keyword`) but must NOT flip
+    `do_not_contact` on either candidate — that only happens once a
+    human (or `assign_unassigned_message`) identifies the real sender."""
+    a = await _patient(db_session, test_clinic.id, phone="+34600777888", first_name="A")
+    b = await _patient(db_session, test_clinic.id, phone="+34600777888", first_name="B")
+
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_clinic.id,
+        channel="whatsapp",
+        from_address="+34600777888",
+        body="STOP",
+        patient_id=None,
+        ambiguous_candidate_ids=[a.id, b.id],
+        provider_message_id="wamid.df116.2",
+    )
+    assert msg.is_opt_out_keyword is True
+    assert msg.patient_id is None
+
+    await db_session.refresh(a)
+    await db_session.refresh(b)
+    assert a.do_not_contact is False
+    assert b.do_not_contact is False
+
+
+@pytest.mark.asyncio
+async def test_record_inbound_reply_opt_out_on_unambiguous_sender_still_works(
+    db_session, test_patient
+):
+    """Unchanged behavior for the ordinary, unambiguous case."""
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_patient.clinic_id,
+        channel="whatsapp",
+        from_address=test_patient.phone,
+        body="STOP",
+        patient_id=test_patient.id,
+        provider_message_id="wamid.df116.3",
+    )
+    assert msg.is_opt_out_keyword is True
+    await db_session.refresh(test_patient)
+    assert test_patient.do_not_contact is True
+
+
+# --------------------------------------------------------------------------- #
+# Unassigned inbox service methods (GitHub #119, DF-116)
+# --------------------------------------------------------------------------- #
+@pytest.mark.asyncio
+async def test_list_unassigned_messages_excludes_assigned_and_dismissed(db_session, test_clinic):
+    a = await _patient(db_session, test_clinic.id, phone="+34601000001", first_name="A")
+
+    unassigned = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_clinic.id,
+        channel="whatsapp",
+        from_address="+34601000001",
+        body="hola",
+        patient_id=None,
+        ambiguous_candidate_ids=[a.id],
+        provider_message_id="wamid.df116.list.1",
+    )
+    await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_clinic.id,
+        channel="whatsapp",
+        from_address=a.phone,
+        body="hola de nuevo",
+        patient_id=a.id,
+        provider_message_id="wamid.df116.list.2",
+    )
+
+    messages, total = await NotificationService.list_unassigned_messages(db_session, test_clinic.id)
+    assert total == 1
+    assert [m.id for m in messages] == [unassigned.id]
+
+    admin = await _make_admin_user(db_session)
+    await NotificationService.dismiss_unassigned_message(
+        db_session, test_clinic.id, unassigned.id, admin.id
+    )
+    messages, total = await NotificationService.list_unassigned_messages(db_session, test_clinic.id)
+    assert total == 0
+    assert messages == []
+
+
+@pytest.mark.asyncio
+async def test_assign_unassigned_message_sets_patient_and_applies_opt_out(db_session, test_clinic):
+    a = await _patient(db_session, test_clinic.id, phone="+34601000002", first_name="A")
+    b = await _patient(db_session, test_clinic.id, phone="+34601000002", first_name="B")
+    admin = await _make_admin_user(db_session)
+
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_clinic.id,
+        channel="whatsapp",
+        from_address="+34601000002",
+        body="STOP",
+        patient_id=None,
+        ambiguous_candidate_ids=[a.id, b.id],
+        provider_message_id="wamid.df116.assign.1",
+    )
+
+    resolved = await NotificationService.assign_unassigned_message(
+        db_session, test_clinic.id, msg.id, a.id, admin.id
+    )
+    assert resolved.patient_id == a.id
+    assert resolved.assigned_by_user_id == admin.id
+    assert resolved.assigned_at is not None
+
+    await db_session.refresh(a)
+    await db_session.refresh(b)
+    assert a.do_not_contact is True, "the real sender's opt-out is applied on assignment"
+    assert b.do_not_contact is False, "never guessed onto the other candidate"
+
+    prefs = await NotificationService.get_patient_preferences(db_session, test_clinic.id, a.id)
+    assert prefs.last_inbound_at is not None
+
+
+@pytest.mark.asyncio
+async def test_assign_unassigned_message_rejects_already_assigned_row(db_session, test_patient):
+    admin = await _make_admin_user(db_session)
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_patient.clinic_id,
+        channel="whatsapp",
+        from_address=test_patient.phone,
+        body="hola",
+        patient_id=test_patient.id,
+        provider_message_id="wamid.df116.assign.2",
+    )
+    with pytest.raises(ValueError):
+        await NotificationService.assign_unassigned_message(
+            db_session, test_patient.clinic_id, msg.id, test_patient.id, admin.id
+        )
+
+
+@pytest.mark.asyncio
+async def test_assign_unassigned_message_rejects_cross_clinic_patient(db_session, test_clinic):
+    from app.core.auth.models import Clinic
+
+    other_clinic = Clinic(
+        id=uuid4(),
+        name="Other Clinic DF116 Assign",
+        tax_id="B88888882",
+        address={"street": "Otra", "city": "Madrid"},
+        settings={},
+    )
+    db_session.add(other_clinic)
+    await db_session.commit()
+    stranger = await _patient(db_session, other_clinic.id, phone="+34602000000", first_name="X")
+
+    admin = await _make_admin_user(db_session)
+    msg = await NotificationGateway.record_inbound_reply(
+        db_session,
+        test_clinic.id,
+        channel="whatsapp",
+        from_address="+34601999999",
+        body="hola",
+        patient_id=None,
+        provider_message_id="wamid.df116.assign.3",
+    )
+    with pytest.raises(LookupError):
+        await NotificationService.assign_unassigned_message(
+            db_session, test_clinic.id, msg.id, stranger.id, admin.id
+        )

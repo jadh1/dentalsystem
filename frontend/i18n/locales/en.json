@@ -3134,6 +3134,28 @@
       "description": "Which channels may reach this patient. An opt-out blocks that channel even for forced sends.",
       "saved": "Preferences saved",
       "typesDescription": "Message types this patient receives. Turning one off blocks it on every channel, manual sends included."
+    },
+    "unassignedPage": {
+      "title": "Unassigned messages",
+      "description": "Inbound replies never attributed to a patient — either no match at all, or ambiguous across more than one patient sharing the same phone number. Assign one by hand, or dismiss it if it will never be assignable.",
+      "empty": "No unassigned messages.",
+      "assign": "Assign",
+      "dismiss": "Dismiss",
+      "assigned": "Message assigned",
+      "dismissed": "Message dismissed",
+      "optOutBadge": "Opt-out keyword",
+      "ambiguousBadge": "{count} possible senders",
+      "possiblySenders": "Possibly",
+      "assignTitle": "Assign to a patient",
+      "pickCandidate": "This number is shared by more than one patient — pick the sender, or search for someone else below.",
+      "searchLabel": "Search patients",
+      "searchPlaceholder": "Name or phone number",
+      "confirmAssign": "Assign",
+      "errors": {
+        "fetchFailed": "Could not load unassigned messages",
+        "assignFailed": "Could not assign this message",
+        "dismissFailed": "Could not dismiss this message"
+      }
     }
   },
   "invoice": {

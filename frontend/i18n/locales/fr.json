@@ -3134,6 +3134,28 @@
       "description": "Quels canaux peuvent joindre ce patient. Se désinscrire bloque ce canal même pour les envois forcés.",
       "saved": "Préférences enregistrées",
       "typesDescription": "Types de messages reçus par ce patient. En désactiver un le bloque sur tous les canaux, envois manuels compris."
+    },
+    "unassignedPage": {
+      "title": "Messages non attribués",
+      "description": "Réponses entrantes jamais attribuées à un patient — soit aucune correspondance, soit ambiguës entre plusieurs patients partageant le même numéro de téléphone. Attribuez-en une manuellement, ou ignorez-la si elle ne pourra jamais être attribuée.",
+      "empty": "Aucun message non attribué.",
+      "assign": "Attribuer",
+      "dismiss": "Ignorer",
+      "assigned": "Message attribué",
+      "dismissed": "Message ignoré",
+      "optOutBadge": "Mot-clé de désabonnement",
+      "ambiguousBadge": "{count} expéditeurs possibles",
+      "possiblySenders": "Peut-être",
+      "assignTitle": "Attribuer à un patient",
+      "pickCandidate": "Ce numéro est partagé par plusieurs patients — choisissez l'expéditeur, ou recherchez quelqu'un d'autre ci-dessous.",
+      "searchLabel": "Rechercher des patients",
+      "searchPlaceholder": "Nom ou numéro de téléphone",
+      "confirmAssign": "Attribuer",
+      "errors": {
+        "fetchFailed": "Impossible de charger les messages non attribués",
+        "assignFailed": "Impossible d'attribuer ce message",
+        "dismissFailed": "Impossible d'ignorer ce message"
+      }
     }
   },
   "invoice": {

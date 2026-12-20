@@ -653,7 +653,12 @@ async def _process_event(db: AsyncSession, clinic_id, payload: dict) -> None:
     if direction == "inbound":
         from_addr = message.get("from") or ""
         body = (message.get("text") or {}).get("body") or kapso.get("content") or ""
-        patient = await NotificationGateway.resolve_patient_by_phone(db, clinic_id, from_addr)
+        # GitHub #119 (DF-116): a shared family/household number can
+        # resolve to more than one patient — never guess, land it in the
+        # unassigned inbox instead (patient_id=None, candidates recorded).
+        candidates = await NotificationGateway.resolve_patient_by_phone(db, clinic_id, from_addr)
+        resolved_patient_id = candidates[0].id if len(candidates) == 1 else None
+        ambiguous_ids = [p.id for p in candidates] if len(candidates) > 1 else None
         # Same resolver the processor calls (KapsoService._resolve_
         # idempotency_key) — this path and the processor must never
         # disagree on a message's dedup key, or the two could duplicate
@@ -665,7 +670,8 @@ async def _process_event(db: AsyncSession, clinic_id, payload: dict) -> None:
             channel="whatsapp",
             from_address=from_addr,
             body=body,
-            patient_id=patient.id if patient else None,
+            patient_id=resolved_patient_id,
+            ambiguous_candidate_ids=ambiguous_ids,
             provider_message_id=wamid,
             dedup_key=idem_key,
             occurred_at=_parse_ts(message.get("timestamp")),

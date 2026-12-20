@@ -1074,12 +1074,22 @@ class KapsoService:
         body = (message.get("text") or {}).get("body") or kapso.get("content") or ""
         idem_key = KapsoService._resolve_idempotency_key(clinic_id, item, message)
 
+        ambiguous_ids: list[UUID] | None = None
         if phone:
             # Phone present — the existing, already-proven resolution path.
             # Untouched regardless of whether a BSUID also happens to be
-            # present; the identity table only matters when phone is absent.
-            patient = await NotificationGateway.resolve_patient_by_phone(db, clinic_id, phone)
-            patient_id = patient.id if patient else None
+            # present; the identity table only matters when phone is
+            # absent. GitHub #119 (DF-116): a shared family/household
+            # number can resolve to more than one patient — never guess,
+            # land it in the unassigned inbox instead (patient_id=None,
+            # candidates recorded).
+            candidates = await NotificationGateway.resolve_patient_by_phone(db, clinic_id, phone)
+            if len(candidates) == 1:
+                patient_id = candidates[0].id
+            else:
+                patient_id = None
+                if len(candidates) > 1:
+                    ambiguous_ids = [p.id for p in candidates]
             from_addr = phone
         else:
             # "Do not reject the webhook because the phone identity is
@@ -1109,6 +1119,7 @@ class KapsoService:
             from_address=from_addr,
             body=body,
             patient_id=patient_id,
+            ambiguous_candidate_ids=ambiguous_ids,
             provider_message_id=message.get("id"),
             dedup_key=idem_key,
             occurred_at=_parse_ts(message.get("timestamp")),

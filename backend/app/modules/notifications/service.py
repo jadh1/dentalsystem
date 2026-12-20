@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1002,6 +1002,158 @@ class NotificationService:
             # never for a row that still had room of its own.
             if msg.attempts >= msg.max_attempts:
                 msg.attempts = msg.max_attempts - 1
+        await db.commit()
+        await db.refresh(msg)
+        return msg
+
+    # ========================================================================
+    # Unassigned inbox (GitHub #119, DF-116)
+    # ========================================================================
+
+    @staticmethod
+    async def list_unassigned_messages(
+        db: AsyncSession,
+        clinic_id: UUID,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[CommunicationMessage], int]:
+        """Clinic-scoped inbound replies never attributed to a patient —
+        either genuinely unknown senders or ones ambiguous across more
+        than one patient (``ambiguous_candidate_ids`` set). Excludes
+        ``dismissed`` rows (staff already reviewed and closed them out).
+        Newest first, same shape as :meth:`list_logs`.
+        """
+        conditions = [
+            CommunicationMessage.clinic_id == clinic_id,
+            CommunicationMessage.direction == "inbound",
+            CommunicationMessage.patient_id.is_(None),
+            CommunicationMessage.status != "dismissed",
+        ]
+
+        count_query = select(func.count()).select_from(CommunicationMessage)
+        for condition in conditions:
+            count_query = count_query.where(condition)
+        total = (await db.execute(count_query)).scalar() or 0
+
+        query = select(CommunicationMessage).order_by(
+            CommunicationMessage.created_at.desc(), CommunicationMessage.id
+        )
+        for condition in conditions:
+            query = query.where(condition)
+        query = query.offset((page - 1) * page_size).limit(page_size)
+        items = list((await db.execute(query)).scalars().all())
+
+        return items, total
+
+    @staticmethod
+    async def assign_unassigned_message(
+        db: AsyncSession,
+        clinic_id: UUID,
+        message_id: UUID,
+        patient_id: UUID,
+        assigned_by_user_id: UUID,
+    ) -> CommunicationMessage:
+        """A human has identified who an ambiguous/unknown inbound reply
+        actually came from. Row-locked and clinic-scoped (mirrors
+        ``resolve_manual_review``'s own concurrency-safety shape) so two
+        staff cannot assign the same message to two different patients.
+
+        Sets ``patient_id`` (so the message now appears in that patient's
+        own conversation thread/timeline, same as if it had resolved
+        unambiguously at ingestion), opens the 24h session window, and —
+        only now that the sender is actually known — applies
+        ``do_not_contact`` if the original body was an opt-out keyword
+        (``is_opt_out_keyword``, recorded at ingestion but never guessed
+        onto a patient until this point). Publishes
+        ``NOTIFICATION_REPLY_RECEIVED`` so the timeline records it
+        retroactively, dated by the message's own ``sent_at`` — not the
+        (possibly much later) moment it was assigned.
+        """
+        from app.modules.patients.models import Patient
+
+        msg = (
+            await db.execute(
+                select(CommunicationMessage)
+                .where(
+                    CommunicationMessage.id == message_id,
+                    CommunicationMessage.clinic_id == clinic_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if msg is None:
+            raise LookupError("message not found for this clinic")
+        if msg.direction != "inbound" or msg.patient_id is not None:
+            raise ValueError("message is not an unassigned inbound reply")
+
+        patient = (
+            await db.execute(
+                select(Patient).where(Patient.id == patient_id, Patient.clinic_id == clinic_id)
+            )
+        ).scalar_one_or_none()
+        if patient is None:
+            raise LookupError("patient not found for this clinic")
+
+        msg.patient_id = patient.id
+        msg.assigned_by_user_id = assigned_by_user_id
+        msg.assigned_at = datetime.now(UTC)
+
+        if msg.is_opt_out_keyword and not patient.do_not_contact:
+            patient.do_not_contact = True
+            logger.info(
+                "patient %s opted out via a previously-unassigned inbound message, "
+                "applied on assignment",
+                patient.id,
+            )
+
+        prefs = await NotificationService.get_or_create_patient_preferences(
+            db, clinic_id, patient.id, commit=False
+        )
+        occurred = msg.sent_at or msg.created_at
+        await db.execute(
+            update(NotificationPreference)
+            .where(NotificationPreference.id == prefs.id)
+            .values(last_inbound_at=func.greatest(NotificationPreference.last_inbound_at, occurred))
+        )
+        await db.commit()
+        await db.refresh(msg)
+
+        from app.modules.notifications.gateway import NotificationGateway
+
+        await NotificationGateway.publish_reply_received(msg)
+        return msg
+
+    @staticmethod
+    async def dismiss_unassigned_message(
+        db: AsyncSession,
+        clinic_id: UUID,
+        message_id: UUID,
+        dismissed_by_user_id: UUID,
+    ) -> CommunicationMessage:
+        """Staff reviewed an unassigned message and determined it will
+        never be assignable (wrong number, spam, a one-off misdial) —
+        removes it from the inbox without guessing a patient. Never
+        deletes the row: it stays the audit record of what arrived."""
+        msg = (
+            await db.execute(
+                select(CommunicationMessage)
+                .where(
+                    CommunicationMessage.id == message_id,
+                    CommunicationMessage.clinic_id == clinic_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if msg is None:
+            raise LookupError("message not found for this clinic")
+        if msg.direction != "inbound" or msg.patient_id is not None:
+            raise ValueError("message is not an unassigned inbound reply")
+
+        msg.status = "dismissed"
+        msg.assigned_by_user_id = dismissed_by_user_id
+        msg.assigned_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(msg)
         return msg

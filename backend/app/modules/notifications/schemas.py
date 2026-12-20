@@ -456,6 +456,46 @@ class ResolveManualReviewRequest(BaseModel):
 
 
 # ============================================================================
+# Unassigned Inbox Schemas (GitHub #119, DF-116)
+# ============================================================================
+
+
+class UnassignedCandidateResponse(BaseModel):
+    """One ambiguous candidate — enough to tell two same-number patients
+    apart in the UI without a second round-trip."""
+
+    id: UUID
+    first_name: str
+    last_name: str
+
+    model_config = {"from_attributes": True}
+
+
+class UnassignedMessageResponse(BaseModel):
+    """An inbound reply never attributed to a patient — either no match
+    at all, or ambiguous across more than one (``candidates`` non-empty).
+    """
+
+    id: UUID
+    clinic_id: UUID
+    channel: str
+    to_address: str
+    body_text: str | None
+    is_opt_out_keyword: bool
+    candidates: list[UnassignedCandidateResponse] = Field(default_factory=list)
+    created_at: datetime
+    sent_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class AssignUnassignedMessageRequest(BaseModel):
+    """Staff has identified who an unassigned inbound reply came from."""
+
+    patient_id: UUID
+
+
+# ============================================================================
 # SMTP Settings Schemas
 # ============================================================================
 
