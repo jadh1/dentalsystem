@@ -1,0 +1,16 @@
+# Minimal compose overlay for the Schemathesis API-contract-fuzzing CI
+# job (.github/workflows/api-contract.yml) ONLY — redirects the
+# `backend` service's DATABASE_URL to the already-isolated `db_test`
+# service instead of the real `db` (docker-compose.yml's base
+# definition hardcodes `@db:5432`, not driven by an env var, so this
+# overlay is the only way to repoint it). Not part of the default dev
+# stack; never loaded by `docker compose up` alone.
+#
+# The workflow brings this service up with `--no-deps` specifically so
+# compose's own `depends_on: {db, db_test, mailpit}` never auto-starts
+# the real `db` as a side effect — db_test/mailpit are started
+# explicitly first instead.
+services:
+  backend:
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${TEST_POSTGRES_USER:-dental_test}:${TEST_POSTGRES_PASSWORD:-dental_test_only_password}@db_test:5432/dental_clinic_test
