@@ -559,6 +559,11 @@ def test_valid_json_missing_required_collection_is_error_not_empty(tmp_path, par
 
 
 def render_dashboard_html_from_suite(name: str, suite: dict) -> str:
+    # Real execution.json always has `category` on every suite (aggregate_
+    # execution_report.main() applies SUITE_CATEGORY unconditionally) — set
+    # it here too so render_test_section doesn't filter this synthetic
+    # suite out as uncategorized.
+    suite = {**suite, "category": suite.get("category", "test")}
     execution = {
         "run_id": "local",
         "commit": "local",
