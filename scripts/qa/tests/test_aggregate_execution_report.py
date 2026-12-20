@@ -15,6 +15,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aggregate_execution_report import (  # noqa: E402
@@ -110,8 +112,9 @@ def test_parse_vitest_basic(tmp_path):
             }
         )
     )
-    tests = parse_vitest(p)
+    tests, errors = parse_vitest(p)
     assert len(tests) == 2
+    assert errors == []
 
 
 def test_parse_playwright_retries_recorded_not_duplicated(tmp_path):
@@ -145,10 +148,11 @@ def test_parse_playwright_retries_recorded_not_duplicated(tmp_path):
             }
         )
     )
-    tests = parse_playwright(p)
+    tests, errors = parse_playwright(p)
     assert len(tests) == 1
     assert tests[0]["status"] == "passed"
     assert tests[0]["retries"] == 2
+    assert errors == []
 
 
 # ------------------------------------------------------- dedup / shards
@@ -239,6 +243,197 @@ def test_junit_file_with_zero_cases_is_empty_not_not_executed(tmp_path):
     assert suite["status"] == "empty", "ran and produced nothing is not the same as never running"
     assert suite["total"] == 0
     assert warnings == []
+
+
+# ------------------------------- runner-level failures outside individual
+# ------------------------------- test results (GitHub #134, DF-130)
+#
+# Before this fix, a runner-level problem that wasn't attached to any
+# individual test record — a Vitest file that crashed before producing any
+# assertion, a Playwright worker that was interrupted mid-test, a global
+# setup error in Playwright's own top-level `errors[]`, or a valid-JSON
+# report simply missing the collection this script reads — was invisible:
+# it either silently dropped out of the counts (contributing nothing, no
+# warning) or got miscategorized as a harmless "skipped"/"empty" result.
+# These four tests are exactly the ticket's acceptance-criteria scenarios.
+
+
+def test_vitest_global_level_oddity_does_not_hide_a_real_passing_test(tmp_path):
+    # "a passed test plus a global error" — Playwright's shape, covered by
+    # the mirror test below for parse_playwright; this one is the Vitest
+    # side of the same principle: a passing assertion in one file must
+    # survive even though this suite overall also recorded a problem.
+    p = tmp_path / "v.json"
+    p.write_text(
+        json.dumps(
+            {
+                "success": True,
+                "testResults": [
+                    {
+                        "name": "ok.test.ts",
+                        "status": "passed",
+                        "assertionResults": [
+                            {"title": "renders", "status": "passed", "duration": 5},
+                        ],
+                    }
+                ],
+            }
+        )
+    )
+    tests, errors = parse_vitest(p)
+    assert len(tests) == 1
+    assert tests[0]["status"] == "passed"
+    assert errors == []
+
+
+def test_failed_vitest_file_without_assertions_is_reported_as_an_error_not_silently_dropped(tmp_path):
+    # The actual #134 finding: a file that crashed before any `it(...)`
+    # ran still appears in `testResults` with status "failed" and an
+    # empty/missing `assertionResults` — iterating zero assertions used to
+    # contribute literally nothing, anywhere.
+    p = tmp_path / "v.json"
+    p.write_text(
+        json.dumps(
+            {
+                "success": False,
+                "testResults": [
+                    {
+                        "name": "crashed.test.ts",
+                        "status": "failed",
+                        "message": "SyntaxError: Unexpected token",
+                        "assertionResults": [],
+                    },
+                    {
+                        "name": "fine.test.ts",
+                        "status": "passed",
+                        "assertionResults": [{"title": "still works", "status": "passed", "duration": 2}],
+                    },
+                ],
+            }
+        )
+    )
+    tests, errors = parse_vitest(p)
+    assert len(tests) == 1, "the crashed file contributes zero test records, not a fabricated one"
+    assert tests[0]["name"] == "fine.test.ts::still works"
+    assert len(errors) == 1
+    assert "crashed.test.ts" in errors[0]
+    assert "SyntaxError" in errors[0]
+
+    suite, _ = build_simple_suite(str(p), parse_vitest)
+    assert suite["status"] == "incomplete", "a runner-level failure must never look like a clean 'ok'/'empty' suite"
+    assert suite["total"] == 1
+    assert suite["passed"] == 1
+    assert suite["errors"] == errors
+
+
+def test_playwright_interrupted_result_counts_as_failed_not_skipped(tmp_path):
+    p = tmp_path / "pw.json"
+    p.write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {
+                        "title": "smoke.spec.ts",
+                        "specs": [
+                            {
+                                "title": "worker crashed mid-test",
+                                "tests": [
+                                    {"results": [{"status": "interrupted", "duration": 50, "attachments": []}]}
+                                ],
+                            }
+                        ],
+                        "suites": [],
+                    }
+                ],
+            }
+        )
+    )
+    tests, errors = parse_playwright(p)
+    assert len(tests) == 1
+    assert tests[0]["status"] == "failed", "interrupted must never default to the same bucket as a voluntary skip"
+    assert errors == []
+
+
+def test_playwright_passing_test_plus_a_global_error_both_surface(tmp_path):
+    # "a passed test plus a global error" — Playwright's own top-level
+    # `errors[]` (e.g. a global setup/teardown failure) is not attached to
+    # any individual test, so it used to be read nowhere at all.
+    p = tmp_path / "pw.json"
+    p.write_text(
+        json.dumps(
+            {
+                "errors": [{"message": "global setup: could not reach the dev server"}],
+                "suites": [
+                    {
+                        "title": "smoke.spec.ts",
+                        "specs": [
+                            {
+                                "title": "logs in",
+                                "tests": [{"results": [{"status": "passed", "duration": 30, "attachments": []}]}],
+                            }
+                        ],
+                        "suites": [],
+                    }
+                ],
+            }
+        )
+    )
+    tests, errors = parse_playwright(p)
+    assert len(tests) == 1
+    assert tests[0]["status"] == "passed", "the global error must not suppress the real passing test"
+    assert len(errors) == 1
+    assert "global setup" in errors[0]
+
+    suite, _ = build_simple_suite(str(p), parse_playwright)
+    assert suite["status"] == "incomplete"
+    assert suite["total"] == 1
+    assert suite["passed"] == 1
+    assert suite["errors"] == errors
+
+    html = render_dashboard_html_from_suite("frontend_playwright", suite)
+    assert "incomplete" in html
+    assert "global setup: could not reach the dev server" in html
+    assert "logs in" in html, "the one real passing test must still be rendered, not hidden by the error banner"
+
+
+@pytest.mark.parametrize(
+    ("parse_fn_name", "required_key"),
+    [("vitest", "testResults"), ("playwright", "suites")],
+)
+def test_valid_json_missing_required_collection_is_error_not_empty(tmp_path, parse_fn_name, required_key):
+    # A bare `{}` (or any object missing the collection this script reads)
+    # is a wrong-shaped report, not a legitimately empty run — `.get(key,
+    # [])` used to make the two indistinguishable.
+    parse_fn = {"vitest": parse_vitest, "playwright": parse_playwright}[parse_fn_name]
+    p = tmp_path / "bad_shape.json"
+    p.write_text(json.dumps({"unrelated": "field"}))
+    suite, _ = build_simple_suite(str(p), parse_fn)
+    assert suite["status"] == "error"
+    assert required_key in suite["error"]
+
+
+def render_dashboard_html_from_suite(name: str, suite: dict) -> str:
+    execution = {
+        "run_id": "local",
+        "commit": "local",
+        "branch": "local",
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "environment": "local",
+        "suites": {name: suite},
+        "totals": {
+            "total": suite["total"],
+            "passed": suite["passed"],
+            "failed": suite["failed"],
+            "skipped": suite["skipped"],
+        },
+        "integrity_warnings": [],
+    }
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        execution_path = Path(tmp) / "execution.json"
+        execution_path.write_text(json.dumps(execution))
+        return render_dashboard_html(execution_path)
 
 
 # ------------------------------------------- accessibility suite (GitHub #130)

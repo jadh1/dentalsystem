@@ -5,17 +5,36 @@ Every one of the four known suites (backend_pytest, frontend_vitest,
 frontend_playwright, frontend_accessibility) always appears in the output
 with an explicit `status`:
 
-- "ok"           — a report was found and parsed, with 1+ tests in it.
-- "empty"        — a report was found and parsed, but contained zero tests.
-                    Different from "not_executed": the suite genuinely ran
-                    and reported nothing, vs. never producing a report at all.
+- "ok"           — a report was found and parsed, with 1+ tests in it, and
+                    nothing else went wrong.
+- "incomplete"   — a report was found and parsed, and whatever per-test
+                    results it did contain are preserved and counted
+                    normally (even if that's zero), but a runner-level
+                    problem was ALSO recorded in `errors` — a Vitest file
+                    that crashed before producing any assertions, a
+                    Playwright `interrupted` result, or a global/
+                    setup-level error the JSON report carries outside any
+                    individual test (GitHub #134, DF-130). This status
+                    exists so a worker crash or a runner-level error can
+                    never look identical to a clean, genuinely-empty run
+                    or to a fully passing one — it is never folded into
+                    "ok" by only reading individual test records.
+- "empty"        — a report was found and parsed, but contained zero tests
+                    and zero runner-level errors. Different from
+                    "not_executed": the suite genuinely ran and reported
+                    nothing, vs. never producing a report at all.
 - "not_executed" — no report path was given, or the given path doesn't exist.
                     This suite contributes nothing to `totals` — it is never
                     folded into "passing" by omission.
-- "error"        — a report path existed but couldn't be parsed (malformed
-                    XML/JSON, or valid JSON missing the keys this script
-                    expects). The parse error is recorded in `error`; this
-                    suite also contributes nothing to `totals`.
+- "error"        — a report path existed but couldn't be parsed at all
+                    (malformed XML/JSON, or valid JSON missing a top-level
+                    collection this script requires, e.g. no `testResults`/
+                    `suites` key — a wrong-shaped report, not a runner
+                    failure inside an otherwise-valid one). The parse error
+                    is recorded in `error`; this suite also contributes
+                    nothing to `totals`. Distinct from "incomplete": this
+                    is "the report itself can't be trusted," not "the
+                    report is trustworthy but says something broke."
 
 Cross-shard duplicate detection (backend JUnit only): `--junit` is repeatable
 because pytest runs are sharded (backend/ci_shard.py hashes each test's
@@ -78,6 +97,16 @@ from typing import Any
 EXPECTED_SUITES = ("backend_pytest", "frontend_vitest", "frontend_playwright", "frontend_accessibility")
 
 
+class MalformedReportError(ValueError):
+    """Raised when a report is valid JSON but missing a collection this script requires.
+
+    Distinct from a file-level/runner error *inside* an otherwise-usable
+    report (see `parse_vitest`/`parse_playwright`'s `errors` return value) —
+    this means the report's top-level shape itself can't be trusted, e.g. a
+    bare `{}` with no `testResults`/`suites` key at all (GitHub #134).
+    """
+
+
 def parse_junit(path: Path) -> list[dict[str, Any]]:
     root = ET.parse(path).getroot()
     suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
@@ -99,12 +128,33 @@ def parse_junit(path: Path) -> list[dict[str, Any]]:
     return tests
 
 
-def parse_vitest(path: Path) -> list[dict[str, Any]]:
+def parse_vitest(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """Returns (tests, errors).
+
+    `errors` (GitHub #134) holds one entry per test FILE that crashed before
+    producing any individual assertion (a syntax error, an unhandled
+    rejection, a hook that threw) — Vitest's own JSON reporter still lists
+    that file in `testResults` with `status: "failed"` and an empty/missing
+    `assertionResults`, which previously vanished silently: iterating zero
+    assertions contributes nothing to `tests`, so the whole file's failure
+    never surfaced anywhere. A completely missing `testResults` key (wrong
+    report shape entirely, not a runner failure inside a valid one) raises
+    `MalformedReportError` instead of defaulting to `[]` and looking like a
+    clean, genuinely empty run.
+    """
     data = json.loads(path.read_text())
+    if "testResults" not in data:
+        raise MalformedReportError(f"{path}: no 'testResults' key — not a Vitest JSON report")
     tests: list[dict[str, Any]] = []
-    for file_result in data.get("testResults", []):
-        file_name = file_result.get("name", "")
-        for assertion in file_result.get("assertionResults", []):
+    errors: list[str] = []
+    for file_result in data["testResults"]:
+        file_name = file_result.get("name", "<unknown file>")
+        assertions = file_result.get("assertionResults", [])
+        if not assertions and file_result.get("status") == "failed":
+            message = file_result.get("message") or "file failed before any test ran (no assertions recorded)"
+            errors.append(f"{file_name}: {message}")
+            continue
+        for assertion in assertions:
             status = {"passed": "passed", "failed": "failed"}.get(
                 assertion.get("status"), "skipped"
             )
@@ -115,11 +165,25 @@ def parse_vitest(path: Path) -> list[dict[str, Any]]:
                     "duration_s": (assertion.get("duration") or 0) / 1000,
                 }
             )
-    return tests
+    return tests, errors
 
 
-def parse_playwright(path: Path) -> list[dict[str, Any]]:
+def parse_playwright(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    """Returns (tests, errors).
+
+    `errors` (GitHub #134) holds Playwright's own top-level `errors[]` —
+    global setup/teardown failures the JSON report carries outside any
+    individual test, previously read nowhere at all. The per-test status
+    map also now maps `"interrupted"` (a worker crashed or the run was
+    cancelled mid-test) to `"failed"` explicitly — it used to fall through
+    to the same default as a genuine, voluntary skip, which is exactly the
+    kind of runner-level failure this script must never silently relabel
+    as uninteresting. A completely missing `suites` key (wrong report shape
+    entirely) raises `MalformedReportError` instead of defaulting to `[]`.
+    """
     data = json.loads(path.read_text())
+    if "suites" not in data:
+        raise MalformedReportError(f"{path}: no 'suites' key — not a Playwright JSON report")
     tests: list[dict[str, Any]] = []
 
     def walk(suite: dict[str, Any], prefix: str) -> None:
@@ -128,9 +192,12 @@ def parse_playwright(path: Path) -> list[dict[str, Any]]:
             for t in spec.get("tests", []):
                 results = t.get("results", [])
                 last = results[-1] if results else {}
-                status = {"passed": "passed", "failed": "failed", "timedOut": "failed"}.get(
-                    last.get("status"), "skipped"
-                )
+                status = {
+                    "passed": "passed",
+                    "failed": "failed",
+                    "timedOut": "failed",
+                    "interrupted": "failed",
+                }.get(last.get("status"), "skipped")
                 evidence = [a.get("path") for a in last.get("attachments", []) if a.get("path")]
                 tests.append(
                     {
@@ -144,9 +211,14 @@ def parse_playwright(path: Path) -> list[dict[str, Any]]:
         for child in suite.get("suites", []):
             walk(child, title)
 
-    for suite in data.get("suites", []):
+    for suite in data["suites"]:
         walk(suite, "")
-    return tests
+
+    errors = [
+        (e.get("message") or json.dumps(e)) if isinstance(e, dict) else str(e)
+        for e in data.get("errors", [])
+    ]
+    return tests, errors
 
 
 def dedupe_junit_tests(
@@ -183,19 +255,35 @@ def dedupe_junit_tests(
     return list(by_name.values()), warnings
 
 
-def summarize(tests: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize(tests: list[dict[str, Any]], errors: list[str] | None = None) -> dict[str, Any]:
+    errors = errors or []
+    # "incomplete" wins over both "ok" and "empty": a runner-level error
+    # (a crashed file, an interrupted run, a global setup failure) must
+    # never look identical to a clean suite just because the tests that DID
+    # run are preserved and counted normally below (GitHub #134) — "empty"
+    # specifically means nothing went wrong AND nothing ran.
+    status = "incomplete" if errors else ("ok" if tests else "empty")
     return {
-        "status": "ok" if tests else "empty",
+        "status": status,
         "total": len(tests),
         "passed": sum(1 for t in tests if t["status"] == "passed"),
         "failed": sum(1 for t in tests if t["status"] == "failed"),
         "skipped": sum(1 for t in tests if t["status"] == "skipped"),
         "tests": tests,
+        "errors": errors,
     }
 
 
 def not_executed() -> dict[str, Any]:
-    return {"status": "not_executed", "total": 0, "passed": 0, "failed": 0, "skipped": 0, "tests": []}
+    return {
+        "status": "not_executed",
+        "total": 0,
+        "passed": 0,
+        "failed": 0,
+        "skipped": 0,
+        "tests": [],
+        "errors": [],
+    }
 
 
 def errored(message: str) -> dict[str, Any]:
@@ -207,6 +295,7 @@ def errored(message: str) -> dict[str, Any]:
         "failed": 0,
         "skipped": 0,
         "tests": [],
+        "errors": [],
     }
 
 
@@ -245,12 +334,12 @@ def build_simple_suite(path_str: str | None, parse_fn) -> tuple[dict[str, Any], 
     if not p.exists():
         return not_executed(), []
     try:
-        tests = parse_fn(p)
+        tests, errors = parse_fn(p)
     except json.JSONDecodeError as exc:
         return errored(f"{p}: invalid JSON ({exc})"), []
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, MalformedReportError) as exc:
         return errored(f"{p}: unexpected report shape ({exc})"), []
-    return summarize(tests), []
+    return summarize(tests, errors), []
 
 
 def main() -> None:
@@ -282,8 +371,11 @@ def main() -> None:
     }
     assert set(suites) == set(EXPECTED_SUITES)
 
-    # Only "ok"/"empty" suites count toward totals — "not_executed" and
-    # "error" suites are real zeros, never folded into "passing" by omission.
+    # "ok"/"empty"/"incomplete" suites all count their real test totals —
+    # "incomplete" still has usable per-test results (GitHub #134), so those
+    # must not be dropped just because the suite also recorded a
+    # runner-level error. Only "not_executed" and "error" are real zeros,
+    # never folded into "passing" by omission.
     totals = {
         "total": sum(s["total"] for s in suites.values()),
         "passed": sum(s["passed"] for s in suites.values()),
@@ -304,10 +396,12 @@ def main() -> None:
 
     Path(args.out).write_text(json.dumps(report, indent=2))
     not_run = [name for name, s in suites.items() if s["status"] in ("not_executed", "error")]
+    incomplete = [name for name, s in suites.items() if s["status"] == "incomplete"]
     print(
         f"wrote {args.out}: {totals['total']} tests "
         f"({totals['passed']} passed, {totals['failed']} failed, {totals['skipped']} skipped)"
         + (f" — NOT EXECUTED/ERRORED: {', '.join(not_run)}" if not_run else "")
+        + (f" — INCOMPLETE (runner-level errors, see 'errors'): {', '.join(incomplete)}" if incomplete else "")
         + (f" — {len(integrity_warnings)} integrity warning(s)" if integrity_warnings else "")
     )
 
