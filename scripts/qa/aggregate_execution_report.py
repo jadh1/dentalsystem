@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Merge pytest/vitest/Playwright reports into one execution.json.
 
-Every one of the three known suites (backend_pytest, frontend_vitest,
-frontend_playwright) always appears in the output with an explicit `status`:
+Every one of the four known suites (backend_pytest, frontend_vitest,
+frontend_playwright, frontend_accessibility) always appears in the output
+with an explicit `status`:
 
 - "ok"           — a report was found and parsed, with 1+ tests in it.
 - "empty"        — a report was found and parsed, but contained zero tests.
@@ -39,11 +40,28 @@ pytest's own JUnit `name` attribute and Vitest's `title` both include the
 never collide as long as their parameters differ (verified by
 scripts/qa/tests/test_aggregate_execution_report.py).
 
+Accessibility (GitHub #130, DF-126): the axe-core a11y suite runs as a
+separate Playwright invocation from the main e2e run (its own JSON report,
+`playwright-report-a11y.json`) and is advisory — CI runs it with
+`continue-on-error: true` so a violation never blocks a merge. That gating
+policy lives entirely in the CI workflow and is untouched here; this script
+only controls whether the suite's *outcome* is visible. Before this suite
+existed, a failing or entirely missing accessibility run was invisible in
+the combined report — only `frontend_playwright` (the main e2e run) was
+represented. `--accessibility` is parsed with the same `parse_playwright`
+reader as `--playwright` (identical JSON shape) but reported under its own
+`frontend_accessibility` key, with its own independent `not_executed`/
+`error`/`empty`/`ok` status — never merged into `frontend_playwright`'s
+counts, so a passing e2e run can never mask a failing or absent a11y run,
+and a 2x-counted test can never happen since the two suites never see the
+same report file.
+
 Usage:
     python scripts/qa/aggregate_execution_report.py \
         --junit backend/junit-shard-0.xml --junit backend/junit-shard-1.xml \
         --vitest frontend/vitest-report.json \
-        --playwright frontend/playwright-report.json \
+        --playwright frontend/playwright-report-e2e.json \
+        --accessibility frontend/playwright-report-a11y.json \
         --out execution.json
 """
 
@@ -57,7 +75,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-EXPECTED_SUITES = ("backend_pytest", "frontend_vitest", "frontend_playwright")
+EXPECTED_SUITES = ("backend_pytest", "frontend_vitest", "frontend_playwright", "frontend_accessibility")
 
 
 def parse_junit(path: Path) -> list[dict[str, Any]]:
@@ -239,7 +257,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--junit", action="append", default=[], help="pytest JUnit XML (repeatable)")
     parser.add_argument("--vitest", help="Vitest JSON reporter output")
-    parser.add_argument("--playwright", help="Playwright JSON reporter output")
+    parser.add_argument("--playwright", help="Playwright JSON reporter output (main e2e run)")
+    parser.add_argument(
+        "--accessibility",
+        help="Playwright JSON reporter output for the separate axe-core a11y run (GitHub #130)",
+    )
     parser.add_argument("--out", required=True, help="Path to write execution.json")
     args = parser.parse_args()
 
@@ -250,11 +272,13 @@ def main() -> None:
 
     vitest_suite, _ = build_simple_suite(args.vitest, parse_vitest)
     playwright_suite, _ = build_simple_suite(args.playwright, parse_playwright)
+    accessibility_suite, _ = build_simple_suite(args.accessibility, parse_playwright)
 
     suites = {
         "backend_pytest": backend_suite,
         "frontend_vitest": vitest_suite,
         "frontend_playwright": playwright_suite,
+        "frontend_accessibility": accessibility_suite,
     }
     assert set(suites) == set(EXPECTED_SUITES)
 

@@ -21,10 +21,12 @@ from aggregate_execution_report import (  # noqa: E402
     build_backend_suite,
     build_simple_suite,
     dedupe_junit_tests,
+    main as aggregate_main,
     parse_junit,
     parse_playwright,
     parse_vitest,
 )
+from render_dashboard import main as render_main  # noqa: E402
 
 JUNIT_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
 <testsuites><testsuite name="pytest" tests="{count}">
@@ -237,3 +239,164 @@ def test_junit_file_with_zero_cases_is_empty_not_not_executed(tmp_path):
     assert suite["status"] == "empty", "ran and produced nothing is not the same as never running"
     assert suite["total"] == 0
     assert warnings == []
+
+
+# ------------------------------------------- accessibility suite (GitHub #130)
+#
+# The axe-core a11y run is a separate Playwright invocation (its own JSON
+# report file) from the main e2e run, and CI runs it with
+# `continue-on-error: true` — advisory, never gating. Before this fix, only
+# `--playwright` (the main e2e report) was ever passed into the aggregator,
+# so a failing or entirely missing accessibility run was invisible in
+# execution.json and the rendered dashboard. These tests cover the four
+# cases from the ticket's acceptance criteria: passing e2e alongside a
+# failing a11y run, a missing a11y report, both present and passing, and
+# that neither suite's test count ever leaks into the other's.
+
+
+def write_playwright(path: Path, spec_title: str, status: str) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "suites": [
+                    {
+                        "title": "suite.spec.ts",
+                        "specs": [
+                            {
+                                "title": spec_title,
+                                "tests": [{"results": [{"status": status, "duration": 10, "attachments": []}]}],
+                            }
+                        ],
+                        "suites": [],
+                    }
+                ]
+            }
+        )
+    )
+    return path
+
+
+def test_accessibility_report_parsed_as_its_own_suite_independent_of_playwright(tmp_path):
+    a11y = write_playwright(tmp_path / "a11y.json", "no color-contrast violations", "failed")
+    suite, _ = build_simple_suite(str(a11y), parse_playwright)
+    assert suite["status"] == "ok"
+    assert suite["total"] == 1
+    assert suite["failed"] == 1
+
+
+def test_missing_accessibility_report_is_not_executed_never_merged_into_playwright(tmp_path):
+    e2e = write_playwright(tmp_path / "e2e.json", "admin sees nav", "passed")
+    out = tmp_path / "execution.json"
+    aggregate_main_with_args(
+        [
+            "--vitest",
+            str(write_vitest_empty(tmp_path)),
+            "--playwright",
+            str(e2e),
+            "--out",
+            str(out),
+        ]
+    )
+    report = json.loads(out.read_text())
+    assert report["suites"]["frontend_accessibility"]["status"] == "not_executed"
+    assert report["suites"]["frontend_accessibility"]["total"] == 0
+    # The real e2e suite's own passing test must still be counted —
+    # a missing accessibility report must never suppress or merge into it.
+    assert report["suites"]["frontend_playwright"]["total"] == 1
+    assert report["suites"]["frontend_playwright"]["passed"] == 1
+
+
+def test_passing_e2e_and_failing_accessibility_are_both_visible_not_merged(tmp_path):
+    e2e = write_playwright(tmp_path / "e2e.json", "admin sees nav", "passed")
+    a11y = write_playwright(tmp_path / "a11y.json", "login page has no violations", "failed")
+    out = tmp_path / "execution.json"
+    aggregate_main_with_args(
+        [
+            "--vitest",
+            str(write_vitest_empty(tmp_path)),
+            "--playwright",
+            str(e2e),
+            "--accessibility",
+            str(a11y),
+            "--out",
+            str(out),
+        ]
+    )
+    report = json.loads(out.read_text())
+    # A passing e2e run must never hide a failing accessibility run — each
+    # suite carries its own independent status.
+    assert report["suites"]["frontend_playwright"]["status"] == "ok"
+    assert report["suites"]["frontend_playwright"]["failed"] == 0
+    assert report["suites"]["frontend_accessibility"]["status"] == "ok"
+    assert report["suites"]["frontend_accessibility"]["failed"] == 1
+    # Totals count each suite's own test once — no double counting across
+    # the two Playwright-shaped suites.
+    assert report["totals"]["total"] == 2
+    assert report["totals"]["passed"] == 1
+    assert report["totals"]["failed"] == 1
+
+    html = render_dashboard_html(out)
+    assert "frontend_playwright" in html
+    assert "frontend_accessibility" in html
+    assert html.count("admin sees nav") == 1
+    assert html.count("login page has no violations") == 1
+
+
+def test_both_playwright_suites_present_and_passing_counted_independently(tmp_path):
+    e2e = write_playwright(tmp_path / "e2e.json", "admin sees nav", "passed")
+    a11y = write_playwright(tmp_path / "a11y.json", "login page has no violations", "passed")
+    out = tmp_path / "execution.json"
+    aggregate_main_with_args(
+        [
+            "--vitest",
+            str(write_vitest_empty(tmp_path)),
+            "--playwright",
+            str(e2e),
+            "--accessibility",
+            str(a11y),
+            "--out",
+            str(out),
+        ]
+    )
+    report = json.loads(out.read_text())
+    assert report["suites"]["frontend_playwright"]["total"] == 1
+    assert report["suites"]["frontend_accessibility"]["total"] == 1
+    assert report["totals"]["total"] == 2
+    assert report["totals"]["passed"] == 2
+    assert report["totals"]["failed"] == 0
+
+
+def write_vitest_empty(tmp_path: Path) -> Path:
+    p = tmp_path / "vitest.json"
+    p.write_text(json.dumps({"testResults": []}))
+    return p
+
+
+def aggregate_main_with_args(argv: list[str]) -> None:
+    import sys as _sys
+
+    old_argv = _sys.argv
+    _sys.argv = ["aggregate_execution_report.py", *argv]
+    try:
+        aggregate_main()
+    finally:
+        _sys.argv = old_argv
+
+
+def render_dashboard_html(execution_path: Path) -> str:
+    import sys as _sys
+
+    out = execution_path.parent / "qa-dashboard.html"
+    old_argv = _sys.argv
+    _sys.argv = [
+        "render_dashboard.py",
+        "--execution",
+        str(execution_path),
+        "--out",
+        str(out),
+    ]
+    try:
+        render_main()
+    finally:
+        _sys.argv = old_argv
+    return out.read_text()
