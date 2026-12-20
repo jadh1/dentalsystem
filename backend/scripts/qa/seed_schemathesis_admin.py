@@ -45,9 +45,7 @@ async def _seed(email: str, password: str) -> None:
     async with async_session_maker() as db:
         await seed_rbac(db)
 
-        existing = (
-            await db.execute(select(User).where(User.email == email))
-        ).scalar_one_or_none()
+        existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
         if existing is not None:
             existing.password_hash = hash_password(password)
             existing.is_active = True
