@@ -18,10 +18,19 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 from pathlib import Path
 from string import Template
 from typing import Any
+
+
+def esc(value: Any) -> str:
+    """Escapes any value that may originate from a test name, issue title,
+    evidence path, or error message before it is interpolated into HTML —
+    every one of those is untrusted content (a test file, a GitHub issue
+    title, a scanner's own message), never a trusted literal."""
+    return html.escape(str(value))
 
 
 def load_execution_files(paths: list[Path]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -186,7 +195,7 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         return f"""
         <details class="suite-card">
           <summary class="suite-head">
-            <h3>{name} &mdash; NOT EXECUTED</h3>
+            <h3>{esc(name)} &mdash; NOT EXECUTED</h3>
             <span class="chip mute">not executed</span>
           </summary>
           <div class="empty-state">No report was provided for this suite in this run — it did not run, or its job failed before producing one. This is not the same as zero failures.</div>
@@ -196,10 +205,10 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         return f"""
         <details class="suite-card" open>
           <summary class="suite-head">
-            <h3>{name} &mdash; REPORT UNREADABLE</h3>
+            <h3>{esc(name)} &mdash; REPORT UNREADABLE</h3>
             <span class="chip crit">error</span>
           </summary>
-          <div class="empty-state">{suite.get("error", "unknown error")}</div>
+          <div class="empty-state">{esc(suite.get("error", "unknown error"))}</div>
         </details>
         """
 
