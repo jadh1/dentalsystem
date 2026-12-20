@@ -1,0 +1,29 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "nuxt": true,
+  "project": [
+    "app/**/*.{ts,vue}",
+    "/module_layers/*/frontend/**/*.{ts,vue}"
+  ],
+  "entry": [
+    "app/types/index.ts",
+    "app/types/module.ts",
+    "app/types/api.ts",
+    "app/config/odontogramConstants.ts",
+    "app/config/severity.ts"
+  ],
+  "ignoreDependencies": [
+    "vue",
+    "vue-i18n",
+    "@nuxt/kit",
+    "reka-ui",
+    "@vueuse/core",
+    "h3",
+    "@internationalized/date",
+    "@iconify-json/lucide",
+    "vue-tsc",
+    "isomorphic-dompurify",
+    "marked",
+    "vue-draggable-plus"
+  ]
+}
