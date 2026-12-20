@@ -854,11 +854,20 @@ class NotificationHandlers:
                     )
                 )
                 patient = result.scalar_one_or_none()
-                if not _has_contact(patient):
-                    logger.info(
-                        f"Patient has no email or phone, skipping budget reminder: {budget_id}"
-                    )
+                if patient is None:
                     return
+                # GitHub #105 (DF-104): this used to short-circuit on
+                # `not _has_contact(patient)` and return with zero trace —
+                # no CommunicationMessage row, no event, nothing an
+                # operator could ever see. `enqueue()` below already
+                # resolves a contactless patient to its own
+                # `_skip(..., "no_viable_channel", ...)` (every channel in
+                # `_resolve_channel` requires a non-empty address), which
+                # writes a real, reason-carrying `skipped` row — so this
+                # case is just allowed to fall through to the same path
+                # every other skip reason (opted out, channel disabled,
+                # rate-limited) already takes, instead of being a special,
+                # silent exception to it.
 
                 # Get clinic info
                 from app.core.auth.models import Clinic
@@ -879,8 +888,17 @@ class NotificationHandlers:
 
                 # No force_send: the clinic-level budget_reminder toggle and
                 # the patient's per-type opt-out both apply. A skip still
-                # writes an outbox row with the real reason, so "reminder
-                # sent" on the timeline is never silent again.
+                # writes a `skipped` row with the real reason (GitHub #105)
+                # instead of vanishing silently. No `dedup_key` here,
+                # deliberately: unlike the appointment-reminder sweep
+                # (keyed on appointment+revision, #88/#122), this same
+                # handler backs both the cron's own milestone-gated path
+                # (already idempotent per-milestone via `reminder_Xd_
+                # sent_at`, checked before `send_reminder` is ever called
+                # again) AND the manual "prod the patient again" endpoint,
+                # which is explicitly meant to be callable repeatedly for
+                # the same budget — a dedup_key here would silently turn
+                # a legitimate second manual reminder into a no-op.
                 await NotificationGateway.enqueue(
                     db=db,
                     clinic_id=clinic_id,

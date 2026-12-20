@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(#105): `on_budget_reminder_sent` returned early with zero trace
+  (`if not _has_contact(patient): return`) for a patient with neither an
+  email nor a phone — no `CommunicationMessage` row, no event, nothing an
+  operator could ever see, even though `patient_timeline` still recorded a
+  "reminder sent" entry for the same attempt (see that module's own
+  changelog). `enqueue()` already resolves a contactless patient to its own
+  `_skip(..., "no_viable_channel", ...)` — every channel in
+  `_resolve_channel` requires a non-empty address — so the premature guard
+  is gone and the case now falls through to the same reason-carrying
+  `skipped` row every other skip reason (opted out, channel disabled,
+  rate-limited) already produces.
+
 - fix(#120): `NotificationGateway.record_inbound_reply(..., commit=False)` — used by
   `whatsapp_kapso.service.process_staged_events`, which runs it inside its own per-item
   `SAVEPOINT` — unconditionally published `NOTIFICATION_REPLY_RECEIVED` regardless of `commit`.

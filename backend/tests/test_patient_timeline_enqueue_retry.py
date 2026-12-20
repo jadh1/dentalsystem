@@ -107,7 +107,8 @@ async def test_transient_enqueue_failure_is_retried_and_recovers(
             .all()
         )
     assert len(entries) == 1
-    assert "Limpieza" in entries[0].title
+    assert entries[0].title == "patients.timeline.titles.appointmentScheduled"
+    assert entries[0].event_data["treatment"] == "Limpieza"
 
 
 @pytest.mark.asyncio

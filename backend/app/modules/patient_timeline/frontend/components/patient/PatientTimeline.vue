@@ -220,6 +220,25 @@ function getEventMeta(entry: TimelineEntry): MetaChip[] {
   return chips
 }
 
+// ---- Title resolution ---------------------------------------------------
+
+// GitHub #105 follow-up (2026-12-19): `entry.title` is a frontend i18n key
+// under `patients.timeline.titles.*` for every backend-authored boilerplate
+// title (see `patient_timeline/events.py`'s own module docstring) — resolved
+// here, in the viewer's own locale, rather than frozen into whatever
+// language the event happened to be recorded in. A handful of entries carry
+// genuine freeform text instead (e.g. a medical-update summary with no
+// translation key at all) — the `patients.timeline.titles.` prefix is the
+// one signal distinguishing a key from literal text, so those render as-is.
+const TITLE_KEY_PREFIX = 'patients.timeline.titles.'
+
+function resolveTitle(entry: TimelineEntry): string {
+  if (typeof entry.title === 'string' && entry.title.startsWith(TITLE_KEY_PREFIX)) {
+    return t(entry.title, (entry.event_data ?? {}) as Record<string, unknown>)
+  }
+  return entry.title
+}
+
 // ---- Navigation to source ---------------------------------------------
 
 // Only sources that have their own standalone page are clickable. Everything
@@ -386,7 +405,7 @@ onMounted(() => {
                         isLowImpact(entry.event_type) ? 'text-sm' : ''
                       ]"
                     >
-                      {{ entry.title }}
+                      {{ resolveTitle(entry) }}
                     </h4>
                     <p
                       v-if="entry.description"
