@@ -720,6 +720,35 @@ jobs:
       - name: Check for legacy branding
         run: python scripts/check_no_legacy_branding.py
 
+  script-policy:
+    # GitHub #384 §2: reject unapproved executable/script/tool additions.
+    # Only meaningful on pull_request - the baseline is read from the PR's
+    # own base SHA (already-merged, already-reviewed), never from the
+    # candidate branch's own copy of the allowlist, so a PR cannot
+    # self-approve a new script by editing scripts/qa/script_policy_
+    # allowlist.json in the same diff. See check_script_policy.py's own
+    # docstring and scripts/qa/tests/test_check_script_policy.py for the
+    # worked proof. A push directly to main/develop has already gone
+    # through this gate as part of the PR that produced it, so it isn't
+    # re-checked here.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Check script/tool policy against the PR base
+        run: |
+          python scripts/qa/check_script_policy.py \
+            --baseline-ref "${{ github.event.pull_request.base.sha }}" \
+            --candidate-ref "${{ github.event.pull_request.head.sha }}"
+
   docs-portal-build:
     # Smoke test: the VitePress documentation portal (ADR 0009) builds
     # cleanly. Runs on every PR — fast (under a minute) and surfaces

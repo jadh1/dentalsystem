@@ -1,0 +1,34 @@
+# GitHub #384 §2: server-enforced review for sensitive paths.
+#
+# This file alone does nothing - GitHub only requires code-owner review on
+# a PR once branch protection on `main` has "Require review from Code
+# Owners" enabled for this repository. That is a live, repository-settings
+# change outside git history (the same category as the branch-protection
+# rule #203 proposes) and is deliberately NOT enabled by this commit -
+# it needs the product owner's explicit confirmation first. Until then,
+# treat the rules below as documented-but-not-yet-server-enforced.
+#
+# @jadh1 is named below as the only identifiable repository owner at the
+# time this file was written. If the product owner designates a dedicated
+# review team instead, update the owners below - that update itself would
+# then need review from whoever is currently listed here.
+
+# Executable scripts, tooling and the script-policy baseline itself
+/scripts/                              @jadh1
+/backend/scripts/                      @jadh1
+/frontend/scripts/                     @jadh1
+/scripts/qa/script_policy_allowlist.json @jadh1
+/scripts/qa/check_script_policy.py     @jadh1
+
+# CI/CD workflows and release gating
+/.github/workflows/                    @jadh1
+/.github/CODEOWNERS                    @jadh1
+
+# Database migrations (every module's own branch)
+/backend/app/modules/*/migrations/     @jadh1
+
+# Package/dependency lifecycle entry points
+/frontend/package.json                 @jadh1
+/backend/pyproject.toml                @jadh1
+/backend/uv.lock                       @jadh1
+/frontend/package-lock.json            @jadh1
