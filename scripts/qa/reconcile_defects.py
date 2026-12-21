@@ -25,6 +25,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 from pathlib import Path
@@ -100,6 +101,138 @@ def cross_reference_test_coverage(issues: list[dict], repo_root: Path) -> dict[i
     return result
 
 
+def discover_backend_modules(repo_root: Path) -> list[str]:
+    """Every module directory under backend/app/modules/ that has its own
+    __init__.py — the actual current module inventory, read live from the
+    tree, never a hand-maintained list (GitHub #383's own caution: "Do not
+    assume the previous module count remains accurate")."""
+    modules_dir = repo_root / "backend" / "app" / "modules"
+    if not modules_dir.is_dir():
+        return []
+    return sorted(
+        p.name
+        for p in modules_dir.iterdir()
+        if p.is_dir() and (p / "__init__.py").is_file() and not p.name.startswith("_")
+    )
+
+
+def _references_module(content: str, module: str) -> bool:
+    """A file "attributes" to a module if it imports from it, hits its
+    API path, or names it as a path segment — the same three signals
+    GitHub #383's own static inventory used ("module directory, import
+    or API path"). Deliberately a substring/regex check, not AST
+    resolution — GitHub #383's own register is explicit that this
+    counts overlap, incidental references, and misses aliases; this is
+    a review signal, not a precise coverage claim, and is documented as
+    such everywhere this function's output is used."""
+    patterns = (
+        rf"app\.modules\.{re.escape(module)}\b",
+        rf"/api/v1/{re.escape(module)}\b",
+        rf"modules/{re.escape(module)}/",
+        rf"module_layers/{re.escape(module)}/",
+    )
+    return any(re.search(p, content) for p in patterns)
+
+
+def _iter_test_functions(tree: ast.Module) -> list[ast.AsyncFunctionDef | ast.FunctionDef]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("test")
+    ]
+
+
+def _direct_asserts(func: ast.AST) -> list[ast.Assert]:
+    """Every `assert` statement in `func`'s own body — never descending
+    into a nested function/class def, so an assert made by a *helper*
+    defined inside the test (or any function it merely calls) is never
+    counted as the test's own "direct" assert. `ast.walk` alone doesn't
+    stop at nested scopes, so this walks manually instead."""
+    found: list[ast.Assert] = []
+
+    def _visit(node: ast.AST, is_root: bool) -> None:
+        if not is_root and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            return
+        if isinstance(node, ast.Assert):
+            found.append(node)
+        for child in ast.iter_child_nodes(node):
+            _visit(child, is_root=False)
+
+    _visit(func, is_root=True)
+    return found
+
+
+def _is_status_code_only(func: ast.AST) -> bool:
+    """True if `func` has at least one direct assert, and EVERY direct
+    assert's source text mentions `status_code` — the "S" column GitHub
+    #383 asks for: a test that only ever checks an HTTP status code,
+    never the actual persisted/business outcome."""
+    asserts = _direct_asserts(func)
+    if not asserts:
+        return False
+    return all("status_code" in ast.dump(a.test) for a in asserts)
+
+
+def module_test_inventory(repo_root: Path) -> dict[str, dict[str, int]]:
+    """Per-module B/F/E/S/N counts, matching GitHub #383's own column
+    definitions exactly — computed live from the current tree on every
+    run (never hand-retyped, so it can't go stale the way a written
+    table immediately does). B = backend test files referencing the
+    module; F = non-E2E frontend test files; E = frontend E2E spec
+    files; S = backend test functions with direct asserts that only
+    ever mention status_code; N = backend test functions with no direct
+    assert at all.
+    """
+    modules = discover_backend_modules(repo_root)
+    inventory: dict[str, dict[str, int]] = {m: {"B": 0, "F": 0, "E": 0, "S": 0, "N": 0} for m in modules}
+
+    backend_tests = repo_root / "backend" / "tests"
+    if backend_tests.is_dir():
+        for f in backend_tests.rglob("test_*.py"):
+            try:
+                content = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            matched_modules = [m for m in modules if _references_module(content, m)]
+            if not matched_modules:
+                continue
+            try:
+                tree = ast.parse(content, filename=str(f))
+            except SyntaxError:
+                tree = None
+            s_count = n_count = 0
+            if tree is not None:
+                for func in _iter_test_functions(tree):
+                    if not _direct_asserts(func):
+                        n_count += 1
+                    elif _is_status_code_only(func):
+                        s_count += 1
+            for m in matched_modules:
+                inventory[m]["B"] += 1
+                inventory[m]["S"] += s_count
+                inventory[m]["N"] += n_count
+
+    frontend_tests = repo_root / "frontend" / "tests"
+    if frontend_tests.is_dir():
+        for f in frontend_tests.rglob("*"):
+            if not f.is_file() or f.suffix != ".ts":
+                continue
+            is_e2e = f.name.endswith(".spec.ts")
+            is_unit = f.name.endswith(".test.ts")
+            if not (is_e2e or is_unit):
+                continue
+            try:
+                content = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for m in modules:
+                if _references_module(content, m):
+                    inventory[m]["E" if is_e2e else "F"] += 1
+
+    return inventory
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -116,6 +249,7 @@ def main() -> None:
     duplicate_groups = find_duplicate_groups(issues)
     coverage = cross_reference_test_coverage(issues, repo_root)
     issues_without_tests = sorted(number for number, files in coverage.items() if not files)
+    module_inventory = module_test_inventory(repo_root)
 
     evidence: dict[str, object] = {}
     for group in duplicate_groups:
@@ -132,13 +266,15 @@ def main() -> None:
     output = {
         "duplicate_groups": duplicate_groups,
         "issues_without_tests": issues_without_tests,
+        "module_test_inventory": module_inventory,
         "evidence": evidence,
     }
     with open(args.out, "w") as f:
         json.dump(output, f, indent=2)
     print(
         f"wrote {args.out}: {len(duplicate_groups)} duplicate group(s), "
-        f"{len(issues_without_tests)} issue(s) without a literal test citation"
+        f"{len(issues_without_tests)} issue(s) without a literal test citation, "
+        f"{len(module_inventory)} module(s) in the test inventory"
     )
 
 
