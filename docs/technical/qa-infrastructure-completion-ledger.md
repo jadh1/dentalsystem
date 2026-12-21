@@ -12,17 +12,33 @@ acceptance.
 
 ---
 
-## Status by phase (as of 2026-12-20, this session)
+## Status by phase (as of 2026-12-22, this session)
 
 | Phase | Status |
 |---|---|
 | Phase 1 — Worktree/main reconciliation | **Done** |
-| Phase 2 — Repair every existing CI failure | **Mostly done** — see "CI failures" table below |
-| Phase 3 — P05-P10 (Tasks 8-17) | **P05-P09 done** (Tasks 8-16). **P10 (Task 17) in progress** — this is where this session stopped. |
-| Phase 4 — 20 financial invariants + cross-domain framework | **Not started** |
-| Phase 5 — CLAUDE.md rewrite | **Not started** |
-| Phase 6 — Governance proposal (branch protection, required checks) | **Not started** |
+| Phase 2 — Repair every existing CI failure | **Mostly done** — see "CI failures" table below. One real app-code finding (`readiness.py`'s stale `"failed"` check, below) confirmed but deliberately **not yet fixed**, per explicit 2026-12-21/22 product-owner redirect: QA infrastructure itself must be verified complete before any further individual code/test repairs resume. |
+| Phase 3 — P05-P10 (Tasks 8-17) | **P05-P09 done** (Tasks 8-16). **P10 (Task 17) in progress.** |
+| Phase 4 — 20 financial invariants + cross-domain framework | **Not started** — held behind the same QA-infra-first redirect. |
+| Phase 5 — CLAUDE.md rewrite | **Done, 2026-12-21.** New root `CLAUDE.md` § "Engineering standard (GitHub #204)" — before/during/after checklist, risk-based minimum-evidence table, evidence-block template. Mirrored into `.github/pull_request_template.md`. Commit `5af64c38`. Posted as evidence to #204/#203 (see "GitHub ticket evidence" below). |
+| Phase 6 — Governance proposal (branch protection, required checks) | **Partially done.** `verify-release-candidate` job added to `release.yml`, gating `build` on the exact release-candidate commit's "CI" workflow run having concluded `success` (commit `5af64c38`). Negative controls proven against real commit SHAs (failed-CI commit, no-CI-run commit) via read-only `gh api` calls. Positive (green) control **not yet demonstrated** — zero `success` conclusions exist in the last 30 "CI" runs on this branch. Actually enabling the GitHub branch-protection rule itself is a live repository-settings change, explicitly held for owner confirmation, not yet applied. |
 | Phase 7-8 — Final full rerun + acceptance report | **Not started** |
+
+### Module test-coverage inventory (GitHub #383) — done, 2026-12-21/22
+
+Extended the existing `scripts/qa/reconcile_defects.py` (not a new script, per the "reuse existing
+architecture" instruction) with a regenerable, live-tree per-module B/F/E/S/N inventory matching
+#383's own column definitions exactly (B=backend test files referencing the module, F=frontend
+unit test files, E=frontend e2e specs, S=backend test functions whose only direct asserts check
+`status_code`, N=backend test functions with no direct assert at all). `discover_backend_modules`
+reads the actual `backend/app/modules/*/` tree (60 modules, matching #383's own count) rather than
+trusting a hand-typed list that goes stale. A custom AST visitor (`_direct_asserts`) explicitly
+stops descending into nested `FunctionDef`/`AsyncFunctionDef`/`ClassDef`/`Lambda` nodes — caught
+and fixed a real bug in the first draft (`ast.walk()` alone doesn't respect scope boundaries,
+so a nested helper's own assert was being miscounted as the outer test's "direct" assert) via a
+dedicated regression test before committing. 11/11 tests pass (`scripts/qa/tests/
+test_reconcile_defects.py`), spot-checked against 6 of #383's own hand-typed module rows (close/
+exact matches). Commit `9cbc9fef`, pushed to `engineering/qa-infrastructure`.
 
 ---
 
@@ -70,6 +86,27 @@ All of these were found by actually pushing and watching real GitHub Actions run
    module install-all) passed in real CI, confirming the isolation design works. **Action needed
    from the repo owner**: create these two secrets (a dedicated test-only account, never
    production credentials) before this workflow can run to completion.
+7. **`test_retry_after.py` — ROOT-CAUSED AND FIXED (test fixture, not an app defect), still
+   uncommitted.** 6 tests failed with `assert 'skipped' == 'failed'`. Root cause: the already-
+   shipped dispatch-time re-validation (`_revalidate_before_dispatch`, GitHub #86/#114/#117/#123/
+   #124/#126) correctly rejects the test fixture's messages — no open 24h session window for
+   patient-attached session messages, no approved WhatsApp template for staff/no-patient
+   messages. Confirmed this is the test fixture being stale relative to an already-correct
+   application feature, not a regression. Fixed `_queue_whatsapp_message` in the test file to open
+   a `NotificationPreference.last_inbound_at` session window (patient case) or register an approved
+   template via `NotificationService.upsert_provider_template` (staff case). 19/19 tests in the
+   file pass locally. **Not yet committed** — see "Immediate next step."
+8. **`readiness.py` — REAL BUG FOUND, DELIBERATELY NOT YET FIXED (QA-infra-first redirect).**
+   Lines 415 and 518 check the literal string `status == "failed"`, but
+   `NotificationGateway.record_delivery_status` (already shipped, commit `cb7ab9f9`, GitHub #85)
+   remaps an incoming webhook's `status="failed"` to `_DELIVERY_FAILED_STATUS = "delivery_failed"`.
+   `readiness.py` was never updated to also recognize `"delivery_failed"`, so
+   `test_delayed_failure_ordered_by_failure_time_not_original_send_time` sees `UNKNOWN` instead of
+   the expected `DEGRADED` readiness state. Confirmed via grep these are the only two
+   `CommunicationMessage.status == "failed"` sites affected (every other `== "failed"` hit in the
+   codebase is on an unrelated model). **Explicitly paused without fixing**, per the product
+   owner's 2026-12-21/22 instruction to complete QA infrastructure itself before resuming any
+   individual repair.
 
 ---
 
@@ -177,13 +214,27 @@ these in a future session without a fresh, explicit approval)
 - No false completion claims — report real evidence, not assumed results. Use VERIFIED /
   IMPLEMENTED BUT NOT VERIFIED / BLOCKED / NOT COMPLETE for every claim in the final report.
 
+## GitHub ticket evidence posted this session (2026-12-21/22)
+
+- **#203** (release-gate) — evidence comment posted: `verify-release-candidate` job, negative
+  controls proven, positive control blocked on a green CI run existing at all, branch-protection
+  enablement itself still held for confirmation.
+- **#204** (engineering standard) — satisfied by the root `CLAUDE.md` section + PR template;
+  evidence comment pending (see next step below).
+- **#383** (module coverage matrix) — satisfied by the `reconcile_defects.py` extension; evidence
+  comment pending.
+- **#384** — not yet reconciled against its own acceptance criteria item-by-item (e.g. "reject
+  unapproved executable additions" tooling-review enforcement) — pending.
+
 ## Immediate next step for the next session
 
-1. Commit the two currently-uncommitted fixes sitting in the worktree: (a) the `ruff format` fix
-   for `scripts/qa/seed_schemathesis_admin.py`, (b) the `db_session.expire_all()` fix for
-   `tests/modules/billing/test_credit_note_settlement_currency.py` (GitHub #378). Push, confirm
-   green in real CI (the `backend-lint` and `backend-test-east-of-utc` jobs specifically).
-2. Resume the e2e investigation using a live browser (not just post-mortem traces) — start with
-   `clinic-switching.spec.ts`'s `hasMultipleClinics` question, per the recommended next step
-   above.
-3. Check in on the SA-4 investigation fork before re-launching a new one.
+1. Commit the currently-uncommitted, already-verified-passing `test_retry_after.py` fixture fix
+   (19/19 passing, item 7 above). (The `ruff format`/`expire_all()` GitHub #378 fixes are already
+   committed — confirmed via `git show --stat f4db7610`; the earlier "uncommitted as of this
+   ledger entry" notes above are stale and should be read as historical, not current.)
+2. Post the pending #204/#383/#384 evidence comments (see "GitHub ticket evidence" above).
+3. Finish reconciling #384's own checklist item-by-item against current code.
+4. Only after 1-3: resume the paused individual repairs in dependency order — `readiness.py`'s
+   stale `"failed"` check (item 8 above) first (small, root-caused, already scoped), then the e2e
+   investigation using a live browser (`clinic-switching.spec.ts`'s `hasMultipleClinics` question
+   first, per the recommended next step above), then the SA-4 fork check-in.
