@@ -19,9 +19,14 @@ export interface BudgetSummary {
   accepted_amount: string
   rejected_count: number
   pending_count: number
+  draft_count: number
+  sent_count: number
   completed_count: number
   completed_amount: string
+  /** Decided-only: accepted / (accepted + rejected). Same denominator as BudgetByProfessional. */
   acceptance_rate: number
+  /** accepted / total_created — kept distinct from acceptance_rate. */
+  conversion_rate: number
   average_value: string
 }
 
@@ -31,7 +36,10 @@ export interface BudgetByProfessional {
   budget_count: number
   total_amount: string
   accepted_count: number
+  /** Decided-only: accepted / (accepted + rejected). Same denominator as BudgetSummary. */
   acceptance_rate: number
+  /** accepted / budget_count — kept distinct from acceptance_rate. */
+  conversion_rate: number
 }
 
 export interface BudgetByTreatment {
@@ -216,6 +224,8 @@ export interface IssuedTrendPoint {
 export interface OrganizationClinicBillingSummary {
   clinic_id: string
   clinic_name: string
+  /** The currency total_invoiced/total_paid/total_pending below are actually denominated in. */
+  currency: string | null
   total_invoiced: string
   total_paid: string
   total_pending: string
@@ -224,17 +234,27 @@ export interface OrganizationClinicBillingSummary {
   overdue_count: number
 }
 
+export interface OrganizationCurrencyBucket {
+  currency: string
+  invoice_count: number
+  total_invoiced: string
+  total_paid: string
+  total_pending: string
+}
+
 export interface OrganizationBillingSummary {
   organization_id: string
   period_start: string
   period_end: string
   clinics: OrganizationClinicBillingSummary[]
+  /** Mirrors by_currency's primary (first) bucket — never summed across clinics in different currencies. */
   total_invoiced: string
   total_paid: string
   total_pending: string
   invoice_count: number
   paid_count: number
   overdue_count: number
+  by_currency: OrganizationCurrencyBucket[]
 }
 
 export function useReports() {

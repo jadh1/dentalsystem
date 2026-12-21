@@ -1893,9 +1893,18 @@ export interface VatSummaryItem {
   total_amount: number
 }
 
+export interface BillingCurrencyBucket {
+  currency: string
+  invoice_count: number
+  total_invoiced: number
+  total_paid: number
+  total_pending: number
+}
+
 export interface BillingSummary {
   period_start: string
   period_end: string
+  /** Mirrors by_currency's primary (first) bucket — never a blended cross-currency sum. */
   total_invoiced: number
   total_paid: number
   total_pending: number
@@ -1903,6 +1912,7 @@ export interface BillingSummary {
   paid_count: number
   overdue_count: number
   vat_breakdown: VatSummaryItem[]
+  by_currency: BillingCurrencyBucket[]
 }
 
 export interface OverdueInvoice {

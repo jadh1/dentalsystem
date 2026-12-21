@@ -75,24 +75,34 @@ async def _org_member(db: AsyncSession, user_id, organization_id, role_name: str
 
 
 async def _invoice(
-    db: AsyncSession, clinic_id, created_by, *, total: str, status: str = "issued"
-) -> None:
+    db: AsyncSession,
+    clinic_id,
+    created_by,
+    *,
+    total: str,
+    status: str = "issued",
+    currency: str | None = None,
+    credit_note_for_id=None,
+) -> Invoice:
     patient = Patient(id=uuid4(), clinic_id=clinic_id, first_name="Test", last_name="Patient")
     db.add(patient)
     await db.flush()
-    db.add(
-        Invoice(
-            id=uuid4(),
-            clinic_id=clinic_id,
-            patient_id=patient.id,
-            invoice_number=f"INV-{uuid4().hex[:8]}",
-            issue_date=date(2026, 6, 1),
-            due_date=date(2026, 6, 30),
-            total=Decimal(total),
-            status=status,
-            created_by=created_by,
-        )
+    invoice = Invoice(
+        id=uuid4(),
+        clinic_id=clinic_id,
+        patient_id=patient.id,
+        invoice_number=f"INV-{uuid4().hex[:8]}",
+        issue_date=date(2026, 6, 1),
+        due_date=date(2026, 6, 30),
+        total=Decimal(total),
+        status=status,
+        currency=currency,
+        credit_note_for_id=credit_note_for_id,
+        created_by=created_by,
     )
+    db.add(invoice)
+    await db.flush()
+    return invoice
 
 
 @pytest.mark.asyncio
@@ -144,3 +154,44 @@ async def test_org_reporting_viewer_can_read_the_report(
         headers=headers,
     )
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+async def test_org_billing_summary_keeps_different_currencies_in_separate_buckets(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """GitHub #161: a $100 USD invoice and a 9,000,000 LBP invoice must
+    never be blended into one meaningless "9,000,100" total — neither
+    per clinic nor across the organization."""
+    org = await _make_org(db_session)
+    headers, user = await _headers_for(db_session, "org-admin-currency@test.clinic")
+    await _org_member(db_session, user.id, org.id, "org_admin")
+
+    clinic_usd = await _make_clinic(db_session, org.id, "Clinic USD", "B88888883")
+    clinic_lbp = await _make_clinic(db_session, org.id, "Clinic LBP", "B88888884")
+    await _invoice(db_session, clinic_usd.id, user.id, total="100.00", currency="USD")
+    await _invoice(db_session, clinic_lbp.id, user.id, total="9000000.00", currency="LBP")
+    await db_session.commit()
+
+    response = await client.get(
+        "/api/v1/reports/organization/billing-summary",
+        params={"date_from": "2026-01-01", "date_to": "2026-12-31"},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+
+    by_currency = {b["currency"]: b for b in data["by_currency"]}
+    assert set(by_currency) == {"USD", "LBP"}
+    assert Decimal(by_currency["USD"]["total_invoiced"]) == Decimal("100.00")
+    assert Decimal(by_currency["LBP"]["total_invoiced"]) == Decimal("9000000.00")
+    # The headline total must mirror exactly one real bucket, never a
+    # blended cross-currency sum.
+    assert Decimal(data["total_invoiced"]) in (Decimal("100.00"), Decimal("9000000.00"))
+    assert data["invoice_count"] == 2
+
+    by_clinic = {c["clinic_id"]: c for c in data["clinics"]}
+    assert by_clinic[str(clinic_usd.id)]["currency"] == "USD"
+    assert Decimal(by_clinic[str(clinic_usd.id)]["total_invoiced"]) == Decimal("100.00")
+    assert by_clinic[str(clinic_lbp.id)]["currency"] == "LBP"
+    assert Decimal(by_clinic[str(clinic_lbp.id)]["total_invoiced"]) == Decimal("9000000.00")

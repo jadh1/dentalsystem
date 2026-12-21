@@ -34,8 +34,32 @@ class VatSummaryItem(BaseModel):
     total_amount: Decimal
 
 
+class BillingCurrencyBucket(BaseModel):
+    """GitHub #161: one currency's own slice of a billing summary.
+
+    ``Invoice.currency`` is the document's immutable issuing currency
+    (CUR-08) — a clinic that has ever issued in more than one currency
+    needs its own bucket per currency; blending them into one number
+    is never valid without a documented historical FX basis, which
+    these reports don't have.
+    """
+
+    currency: str
+    invoice_count: int
+    total_invoiced: Decimal
+    total_paid: Decimal
+    total_pending: Decimal
+
+
 class BillingSummary(BaseModel):
-    """Billing summary for a period."""
+    """Billing summary for a period.
+
+    ``total_invoiced``/``total_paid``/``total_pending`` mirror
+    ``by_currency``'s first (and, for the overwhelming common case of a
+    single-currency clinic, only) bucket — never a blended sum across
+    more than one currency (GitHub #161). Read ``by_currency`` directly
+    once more than one bucket is present.
+    """
 
     period_start: date
     period_end: date
@@ -49,6 +73,7 @@ class BillingSummary(BaseModel):
     overdue_count: int
 
     vat_breakdown: list[VatSummaryItem]
+    by_currency: list[BillingCurrencyBucket] = Field(default_factory=list)
 
 
 class PaymentMethodSummary(BaseModel):
@@ -153,23 +178,45 @@ class BudgetSummary(BaseModel):
     accepted_amount: Decimal
 
     rejected_count: int
+    # GitHub #163: pending_count = draft_count + sent_count — a "sent"
+    # estimate (awaiting the patient's decision) used to disappear from
+    # every bucket here. draft_count/sent_count are the same total split
+    # out individually.
     pending_count: int
+    draft_count: int = 0
+    sent_count: int = 0
     completed_count: int
     completed_amount: Decimal
 
-    acceptance_rate: float = Field(description="Percentage 0-100")
+    # GitHub #163: accepted / (accepted + rejected) — the *decided*
+    # acceptance rate, same denominator ``BudgetByProfessional`` uses for
+    # its own ``acceptance_rate`` field of the same name.
+    acceptance_rate: float = Field(description="Percentage 0-100, decided only")
+    # accepted / total_created — kept as its own, separately-named
+    # metric instead of being confused with acceptance_rate above.
+    conversion_rate: float = Field(default=0.0, description="Percentage 0-100, accepted/created")
     average_value: Decimal
 
 
 class BudgetByProfessional(BaseModel):
-    """Budget breakdown by professional."""
+    """Budget breakdown by professional.
+
+    GitHub #163: ``professional_id``/``professional_name`` are the
+    actual treating professional (``Budget.assigned_professional_id``)
+    when one is linked, falling back to the creator only when none was
+    ever assigned.
+    """
 
     professional_id: UUID | None
     professional_name: str
     budget_count: int
     total_amount: Decimal
     accepted_count: int
+    # Decided-only rate — same denominator as ``BudgetSummary.acceptance_rate``.
     acceptance_rate: float
+    # accepted / budget_count — this breakdown's own created-to-accepted
+    # conversion, kept distinct from acceptance_rate above.
+    conversion_rate: float = 0.0
 
 
 class BudgetByTreatment(BaseModel):
@@ -392,6 +439,10 @@ class OrganizationClinicBillingSummary(BaseModel):
 
     clinic_id: UUID
     clinic_name: str
+    # GitHub #161: the currency ``total_invoiced``/``total_paid``/
+    # ``total_pending`` below are actually denominated in — this
+    # clinic's own primary (first, alphabetically) currency bucket.
+    currency: str | None = None
 
     total_invoiced: Decimal
     total_paid: Decimal
@@ -419,3 +470,8 @@ class OrganizationBillingSummary(BaseModel):
     invoice_count: int
     paid_count: int
     overdue_count: int
+    # GitHub #161: cross-clinic currency breakdown — never sum
+    # ``total_invoiced``/``total_paid``/``total_pending`` across clinics
+    # that issue in different currencies; read this instead the moment
+    # more than one bucket is present.
+    by_currency: list[BillingCurrencyBucket] = Field(default_factory=list)

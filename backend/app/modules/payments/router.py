@@ -295,6 +295,31 @@ async def reallocate(
 
 # --- Refunds ----------------------------------------------------------
 
+# GitHub finding (incidental, caught while verifying #164): this static
+# "/reports/refunds" route must be registered *before* the dynamic
+# "/{payment_id}/refunds" routes below — Starlette matches routes in
+# registration order, and a bare single-segment "{payment_id}" greedily
+# matches the literal "reports" segment too. With this route declared
+# after the dynamic ones (its original position, further down this
+# file), ``GET /payments/reports/refunds`` always 404/422'd — it
+# structurally matched "/{payment_id}/refunds" first, with
+# payment_id="reports", which then failed UUID parsing — so this
+# endpoint has never actually been reachable. Caught via a live HTTP
+# test, not by inspection. See ``tests/modules/payments/
+# test_clinic_local_day_reports.py`` for the regression coverage.
+@router.get("/reports/refunds", response_model=ApiResponse[RefundsReport])
+async def reports_refunds(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("payments.reports.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    date_from: date = Query(...),
+    date_to: date = Query(...),
+) -> ApiResponse[RefundsReport]:
+    data = await PaymentReportsService.refunds_report(
+        db, ctx.clinic_id, effective_currency(ctx.clinic), date_from, date_to
+    )
+    return ApiResponse(data=data)
+
 
 @router.get("/{payment_id}/refunds", response_model=ApiResponse[list[RefundResponse]])
 async def list_refunds(
@@ -526,20 +551,6 @@ async def reports_aging(
 ) -> ApiResponse[AgingBuckets]:
     data = await PaymentReportsService.aging_receivables(
         db, ctx.clinic_id, effective_currency(ctx.clinic)
-    )
-    return ApiResponse(data=data)
-
-
-@router.get("/reports/refunds", response_model=ApiResponse[RefundsReport])
-async def reports_refunds(
-    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
-    _: Annotated[None, Depends(require_permission("payments.reports.read"))],
-    db: Annotated[AsyncSession, Depends(get_db)],
-    date_from: date = Query(...),
-    date_to: date = Query(...),
-) -> ApiResponse[RefundsReport]:
-    data = await PaymentReportsService.refunds_report(
-        db, ctx.clinic_id, effective_currency(ctx.clinic), date_from, date_to
     )
     return ApiResponse(data=data)
 

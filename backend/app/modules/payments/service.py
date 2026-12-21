@@ -23,7 +23,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from app.core.auth.models import User
 from app.core.i18n_names import catalog_name
 from app.core.list_query import parse_sort
-from app.core.utils.dates import clinic_today_for
+from app.core.utils.dates import clinic_today_for, clinic_zone_for
 from app.core.utils.taxation import taxation_enabled_for_clinic
 from app.modules.budget.models import Budget
 
@@ -222,6 +222,152 @@ async def _refund_adjusted_allocation_total(
     return total
 
 
+async def _clinic_local_range_utc(
+    db: AsyncSession, clinic_id: UUID, date_from: date, date_to: date
+) -> tuple[datetime, datetime]:
+    """UTC instants bounding the half-open clinic-local window
+    ``[date_from 00:00 local, date_to+1 00:00 local)`` (GitHub #164).
+
+    Every ``Refund.refunded_at`` range filter in this module used to
+    combine the boundary dates at raw UTC midnight — for any clinic not
+    at UTC+00:00, a refund near local midnight landed in the wrong
+    calendar day (and, right at a month/year boundary, the wrong
+    period). Mirrors ``clinic_day_bounds``' own per-day construction,
+    just spanning the whole ``[date_from, date_to]`` range in one call.
+    """
+    zone = await clinic_zone_for(db, clinic_id)
+    start = datetime(date_from.year, date_from.month, date_from.day, tzinfo=zone)
+    end_day = date_to + timedelta(days=1)
+    end = datetime(end_day.year, end_day.month, end_day.day, tzinfo=zone)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
+async def _net_paid_by_patient(
+    db: AsyncSession, clinic_id: UUID, patient_ids: list[UUID] | None = None
+) -> dict[UUID, Decimal]:
+    """Per-patient net paid, currency-correct (GitHub #158, DF-… CUR-reports).
+
+    ``Σ Payment.base_currency_equivalent − Σ (Refund.amount converted via
+    its own payment's base_currency_equivalent/amount ratio)``. A raw
+    ``Σ Payment.amount``/``Σ Refund.amount`` mixes currencies the moment a
+    clinic collects in both the organization's base and secondary
+    currency (CUR-04) — only ``base_currency_equivalent`` is safe to sum
+    across more than one payment, same invariant ``LedgerService
+    .get_patient_ledger`` already applies per-patient; this is the same
+    conversion, vectorized across patients via SQL instead of a Python
+    loop. Shared by every cross-patient/cross-payment aggregate below
+    that was previously summing the native, currency-mixed columns.
+    """
+    paid_filters = [Payment.clinic_id == clinic_id]
+    if patient_ids is not None:
+        paid_filters.append(Payment.patient_id.in_(patient_ids))
+    paid_rows = await db.execute(
+        select(
+            Payment.patient_id,
+            func.coalesce(func.sum(Payment.base_currency_equivalent), Decimal("0")),
+        )
+        .where(*paid_filters)
+        .group_by(Payment.patient_id)
+    )
+    paid_per_patient: dict[UUID, Decimal] = dict(paid_rows.all())
+
+    refund_filters = [Payment.clinic_id == clinic_id]
+    if patient_ids is not None:
+        refund_filters.append(Payment.patient_id.in_(patient_ids))
+    refunded_rows = await db.execute(
+        select(
+            Payment.patient_id,
+            func.coalesce(
+                func.sum(Refund.amount * Payment.base_currency_equivalent / Payment.amount),
+                Decimal("0"),
+            ),
+        )
+        .join(Refund, Refund.payment_id == Payment.id)
+        .where(*refund_filters)
+        .group_by(Payment.patient_id)
+    )
+    refunded_per_patient: dict[UUID, Decimal] = dict(refunded_rows.all())
+
+    return {
+        pid: paid_per_patient.get(pid, Decimal("0")) - refunded_per_patient.get(pid, Decimal("0"))
+        for pid in set(paid_per_patient) | set(refunded_per_patient)
+    }
+
+
+async def _earned_gross_by_patient(
+    db: AsyncSession, clinic_id: UUID, patient_ids: list[UUID] | None = None
+) -> dict[UUID, Decimal]:
+    """Per-patient Σ gross (tax-inclusive) earned amount (GitHub #159).
+
+    FIN-01's convention — each entry's own frozen ``vat_rate``, zeroed
+    when the clinic's taxation is disabled — applied here to every
+    remaining cross-patient aggregate that was still comparing *net*
+    production against *gross* payments (``LedgerService
+    .get_patient_ledger`` and ``summaries_by_patients`` already got this
+    fix; this is the same formula, vectorized via SQL for the rest).
+    """
+    taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+    filters = [PatientEarnedEntry.clinic_id == clinic_id]
+    if patient_ids is not None:
+        filters.append(PatientEarnedEntry.patient_id.in_(patient_ids))
+
+    if taxation_enabled:
+        gross_expr = PatientEarnedEntry.amount + (
+            PatientEarnedEntry.amount
+            * func.coalesce(PatientEarnedEntry.vat_rate, Decimal("0"))
+            / Decimal("100")
+        )
+    else:
+        gross_expr = PatientEarnedEntry.amount
+
+    rows = await db.execute(
+        select(PatientEarnedEntry.patient_id, func.coalesce(func.sum(gross_expr), Decimal("0")))
+        .where(*filters)
+        .group_by(PatientEarnedEntry.patient_id)
+    )
+    return dict(rows.all())
+
+
+async def _fifo_unpaid_entries(
+    db: AsyncSession,
+    clinic_id: UUID,
+    patient_id: UUID,
+    net_paid: Decimal,
+    taxation_enabled: bool,
+) -> list[tuple[PatientEarnedEntry, Decimal]]:
+    """Walk one patient's earned entries oldest-first, consuming
+    ``net_paid`` against each entry's *gross* (tax-inclusive) amount.
+
+    Returns ``(entry, unpaid_gross_amount)`` for every entry FIFO leaves
+    not fully covered, oldest first. Shared by ``compute_pending_charges``
+    (single patient) and ``aging_receivables`` (#160: the oldest entry in
+    THIS list — not the patient's oldest entry overall, which stays the
+    age anchor even once paid off — is the correct bucketing anchor).
+    """
+    result = await db.execute(
+        select(PatientEarnedEntry)
+        .where(
+            PatientEarnedEntry.clinic_id == clinic_id,
+            PatientEarnedEntry.patient_id == patient_id,
+        )
+        .order_by(PatientEarnedEntry.performed_at)
+    )
+    earned = list(result.scalars().all())
+
+    remaining = net_paid
+    unpaid: list[tuple[PatientEarnedEntry, Decimal]] = []
+    for entry in earned:
+        rate = entry.vat_rate if (taxation_enabled and entry.vat_rate is not None) else Decimal("0")
+        gross = entry.amount + (entry.amount * rate / Decimal("100"))
+        if remaining >= gross:
+            remaining -= gross
+            continue
+        unpaid_amount = gross - max(Decimal("0"), remaining)
+        remaining = Decimal("0")
+        unpaid.append((entry, unpaid_amount))
+    return unpaid
+
+
 class PaymentReadService:
     """Narrow public surface other modules read.
 
@@ -381,49 +527,12 @@ class PaymentReadService:
         if not patient_ids:
             return {}
 
-        paid_rows = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Payment.amount), Decimal("0")),
-            )
-            .where(Payment.clinic_id == clinic_id, Payment.patient_id.in_(patient_ids))
-            .group_by(Payment.patient_id)
-        )
-        paid_per_patient: dict[UUID, Decimal] = dict(paid_rows.all())
-
-        refunded_rows = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
-            )
-            .join(Refund, Refund.payment_id == Payment.id)
-            .where(Payment.clinic_id == clinic_id, Payment.patient_id.in_(patient_ids))
-            .group_by(Payment.patient_id)
-        )
-        refunded_per_patient: dict[UUID, Decimal] = dict(refunded_rows.all())
-
-        # FIN-01: gross (tax-inclusive), same convention as
-        # ``LedgerService.get_patient_ledger`` — comparing net production
-        # against gross net_paid manufactured a phantom "debt" reduction
-        # equal to the tax on every taxed treatment (the inverse of that
-        # method's own phantom-credit symptom, same root cause).
-        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
-        earned_rows = await db.execute(
-            select(
-                PatientEarnedEntry.patient_id,
-                PatientEarnedEntry.amount,
-                PatientEarnedEntry.vat_rate,
-            ).where(
-                PatientEarnedEntry.clinic_id == clinic_id,
-                PatientEarnedEntry.patient_id.in_(patient_ids),
-            )
-        )
-        earned_gross_per_patient: dict[UUID, Decimal] = {}
-        for pid, amount, vat_rate in earned_rows.all():
-            rate = vat_rate if (taxation_enabled and vat_rate is not None) else Decimal("0")
-            earned_gross_per_patient[pid] = earned_gross_per_patient.get(pid, Decimal("0")) + (
-                amount + (amount * rate / Decimal("100"))
-            )
+        # GitHub #158 (currency) + #159 (tax-gross): both via the shared
+        # helpers — net_paid sums base_currency_equivalent (not the
+        # native, currency-mixed amount), earned_gross applies each
+        # entry's own frozen vat_rate (not net production).
+        net_paid_per_patient = await _net_paid_by_patient(db, clinic_id, patient_ids)
+        earned_gross_per_patient = await _earned_gross_by_patient(db, clinic_id, patient_ids)
 
         on_account_rows = await db.execute(
             select(
@@ -442,10 +551,8 @@ class PaymentReadService:
 
         out: dict[UUID, PatientSummaryByIds] = {}
         for pid in patient_ids:
-            paid = paid_per_patient.get(pid, Decimal("0"))
-            refunded = refunded_per_patient.get(pid, Decimal("0"))
+            net_paid = net_paid_per_patient.get(pid, Decimal("0"))
             earned_gross = earned_gross_per_patient.get(pid, Decimal("0"))
-            net_paid = paid - refunded
             debt = max(Decimal("0"), earned_gross - net_paid)
             out[pid] = PatientSummaryByIds(
                 total_paid=net_paid,
@@ -532,55 +639,30 @@ class PaymentReadService:
         min_debt: Decimal = Decimal("0.01"),
         cap: int = _FILTER_IDS_CAP,
     ) -> tuple[list[UUID], bool]:
-        """Return patient ids whose ``earned − net_paid >= min_debt``.
+        """Return patient ids whose ``earned_gross − net_paid >= min_debt``.
 
         Off-books safe: debt is computed from the earned ledger and the
         net-of-refunds payment sum, exactly like
         ``LedgerService.get_patient_ledger.clinic_receivable``. Never
         joined to invoice tables.
+
+        GitHub #158 (currency) + #159 (tax-gross): both via the shared
+        helpers — a raw ``Σ Payment.amount``/``Σ Refund.amount`` mixes
+        currencies once a clinic collects in more than one (CUR-04), and
+        comparing *net* earned production against *gross* payments
+        manufactured a phantom debt reduction equal to the tax on every
+        taxed treatment.
         """
-        # Per-patient aggregates (one pass each, hash-joined in Python —
-        # same shape as PaymentReportsService._patient_totals).
-        paid_rows = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Payment.amount), Decimal("0")),
-            )
-            .where(Payment.clinic_id == clinic_id)
-            .group_by(Payment.patient_id)
-        )
-        paid_per_patient: dict[UUID, Decimal] = dict(paid_rows.all())
-
-        refunded_rows = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
-            )
-            .join(Refund, Refund.payment_id == Payment.id)
-            .where(Payment.clinic_id == clinic_id)
-            .group_by(Payment.patient_id)
-        )
-        refunded_per_patient: dict[UUID, Decimal] = dict(refunded_rows.all())
-
-        earned_rows = await db.execute(
-            select(
-                PatientEarnedEntry.patient_id,
-                func.coalesce(func.sum(PatientEarnedEntry.amount), Decimal("0")),
-            )
-            .where(PatientEarnedEntry.clinic_id == clinic_id)
-            .group_by(PatientEarnedEntry.patient_id)
-        )
-        earned_per_patient: dict[UUID, Decimal] = dict(earned_rows.all())
+        net_paid_per_patient = await _net_paid_by_patient(db, clinic_id)
+        earned_gross_per_patient = await _earned_gross_by_patient(db, clinic_id)
 
         ids: list[UUID] = []
         truncated = False
-        # Patients with earned > 0 are the only ones that could possibly
-        # have debt (debt = max(0, earned - net_paid)).
-        for pid, earned in earned_per_patient.items():
-            net_paid = paid_per_patient.get(pid, Decimal("0")) - refunded_per_patient.get(
-                pid, Decimal("0")
-            )
-            debt = earned - net_paid
+        # Patients with earned_gross > 0 are the only ones that could
+        # possibly have debt (debt = earned_gross - net_paid).
+        for pid, earned_gross in earned_gross_per_patient.items():
+            net_paid = net_paid_per_patient.get(pid, Decimal("0"))
+            debt = earned_gross - net_paid
             if debt >= min_debt:
                 if len(ids) >= cap:
                     truncated = True
@@ -820,51 +902,33 @@ class LedgerService:
         the order alone implies the assignment. Reception uses this
         directly from the patient "Pagos" tab to know what to charge
         when the patient leaves the box.
+
+        GitHub #158 (currency) + #159 (tax-gross): ``net_paid`` is
+        currency-correct (``_net_paid_by_patient``, sums
+        ``base_currency_equivalent`` rather than the native, potentially
+        mixed-currency ``amount``) and each entry is consumed at its
+        *gross* tax-inclusive amount (``_fifo_unpaid_entries``), not its
+        net production amount — otherwise a taxed entry's VAT portion
+        read as still pending even once the patient had actually paid it.
         """
-        total_paid_row = await db.execute(
-            select(func.coalesce(func.sum(Payment.amount), Decimal("0"))).where(
-                Payment.clinic_id == clinic_id, Payment.patient_id == patient_id
-            )
+        net_paid_per_patient = await _net_paid_by_patient(db, clinic_id, [patient_id])
+        net_paid = net_paid_per_patient.get(patient_id, Decimal("0"))
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+        unpaid_entries = await _fifo_unpaid_entries(
+            db, clinic_id, patient_id, net_paid, taxation_enabled
         )
-        total_refunded_row = await db.execute(
-            select(func.coalesce(func.sum(Refund.amount), Decimal("0")))
-            .join(Payment, Payment.id == Refund.payment_id)
-            .where(Payment.clinic_id == clinic_id, Payment.patient_id == patient_id)
-        )
-        net_paid = total_paid_row.scalar_one() - total_refunded_row.scalar_one()
 
-        result = await db.execute(
-            select(PatientEarnedEntry)
-            .where(
-                PatientEarnedEntry.clinic_id == clinic_id,
-                PatientEarnedEntry.patient_id == patient_id,
-            )
-            .order_by(PatientEarnedEntry.performed_at)
-        )
-        earned = list(result.scalars().all())
-
-        remaining = net_paid
-        pending: list[dict] = []
-        for entry in earned:
-            if remaining >= entry.amount:
-                remaining -= entry.amount
-                continue
-            # Partial cover: report the remainder so reception can charge it.
-            unpaid = entry.amount - max(Decimal("0"), remaining)
-            remaining = Decimal("0")
-            pending.append(
-                {
-                    "entry_id": str(entry.id),
-                    "treatment_id": str(entry.treatment_id),
-                    "session_id": (
-                        str(entry.source_session_id) if entry.source_session_id else None
-                    ),
-                    "description": entry.description,
-                    "amount": str(unpaid),
-                    "occurred_at": entry.performed_at.isoformat(),
-                }
-            )
-        return pending
+        return [
+            {
+                "entry_id": str(entry.id),
+                "treatment_id": str(entry.treatment_id),
+                "session_id": str(entry.source_session_id) if entry.source_session_id else None,
+                "description": entry.description,
+                "amount": str(unpaid_amount),
+                "occurred_at": entry.performed_at.isoformat(),
+            }
+            for entry, unpaid_amount in unpaid_entries
+        ]
 
 
 # --- Reports ----------------------------------------------------------
@@ -887,10 +951,11 @@ class PaymentReportsService:
         date_from: date,
         date_to: date,
     ) -> PaymentsSummary:
-        # Collected (gross)
+        # Collected (gross). GitHub #158: base_currency_equivalent, not the
+        # native, potentially currency-mixed ``amount`` (CUR-04).
         result = await db.execute(
             select(
-                func.coalesce(func.sum(Payment.amount), Decimal("0")),
+                func.coalesce(func.sum(Payment.base_currency_equivalent), Decimal("0")),
                 func.count(Payment.id),
             ).where(
                 Payment.clinic_id == clinic_id,
@@ -900,15 +965,26 @@ class PaymentReportsService:
         )
         total_collected, payment_count = result.one()
 
-        # Refunded
+        # Refunded. GitHub #158: converted via each refund's own payment
+        # ratio, same as ``LedgerService.get_patient_ledger``. GitHub
+        # #164: the refund window uses the clinic's own local calendar
+        # day, not a raw UTC midnight combine() — a refund just after
+        # local midnight in a UTC+ clinic (or just before, in a UTC-
+        # clinic) used to fall in the wrong day/period.
+        dt_from, dt_to = await _clinic_local_range_utc(db, clinic_id, date_from, date_to)
         result = await db.execute(
             select(
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
+                func.coalesce(
+                    func.sum(Refund.amount * Payment.base_currency_equivalent / Payment.amount),
+                    Decimal("0"),
+                ),
                 func.count(Refund.id),
-            ).where(
+            )
+            .join(Payment, Payment.id == Refund.payment_id)
+            .where(
                 Refund.clinic_id == clinic_id,
-                Refund.refunded_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC),
-                Refund.refunded_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC),
+                Refund.refunded_at >= dt_from,
+                Refund.refunded_at < dt_to,
             )
         )
         total_refunded, refund_count = result.one()
@@ -941,48 +1017,25 @@ class PaymentReportsService:
     async def _patient_totals(db: AsyncSession, clinic_id: UUID) -> tuple[Decimal, Decimal]:
         """Sum per-patient credit and receivable across the clinic.
 
-        Computed via Python aggregation over per-patient subtotals to
-        avoid a heavier window query — clinic-scale row counts make this
-        cheap and avoids SQL portability concerns.
+        GitHub #158 (currency) + #159 (tax-gross): via the shared
+        helpers — net_paid sums base_currency_equivalent (not the
+        native, currency-mixed amount), earned_gross applies each
+        entry's own frozen vat_rate (not net production), same
+        convention as ``LedgerService.get_patient_ledger``.
         """
-        paid_by_patient = await db.execute(
-            select(Payment.patient_id, func.coalesce(func.sum(Payment.amount), Decimal("0")))
-            .where(Payment.clinic_id == clinic_id)
-            .group_by(Payment.patient_id)
-        )
-        paid = dict(paid_by_patient.all())
-
-        refunded_by_patient = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
-            )
-            .join(Refund, Refund.payment_id == Payment.id)
-            .where(Payment.clinic_id == clinic_id)
-            .group_by(Payment.patient_id)
-        )
-        refunded = dict(refunded_by_patient.all())
-
-        earned_by_patient = await db.execute(
-            select(
-                PatientEarnedEntry.patient_id,
-                func.coalesce(func.sum(PatientEarnedEntry.amount), Decimal("0")),
-            )
-            .where(PatientEarnedEntry.clinic_id == clinic_id)
-            .group_by(PatientEarnedEntry.patient_id)
-        )
-        earned = dict(earned_by_patient.all())
+        net_paid_per_patient = await _net_paid_by_patient(db, clinic_id)
+        earned_gross_per_patient = await _earned_gross_by_patient(db, clinic_id)
 
         patient_credit = Decimal("0")
         clinic_receivable = Decimal("0")
-        patient_ids = set(paid.keys()) | set(earned.keys())
+        patient_ids = set(net_paid_per_patient.keys()) | set(earned_gross_per_patient.keys())
         for pid in patient_ids:
-            net_paid = paid.get(pid, Decimal("0")) - refunded.get(pid, Decimal("0"))
-            net_earned = earned.get(pid, Decimal("0"))
-            if net_paid > net_earned:
-                patient_credit += net_paid - net_earned
-            elif net_earned > net_paid:
-                clinic_receivable += net_earned - net_paid
+            net_paid = net_paid_per_patient.get(pid, Decimal("0"))
+            earned_gross = earned_gross_per_patient.get(pid, Decimal("0"))
+            if net_paid > earned_gross:
+                patient_credit += net_paid - earned_gross
+            elif earned_gross > net_paid:
+                clinic_receivable += earned_gross - net_paid
 
         return patient_credit, clinic_receivable
 
@@ -993,10 +1046,12 @@ class PaymentReportsService:
         date_from: date,
         date_to: date,
     ) -> list[MethodBreakdown]:
+        # GitHub #158: base_currency_equivalent, not the native,
+        # potentially currency-mixed ``amount`` (CUR-04).
         result = await db.execute(
             select(
                 Payment.method,
-                func.coalesce(func.sum(Payment.amount), Decimal("0")),
+                func.coalesce(func.sum(Payment.base_currency_equivalent), Decimal("0")),
                 func.count(Payment.id),
             )
             .where(
@@ -1005,7 +1060,7 @@ class PaymentReportsService:
                 Payment.payment_date <= date_to,
             )
             .group_by(Payment.method)
-            .order_by(desc(func.sum(Payment.amount)))
+            .order_by(desc(func.sum(Payment.base_currency_equivalent)))
         )
         return [MethodBreakdown(method=row[0], total=row[1], count=row[2]) for row in result.all()]
 
@@ -1016,7 +1071,15 @@ class PaymentReportsService:
         date_from: date,
         date_to: date,
     ) -> list[ProfessionalBreakdown]:
-        """Earned breakdown by professional (using earned ledger)."""
+        """Earned breakdown by professional (using earned ledger).
+
+        GitHub #164: ``performed_at`` is a ``TIMESTAMPTZ`` — windowing it
+        against raw UTC midnight (instead of the clinic's own local day)
+        can drop a treatment performed just after local midnight at the
+        start edge, or include one from the next local day at the end
+        edge, for any clinic not at UTC+00:00.
+        """
+        dt_from, dt_to = await _clinic_local_range_utc(db, clinic_id, date_from, date_to)
         result = await db.execute(
             select(
                 PatientEarnedEntry.professional_id,
@@ -1025,10 +1088,8 @@ class PaymentReportsService:
             )
             .where(
                 PatientEarnedEntry.clinic_id == clinic_id,
-                PatientEarnedEntry.performed_at
-                >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC),
-                PatientEarnedEntry.performed_at
-                <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC),
+                PatientEarnedEntry.performed_at >= dt_from,
+                PatientEarnedEntry.performed_at < dt_to,
             )
             .group_by(PatientEarnedEntry.professional_id)
         )
@@ -1055,44 +1116,20 @@ class PaymentReportsService:
         clinic_id: UUID,
         currency: str,
     ) -> AgingBuckets:
-        """Bucket clinic_receivable per patient by oldest unpaid earned entry.
-
-        For each patient with ``earned > paid``, find the oldest
-        ``PatientEarnedEntry`` and bucket by age. Receivable amount is
-        ``earned − paid`` for that patient (positive only).
+        """Bucket clinic_receivable per patient by the oldest still-OPEN
+        earned entry (GitHub #160) — not the patient's oldest earned
+        entry overall, which stayed the age anchor for the *whole*
+        receivable even once that oldest charge had already been paid
+        off (e.g. an old charge paid in full 120 days ago plus a new
+        unpaid charge from yesterday used to land in "90+" instead of
+        "0-30"). Also currency- (#158) and tax- (#159) correct:
+        ``net_paid`` sums ``base_currency_equivalent`` (not the native,
+        currency-mixed ``amount``) and is matched FIFO against each
+        entry's *gross*, tax-inclusive amount, not net production.
         """
-        # Per-patient net paid (paid − refunded)
-        paid_rows = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Payment.amount), Decimal("0")),
-            )
-            .where(Payment.clinic_id == clinic_id)
-            .group_by(Payment.patient_id)
-        )
-        paid_per_patient = dict(paid_rows.all())
-
-        refund_rows = await db.execute(
-            select(
-                Payment.patient_id,
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
-            )
-            .join(Refund, Refund.payment_id == Payment.id)
-            .where(Payment.clinic_id == clinic_id)
-            .group_by(Payment.patient_id)
-        )
-        refunded_per_patient = dict(refund_rows.all())
-
-        # Earned with oldest performed_at per patient
-        earned_rows = await db.execute(
-            select(
-                PatientEarnedEntry.patient_id,
-                func.coalesce(func.sum(PatientEarnedEntry.amount), Decimal("0")),
-                func.min(PatientEarnedEntry.performed_at),
-            )
-            .where(PatientEarnedEntry.clinic_id == clinic_id)
-            .group_by(PatientEarnedEntry.patient_id)
-        )
+        net_paid_per_patient = await _net_paid_by_patient(db, clinic_id)
+        earned_gross_per_patient = await _earned_gross_by_patient(db, clinic_id)
+        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
 
         today = await clinic_today_for(db, clinic_id)
         buckets_data: dict[str, dict[str, object]] = {
@@ -1102,13 +1139,21 @@ class PaymentReportsService:
             "90+": {"total": Decimal("0"), "patients": set()},
         }
 
-        for pid, earned_total, oldest_at in earned_rows.all():
-            net_paid = paid_per_patient.get(pid, Decimal("0")) - refunded_per_patient.get(
-                pid, Decimal("0")
-            )
-            receivable = earned_total - net_paid
-            if receivable <= 0:
+        # Bounded to patients who could possibly have a receivable —
+        # the FIFO walk below is one query per debtor, not per patient.
+        for pid, earned_gross in earned_gross_per_patient.items():
+            net_paid = net_paid_per_patient.get(pid, Decimal("0"))
+            if earned_gross <= net_paid:
                 continue
+
+            unpaid_entries = await _fifo_unpaid_entries(
+                db, clinic_id, pid, net_paid, taxation_enabled
+            )
+            if not unpaid_entries:
+                continue
+
+            oldest_at = unpaid_entries[0][0].performed_at
+            receivable = sum((amount for _, amount in unpaid_entries), Decimal("0"))
 
             age_days = (today - oldest_at.date()).days if oldest_at else 0
             if age_days <= 30:
@@ -1143,23 +1188,31 @@ class PaymentReportsService:
         date_from: date,
         date_to: date,
     ) -> RefundsReport:
-        dt_from = datetime.combine(date_from, datetime.min.time(), tzinfo=UTC)
-        dt_to = datetime.combine(date_to, datetime.max.time(), tzinfo=UTC)
+        # GitHub #164: half-open clinic-local day window, not raw UTC
+        # midnight — see ``_clinic_local_range_utc``.
+        dt_from, dt_to = await _clinic_local_range_utc(db, clinic_id, date_from, date_to)
 
-        # By reason
+        # By reason. GitHub #158: converted via each refund's own
+        # payment ratio (CUR-04), not the native, currency-mixed amount.
         by_reason_rows = await db.execute(
             select(
                 Refund.reason_code,
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
+                func.coalesce(
+                    func.sum(Refund.amount * Payment.base_currency_equivalent / Payment.amount),
+                    Decimal("0"),
+                ),
                 func.count(Refund.id),
             )
+            .join(Payment, Payment.id == Refund.payment_id)
             .where(
                 Refund.clinic_id == clinic_id,
                 Refund.refunded_at >= dt_from,
-                Refund.refunded_at <= dt_to,
+                Refund.refunded_at < dt_to,
             )
             .group_by(Refund.reason_code)
-            .order_by(desc(func.sum(Refund.amount)))
+            .order_by(
+                desc(func.sum(Refund.amount * Payment.base_currency_equivalent / Payment.amount))
+            )
         )
         by_reason = [
             {"reason_code": row[0], "total": row[1], "count": row[2]}
@@ -1170,13 +1223,17 @@ class PaymentReportsService:
         by_method_rows = await db.execute(
             select(
                 Refund.method,
-                func.coalesce(func.sum(Refund.amount), Decimal("0")),
+                func.coalesce(
+                    func.sum(Refund.amount * Payment.base_currency_equivalent / Payment.amount),
+                    Decimal("0"),
+                ),
                 func.count(Refund.id),
             )
+            .join(Payment, Payment.id == Refund.payment_id)
             .where(
                 Refund.clinic_id == clinic_id,
                 Refund.refunded_at >= dt_from,
-                Refund.refunded_at <= dt_to,
+                Refund.refunded_at < dt_to,
             )
             .group_by(Refund.method)
         )
@@ -1187,9 +1244,10 @@ class PaymentReportsService:
 
         total_refunded = sum((r["total"] for r in by_reason), Decimal("0"))
 
-        # Compare against gross collected in period for ratio
+        # Compare against gross collected in period for ratio. GitHub
+        # #158: base_currency_equivalent, not the native amount.
         collected_row = await db.execute(
-            select(func.coalesce(func.sum(Payment.amount), Decimal("0"))).where(
+            select(func.coalesce(func.sum(Payment.base_currency_equivalent), Decimal("0"))).where(
                 Payment.clinic_id == clinic_id,
                 Payment.payment_date >= date_from,
                 Payment.payment_date <= date_to,
@@ -1219,20 +1277,31 @@ class PaymentReportsService:
     ) -> PaymentsTrends:
         # Compute bucket starts in Python from raw rows; portable across
         # SQL dialects and avoids dialect-specific date_trunc usage.
+        # GitHub #158: base_currency_equivalent, not the native,
+        # potentially currency-mixed ``amount`` (CUR-04).
         coll_rows = await db.execute(
-            select(Payment.payment_date, Payment.amount).where(
+            select(Payment.payment_date, Payment.base_currency_equivalent).where(
                 Payment.clinic_id == clinic_id,
                 Payment.payment_date >= date_from,
                 Payment.payment_date <= date_to,
             )
         )
+        # GitHub #164: clinic-local window + localize each refund's
+        # timestamp before taking its calendar date — a raw UTC
+        # ``.date()`` put a refund made near local midnight in the
+        # wrong day/period for any clinic not at UTC+00:00. GitHub
+        # #158: Refund.amount converted via its own payment's ratio.
+        dt_from, dt_to = await _clinic_local_range_utc(db, clinic_id, date_from, date_to)
         refunds_rows = await db.execute(
-            select(Refund.refunded_at, Refund.amount).where(
+            select(Refund.refunded_at, Refund.amount, Payment.amount, Payment.base_currency_equivalent)
+            .join(Payment, Payment.id == Refund.payment_id)
+            .where(
                 Refund.clinic_id == clinic_id,
-                Refund.refunded_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC),
-                Refund.refunded_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC),
+                Refund.refunded_at >= dt_from,
+                Refund.refunded_at < dt_to,
             )
         )
+        zone = await clinic_zone_for(db, clinic_id)
 
         def bucket(d: date) -> date:
             if granularity == "day":
@@ -1250,8 +1319,13 @@ class PaymentReportsService:
         )
         for dt, amount in coll_rows.all():
             agg[bucket(dt)]["collected"] += amount
-        for refunded_at, amount in refunds_rows.all():
-            agg[bucket(refunded_at.date())]["refunded"] += amount
+        for refunded_at, refund_amount, payment_amount, payment_base_equivalent in refunds_rows.all():
+            base_amount = (
+                refund_amount * (payment_base_equivalent / payment_amount)
+                if payment_amount > 0
+                else Decimal("0")
+            )
+            agg[bucket(refunded_at.astimezone(zone).date())]["refunded"] += base_amount
 
         points = [
             TrendPoint(

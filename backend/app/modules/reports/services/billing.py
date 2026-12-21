@@ -1,6 +1,7 @@
 """Billing report service."""
 
-from datetime import UTC, date, datetime
+from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from app.core.auth.models import User
+from app.core.utils.currency import effective_clinic_currency
 from app.core.utils.dates import clinic_today_for
 from app.modules.billing.models import Invoice, InvoiceItem, InvoicePayment, InvoiceSeries
 from app.modules.budget.models import Budget, BudgetItem
@@ -197,22 +199,58 @@ class BillingReportService:
             - paid_count: Number of fully paid invoices in period
             - overdue_count: Number of overdue invoices (all time)
             - vat_breakdown: VAT breakdown by rate
+            - by_currency: per-currency breakdown (GitHub #161) — see
+              ``BillingCurrencyBucket``'s own docstring.
+
+        GitHub #161 (currency): ``Invoice.currency`` is the document's own
+        immutable issuing currency (CUR-08, null only for legacy rows
+        predating it) — every total below is grouped by it instead of
+        blindly summed across currencies.
+
+        GitHub #162 (date basis): ``total_paid`` now matches
+        ``get_by_payment_method``'s own basis — the underlying
+        ``Payment.payment_date`` (when the money actually arrived), not
+        ``InvoicePayment.created_at`` (when the allocation link row was
+        written, which can trail the payment by an allocation/reallocation
+        step) — so a backdated or delayed allocation no longer counts in
+        a different period on this card than on the method breakdown.
+
+        GitHub #174 (credit notes): ``total_pending``/overdue queries now
+        exclude credit notes (``credit_note_for_id IS NOT NULL``), same
+        filter ``billing.PatientReceivableService.get_patient_receivable``
+        already applies — a credit note's own `issued` status never
+        expires into `paid`, so without this filter it read as a second,
+        permanently-open (and eventually overdue) invoice next to the
+        original it was reducing.
         """
-        # Get totals for issued invoices in the period. ``total_pending``
-        # is the sum of invoice totals minus their imputed payments.
+        from app.modules.payments.models import Payment as PaymentModel
+
+        default_currency = await effective_clinic_currency(db, clinic_id)
+
+        # Totals for issued invoices in the period, grouped by currency.
+        currency_col = func.coalesce(Invoice.currency, default_currency)
         result = await db.execute(
             select(
+                currency_col.label("currency"),
                 func.count(Invoice.id).label("invoice_count"),
                 func.coalesce(func.sum(Invoice.total), Decimal("0")).label("total_invoiced"),
-            ).where(
+            )
+            .where(
                 Invoice.clinic_id == clinic_id,
                 Invoice.status.notin_(["draft", "voided"]),
                 Invoice.issue_date >= date_from,
                 Invoice.issue_date <= date_to,
                 Invoice.deleted_at.is_(None),
+                Invoice.credit_note_for_id.is_(None),
             )
+            .group_by(currency_col)
         )
-        totals = result.one()
+        invoiced_by_currency: dict[str, Decimal] = {}
+        count_by_currency: dict[str, int] = {}
+        for currency, count, total in result.all():
+            invoiced_by_currency[currency] = total
+            count_by_currency[currency] = count
+        invoice_count = sum(count_by_currency.values())
 
         from app.modules.billing.service import compute_paid_summaries_for_invoices
 
@@ -221,42 +259,47 @@ class BillingReportService:
         # the patient tab use. Subtracting a raw Σ ``InvoicePayment.amount``
         # from the invoiced total let a refunded payment keep reducing
         # receivables, so the dashboard reported nothing outstanding on an
-        # invoice the invoice page showed as unpaid (#690).
-        open_invoice_ids = (
-            (
-                await db.execute(
-                    select(Invoice.id).where(
-                        Invoice.clinic_id == clinic_id,
-                        Invoice.status.in_(["issued", "partial"]),
-                        Invoice.deleted_at.is_(None),
-                    )
+        # invoice the invoice page showed as unpaid (#690). GitHub #174:
+        # excludes credit notes — see the method docstring above.
+        open_invoices = (
+            await db.execute(
+                select(Invoice.id, currency_col.label("currency")).where(
+                    Invoice.clinic_id == clinic_id,
+                    Invoice.status.in_(["issued", "partial"]),
+                    Invoice.deleted_at.is_(None),
+                    Invoice.credit_note_for_id.is_(None),
                 )
             )
-            .scalars()
-            .all()
-        )
+        ).all()
+        currency_by_invoice_id = {row.id: row.currency for row in open_invoices}
         paid_by_invoice = await compute_paid_summaries_for_invoices(
-            db, clinic_id, list(open_invoice_ids)
+            db, clinic_id, list(currency_by_invoice_id.keys())
         )
-        total_pending = sum((balance for _, balance in paid_by_invoice.values()), Decimal("0"))
+        pending_by_currency: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+        for invoice_id, (_, balance) in paid_by_invoice.items():
+            pending_by_currency[currency_by_invoice_id[invoice_id]] += balance
 
         # Total paid in period for billed invoices. Computed from the
         # InvoicePayment link table — this represents the fiscal "cobrado
         # via factura" view (legitimate, fiscal-axis report). The
         # patient-centric "total collected" lives in the payments
-        # module's own reports.
+        # module's own reports. GitHub #162: windowed on the underlying
+        # Payment's own payment_date, matching get_by_payment_method.
         result = await db.execute(
             select(
+                currency_col.label("currency"),
                 func.coalesce(func.sum(InvoicePayment.amount), Decimal("0")).label("total_paid"),
-            ).where(
-                InvoicePayment.clinic_id == clinic_id,
-                InvoicePayment.created_at
-                >= datetime.combine(date_from, datetime.min.time(), tzinfo=UTC),
-                InvoicePayment.created_at
-                <= datetime.combine(date_to, datetime.max.time(), tzinfo=UTC),
             )
+            .join(Invoice, Invoice.id == InvoicePayment.invoice_id)
+            .join(PaymentModel, PaymentModel.id == InvoicePayment.payment_id)
+            .where(
+                InvoicePayment.clinic_id == clinic_id,
+                PaymentModel.payment_date >= date_from,
+                PaymentModel.payment_date <= date_to,
+            )
+            .group_by(currency_col)
         )
-        payments_totals = result.one()
+        paid_by_currency: dict[str, Decimal] = dict(result.all())
 
         # Count paid invoices
         result = await db.execute(
@@ -266,12 +309,14 @@ class BillingReportService:
                 Invoice.issue_date >= date_from,
                 Invoice.issue_date <= date_to,
                 Invoice.deleted_at.is_(None),
+                Invoice.credit_note_for_id.is_(None),
             )
         )
         paid_count = result.scalar() or 0
 
         # Count overdue invoices. ``status in (issued, partial)`` implies
         # balance > 0 — fully paid invoices transition to ``paid``.
+        # GitHub #174: credit notes excluded — see method docstring.
         today = await clinic_today_for(db, clinic_id)
         result = await db.execute(
             select(func.count(Invoice.id)).where(
@@ -279,6 +324,7 @@ class BillingReportService:
                 Invoice.status.in_(["issued", "partial"]),
                 Invoice.due_date < today,
                 Invoice.deleted_at.is_(None),
+                Invoice.credit_note_for_id.is_(None),
             )
         )
         overdue_count = result.scalar() or 0
@@ -288,16 +334,35 @@ class BillingReportService:
             db, clinic_id, date_from, date_to
         )
 
+        currencies = sorted(
+            set(invoiced_by_currency) | set(paid_by_currency) | set(pending_by_currency)
+        )
+        by_currency = [
+            {
+                "currency": currency,
+                "invoice_count": count_by_currency.get(currency, 0),
+                "total_invoiced": invoiced_by_currency.get(currency, Decimal("0")),
+                "total_paid": paid_by_currency.get(currency, Decimal("0")),
+                "total_pending": pending_by_currency.get(currency, Decimal("0")),
+            }
+            for currency in currencies
+        ]
+        # The headline totals mirror the primary (first) bucket — exactly
+        # the whole figure for the overwhelming common case of a
+        # single-currency clinic, never a blended cross-currency sum.
+        primary_currency = currencies[0] if currencies else default_currency
+
         return {
             "period_start": date_from,
             "period_end": date_to,
-            "total_invoiced": totals.total_invoiced,
-            "total_paid": payments_totals.total_paid,
-            "total_pending": total_pending,
-            "invoice_count": totals.invoice_count,
+            "total_invoiced": invoiced_by_currency.get(primary_currency, Decimal("0")),
+            "total_paid": paid_by_currency.get(primary_currency, Decimal("0")),
+            "total_pending": pending_by_currency.get(primary_currency, Decimal("0")),
+            "invoice_count": invoice_count,
             "paid_count": paid_count,
             "overdue_count": overdue_count,
             "vat_breakdown": vat_breakdown,
+            "by_currency": by_currency,
         }
 
     @staticmethod
@@ -362,6 +427,12 @@ class BillingReportService:
         balances does not blow up the response. Default is enough to
         cover the action board; callers that need the full list should
         paginate (no usage today, surface added when needed).
+
+        GitHub #174: excludes credit notes — a credit note's own
+        ``status`` stays ``issued`` forever (no payment ever attaches to
+        one) and carries its own ``due_date``, so without this filter it
+        listed as a second, permanently-overdue row next to the original
+        invoice it was reducing.
         """
         today = await clinic_today_for(db, clinic_id)
 
@@ -372,6 +443,7 @@ class BillingReportService:
                 Invoice.status.in_(["issued", "partial"]),
                 Invoice.due_date < today,
                 Invoice.deleted_at.is_(None),
+                Invoice.credit_note_for_id.is_(None),
             )
             .options(joinedload(Invoice.patient))
             .order_by(Invoice.due_date)

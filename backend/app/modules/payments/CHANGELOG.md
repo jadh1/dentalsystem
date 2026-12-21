@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- fix(GitHub #158, #159, #160, #164): closed the four confirmed defects in the cross-patient/
+  clinic-wide report aggregates this module's own CLAUDE.md had flagged as a "scoped, documented
+  limitation" — `PaymentReadService.summaries_by_patients`, `.patient_ids_with_debt`,
+  `LedgerService.compute_pending_charges`, and every `PaymentReportsService` report
+  (`summary`/`_patient_totals`, `by_method`, `aging_receivables`, `refunds_report`, `trends`,
+  `by_professional`'s date window) were still summing the native, potentially currency-mixed
+  `Payment.amount`/`Refund.amount` (#158), comparing *net* production against *gross* payments
+  (#159), anchoring aging on the patient's oldest earned entry ever instead of the oldest still-
+  open one (#160), and bucketing refunds/production by raw UTC midnight instead of the clinic's
+  own local day (#164). Added two shared helpers (`_net_paid_by_patient`,
+  `_earned_gross_by_patient`) so the currency- and tax-correct aggregation lives in one place, a
+  shared `_fifo_unpaid_entries` helper (oldest-unpaid-first, consuming each entry's *gross*
+  amount) used by both `compute_pending_charges` and `aging_receivables`, and a
+  `_clinic_local_range_utc` helper for the half-open clinic-local day window. `PatientEarnedEntry`
+  has no currency field (always base-currency by construction) — only `Payment`/`Refund` needed
+  the CUR-04 conversion. Tests: `tests/modules/payments/test_currency_selection.py` (the ticket's
+  own 50 USD + 4,000,000 LBP fixture, now 90 USD everywhere downstream),
+  `tests/test_refund_aware_summaries.py` (tax-gross parity across debt filter/pending-charges/
+  clinic summary), `tests/modules/payments/test_aging_receivables.py` (new — no prior coverage
+  existed for this endpoint at all), `tests/modules/payments/test_clinic_local_day_reports.py`
+  (new — same gap for refund/production date bucketing).
+
+  **Incidental finding, fixed in the same pass**: `GET /reports/refunds` has never actually been
+  reachable — `router.py` registered the dynamic `/{payment_id}/refunds` routes *before* the
+  static `/reports/refunds` route, and Starlette matches routes in registration order; a bare
+  `{payment_id}` segment greedily matched the literal `"reports"` segment too, failing UUID
+  parsing with a 422 before ever reaching the real handler. Caught via a live HTTP call while
+  writing the #164 regression test, not by inspection. Fixed by moving `/reports/refunds`'s
+  registration above the `/{payment_id}/refunds` routes.
+
 - fix(GitHub #10, DF-09 · CUR-DB): `payments.amount`/`base_currency_equivalent`,
   `payment_allocations.amount` and `refunds.amount` were all `Numeric(12, 2)` — a 3-decimal
   currency (KWD/BHD/OMR) couldn't be stored exactly, so a valid amount like 12.345 silently lost

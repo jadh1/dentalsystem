@@ -646,3 +646,61 @@ async def test_secondary_currency_conversion_preserves_three_decimal_base_curren
         )
     ).one()
     assert row.base_currency_equivalent == Decimal("3.375")
+
+
+async def test_cross_currency_payments_sum_to_base_equivalent_in_reports(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #158: the exact fixture this issue was filed against — 50
+    USD + 4,000,000 LBP at 100,000 LBP/USD must total 90 USD everywhere
+    downstream, never the raw 4,000,050 a native-currency sum produces.
+    """
+    ctx = await _setup(db_session)
+    await _pay(
+        client,
+        ctx,
+        {
+            "amount": "50.00",
+            "currency": "USD",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "50.00"}],
+        },
+    )
+    await _pay(
+        client,
+        ctx,
+        {
+            "amount": "4000000",
+            "currency": "LBP",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+        },
+    )
+
+    summary_resp = await client.get(
+        "/api/v1/payments/reports/summary"
+        f"?clinic_id={ctx['clinic_id']}&date_from=2026-12-01&date_to=2026-12-31",
+        headers=ctx["headers"],
+    )
+    assert summary_resp.status_code == 200, summary_resp.text
+    summary = summary_resp.json()["data"]
+    assert Decimal(summary["total_collected"]) == Decimal("90.00")
+
+    by_method_resp = await client.get(
+        "/api/v1/payments/reports/by-method"
+        f"?clinic_id={ctx['clinic_id']}&date_from=2026-12-01&date_to=2026-12-31",
+        headers=ctx["headers"],
+    )
+    assert by_method_resp.status_code == 200, by_method_resp.text
+    by_method = by_method_resp.json()["data"]
+    assert len(by_method) == 1
+    assert Decimal(by_method[0]["total"]) == Decimal("90.00")
+
+    by_patients_resp = await client.post(
+        f"/api/v1/payments/summary/by-patients?clinic_id={ctx['clinic_id']}",
+        headers=ctx["headers"],
+        json={"patient_ids": [ctx["patient_id"]]},
+    )
+    assert by_patients_resp.status_code == 200, by_patients_resp.text
+    patient_summary = by_patients_resp.json()["data"]["summaries"][ctx["patient_id"]]
+    assert Decimal(patient_summary["total_paid"]) == Decimal("90.00")

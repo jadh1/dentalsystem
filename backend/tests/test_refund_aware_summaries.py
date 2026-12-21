@@ -153,3 +153,144 @@ async def test_patient_summary_debt_is_tax_inclusive(
     assert Decimal(summary["debt"]) == Decimal("121.00"), (
         "debt must be tax-inclusive (100 net + 21 VAT), not the bare net amount"
     )
+
+
+@pytest.mark.asyncio
+async def test_patients_with_debt_filter_is_tax_inclusive(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+) -> None:
+    """GitHub #159: same root cause as the patient-summary debt figure
+    above, in ``patient_ids_with_debt`` — a patient who paid exactly the
+    net amount of a taxed treatment still owes the VAT and must still
+    appear in the "has debt" filter.
+    """
+    setup = await _setup_clinic(db_session, auth_headers, client)
+
+    db_session.add(
+        PatientEarnedEntry(
+            id=uuid4(),
+            clinic_id=setup["clinic_id"],
+            patient_id=setup["patient_id"],
+            treatment_id=uuid4(),
+            amount=Decimal("100.00"),
+            vat_rate=Decimal("21.000"),
+            performed_at=datetime.now(UTC),
+            source_event="test",
+        )
+    )
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=setup["clinic_id"],
+        patient_id=setup["patient_id"],
+        amount=Decimal("100.00"),
+        currency="USD",
+        base_currency_equivalent=Decimal("100.00"),
+        method="cash",
+        payment_date=date.today(),
+        recorded_by=setup["user_id"],
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    resp = await client.get(
+        f"/api/v1/payments/filters/patients-with-debt?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    patient_ids = resp.json()["data"]["patient_ids"]
+    assert str(setup["patient_id"]) in patient_ids, (
+        "paying the net amount of a taxed treatment leaves the 21 VAT still owed — "
+        "a pretax comparison would read this patient as fully settled"
+    )
+
+
+@pytest.mark.asyncio
+async def test_pending_charges_is_tax_inclusive(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+) -> None:
+    """GitHub #159: same root cause in ``compute_pending_charges`` — a
+    payment equal to an entry's net amount must leave its VAT portion
+    reported as pending, not silently absorbed.
+    """
+    setup = await _setup_clinic(db_session, auth_headers, client)
+
+    db_session.add(
+        PatientEarnedEntry(
+            id=uuid4(),
+            clinic_id=setup["clinic_id"],
+            patient_id=setup["patient_id"],
+            treatment_id=uuid4(),
+            amount=Decimal("100.00"),
+            vat_rate=Decimal("21.000"),
+            performed_at=datetime.now(UTC),
+            source_event="test",
+        )
+    )
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=setup["clinic_id"],
+        patient_id=setup["patient_id"],
+        amount=Decimal("100.00"),
+        currency="USD",
+        base_currency_equivalent=Decimal("100.00"),
+        method="cash",
+        payment_date=date.today(),
+        recorded_by=setup["user_id"],
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    resp = await client.get(
+        f"/api/v1/payments/patients/{setup['patient_id']}/pending-charges"
+        f"?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    pending = resp.json()["data"]
+    assert len(pending) == 1
+    assert Decimal(pending[0]["amount"]) == Decimal("21.00")
+
+
+@pytest.mark.asyncio
+async def test_clinic_wide_receivable_total_is_tax_inclusive(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession
+) -> None:
+    """GitHub #159: same root cause in ``PaymentReportsService._patient_totals``
+    (feeding ``/reports/summary``'s ``clinic_receivable_total``)."""
+    setup = await _setup_clinic(db_session, auth_headers, client)
+
+    db_session.add(
+        PatientEarnedEntry(
+            id=uuid4(),
+            clinic_id=setup["clinic_id"],
+            patient_id=setup["patient_id"],
+            treatment_id=uuid4(),
+            amount=Decimal("100.00"),
+            vat_rate=Decimal("21.000"),
+            performed_at=datetime.now(UTC),
+            source_event="test",
+        )
+    )
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=setup["clinic_id"],
+        patient_id=setup["patient_id"],
+        amount=Decimal("100.00"),
+        currency="USD",
+        base_currency_equivalent=Decimal("100.00"),
+        method="cash",
+        payment_date=date.today(),
+        recorded_by=setup["user_id"],
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    resp = await client.get(
+        "/api/v1/payments/reports/summary"
+        f"?clinic_id={setup['clinic_id']}"
+        f"&date_from={date.today().isoformat()}&date_to={date.today().isoformat()}",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    summary = resp.json()["data"]
+    assert Decimal(summary["clinic_receivable_total"]) == Decimal("21.00")

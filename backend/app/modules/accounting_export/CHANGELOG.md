@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #164): `payment_rows`' refund correction row dated itself from
+  `refund.refunded_at.date()` — the raw UTC calendar date — instead of the clinic's own local
+  day, so a refund made near local midnight could post to the wrong accounting day for any
+  clinic not at UTC+00:00. Now converts via `core.utils.dates.clinic_zone_for` before taking the
+  date, same fix applied to the payments module's own refund-date handling for this issue.
+
 - fix(GitHub #19, DF-18 · FIN-04): `cobros.csv` built one row per `InvoicePayment` link and
   never changed it when the underlying payment was later refunded — a bookkeeper importing the
   file as net cash collected overstated receipts by the refund amount. `payment_rows` now emits

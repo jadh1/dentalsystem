@@ -200,3 +200,110 @@ async def test_total_paid_stays_gross_on_purpose(
     )
     assert summary["total_paid"] == Decimal("100.00")
     assert summary["total_pending"] == Decimal("100.00")
+
+
+@pytest.mark.asyncio
+async def test_total_paid_matches_by_payment_method_date_basis(
+    db_session: AsyncSession, test_clinic: Clinic, test_patient: Patient
+):
+    """GitHub #162: ``get_summary``'s ``total_paid`` must window on the
+    underlying ``Payment.payment_date`` (when the money actually
+    arrived), not ``InvoicePayment.created_at`` (when the allocation
+    link row happened to be written) — otherwise a payment whose link
+    was only written days after it was collected counts in a different
+    period on the summary card than on ``get_by_payment_method``'s own
+    breakdown for the identical money.
+    """
+    user_id = await _staff_id(db_session)
+    invoice = Invoice(
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        created_by=user_id,
+        issued_by=user_id,
+        status="partial",
+        total=Decimal("100"),
+        issue_date=date.today() - timedelta(days=5),
+        due_date=date.today() + timedelta(days=25),
+    )
+    db_session.add(invoice)
+    payment = Payment(
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        amount=Decimal("100"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("100"),
+        method="cash",
+        payment_date=date.today() - timedelta(days=5),
+        recorded_by=user_id,
+    )
+    db_session.add(payment)
+    await db_session.flush()
+    db_session.add(
+        InvoicePayment(
+            clinic_id=test_clinic.id,
+            invoice_id=invoice.id,
+            payment_id=payment.id,
+            amount=Decimal("100"),
+            created_by=user_id,
+            created_at=datetime.now(UTC),  # link written "today", 5 days later
+        )
+    )
+    await db_session.commit()
+
+    # Narrow window covering only today — excludes the 5-day-old
+    # payment_date, even though the link row was created today.
+    summary = await BillingReportService.get_summary(
+        db_session, test_clinic.id, date.today(), date.today()
+    )
+    by_method = await BillingReportService.get_by_payment_method(
+        db_session, test_clinic.id, date.today(), date.today()
+    )
+    assert summary["total_paid"] == Decimal("0.00")
+    assert by_method == []
+
+
+@pytest.mark.asyncio
+async def test_credit_note_excluded_from_pending_and_overdue(
+    db_session: AsyncSession, test_clinic: Clinic, test_patient: Patient
+):
+    """GitHub #174: a credit note's own ``status`` stays ``issued``
+    forever (no payment ever attaches to one) — without excluding it,
+    it read as a second, permanently open (and eventually overdue)
+    invoice sitting right next to the original it was reducing.
+    """
+    user_id = await _staff_id(db_session)
+    original = Invoice(
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        created_by=user_id,
+        issued_by=user_id,
+        status="partial",
+        total=Decimal("100"),
+        issue_date=date.today() - timedelta(days=40),
+        due_date=date.today() - timedelta(days=10),
+    )
+    db_session.add(original)
+    await db_session.flush()
+    credit_note = Invoice(
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        created_by=user_id,
+        issued_by=user_id,
+        status="issued",
+        total=Decimal("-40"),
+        issue_date=date.today() - timedelta(days=30),
+        due_date=date.today() - timedelta(days=5),
+        credit_note_for_id=original.id,
+    )
+    db_session.add(credit_note)
+    await db_session.commit()
+
+    overdue = await BillingReportService.get_overdue_invoices(db_session, test_clinic.id)
+    assert [o["id"] for o in overdue] == [original.id]
+
+    summary = await BillingReportService.get_summary(
+        db_session, test_clinic.id, date.today() - timedelta(days=365), date.today()
+    )
+    # Only the original's own 100 counts — the credit note's -40 must
+    # never be added as a second "open invoice" alongside it.
+    assert summary["total_pending"] == Decimal("100.00")

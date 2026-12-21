@@ -657,5 +657,6 @@ async def get_organization_billing_summary(
             invoice_count=data["invoice_count"],
             paid_count=data["paid_count"],
             overdue_count=data["overdue_count"],
+            by_currency=data["by_currency"],
         )
     )

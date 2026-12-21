@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- fix(GitHub #161, #162, #163, #174): closed four confirmed defects in `BillingReportService`/
+  `BudgetReportService`/`OrganizationReportService`.
+  - **#161 (currency mixing)**: `get_summary`'s totals, `get_overdue_invoices`, and
+    `OrganizationReportService.billing_summary`'s cross-clinic rollup all summed
+    `Invoice.total`/`InvoicePayment.amount`/balances across invoices regardless of each
+    invoice's own immutable issuing currency (`Invoice.currency`, CUR-08). Added a
+    `by_currency` breakdown (`BillingCurrencyBucket`) to `BillingSummary` and
+    `OrganizationBillingSummary`; the existing flat `total_invoiced`/`total_paid`/
+    `total_pending` fields now mirror the primary (first) bucket — numerically unchanged for
+    the overwhelming common case of a single-currency clinic, never a blended cross-currency
+    sum when more than one is present. `OrganizationClinicBillingSummary` gained a `currency`
+    field labeling which currency its own flat totals are in.
+  - **#162 (date-basis mismatch)**: `get_summary`'s `total_paid` windowed on
+    `InvoicePayment.created_at` (when the allocation link row was written) while
+    `get_by_payment_method` windowed the identical `InvoicePayment.amount` data on the
+    underlying `Payment.payment_date` (when the money actually arrived) — a backdated or
+    delayed allocation counted in a different period on one card than the other. Both now use
+    `Payment.payment_date`.
+  - **#163 (budget acceptance-rate)**: `BudgetReportService.get_summary` and
+    `.get_by_professional` both exposed a field named `acceptance_rate` with two different
+    denominators (accepted/(accepted+rejected) vs. accepted/total_created) — the same cohort
+    read as two different percentages under the same label. Unified both to the decided-only
+    denominator; the created-to-accepted conversion is now its own, separately-named
+    `conversion_rate` field on both. `sent` budgets (a real, distinct workflow state) used to
+    count in neither `pending_count` nor anywhere else — `pending_count` is now
+    `draft_count + sent_count`, both also exposed individually. `get_by_professional` now
+    attributes to `Budget.assigned_professional_id` (the actual treating professional) when
+    one is linked, falling back to `created_by` only when none was ever assigned — a
+    receptionist creating an estimate for a dentist no longer attributes it to the
+    receptionist under a field named `professional_id`.
+  - **#174 (credit notes double-counted)**: `get_summary`'s open-invoice/pending query and
+    `get_overdue_invoices` were missing the `credit_note_for_id IS NULL` filter
+    `billing.PatientReceivableService.get_patient_receivable` already applies for the
+    equivalent "patient's open invoices" query — a credit note's own `status` stays `issued`
+    forever (no payment ever attaches to one), so without the filter it read as a second,
+    permanently open (and eventually overdue) invoice sitting right next to the original it
+    was reducing.
+
+  Tests: `tests/modules/reports/test_reports_organization.py` (new multi-currency case),
+  `tests/modules/reports/test_reports_refund_aware.py` (new date-basis and credit-note cases),
+  `tests/modules/reports/test_reports_budget.py` (new file — no prior test coverage existed for
+  `BudgetReportService` at all).
+
 - feat(Phase 4 Batch 10): new `GET /organization/billing-summary` endpoint,
   gated by a new `reports.organization.read` permission (admin wildcard
   only). Aggregates per-clinic billing summaries + organization totals

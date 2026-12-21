@@ -128,6 +128,17 @@ the public endpoints.
 
 ## Gotchas
 
+- **Static-prefix routes (`/reports/*`, `/summary/*`, `/filters/*`) must stay registered *before*
+  the dynamic `/{payment_id}/...` routes in `router.py` (fixed 2026-12-22, incidental finding
+  while closing GitHub #164).** Starlette matches routes in registration order; a bare
+  `{payment_id}` segment greedily matches any literal first segment too, so a static route with
+  the same second-segment literal as one of the `/{payment_id}/...` routes (e.g. `/reports/
+  refunds` vs. `/{payment_id}/refunds`) silently never gets reached if it's declared later — the
+  request matches the dynamic route first, with `payment_id` set to the literal string, then
+  fails UUID parsing with a 422. `GET /reports/refunds` was broken this way since it was added;
+  caught by writing a *live* HTTP test for it, not by inspection — no `/{payment_id}/refunds`
+  test exercises the collision, and the dynamic route's own UUID-typed parameter makes the
+  failure look like a client validation error, not a routing bug.
 - **Methods are a closed list** — `PAYMENT_METHODS` (models) and the
   `PaymentMethod` Literal (schemas) must stay in sync; `upi` /
   `netbanking` (#365) exist for India gateway modules; the create modal
@@ -232,12 +243,13 @@ the public endpoints.
   `fx_rate_applied` null) — but once a clinic actually collects in the secondary currency,
   `Payment.amount`/`.currency` are the native collected figures and `base_currency_equivalent`
   is the one safe-to-sum value. **Any new aggregate across more than one `Payment` row must
-  sum `base_currency_equivalent`, never `amount` directly** — `LedgerService
-  .get_patient_ledger`'s `total_paid` already got this fix; `PaymentReadService`/
-  `PaymentReportsService`'s report aggregates (summary, trends, by-method, by-professional,
-  aging-receivables, refunds report) deliberately did **not**, as a scoped, documented
-  limitation (see this module's own CHANGELOG) — don't copy that gap into new code going
-  forward just because it's already present nearby.
+  sum `base_currency_equivalent`, never `amount` directly.** **Closed, 2026-12-22 (GitHub
+  #158/#159/#160/#164)** — every `PaymentReadService`/`PaymentReportsService` cross-patient
+  aggregate (`summaries_by_patients`, `patient_ids_with_debt`, `compute_pending_charges`,
+  `summary`/`_patient_totals`, `by_method`, `aging_receivables`, `refunds_report`, `trends`) now
+  goes through the shared `_net_paid_by_patient`/`_earned_gross_by_patient`/
+  `_fifo_unpaid_entries` helpers — the previous entry here calling this a "scoped, documented
+  limitation" was accurate at the time but is now stale; don't reopen the gap in new code.
 - **`receipt.py` is deliberately a non-fiscal document (GAP-01).** No sequential numbering, no
   legal-retention guarantee, no immutability — unlike `billing/pdf.py`'s invoices/credit
   notes. `GET /{id}/receipt` regenerates it from the live `Payment` row on every call; the

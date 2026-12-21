@@ -22,6 +22,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.csv_safety import csv_cell
+from app.core.utils.dates import clinic_zone_for
 from app.modules.billing.service import InvoiceService
 
 _CENT = Decimal("0.01")
@@ -169,6 +170,11 @@ class AccountingExportService:
         printed, never how much any one of them is allocated.
         """
         rows: list[dict] = []
+        # GitHub #164: a refund correction row used to date itself from
+        # the refund's raw UTC calendar date — for any clinic not at
+        # UTC+00:00, a refund made near local midnight landed on the
+        # wrong accounting day.
+        zone = await clinic_zone_for(db, clinic_id)
         payment_ids = {ip.payment_id for inv in invoices for ip in inv.invoice_payments}
         all_links = await InvoiceService.list_all_invoice_payment_links_for_payments(
             db, clinic_id, list(payment_ids)
@@ -217,7 +223,7 @@ class AccountingExportService:
                         continue
                     rows.append(
                         {
-                            "fecha_pago": refund.refunded_at.date().isoformat()
+                            "fecha_pago": refund.refunded_at.astimezone(zone).date().isoformat()
                             if refund.refunded_at
                             else "",
                             "factura": inv.invoice_number or "",
