@@ -30,7 +30,76 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  verify-release-candidate:
+    # GitHub #203: a tag push or manual dispatch used to go straight to
+    # `build` with no check that the exact commit being released ever
+    # passed CI — a successful run elsewhere on main (or no run at all)
+    # was indistinguishable from a verified one. This resolves the exact
+    # commit the tag/dispatch input points at and requires the "CI"
+    # workflow's own most recent completed run for THAT sha to have
+    # concluded "success" — not "exists", not "in progress", not
+    # "cancelled". "CI" (ci.yml) is the one workflow whose top-level
+    # conclusion is the AND of every required job in it (backend-test-
+    # shards, frontend-test, e2e, typecheck-pyright, trivy, semgrep,
+    # backend-lint, backend-test-migrations, backend-test-east-of-utc,
+    # frontend-typecheck, frontend-lint, manifest-consistency, the
+    # freshness checks, …) — `qa-report`'s own `if: always()` only
+    # keeps that one diagnostic job running after an upstream failure,
+    # it does not change the run's overall conclusion, so gating on the
+    # run-level conclusion is sufficient and does not need to enumerate
+    # every job name here (confirmed directly against GitHub's own
+    # run-conclusion semantics before relying on it).
+    #
+    # Deliberately excludes the three report-only workflows (static-
+    # analysis.yml, frontend-unused-code.yml, api-contract.yml) — each
+    # is named "(report only)" by design and is not meant to block a
+    # release; see root CLAUDE.md's dependency-vulnerability policy for
+    # why those stay advisory.
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - name: Resolve the exact candidate commit
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REF="${{ inputs.tag || github.ref_name }}"
+          SHA=$(gh api "repos/${{ github.repository }}/commits/${REF}" --jq '.sha')
+          if [ -z "$SHA" ]; then
+            echo "::error::Could not resolve '$REF' to a commit via the GitHub API."
+            exit 1
+          fi
+          echo "Release candidate: $REF -> $SHA"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Require a successful CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA="${{ steps.resolve.outputs.sha }}"
+          RUN_JSON=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=1")
+          COUNT=$(echo "$RUN_JSON" | jq '.total_count')
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No 'CI' workflow run exists for commit $SHA. A release candidate must have a recorded, completed CI run — missing is not passing."
+            exit 1
+          fi
+          STATUS=$(echo "$RUN_JSON" | jq -r '.workflow_runs[0].status')
+          CONCLUSION=$(echo "$RUN_JSON" | jq -r '.workflow_runs[0].conclusion')
+          RUN_URL=$(echo "$RUN_JSON" | jq -r '.workflow_runs[0].html_url')
+          echo "Latest CI run for $SHA: $RUN_URL (status=$STATUS, conclusion=$CONCLUSION)"
+          if [ "$STATUS" != "completed" ]; then
+            echo "::error::CI run for $SHA is '$STATUS', not completed. Missing, in-progress, and cancelled all block release the same way a failure does."
+            exit 1
+          fi
+          if [ "$CONCLUSION" != "success" ]; then
+            echo "::error::CI run for $SHA concluded '$CONCLUSION', not 'success'. See $RUN_URL."
+            exit 1
+          fi
+          echo "CI verified green for the exact release candidate."
+
   build:
+    needs: verify-release-candidate
     strategy:
       fail-fast: false
       matrix:
