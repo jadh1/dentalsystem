@@ -60,9 +60,15 @@ class TreasuryEntry(Base, TimestampMixin):
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    # RESTRICT, not CASCADE (GitHub #194, migration tre_0004): a CASCADE
+    # delete of the account would silently wipe out any entry posted
+    # against it in the same race window as delete_account's own
+    # count-then-delete check — RESTRICT makes Postgres itself refuse
+    # the DELETE if an entry still exists at that moment, closing the
+    # TOCTOU window regardless of application-level timing.
     account_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("treasury_accounts.id", ondelete="CASCADE"),
+        ForeignKey("treasury_accounts.id", ondelete="RESTRICT"),
         index=True,
     )
     group_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), index=True)

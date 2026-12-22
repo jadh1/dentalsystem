@@ -165,9 +165,27 @@ class TreasuryService:
 
     @staticmethod
     async def delete_account(db: AsyncSession, row: TreasuryAccount) -> None:
+        """GitHub #194: two independent fixes against the same race —
+        ``account_id``'s FK was CASCADE, so a transfer/correction posted
+        against this account between the count check below and the
+        actual DELETE could have its entry silently wiped, orphaning
+        the other leg of a transfer pair. The FK is now RESTRICT
+        (migration tre_0004); the ``IntegrityError`` catch below is
+        what turns that into the same clean 409 instead of a 500 —
+        closing the race regardless of timing, not just making it
+        less likely. A nonzero ``opening_balance`` with zero entries
+        is also refused: ``balance()``/``balances()`` include it in
+        the account's real total, so deleting would silently drop real
+        funds with no audit trail at all (no ``TreasuryEntry`` is ever
+        posted for it)."""
+        if row.opening_balance:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="Account has a nonzero opening balance — zero it out before deleting",
+            )
         # Refuse when ledger history exists — deleting an account with
-        # entries would drop its audit trail (entries cascade). Deactivate
-        # via PATCH instead (AccountUpdate.is_active).
+        # entries would drop its audit trail. Deactivate via PATCH
+        # instead (AccountUpdate.is_active).
         entries = (
             await db.execute(
                 select(func.count())
@@ -180,8 +198,15 @@ class TreasuryService:
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="Account has ledger entries — deactivate it instead of deleting",
             )
-        await db.delete(row)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                await db.delete(row)
+                await db.flush()
+        except IntegrityError as exc:
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail="Account has ledger entries — deactivate it instead of deleting",
+            ) from exc
 
     @staticmethod
     async def transfer(

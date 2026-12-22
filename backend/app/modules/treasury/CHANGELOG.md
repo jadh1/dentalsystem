@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #194): `delete_account` counted ledger entries, then deleted the account in two
+  separate statements with no lock between them — a transfer/correction posted against the
+  account in that gap had its entry silently wiped by the `account_id` FK's `ON DELETE CASCADE`,
+  orphaning the other leg of a transfer pair. Changed the FK to `RESTRICT` (migration `tre_0004`
+  + a matching `__table_args__`/`ForeignKey` change on the model, so Postgres itself refuses the
+  DELETE if an entry still exists at that moment, closing the TOCTOU window regardless of
+  timing — the service catches the resulting `IntegrityError` and returns the same existing 409
+  rather than a 500. Also rejects deleting an account with a nonzero `opening_balance` even with
+  zero entries — `balance()`/`balances()` include it in the account's real total, but no
+  `TreasuryEntry` is ever posted for it, so deleting would silently drop real funds with no audit
+  trail. Tests: `tests/modules/treasury/test_treasury.py` (nonzero-balance rejection, zero-balance
+  still allowed, and a real call-order race simulation proving the DELETE fails cleanly instead
+  of cascading).
 - fix(GitHub #193): `TreasuryService.transfer`/`.correct` had no idempotency at all — a
   lost-response retry (or a double-click with no in-flight guard) could post the same movement
   twice. New optional `idempotency_key` on both request schemas; a transfer's two legs get

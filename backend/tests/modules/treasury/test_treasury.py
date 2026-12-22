@@ -728,3 +728,87 @@ async def test_transfer_idempotency_concurrent_race_adopts_winner(
         )
     ).scalars().all()
     assert len(rows) == 2, "the race must converge on one pair of legs, not create a duplicate"
+
+
+# --------------------------------------------------------------- GitHub #194
+# Deleting an account must never silently drop real funds (a nonzero
+# opening balance with zero entries) or let a concurrent post race the
+# delete and get cascaded away with it.
+
+
+@pytest.mark.asyncio
+async def test_delete_rejects_nonzero_opening_balance(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    funded = await TreasuryService.create_account(
+        db_session, test_clinic.id, {"name": "Funded", "opening_balance": Decimal("100")}
+    )
+    await db_session.commit()
+    with pytest.raises(HTTPException) as exc:
+        await TreasuryService.delete_account(db_session, funded)
+    assert exc.value.status_code == 409
+    assert "opening balance" in exc.value.detail.lower()
+
+
+@pytest.mark.asyncio
+async def test_delete_zero_opening_balance_still_allowed(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    empty = await TreasuryService.create_account(
+        db_session, test_clinic.id, {"name": "Empty", "opening_balance": Decimal("0")}
+    )
+    await db_session.commit()
+    await TreasuryService.delete_account(db_session, empty)  # must not raise
+
+
+@pytest.mark.asyncio
+async def test_delete_races_with_concurrent_posting_is_rejected_not_silent(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch
+):
+    """The real #194 reproduction: a transfer posts against the account
+    in the gap between delete_account's count-of-entries check and its
+    actual DELETE statement. Before the RESTRICT fix this would have
+    cascaded the just-posted entry away, orphaning the other leg; now
+    Postgres itself refuses the DELETE and the service turns that into
+    a clean 409 instead of a 500."""
+    cash = await TreasuryService.create_account(db_session, test_clinic.id, {"name": "Caja"})
+    bank = await TreasuryService.create_account(db_session, test_clinic.id, {"name": "Banco"})
+    await db_session.commit()
+
+    original_execute = db_session.execute
+    call_count = {"n": 0}
+
+    async def execute_then_race(stmt, *args, **kwargs):
+        call_count["n"] += 1
+        if call_count["n"] == 1:
+            # This is delete_account's own count-of-entries query — runs
+            # honestly (and correctly sees zero), then a transfer lands
+            # in the gap before the DELETE, exactly like a real race.
+            result = await original_execute(stmt, *args, **kwargs)
+            await TreasuryService.transfer(
+                db_session, test_clinic.id, cash, bank, Decimal("5"), None, None
+            )
+            return result
+        return await original_execute(stmt, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", execute_then_race)
+
+    with pytest.raises(HTTPException) as exc:
+        await TreasuryService.delete_account(db_session, cash)
+    assert exc.value.status_code == 409
+
+    monkeypatch.undo()
+    from app.modules.treasury.models import TreasuryAccount, TreasuryEntry
+
+    rows = (
+        await db_session.execute(
+            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        )
+    ).scalars().all()
+    assert len(rows) == 2, "the concurrently-posted transfer's legs must survive intact"
+
+    assert (
+        await db_session.execute(
+            select(TreasuryAccount).where(TreasuryAccount.id == cash.id)
+        )
+    ).scalar_one_or_none() is not None, "the account must not have been deleted either"
