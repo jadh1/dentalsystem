@@ -1846,6 +1846,12 @@ class InvoiceService:
                 tooth_number=budget_item.tooth_number,
                 surfaces=budget_item.surfaces,
                 display_order=budget_item.display_order,
+                # GitHub #50, DF-49 · B10: copy-through only, display
+                # grouping/provenance — no change to any discount or
+                # proration math above for a bundle member line.
+                bundle_instance_id=budget_item.bundle_instance_id,
+                bundle_id=budget_item.bundle_id,
+                bundle_name_snapshot=budget_item.bundle_name_snapshot,
             )
             db.add(invoice_item)
 

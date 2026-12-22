@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat(GitHub #50, DF-49 · B10): `InvoiceItem` gains `bundle_instance_id`/`bundle_id`/
+  `bundle_name_snapshot` (migration `bil_0014_bundle_tags.py`), copied straight through from the
+  source `BudgetItem` in `create_from_budget` — display-grouping/provenance only, zero change to
+  that method's existing discount/proration/partial-invoicing math. A bundle member line is
+  invoiced identically to an ordinary line. 3 new tests
+  (`tests/modules/billing/test_invoice_bundle_tags.py`): tags copy through, a tagged line's
+  discount prorates identically to the existing non-bundle regression case, and
+  `resync_invoiced_quantities` stays bundle-oblivious. **Coordination note**: this migration's
+  number (`bil_0014`) was free on `main` as of this commit, but another in-progress branch has an
+  uncommitted `bil_0014` of its own (`credit_for_item_id`) — whichever lands on `main` second
+  must renumber to the actual next-free id before merging.
+
 - fix(GitHub #169): a direct-treatment invoice line's `earned_entry_id` link
   outlived its own invoice. `delete_invoice` (soft-delete a draft) and
   `void_invoice` both leave the line's `earned_entry_id` untouched, so four

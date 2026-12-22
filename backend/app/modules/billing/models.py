@@ -309,6 +309,22 @@ class InvoiceItem(Base, TimestampMixin):
     # Display
     display_order: Mapped[int] = mapped_column(Integer, default=0)
 
+    # Treatment bundle provenance (GitHub #50, DF-49 · B10). Copied
+    # straight through from the source BudgetItem in
+    # InvoiceService.create_from_budget — purely a display-
+    # grouping/provenance tag, same convention as BudgetItem's and
+    # PlannedTreatmentItem's own bundle columns. Never read by
+    # discount, proration or partial-invoicing logic; a bundle member
+    # line is indistinguishable from an ordinary line to every other
+    # code path here.
+    bundle_instance_id: Mapped[UUID | None] = mapped_column(
+        UUID(as_uuid=True), index=True, default=None
+    )
+    bundle_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("treatment_bundles.id", ondelete="SET NULL"), default=None
+    )
+    bundle_name_snapshot: Mapped[dict | None] = mapped_column(JSONB, default=None)
+
     # Relationships
     clinic: Mapped["Clinic"] = relationship()
     invoice: Mapped["Invoice"] = relationship(back_populates="items")
@@ -321,6 +337,7 @@ class InvoiceItem(Base, TimestampMixin):
         Index("idx_invoice_items_budget_item", "budget_item_id"),
         Index("idx_invoice_items_catalog_item", "catalog_item_id"),
         Index("idx_invoice_items_earned_entry", "earned_entry_id"),
+        Index("idx_invoice_items_bundle_instance", "bundle_instance_id"),
     )
 
 
