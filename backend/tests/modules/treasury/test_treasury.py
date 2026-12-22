@@ -416,3 +416,93 @@ async def test_future_movement_is_422(db_session: AsyncSession, test_clinic: Cli
             db_session, test_clinic.id, cash, Decimal("10"), "in", "late", future
         )
     assert exc.value.status_code == 422
+
+
+# --------------------------------------------------------------- GitHub #175
+# PATCH /accounts/{id} must reject explicit null on name/is_active (both
+# NOT NULL columns) with a clear 422 naming the field — not a 500, and not
+# the misleading "duplicate name" 409 a bare NOT NULL violation used to get
+# mapped to.
+
+
+@pytest.mark.asyncio
+async def test_patch_rejects_explicit_null_on_required_fields_over_http(
+    client, auth_headers, test_clinic: Clinic
+):
+    created = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
+    assert created.status_code == 201, created.text
+    account_id = created.json()["data"]["id"]
+
+    for field, value in (("name", None), ("is_active", None)):
+        res = await client.patch(
+            f"/api/v1/treasury/accounts/{account_id}",
+            json={field: value},
+            headers=auth_headers,
+        )
+        assert res.status_code == 422, (field, res.text)
+        assert field in res.text
+
+    unchanged = await client.get("/api/v1/treasury/accounts", headers=auth_headers)
+    row = next(a for a in unchanged.json()["data"] if a["id"] == account_id)
+    assert row["name"] == "Caja"
+    assert row["is_active"] is True
+
+
+@pytest.mark.asyncio
+async def test_patch_rename_and_deactivate_still_work(client, auth_headers, test_clinic: Clinic):
+    created = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
+    account_id = created.json()["data"]["id"]
+
+    renamed = await client.patch(
+        f"/api/v1/treasury/accounts/{account_id}",
+        json={"name": "Caja Chica"},
+        headers=auth_headers,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["data"]["name"] == "Caja Chica"
+
+    deactivated = await client.patch(
+        f"/api/v1/treasury/accounts/{account_id}",
+        json={"is_active": False},
+        headers=auth_headers,
+    )
+    assert deactivated.status_code == 200, deactivated.text
+    assert deactivated.json()["data"]["is_active"] is False
+    # The omitted field (name) must stay untouched by a PATCH that only
+    # targets the other one.
+    assert deactivated.json()["data"]["name"] == "Caja Chica"
+
+
+@pytest.mark.asyncio
+async def test_patch_genuine_duplicate_name_is_still_409(
+    client, auth_headers, test_clinic: Clinic
+):
+    await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    other = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers
+    )
+    other_id = other.json()["data"]["id"]
+
+    clash = await client.patch(
+        f"/api/v1/treasury/accounts/{other_id}",
+        json={"name": "Caja"},
+        headers=auth_headers,
+    )
+    assert clash.status_code == 409, clash.text
+
+
+def test_account_update_schema_rejects_explicit_null_directly() -> None:
+    """Unit-level proof the validator fires regardless of transport."""
+    from pydantic import ValidationError
+
+    from app.modules.treasury.schemas import AccountUpdate
+
+    with pytest.raises(ValidationError, match="name"):
+        AccountUpdate(name=None)
+    with pytest.raises(ValidationError, match="is_active"):
+        AccountUpdate(is_active=None)
+    AccountUpdate()  # omitted — stays valid

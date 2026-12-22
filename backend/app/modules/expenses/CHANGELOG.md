@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- fix(GitHub #175): `ExpenseUpdate` conflated "field omitted" with "field explicitly set to
+  null" — an explicit `null` for `category`/`amount`/`expense_date` (all `NOT NULL` columns)
+  reached `update_expense`'s `setattr` and hit a NOT NULL violation at commit, which fell
+  through `main.py`'s 22001/22003 handling to the generic 500. A new `model_validator(mode=
+  "before")` now rejects an explicit null on those three fields with a clear, field-naming 422
+  before the update ever runs; `description` (genuinely nullable) is unaffected and can still be
+  explicitly cleared. Tests: `tests/modules/expenses/test_expenses.py`.
 - fix(GitHub #191): three CSV import defects. A repeated header name (e.g.
   `category,amount,amount,expense_date`) silently kept only the last column's value —
   `csv.DictReader` collapses identical header strings into one dict key — with no validation

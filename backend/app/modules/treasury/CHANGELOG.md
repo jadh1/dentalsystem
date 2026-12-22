@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(GitHub #175): `AccountUpdate` conflated "field omitted" with "field explicitly set to
+  null" for `name`/`is_active` (both `NOT NULL` columns) — an explicit null reached
+  `update_account`'s `setattr`, hit a NOT NULL violation at flush, and the service's own
+  `except IntegrityError` block unconditionally reported it as "An account with this name
+  already exists" (409), which was simply wrong for the `is_active` case and misleading even
+  for `name`. Fixed two ways: a `model_validator(mode="before")` rejects the explicit null with
+  a clear, field-naming 422 before mutation; and `_is_duplicate_name_violation` narrows the 409
+  translation (both `create_account` and `update_account`) to the actual unique constraint
+  (`uq_treasury_accounts_clinic_name`, sqlstate 23505) — any other `IntegrityError` now
+  propagates instead of being mislabeled. Tests: `tests/modules/treasury/test_treasury.py`.
 - fix(GitHub #196): `pages/treasury/index.vue`'s `refresh()` and a `watch(selectedId, ...)`
   independently wrote the same shared `entries` ref after their own `await statement()`, with no
   clearing beforehand and no check that an in-flight response still belonged to the

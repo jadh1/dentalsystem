@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
@@ -170,3 +171,77 @@ async def test_date_range_filter_over_http(
         category="rent", date_from="2026-08-01", date_to="2026-09-30"
     )
     assert [e["expense_date"] for e in combined_with_category] == ["2026-09-01", "2026-08-01"]
+
+
+# --------------------------------------------------------------- GitHub #175
+# PATCH must reject explicit null on a NOT NULL column with a clear 422,
+# never a 500 from a bare DB constraint violation falling through main.py's
+# generic handler.
+
+
+@pytest.mark.asyncio
+async def test_patch_rejects_explicit_null_on_required_fields_over_http(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, db_session: AsyncSession
+):
+    created = await client.post(
+        "/api/v1/expenses/",
+        json={"category": "rent", "amount": "1200.00", "expense_date": "2026-08-01"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    expense_id = created.json()["data"]["id"]
+
+    for field in ("category", "amount", "expense_date"):
+        res = await client.patch(
+            f"/api/v1/expenses/{expense_id}",
+            json={field: None},
+            headers=auth_headers,
+        )
+        assert res.status_code == 422, (field, res.text)
+        assert field in res.text
+
+    # The rejected attempts must not have mutated the row.
+    from app.modules.expenses.models import Expense
+
+    row = (
+        await db_session.execute(select(Expense).where(Expense.id == UUID(expense_id)))
+    ).scalar_one()
+    assert row.category == "rent"
+    assert row.amount == Decimal("1200.00")
+    assert row.expense_date == date(2026, 8, 1)
+
+
+@pytest.mark.asyncio
+async def test_patch_still_allows_clearing_nullable_description(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(
+            category="rent",
+            amount=Decimal("1200.00"),
+            expense_date=date(2026, 8, 1),
+            description="initial note",
+        ),
+        created_by=None,
+    )
+    updated = await ExpenseService.update_expense(
+        db_session, test_clinic.id, expense.id, ExpenseUpdate(description=None)
+    )
+    assert updated.description is None
+
+
+def test_expense_update_schema_rejects_explicit_null_directly() -> None:
+    """Unit-level proof the validator fires regardless of transport —
+    the same guard the HTTP test above exercises end-to-end."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="category"):
+        ExpenseUpdate(category=None)
+    with pytest.raises(ValidationError, match="amount"):
+        ExpenseUpdate(amount=None)
+    with pytest.raises(ValidationError, match="expense_date"):
+        ExpenseUpdate(expense_date=None)
+    # Omitted (never passed) stays valid — this is the "leave unchanged" case.
+    ExpenseUpdate()

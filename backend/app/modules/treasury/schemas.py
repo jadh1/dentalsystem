@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class AccountCreate(BaseModel):
@@ -15,10 +15,28 @@ class AccountCreate(BaseModel):
 
 
 class AccountUpdate(BaseModel):
-    """All-optional: PATCH semantics with exclude_unset (M4)."""
+    """All-optional: PATCH semantics with exclude_unset (M4).
+
+    Both fields are ``NOT NULL`` columns (GitHub #175): the ``| None``
+    default here means "omitted, leave unchanged," never "clear this
+    field." An explicit ``null`` previously reached
+    ``TreasuryService.update_account`` and hit a NOT NULL violation at
+    flush time, which the service's own except block then mis-reported
+    as "An account with this name already exists" (409) even for the
+    unrelated ``is_active`` field — see that method's own fix.
+    """
 
     name: str | None = Field(default=None, min_length=1, max_length=60)
     is_active: bool | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_explicit_null(cls, data: object) -> object:
+        if isinstance(data, dict):
+            for field in ("name", "is_active"):
+                if field in data and data[field] is None:
+                    raise ValueError(f"{field} cannot be set to null — omit it to leave unchanged")
+        return data
 
 
 class AccountResponse(BaseModel):

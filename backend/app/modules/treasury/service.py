@@ -29,6 +29,19 @@ from .models import TreasuryAccount, TreasuryEntry
 # ahead of now is a typo — same house rule as staff_attendance.
 CLOCK_SKEW = timedelta(minutes=5)
 
+
+def _is_duplicate_name_violation(exc: IntegrityError) -> bool:
+    """GitHub #175: ``update_account``/``create_account`` used to map
+    *every* ``IntegrityError`` to "An account with this name already
+    exists" — including a NOT NULL violation on an unrelated column
+    (``is_active``, before ``AccountUpdate`` rejected an explicit
+    ``null`` at the schema layer). Scopes the 409 translation to the
+    actual unique constraint, same pattern as
+    ``agenda.router._is_end_after_start_violation``."""
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+    return sqlstate == "23505" and "uq_treasury_accounts_clinic_name" in str(orig)
+
 _SIGN = {
     "transfer_out": Decimal("-1"),
     "transfer_in": Decimal("1"),
@@ -115,6 +128,8 @@ class TreasuryService:
             await db.flush()
         except IntegrityError as exc:
             await db.rollback()
+            if not _is_duplicate_name_violation(exc):
+                raise
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="An account with this name already exists",
@@ -135,6 +150,8 @@ class TreasuryService:
             await db.flush()
         except IntegrityError as exc:
             await db.rollback()
+            if not _is_duplicate_name_violation(exc):
+                raise
             raise HTTPException(
                 status_code=http_status.HTTP_409_CONFLICT,
                 detail="An account with this name already exists",
