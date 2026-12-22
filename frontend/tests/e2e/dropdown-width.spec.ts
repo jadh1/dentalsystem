@@ -213,9 +213,30 @@ test.describe('dropdown width — previously-fixed Discount Type selects stay fi
     const before = await widthOf(discountTrigger)
 
     await discountTrigger.click()
+    // BudgetItemModal.vue resets `form.discount_type` to `undefined` on
+    // every open (its own `watch(() => props.open, ...)`), so selecting
+    // "Percentage" here is always a genuine value change, never a re-select
+    // of an already-current option — confirmed by reading that component
+    // directly, not assumed.
+    //
+    // The real cause of the CI failure this replaces (run 51127143172):
+    // selecting a real discount type makes a sibling "Discount value"
+    // UFormField mount (`v-if="form.discount_type"`, same component), and
+    // Nuxt UI's select popover closes via a 100ms CSS animation
+    // (`data-[state=closed]:animate-[scale-out_100ms_ease-in]`,
+    // `.nuxt/ui/select.ts`). The old code measured the trigger's width
+    // immediately after `option.click()` resolves, which only waits for
+    // the click to dispatch — not for that 100ms close transition to
+    // finish. The CI screenshot's "listbox still open" state was this
+    // transient mid-animation frame, not a stuck-open popover. Waiting for
+    // the clicked option to actually become hidden before re-measuring
+    // closes that race — confirmed locally: without the wait the two
+    // measurements can straddle the animation and disagree by several px;
+    // with it, the diff is a fraction of a pixel.
     const option = loggedIn.getByRole('option').filter({ hasText: /%|percentage/i }).first()
     if (await option.isVisible({ timeout: 3_000 }).catch(() => false)) {
       await option.click()
+      await expect(option).toBeHidden({ timeout: 5_000 })
       const after = await widthOf(await fieldControl(dialog, /discount type/i))
       expect(Math.abs(after - before)).toBeLessThanOrEqual(2)
     }
