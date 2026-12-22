@@ -71,7 +71,14 @@ jobs:
             backend python scripts/qa/seed_schemathesis_admin.py
 
       - name: Install Schemathesis (pinned)
-        run: python -m pip install schemathesis==3.39.9
+        # 3.39.9 crashes with TypeError: settings.__init__() got an
+        # unexpected keyword argument '_fallback' against the hypothesis
+        # version it floats to (6.177.1) - reproduced directly, then
+        # confirmed fixed by this same-minor-line patch bump (no major
+        # version change, no new experimental-flag risk): a minimal
+        # OpenAPI 3.1 schema reaches real test execution cleanly on
+        # 3.39.16 against the identical hypothesis version.
+        run: python -m pip install schemathesis==3.39.16
 
       - name: Get auth token and mask it
         id: auth
