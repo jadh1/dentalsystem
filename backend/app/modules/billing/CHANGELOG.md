@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- test(QA-60 #383): the matrix's required-proof scenario for this module — "invoice totals
+  after a partial refund, and the real notification outcome" — had no single test covering both
+  halves. `test_credit_note_cap.py`/`test_credit_note_settlement.py` covered the settlement math
+  in isolation, and the only existing notification-side coverage
+  (`test_b34_handlers.py::test_credit_note_issued_enqueues`) mocked `NotificationGateway.enqueue`
+  against a synthetic payload rather than exercising the real end-to-end path. Added
+  `test_credit_note_settlement.py::test_partial_refund_updates_invoice_totals_and_sends_a_real_notification`
+  — drives a full issue → pay(50) → credit-note → settle(refund 50 + reduction 50) flow through
+  the real HTTP endpoints, re-reads the invoice's `balance_due`/`total_paid` and independently
+  hand-computes the expected `balance_due = total(100) − reduction(50) − net_paid(50 paid − 50
+  refunded = 0) = 50.00` from `compute_paid_summary`'s own documented formula (not by calling
+  that helper), then reads the real `CommunicationMessage` outbox row (`notifications` module,
+  `template_key="credit_note_issued"`) to confirm the notification itself actually queued with
+  the right patient/amount/currency — not a mock. No application defect found; this closes a
+  coverage gap only. 129/129 `tests/modules/billing/` pass.
+
 - fix(GitHub #64): `InvoicePDFService._html_to_pdf` silently returned raw HTML bytes on a
   WeasyPrint `ImportError` while the invoice/credit-note PDF routes still served
   `media_type="application/pdf"`. Now delegates to the shared `app.core.pdf_render.render_pdf`,
