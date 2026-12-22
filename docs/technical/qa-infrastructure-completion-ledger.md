@@ -86,8 +86,29 @@ All of these were found by actually pushing and watching real GitHub Actions run
    module install-all) passed in real CI, confirming the isolation design works. **Action needed
    from the repo owner**: create these two secrets (a dedicated test-only account, never
    production credentials) before this workflow can run to completion.
-7. **`test_retry_after.py` — ROOT-CAUSED AND FIXED (test fixture, not an app defect), still
-   uncommitted.** 6 tests failed with `assert 'skipped' == 'failed'`. Root cause: the already-
+7. **Three real CI gaps found and fixed, commit `3e64e86a`.**
+   - `frontend-lint`: a trailing comma on `locale-parity.test.ts`'s `ORG_FINANCIAL_AND_
+     TEMPLATE_PREVIEW_KEYS` (introduced by this session's own earlier commit `4267e514`)
+     violated the file's own no-trailing-comma convention. Fixed via a surgical index-only
+     patch (never touching the working tree) since a concurrent session has unrelated,
+     uncommitted edits in the same file.
+   - `frontend-dependency-audit`: a newly-published advisory, GHSA-wp8c-jm64-5g84 (parse5,
+     high, CVSS 7.5, range 7.0.0-8.1.0), surfaced with no exception on record. Root cause:
+     `unhead@2.1.19`'s own `"parse5": "^7.3.0"` range blocks npm from bumping past 8.0.0
+     without an override. Verified safe before overriding: confirmed unhead's only parse5
+     usage (`parse(html, {sourceCodeLocationInfo, treeAdapter: defaultTreeAdapter})`) still
+     works via a direct smoke test, a clean `npm audit` (0 new findings), and a full
+     isolated-scratch `vitest run` (717/720 — same 3 pre-existing scratch-path-artifact
+     failures as before, zero new ones). Added a scoped `package.json` override
+     (`"parse5": "^8.1.1"`) — an actual remediation, not an exception.
+   - `backend-test-shards`: `test_integration_health.py`'s managed-OpenRouter tests need a
+     non-empty `OPENROUTER_API_KEY` in the environment — `CopilotSettingsService.update()`
+     correctly rejects selecting a key-requiring provider with none configured anywhere,
+     which is exactly what an unset CI env var produces. Added the missing stub
+     (`OPENROUTER_API_KEY: ci-stub-key`), same unreachable-stub convention as
+     `DATABASE_URL`/`SECRET_KEY` already in that job. Verified 5/5 passing locally.
+8. **`test_retry_after.py` — ROOT-CAUSED AND FIXED (test fixture, not an app defect), already
+   committed (`e7ba7ad5`).** 6 tests failed with `assert 'skipped' == 'failed'`. Root cause: the already-
    shipped dispatch-time re-validation (`_revalidate_before_dispatch`, GitHub #86/#114/#117/#123/
    #124/#126) correctly rejects the test fixture's messages — no open 24h session window for
    patient-attached session messages, no approved WhatsApp template for staff/no-patient
@@ -96,7 +117,7 @@ All of these were found by actually pushing and watching real GitHub Actions run
    a `NotificationPreference.last_inbound_at` session window (patient case) or register an approved
    template via `NotificationService.upsert_provider_template` (staff case). 19/19 tests in the
    file pass locally. **Not yet committed** — see "Immediate next step."
-8. **`readiness.py` — REAL BUG FOUND, DELIBERATELY NOT YET FIXED (QA-infra-first redirect).**
+9. **`readiness.py` — REAL BUG FOUND, DELIBERATELY NOT YET FIXED (QA-infra-first redirect).**
    Lines 415 and 518 check the literal string `status == "failed"`, but
    `NotificationGateway.record_delivery_status` (already shipped, commit `cb7ab9f9`, GitHub #85)
    remaps an incoming webhook's `status="failed"` to `_DELIVERY_FAILED_STATUS = "delivery_failed"`.
@@ -223,8 +244,34 @@ these in a future session without a fresh, explicit approval)
   evidence comment pending (see next step below).
 - **#383** (module coverage matrix) — satisfied by the `reconcile_defects.py` extension; evidence
   comment pending.
-- **#384** — not yet reconciled against its own acceptance criteria item-by-item (e.g. "reject
-  unapproved executable additions" tooling-review enforcement) — pending.
+- **#384** — the core CI-automatable piece of §2 ("reject unapproved executable additions") is
+  now implemented: `scripts/qa/check_script_policy.py` + `scripts/qa/script_policy_allowlist.json`
+  baseline + a new `script-policy` job in `ci.yml` (commit `114a3f07`). Self-approval-proof design
+  (baseline always read from the PR's base SHA, never the candidate's own diff) proven via a
+  worked "attack" test. `.github/CODEOWNERS` + `docs/checklists/script-and-tool-policy.md` added,
+  explicitly distinguishing advisory/CI-enforced/server-enforced per the ticket's own request.
+  Enabling the actual GitHub branch-protection settings (required status checks, require
+  code-owner review) is deliberately NOT done — held for explicit product-owner confirmation.
+  Real-CI enforcement proof, disposable branch `demo/script-policy-violation` (never merged,
+  deleted after use):
+  - PR #385 (base `main`) failed with 80 violations, not just the planted one
+    (`scripts/unapproved_demo_tool.py`) - correctly-behaving, not a bug: `main` doesn't carry
+    `script_policy_allowlist.json` yet (PR #201 hasn't merged), so every script this whole branch
+    has ever added is, accurately, "not yet approved on main" - this is exactly the full review
+    surface #384 wants surfaced before #201 merges. Closed without merging once understood.
+  - A second attempt at a clean single-violation demo (PR #386, base
+    `engineering/qa-infrastructure`) never ran at all - found and confirmed directly: `ci.yml`'s
+    `pull_request: branches: [main, develop]` trigger filters on the PR's *base* branch, not
+    head, so a PR whose base isn't `main`/`develop` never fires this workflow, no matter how many
+    commits land on it (confirmed empty-commit push produced zero new runs). Closed without
+    merging once understood - PR #385's result against `main` is the only real-CI evidence
+    obtainable in this environment, and is itself sufficient.
+  Once #201 (or whatever supersedes it) actually merges to `main`, the allowlist file lands
+  there in the same commit, so every subsequent PR against `main` gets an accurate, non-noisy
+  baseline - the 80-violation case above is a one-time pre-merge artifact, not a standing defect.
+  The rest of #384 §2 (secrets handling, MCP/skill integration review, dependency
+  license/provenance) and all of §§3-4 (resume/integrate PR #201, prove-enforcement table, final
+  closure) remain open.
 
 ## Immediate next step for the next session
 
