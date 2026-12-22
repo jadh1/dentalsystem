@@ -1053,6 +1053,16 @@ jobs:
         # itself (see that script's own docstring).
         run: docker compose exec -T backend python scripts/seed_second_demo_clinic.py
 
+      - name: Seed organization-admin E2E fixture
+        # concurrent-authorization-change-organization.spec.ts needs a
+        # user holding an OrganizationMembership (ADR 0048's org layer is
+        # additive/opt-in — nothing in seed-demo.sh creates one). This
+        # step was missing entirely before now: the script existed and
+        # was documented as this spec's own precondition, but nothing in
+        # CI ever ran it, so the spec's login for org-admin@demo.clinic
+        # always failed against an account that was never seeded.
+        run: docker compose exec -T backend python scripts/seed_org_admin_fixture.py
+
       - name: Set up Node.js
         uses: actions/setup-node@v5
         with:
