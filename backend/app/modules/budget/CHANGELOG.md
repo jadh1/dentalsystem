@@ -19,6 +19,15 @@
   discount-math unit tests including the hand-computed "1.00 discount across three can lose a
   cent" conservation case).
 
+- feat(GitHub #50, DF-49 · B10, continued): new `_on_bundle_added_to_plan` handler for
+  `treatment_plan.bundle_added` distributes a plan-added bundle's discount across the budget
+  lines the existing `treatment_added` mirror already created, matching them by `treatment_id`
+  rather than threading bundle tags through that generic per-item event/handler. No-ops under
+  the same guard as `_on_treatment_added_to_plan` (no linked budget yet). 3 new end-to-end
+  tests (`test_treatment_plan_bundle_budget_sync.py`): the worked discount example mirrored
+  across modules, the no-linked-budget no-op, and an ADR-0019 transactional-rollback proof
+  (a forced handler failure leaves zero items on either side of the plan↔budget boundary).
+
 - fix(GitHub #26, DF-25/AUD-090): `send_budget_reminders`' automated 7d/14d cron gated
   eligibility on a rolling 5-day cooldown against a single `last_reminder_sent_at` timestamp,
   with no record of which milestone had actually been delivered. A budget reminded on day 7

@@ -130,6 +130,7 @@ class BudgetModule(BaseModule):
     def get_event_handlers(self) -> dict[str, Any]:
         return {
             EventType.TREATMENT_PLAN_TREATMENT_ADDED: self._on_treatment_added_to_plan,
+            EventType.TREATMENT_PLAN_BUNDLE_ADDED: self._on_bundle_added_to_plan,
             EventType.TREATMENT_PLAN_TREATMENT_REMOVED: self._on_treatment_removed_from_plan,
             EventType.TREATMENT_PLAN_BUDGET_SYNC_REQUESTED: self._on_sync_requested,
         }
@@ -185,6 +186,75 @@ class BudgetModule(BaseModule):
 
         await BudgetService._recalculate_totals(db, budget)
         logger.info("Added budget item for plan %s", plan_id)
+
+    async def _on_bundle_added_to_plan(self, data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Distribute a treatment bundle's implied discount across the
+        sibling ``BudgetItem`` rows ``TREATMENT_PLAN_TREATMENT_ADDED``
+        (one per expanded member, published just before this event) has
+        already mirrored in — and tag them with this bundle's provenance
+        (GitHub #50, DF-49 · B10).
+
+        Snapshot-only (ADR 0003): matches sibling lines by
+        ``treatment_id``, a real column on ``BudgetItem`` the per-item
+        handler already wrote — no treatment_plan/odontogram model
+        import needed. Deliberately does **not** thread bundle tags
+        through ``TREATMENT_PLAN_TREATMENT_ADDED``'s own generic
+        payload (every ordinary, non-bundle add publishes that same
+        event too) — this handler looks the mirrored rows up itself
+        instead, so the per-item event and its handler stay completely
+        bundle-unaware.
+
+        Transactional (ADR 0019), same reasoning as every handler here:
+        a half-applied discount distribution is worse than none.
+        """
+        from .service import BudgetService
+
+        budget_id_raw = data.get("budget_id")
+        clinic_id = data.get("clinic_id")
+        bundle_price_raw = data.get("bundle_price")
+        bundle_name_snapshot = data.get("bundle_name_snapshot")
+        bundle_id_raw = data.get("bundle_id")
+        bundle_instance_id_raw = data.get("bundle_instance_id")
+        members = data.get("members") or []
+
+        if not budget_id_raw or not clinic_id or not members:
+            # No linked budget (a draft plan with no quote yet) — the
+            # per-item handler mirrored nothing either; no-op, matching
+            # its own early-return guard exactly.
+            return
+
+        budget = await db.get(Budget, UUID(budget_id_raw))
+        if not budget or budget.status != "draft":
+            return
+
+        treatment_ids = [UUID(m["treatment_id"]) for m in members if m.get("treatment_id")]
+        if not treatment_ids:
+            return
+
+        result = await db.execute(
+            select(BudgetItem).where(
+                BudgetItem.budget_id == UUID(budget_id_raw),
+                BudgetItem.treatment_id.in_(treatment_ids),
+            )
+        )
+        member_items = list(result.scalars().all())
+        if not member_items:
+            # The per-item handler found nothing to mirror either (e.g.
+            # no member carried a catalog_item_id) — nothing to discount.
+            return
+
+        bundle_instance_id = UUID(bundle_instance_id_raw) if bundle_instance_id_raw else None
+        bundle_id = UUID(bundle_id_raw) if bundle_id_raw else None
+        for item in member_items:
+            item.bundle_instance_id = bundle_instance_id
+            item.bundle_id = bundle_id
+            item.bundle_name_snapshot = bundle_name_snapshot
+
+        await BudgetService._distribute_bundle_discount(
+            db, member_items, Decimal(bundle_price_raw)
+        )
+        await BudgetService._recalculate_totals(db, budget)
+        logger.info("Distributed bundle discount for plan budget %s", budget_id_raw)
 
     async def _on_treatment_removed_from_plan(
         self, data: dict[str, Any], *, db: AsyncSession

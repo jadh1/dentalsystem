@@ -77,6 +77,17 @@ only — never combined with payments data.
 - `treatment_plan.treatment_added` / `treatment_plan.treatment_removed`
   / `treatment_plan.budget_sync_requested` — sync with treatment_plan
   via **snapshot payloads only** (no cross-module ORM imports).
+- `treatment_plan.bundle_added` (GitHub #50, DF-49 · B10) —
+  `_on_bundle_added_to_plan` distributes the bundle's implied discount
+  across the sibling `BudgetItem` rows the per-item
+  `treatment_added` handler already mirrored in, and tags them with the
+  bundle's provenance. Matches sibling lines by `treatment_id` (a real
+  column, already written by the per-item handler) rather than having
+  the per-item event thread bundle tags through its own generic
+  payload — keeps `treatment_added`/its handler completely
+  bundle-unaware. No-ops under the exact same guard as
+  `_on_treatment_added_to_plan` (no `budget_id`/no members mirrored →
+  nothing to discount).
 - `odontogram.treatment.performed` — mark line items done when the
   underlying tooth treatment is performed.
 
