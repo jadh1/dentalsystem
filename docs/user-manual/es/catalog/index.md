@@ -13,6 +13,8 @@ Página de aterrizaje del módulo `catalog` en el manual de usuario.
 
 - `/settings/catalog` — _Pendiente de documentar._
 - `/settings/vat-types` — _Pendiente de documentar._
+- [`/settings/catalog/bundles`](./screens/bundles.md) — paquetes de tratamientos.
+- [`/settings/catalog/import-export`](./screens/import-export.md) — importación/exportación CSV/XLSX.
 
 ## Permisos
 
