@@ -14,3 +14,17 @@ services:
   backend:
     environment:
       DATABASE_URL: postgresql+asyncpg://${TEST_POSTGRES_USER:-dental_test}:${TEST_POSTGRES_PASSWORD:-dental_test_only_password}@db_test:5432/dental_clinic_test
+    # Drops --reload (the base docker-compose.yml command, a pure dev
+    # hot-reload convenience nothing in this one-shot CI job ever needs
+    # — no file in /app is ever edited while this container runs).
+    # Found live, twice, reproducibly: the `uvicorn --reload` file
+    # watcher restarts the whole app mid-flight, triggered by one of
+    # the 60-module install batch's own side effects (frontend layer
+    # sync writing modules.json, or ordinary bytecode-cache writes from
+    # executing each module's code for the first time) — not by any
+    # external edit. Every request landing in that restart window gets
+    # `RemoteProtocolError: Server disconnected without sending a
+    # response` / `Connection reset by peer`, which is exactly what
+    # schemathesis_auth.py's login attempt hit right after a confirmed-
+    # successful admin seed (GitHub #384's Schemathesis resumption).
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers
