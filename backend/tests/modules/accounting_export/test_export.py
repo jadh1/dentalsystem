@@ -409,6 +409,137 @@ async def test_equal_thirds_refund_correction_never_rounds_away_to_zero(
     assert len(corrections) == 1, "only one of the three equal links may receive the surviving cent"
 
 
+@pytest.mark.asyncio
+async def test_repeated_equal_refunds_on_a_split_payment_zero_each_link_exactly(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """GitHub #198: a 0.02 payment split 0.01/0.01 across two invoices,
+    refunded in two separate 0.01 steps (not one 0.02 refund). Each step
+    independently rounds the same tied 0.005-cent fractional share up to
+    a whole cent — both steps picking the same link (a stable tie-break) —
+    so the OLD code left one link at -0.02 and the other at 0.00 instead
+    of -0.01 each. Full reversal must zero both links exactly."""
+    user_id = await _me(client, auth_headers)
+    inv_a = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-REP-A")
+    inv_b = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-REP-B")
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        amount=Decimal("0.02"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("0.02"),
+        method="card",
+        payment_date=date(2026, 5, 16),
+        recorded_by=user_id,
+    )
+    db_session.add(payment)
+    await db_session.flush()
+    for i, (inv, amount) in enumerate(
+        [(inv_a, Decimal("0.01")), (inv_b, Decimal("0.01"))], start=1
+    ):
+        db_session.add(
+            InvoicePayment(
+                id=UUID(int=i),
+                clinic_id=test_clinic.id,
+                invoice_id=inv.id,
+                payment_id=payment.id,
+                amount=amount,
+                created_by=user_id,
+            )
+        )
+    await db_session.flush()
+    # Two separate 0.01 refunds, on different dates so the deterministic
+    # processing order is unambiguous even before the id tie-break.
+    await _refund(
+        db_session,
+        test_clinic.id,
+        payment.id,
+        user_id,
+        Decimal("0.01"),
+        refunded_at=date(2026, 5, 20),
+    )
+    await _refund(
+        db_session,
+        test_clinic.id,
+        payment.id,
+        user_id,
+        Decimal("0.01"),
+        refunded_at=date(2026, 5, 21),
+    )
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+
+    corrections_by_invoice = {}
+    for r in pay_rows:
+        if r["importe"] < 0:
+            corrections_by_invoice[r["factura"]] = (
+                corrections_by_invoice.get(r["factura"], Decimal("0.00")) + r["importe"]
+            )
+    assert corrections_by_invoice.get(inv_a.invoice_number, Decimal("0.00")) == Decimal("-0.01")
+    assert corrections_by_invoice.get(inv_b.invoice_number, Decimal("0.00")) == Decimal("-0.01")
+    assert sum(corrections_by_invoice.values()) == Decimal("-0.02")
+
+
+@pytest.mark.asyncio
+async def test_repeated_small_refunds_on_a_half_linked_payment_never_exceed_the_linked_ceiling(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """GitHub #198: a 1.00 payment with only 0.50 ever linked to an
+    invoice, refunded via two separate 0.01 steps (0.02 total, partial
+    reversal). The correctly-attributable cumulative share is
+    0.02 * 0.50/1.00 = 0.01 exactly. The OLD code rounded each
+    independent step's 0.005-cent fractional share up to a full cent,
+    cumulatively attributing 0.02 — double the real linked share, and
+    in the worst case (many small refunds) drifting the link's
+    correction past its own original linked amount entirely."""
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(
+        db_session, test_clinic.id, test_patient.id, user_id, number="FAC-HALFLINK"
+    )
+    payment = await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("1.00"),
+        [(inv.id, Decimal("0.50"))],
+    )
+    await _refund(
+        db_session,
+        test_clinic.id,
+        payment.id,
+        user_id,
+        Decimal("0.01"),
+        refunded_at=date(2026, 5, 20),
+    )
+    await _refund(
+        db_session,
+        test_clinic.id,
+        payment.id,
+        user_id,
+        Decimal("0.01"),
+        refunded_at=date(2026, 5, 21),
+    )
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+
+    correction = sum((r["importe"] for r in pay_rows if r["importe"] < 0), Decimal("0.00"))
+    assert correction == Decimal("-0.01")
+
+
 def test_allocate_minor_units_1_7_7_matches_exact_rational_tie_break():
     """GitHub #167 (QA12-SPLIT-01): weights 1.00/7.00/7.00 splitting a
     0.10 target have exact shares 2/3, 4+2/3, 4+2/3 cents — the first

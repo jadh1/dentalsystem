@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #198 · QA-60 accounting_export): `payment_rows` allocated each refund on a payment
+  *independently*, including independent cent-rounding of its own fractional share — a payment
+  refunded across several separate refunds could drift cumulatively per link even though each
+  individual refund's own allocation still summed exactly right (two 0.01 refunds on a 0.02
+  payment split 0.01/0.01 across two invoices left one link at -0.02 and the other at 0.00,
+  instead of -0.01 each). New `_allocate_refund_series` allocates the *cumulative* refunded
+  amount at each step, in deterministic `refunded_at`-then-id order, and takes each refund's own
+  row from the delta against the previous step's cumulative allocation — a telescoping sum, so a
+  full reversal now zeros every link exactly rather than on average. Tests:
+  `test_repeated_equal_refunds_on_a_split_payment_zero_each_link_exactly`,
+  `test_repeated_small_refunds_on_a_half_linked_payment_never_exceed_the_linked_ceiling` — both
+  confirmed to fail on the prior independent-per-refund code before the fix.
+
 - fix(GitHub #200): `pages/accounting-export.vue` stored a preview response with no record of the
   filters that produced it, rebuilt filters fresh at download time instead of submitting the
   previewed snapshot, and enabled download whenever any preview existed — previewing one period
