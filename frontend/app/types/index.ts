@@ -1506,6 +1506,12 @@ export interface PatientLedgerEntry {
   entry_type: 'payment' | 'refund' | 'earned'
   occurred_at: string
   amount: number
+  // Payment-only (GitHub #184): the frozen organization-base-currency
+  // equivalent (CUR-04). Reallocating a payment to a budget must send
+  // this, never `amount` above — the backend requires new allocations
+  // to sum to exactly this, and `amount` is the native collected
+  // currency, which only matches it for a base-currency payment.
+  base_currency_equivalent?: number | null
   reference_id: string
   description?: string
   // Earned-only enrichment populated by the timeline builder when

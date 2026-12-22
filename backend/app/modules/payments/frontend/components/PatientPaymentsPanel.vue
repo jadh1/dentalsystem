@@ -233,7 +233,14 @@ function rowMenuItems(entry: PatientLedgerEntry) {
       label: t('payments.patientPanel.timeline.rowMenu.reallocate'),
       icon: 'i-lucide-file-check',
       onSelect: () => {
-        reallocateTarget.value = { id: entry.reference_id, amount: Number(entry.amount) }
+        // GitHub #184: reallocation must target the frozen base-currency
+        // equivalent, never the native collected amount — the backend
+        // requires new allocations to sum to exactly the former, and
+        // the two only match for a payment already in the base currency.
+        reallocateTarget.value = {
+          id: entry.reference_id,
+          amount: Number(entry.base_currency_equivalent ?? entry.amount)
+        }
         showReallocate.value = true
       }
     })

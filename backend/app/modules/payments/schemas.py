@@ -273,6 +273,18 @@ class LedgerEntry(BaseModel):
     reference_id: UUID
     description: str | None = None
 
+    # Payment-only. The frozen organization-base-currency equivalent
+    # (CUR-04) — GitHub #184: `reallocate_payment` requires new
+    # allocations to sum to exactly this, never the native `amount`
+    # above (which is in whatever currency the payment was actually
+    # collected in). The frontend reallocation action must read this
+    # field, not `amount`, or a non-base-currency payment's reallocation
+    # is rejected (or worse, silently wrong before CUR-04's own
+    # exactness check). None for refund/earned rows — a refund
+    # deliberately keeps using native tender (see PatientPaymentsPanel's
+    # own refund action).
+    base_currency_equivalent: Decimal | None = None
+
     # Earned-only enrichment. None for payment/refund rows.
     treatment_id: UUID | None = None
     treatment_name: str | None = None

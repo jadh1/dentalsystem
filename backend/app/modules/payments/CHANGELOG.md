@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #184): the patient-ledger timeline never exposed a payment row's frozen
+  `base_currency_equivalent` (CUR-04) — only the native collected `amount`. The frontend's
+  "Asignar a presupuesto" reallocation action (`PatientPaymentsPanel.vue` →
+  `PaymentReallocateModal.vue`) built its request from that same native `amount`, which
+  `reallocate_payment` only accepts when it happens to equal the base-currency equivalent (the
+  overwhelming majority of payments, which is why this went unnoticed) — any payment actually
+  collected in the organization's secondary currency hit a 422 trying to reallocate its own full
+  amount. `LedgerEntry.base_currency_equivalent` (payment rows only; `None` for refund/earned)
+  closes the gap; the frontend now reads it instead of `amount`. Refunds are unaffected — they
+  correctly keep using native tender. Tests:
+  `tests/modules/payments/test_currency_selection.py::test_patient_ledger_payment_row_exposes_base_currency_equivalent`.
 - fix(GitHub #176): `_fifo_unpaid_entries` walked every `PatientEarnedEntry` chronologically,
   consuming `net_paid` against each independently — it had no concept of a later negative
   compensating entry (FIN-13 reversal) cancelling an earlier positive original, so a fully

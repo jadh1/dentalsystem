@@ -12,6 +12,10 @@ const props = defineProps<{
   open: boolean
   paymentId: string
   patientId: string
+  // The payment's frozen base_currency_equivalent (CUR-04), never the
+  // native collected amount — reallocate_payment requires new
+  // allocations to sum to exactly this (GitHub #184). Callers must pass
+  // PatientLedgerEntry.base_currency_equivalent, not .amount.
   amount: number
 }>()
 

@@ -828,6 +828,7 @@ class LedgerService:
                     entry_type="payment",
                     occurred_at=datetime.combine(p.payment_date, datetime.min.time(), tzinfo=UTC),
                     amount=p.amount,
+                    base_currency_equivalent=p.base_currency_equivalent,
                     reference_id=p.id,
                     description=p.method,
                 )

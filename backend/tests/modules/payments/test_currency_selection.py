@@ -276,6 +276,42 @@ async def test_reallocate_a_secondary_currency_payment_uses_base_equivalent(
     assert rows[0].amount == Decimal("40.00")
 
 
+async def test_patient_ledger_payment_row_exposes_base_currency_equivalent(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #184: the frontend's reallocation action reads
+    ``base_currency_equivalent`` off the ledger timeline row (never
+    ``amount``, the native collected figure) — this is the field that
+    was missing from the response entirely, forcing the UI onto the
+    wrong number for any non-base-currency payment."""
+    ctx = await _setup(db_session)
+    created = await _pay(
+        client,
+        ctx,
+        {
+            "amount": "4000000",
+            "currency": "LBP",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    payment_id = created.json()["data"]["id"]
+
+    ledger = await client.get(
+        f"/api/v1/payments/patients/{ctx['patient_id']}/ledger?clinic_id={ctx['clinic_id']}",
+        headers=ctx["headers"],
+    )
+    assert ledger.status_code == 200, ledger.text
+    row = next(
+        e
+        for e in ledger.json()["data"]["timeline"]
+        if e["entry_type"] == "payment" and e["reference_id"] == payment_id
+    )
+    assert Decimal(row["amount"]) == Decimal("4000000")
+    assert Decimal(row["base_currency_equivalent"]) == Decimal("40.00")
+
+
 async def test_default_payment_currency_unaffected_by_cur04(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:
