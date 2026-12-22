@@ -31,7 +31,8 @@ from app.core.auth.models import Clinic, Organization
 from app.core.email.encryption import encrypt_password
 from app.modules.notifications.channels import Channel, SendStatus, channel_registry
 from app.modules.notifications.gateway import NotificationGateway, _backoff_seconds
-from app.modules.notifications.models import CommunicationMessage
+from app.modules.notifications.models import CommunicationMessage, NotificationPreference
+from app.modules.notifications.service import NotificationService
 from app.modules.whatsapp_kapso import client
 from app.modules.whatsapp_kapso.adapter import KapsoAdapter
 from app.modules.whatsapp_kapso.models import WhatsappKapsoSettings
@@ -241,11 +242,47 @@ async def _queue_whatsapp_message(
 ) -> CommunicationMessage:
     """A row built directly rather than through `enqueue()` — deliberately
     bypasses `_resolve_channel`'s session-window/template-approval gating
-    (a separate concern from this file's subject: once a message IS
-    queued, does dispatch/retry/backoff behave correctly). Matches the
-    shape `enqueue()` itself would produce for a queued whatsapp session
-    message.
+    AT ENQUEUE TIME (a separate concern from this file's subject: once a
+    message IS queued, does dispatch/retry/backoff behave correctly).
+    Matches the shape `enqueue()` itself would produce for a queued
+    whatsapp session message.
+
+    GitHub #86/#114/#117/#123/#124/#126 (already shipped,
+    `_revalidate_before_dispatch`): dispatch re-checks the same
+    eligibility fresh, immediately before every send attempt —
+    including retries — not just once at enqueue time. Two distinct
+    re-checks in `_resolve_channel`'s whatsapp branch, both now
+    satisfied here so retry/backoff can be exercised in isolation from
+    either (never to bypass them — dispatch doesn't let either be
+    bypassed anymore):
+    - `patient_id` set: a `message_kind="session"` row is rejected
+      unless the patient has an open 24h session window
+      (`NotificationPreference.last_inbound_at` within the last 24h).
+    - `patient_id` None (a staff/no-patient send): there is no session
+      concept for a staff recipient, so `_resolve_channel` always takes
+      the proactive path, which unconditionally requires an *approved*
+      Meta template (HSM) for this clinic + template_key + locale — the
+      locale `_locale_of()` falls back to when a message carries no
+      explicit one ("es").
     """
+    if patient_id is not None:
+        db.add(
+            NotificationPreference(
+                clinic_id=clinic_id,
+                patient_id=patient_id,
+                last_inbound_at=datetime.now(UTC),
+            )
+        )
+    else:
+        await NotificationService.upsert_provider_template(
+            db,
+            clinic_id,
+            template_key="appointment_confirmation",
+            locale="es",
+            provider_template_name="appointment_confirmation",
+            provider_template_status="approved",
+            channel="whatsapp",
+        )
     msg = CommunicationMessage(
         clinic_id=clinic_id,
         channel="whatsapp",

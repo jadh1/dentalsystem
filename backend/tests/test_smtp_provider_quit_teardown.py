@@ -16,7 +16,9 @@ from app.core.email.providers.smtp import SMTPProvider
 
 
 class _FakeServer:
-    def __init__(self, *, quit_error: Exception | None = None, sendmail_error: Exception | None = None):
+    def __init__(
+        self, *, quit_error: Exception | None = None, sendmail_error: Exception | None = None
+    ):
         self.quit_error = quit_error
         self.sendmail_error = sendmail_error
         self.quit_called = False
@@ -72,7 +74,9 @@ def test_quit_never_called_twice_and_cleanup_failure_is_only_logged(monkeypatch,
 def test_a_genuine_sendmail_failure_still_reports_failed(monkeypatch):
     """The fix must not paper over a real send failure — only teardown
     (QUIT) exceptions are isolated from the outcome."""
-    fake = _FakeServer(sendmail_error=smtplib.SMTPRecipientsRefused({"patient@example.com": (550, b"no")}))
+    fake = _FakeServer(
+        sendmail_error=smtplib.SMTPRecipientsRefused({"patient@example.com": (550, b"no")})
+    )
     monkeypatch.setattr(smtplib, "SMTP", lambda *a, **k: fake)
 
     result = _provider()._send_sync(_message())

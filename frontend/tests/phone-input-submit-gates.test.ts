@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // GitHub #139 (DF-138): "Review all 13 shared PhoneInput call sites for
@@ -15,9 +14,12 @@ import { describe, expect, it } from 'vitest'
 // is already covered) — confirmed by reading both files directly before
 // deciding not to touch them, not assumed.
 
+// Mirrors vitest.config.ts's own moduleLayersPath resolution — see
+// dropdown-explicit-unset-state.test.ts's identical comment for why this
+// isn't fileURLToPath(new URL(..., import.meta.url)) anymore.
 const moduleLayersPath = existsSync('/module_layers')
   ? '/module_layers'
-  : fileURLToPath(new URL('../../backend/app/modules', import.meta.url))
+  : `${process.cwd()}/../backend/app/modules`
 
 function readModule(relPath: string): string {
   return readFileSync(`${moduleLayersPath}/${relPath}`, 'utf-8')

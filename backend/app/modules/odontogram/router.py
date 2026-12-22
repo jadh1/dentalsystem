@@ -442,13 +442,16 @@ async def perform_treatment(
     _: Annotated[None, Depends(require_permission("odontogram.treatments.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[TreatmentResponse]:
-    treatment = await TreatmentService.perform(
-        db=db,
-        clinic_id=ctx.clinic_id,
-        treatment_id=treatment_id,
-        user_id=ctx.user_id,
-        notes=data.notes,
-    )
+    try:
+        treatment = await TreatmentService.perform(
+            db=db,
+            clinic_id=ctx.clinic_id,
+            treatment_id=treatment_id,
+            user_id=ctx.user_id,
+            notes=data.notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not treatment:
         raise HTTPException(status_code=404, detail="Treatment not found")
     return ApiResponse(data=TreatmentResponse.model_validate(build_treatment_response(treatment)))

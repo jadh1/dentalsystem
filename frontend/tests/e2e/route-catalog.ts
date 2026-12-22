@@ -105,6 +105,7 @@ export const ROUTE_CATALOG: RouteEntry[] = [
   { module: 'notifications', path: '/settings/communications/email-logs', kind: 'authenticated' },
   { module: 'notifications', path: '/settings/communications/email-templates', kind: 'authenticated' },
   { module: 'notifications', path: '/settings/communications/language', kind: 'authenticated' },
+  { module: 'notifications', path: '/settings/communications/unassigned', kind: 'authenticated' },
   { module: 'notifications', path: '/settings/notifications', kind: 'authenticated' },
   { module: 'orthodontics', path: '/orthodontics', kind: 'authenticated' },
   { module: 'patients', path: '/patients', kind: 'authenticated' },

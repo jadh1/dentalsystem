@@ -252,7 +252,7 @@ async def test_reconnect_reconciles_mappings_left_stale_while_disconnected(
     account must reconcile every existing mapping against current
     appointment state on its own."""
     user = await _make_user(db_session, test_clinic.id)
-    connection = await CalendarSyncService.complete_connect(
+    await CalendarSyncService.complete_connect(
         db_session,
         "google",
         clinic_id=test_clinic.id,
@@ -306,7 +306,9 @@ async def test_reconnect_reconciles_mappings_left_stale_while_disconnected(
 
 
 @pytest.mark.asyncio
-async def test_reconnect_does_not_touch_mappings_already_queued(db_session, test_clinic, fake_adapter):
+async def test_reconnect_does_not_touch_mappings_already_queued(
+    db_session, test_clinic, fake_adapter
+):
     """A mapping already `pending`/`failed` at reconnect time must be left
     alone — reconciliation must not clobber work a concurrent dispatch
     tick might already be mid-flight on."""
@@ -456,7 +458,9 @@ async def test_repeated_provider_failures_still_stop_at_max_attempts(
     still stops being retried once it exhausts max_attempts."""
     from app.modules.calendar_sync.adapters.base import CalendarProviderAdapterError
 
-    async def _always_fails(*, access_token, calendar_id, event, event_id=None, transaction_id=None):
+    async def _always_fails(
+        *, access_token, calendar_id, event, event_id=None, transaction_id=None
+    ):
         raise CalendarProviderAdapterError("boom")
 
     fake_adapter.create_event = _always_fails
@@ -1205,11 +1209,15 @@ async def test_two_workers_interleaved_after_first_commit_never_double_dispatch(
     appt1 = await _make_appointment(db_session, test_clinic.id, user1.id)
     appt2 = await _make_appointment(db_session, test_clinic.id, user2.id)
     mapping1 = CalendarEventMapping(
-        appointment_id=appt1.id, connection_id=conn1.id, clinic_id=test_clinic.id,
+        appointment_id=appt1.id,
+        connection_id=conn1.id,
+        clinic_id=test_clinic.id,
         sync_status="pending",
     )
     mapping2 = CalendarEventMapping(
-        appointment_id=appt2.id, connection_id=conn2.id, clinic_id=test_clinic.id,
+        appointment_id=appt2.id,
+        connection_id=conn2.id,
+        clinic_id=test_clinic.id,
         sync_status="pending",
     )
     db_session.add_all([mapping1, mapping2])

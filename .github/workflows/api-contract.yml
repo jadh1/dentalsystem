@@ -1,0 +1,110 @@
+name: API contract testing (Schemathesis, report only)
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, develop]
+    paths: ['backend/**', '.github/workflows/api-contract.yml', 'docker-compose.schemathesis.yml']
+  push:
+    branches: [main]
+    paths: ['backend/**', '.github/workflows/api-contract.yml', 'docker-compose.schemathesis.yml']
+permissions:
+  contents: read
+jobs:
+  schemathesis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      POSTGRES_PASSWORD: testpass
+      SECRET_KEY: ci-secret-key-for-schemathesis-contract-testing
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Write .env
+        run: |
+          cat > .env <<EOF
+          POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+          SECRET_KEY=${SECRET_KEY}
+          ENVIRONMENT=development
+          # Same rate-limit opt-out the e2e job uses (#530) — this job's
+          # login + fuzzing traffic is also far above 5/minute.
+          TESTING=true
+          EOF
+
+      # Deliberately NOT `docker compose up -d db backend` (the e2e
+      # job's pattern) — this job must never touch the real `db`
+      # service, only the already-isolated `db_test` one (same
+      # boundary pytest itself uses, see backend/app/core/db_safety.py).
+      - name: Boot db_test + mailpit
+        run: docker compose up -d db_test mailpit
+
+      - name: "Boot backend against db_test only (--no-deps skips auto-starting the real db)"
+        run: docker compose -f docker-compose.yml -f docker-compose.schemathesis.yml up -d --no-deps backend
+
+      - name: Wait for backend health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/health > /dev/null; then
+              echo "backend ready"; break
+            fi
+            sleep 2
+          done
+
+      - name: Install every module (same deterministic boundary as the e2e job, SA-10)
+        run: |
+          docker compose exec -T backend python -m app.cli modules install-all
+          docker compose restart backend
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/health > /dev/null; then
+              echo "backend ready"; break
+            fi
+            sleep 2
+          done
+
+      - name: Seed the dedicated Schemathesis test admin
+        env:
+          SCHEMATHESIS_TEST_ADMIN_EMAIL: ${{ secrets.SCHEMATHESIS_TEST_ADMIN_EMAIL }}
+          SCHEMATHESIS_TEST_ADMIN_PASSWORD: ${{ secrets.SCHEMATHESIS_TEST_ADMIN_PASSWORD }}
+        run: |
+          docker compose exec -T -e SCHEMATHESIS_TEST_ADMIN_EMAIL -e SCHEMATHESIS_TEST_ADMIN_PASSWORD \
+            backend python scripts/qa/seed_schemathesis_admin.py
+
+      - name: Install Schemathesis (pinned)
+        run: python -m pip install schemathesis==3.39.9
+
+      - name: Get auth token and mask it
+        id: auth
+        env:
+          SCHEMATHESIS_TEST_ADMIN_EMAIL: ${{ secrets.SCHEMATHESIS_TEST_ADMIN_EMAIL }}
+          SCHEMATHESIS_TEST_ADMIN_PASSWORD: ${{ secrets.SCHEMATHESIS_TEST_ADMIN_PASSWORD }}
+        run: |
+          python -m pip install httpx
+          token=$(python backend/scripts/qa/schemathesis_auth.py http://localhost:8000 \
+            "$SCHEMATHESIS_TEST_ADMIN_EMAIL" "$SCHEMATHESIS_TEST_ADMIN_PASSWORD")
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Run Schemathesis (report-only findings, execution failures still fail the step)
+        env:
+          SCHEMATHESIS_HYPOTHESIS_DATABASE: "none"
+        run: |
+          status=0
+          schemathesis run http://localhost:8000/openapi.json \
+            -H "Authorization: Bearer ${{ steps.auth.outputs.token }}" \
+            --checks not_a_server_error --checks status_code_conformance --checks response_schema_conformance \
+            --hypothesis-max-examples=20 \
+            --junit-xml=schemathesis-report.xml || status=$?
+          test -s schemathesis-report.xml
+          python -c 'import xml.etree.ElementTree as ET; ET.parse("schemathesis-report.xml")'
+          case "$status" in
+            0|1) ;;  # 1 = checks found violations, a finding not a crash
+            *) exit "$status" ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: schemathesis-report
+          path: schemathesis-report.xml
+          retention-days: 14

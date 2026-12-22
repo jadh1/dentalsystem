@@ -55,7 +55,11 @@ async def _appointment(db: AsyncSession, clinic: Clinic, professional_id) -> App
 
 
 async def _mapping(
-    db: AsyncSession, clinic: Clinic, appointment: Appointment, connection: CalendarConnection, **overrides
+    db: AsyncSession,
+    clinic: Clinic,
+    appointment: Appointment,
+    connection: CalendarConnection,
+    **overrides,
 ) -> CalendarEventMapping:
     mapping = CalendarEventMapping(
         appointment_id=appointment.id,

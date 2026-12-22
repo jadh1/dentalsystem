@@ -11,11 +11,11 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | Module | Version | Category | Depends | Install | Removable | Permissions | Emits | Consumes | FE layer |
 |--------|---------|----------|---------|---------|-----------|-------------|-------|----------|----------|
 | `accounting_export` | 0.1.0 | official | billing, payments | manual | yes | 2 | 0 | 0 | yes |
-| `activity_journal` | 0.1.0 | community | — | manual | yes | 1 | 0 | 32 | yes |
+| `activity_journal` | 0.1.0 | community | — | manual | yes | 1 | 0 | 33 | yes |
 | `agenda` | 0.4.0 | official | patients, catalog, odontogram | auto | no | 4 | 11 | 1 | yes |
 | `billing` | 0.1.0 | official | patients, catalog, budget, payments | auto | no | 3 | 4 | 4 | yes |
 | `budget` | 0.1.0 | official | patients, catalog, odontogram | auto | no | 5 | 9 | 3 | yes |
-| `calendar_sync` | 0.1.0 | community | agenda | auto | yes | 2 | 0 | 3 | yes |
+| `calendar_sync` | 0.1.0 | community | agenda | auto | yes | 2 | 0 | 4 | yes |
 | `catalog` | 0.1.0 | official | — | auto | no | 3 | 0 | 1 | yes |
 | `clinical_notes` | 0.2.0 | official | patients, odontogram, treatment_plan, media, agenda | auto | no | 2 | 6 | 0 | yes |
 | `contacts` | 0.1.0 | community | — | manual | yes | 2 | 0 | 0 | yes |
@@ -36,7 +36,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `medication_catalog` | 0.1.0 | community | — | manual | yes | 2 | 0 | 1 | yes |
 | `migration_import` | 0.1.0 | official | patients, patients_clinical, clinical_notes, agenda, schedules, recalls, catalog, budget, odontogram, treatment_plan, billing, payments, media | manual | yes | 4 | 5 | 0 | yes |
 | `nav_online` | 0.1.0 | official | billing | manual | yes | 4 | 0 | 0 | yes |
-| `notifications` | 0.1.0 | official | patients, agenda, budget, billing, catalog, prescriptions, staff_tasks, lab_orders | auto | no | 11 | 7 | 17 | yes |
+| `notifications` | 0.1.0 | official | patients, agenda, budget, billing, catalog, prescriptions, staff_tasks, lab_orders, payments | auto | no | 13 | 7 | 17 | yes |
 | `odontogram` | 0.3.0 | official | patients, catalog | auto | no | 4 | 8 | 0 | yes |
 | `orthodontics` | 0.1.0 | official | patients, agenda, media, recalls, treatment_plan | manual | yes | 4 | 3 | 0 | yes |
 | `patient_relationships` | 0.2.0 | community | patients | manual | yes | 2 | 0 | 0 | yes |
@@ -66,7 +66,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `telephony` | 0.1.0 | community | patients, staff_tasks | manual | yes | 4 | 5 | 1 | yes |
 | `treasury` | 0.1.0 | community | — | manual | yes | 2 | 2 | 0 | yes |
 | `treatment_consumables` | 0.1.0 | community | catalog, inventory | manual | yes | 2 | 0 | 1 | yes |
-| `treatment_plan` | 0.1.0 | official | patients, agenda, odontogram, catalog, budget, media | auto | no | 5 | 13 | 7 | yes |
+| `treatment_plan` | 0.1.0 | official | patients, agenda, odontogram, catalog, budget, media | auto | no | 5 | 13 | 8 | yes |
 | `verifactu` | 0.1.0 | official | billing, catalog, notifications | manual | yes | 5 | 1 | 2 | yes |
 | `whatsapp_kapso` | 0.1.0 | community | notifications, patients | manual | yes | 2 | 0 | 0 | yes |
 | `whatsapp_webhook` | 0.1.0 | community | notifications | manual | yes | 2 | 0 | 0 | yes |
@@ -111,6 +111,7 @@ Append-only staff activity log recorded from module events.
   - `appointment.in_treatment`
   - `appointment.no_show`
   - `appointment.scheduled`
+  - `appointment.updated`
   - `budget.accepted`
   - `budget.cancelled`
   - `budget.rejected`
@@ -244,6 +245,7 @@ One-way sync of Dentisflow appointments to a staff member's Google Calendar or O
 - **Events consumed:**
   - `appointment.cancelled`
   - `appointment.scheduled`
+  - `appointment.status_changed`
   - `appointment.updated`
 - **Module CLAUDE.md:** [`backend/app/modules/calendar_sync/CLAUDE.md`](../backend/app/modules/calendar_sync/CLAUDE.md)
 
@@ -668,7 +670,7 @@ Email templates, preferences, SMTP, event-driven sending.
 - **License:** BSL-1.1
 - **Category:** official
 - **Install policy:** installable=True · auto_install=True · removable=False
-- **Depends:** `patients`, `agenda`, `budget`, `billing`, `catalog`, `prescriptions`, `staff_tasks`, `lab_orders`
+- **Depends:** `patients`, `agenda`, `budget`, `billing`, `catalog`, `prescriptions`, `staff_tasks`, `lab_orders`, `payments`
 - **Frontend layer:** `frontend`
 - **Permissions:**
   - `notifications.logs.read`
@@ -682,6 +684,8 @@ Email templates, preferences, SMTP, event-driven sending.
   - `notifications.settings.write`
   - `notifications.templates.read`
   - `notifications.templates.write`
+  - `notifications.unassigned.read`
+  - `notifications.unassigned.resolve`
 - **Events emitted:**
   - `email.failed`
   - `email.sent`
@@ -1364,6 +1368,7 @@ Patient treatment plans with budget + odontogram sync.
   - `budget.renegotiated`
   - `budget.superseded`
   - `odontogram.treatment.performed`
+  - `odontogram.treatment.reversed`
 - **Module CLAUDE.md:** [`backend/app/modules/treatment_plan/CLAUDE.md`](../backend/app/modules/treatment_plan/CLAUDE.md)
 
 ### `verifactu` — v0.1.0

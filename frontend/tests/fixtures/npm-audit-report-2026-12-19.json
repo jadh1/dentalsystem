@@ -1,0 +1,1389 @@
+{
+  "vulnerabilities": {
+    "@intlify/core": {
+      "name": "@intlify/core",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        "@intlify/core-base",
+        "@intlify/shared",
+        {
+          "source": 1243631,
+          "name": "@intlify/core",
+          "dependency": "@intlify/core",
+          "title": "Vue I18n: `escapeParameter` does not escape named values when the same call also passes a list",
+          "url": "https://github.com/advisories/GHSA-8rc2-428q-7ww3",
+          "severity": "low",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=9.0.0-beta.10 <11.4.14"
+        },
+        {
+          "source": 1243644,
+          "name": "@intlify/core",
+          "dependency": "@intlify/core",
+          "title": "Vue I18n: escapeParameter does not prevent XSS through srcdoc in translation messages",
+          "url": "https://github.com/advisories/GHSA-83rm-6c8r-g728",
+          "severity": "high",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251605,
+          "name": "@intlify/core",
+          "dependency": "@intlify/core",
+          "title": "Vue I18n: escapeParameter sanitizer leaves elements open, so a translation can change how the rest of an SSR page is parsed",
+          "url": "https://github.com/advisories/GHSA-786j-gfwp-vhm5",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251629,
+          "name": "@intlify/core",
+          "dependency": "@intlify/core",
+          "title": "Vue I18n: sanitizeTranslatedHtml bypass via unterminated attribute values",
+          "url": "https://github.com/advisories/GHSA-9qc3-h48f-7h96",
+          "severity": "high",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        }
+      ],
+      "effects": [],
+      "range": "<=11.4.13",
+      "nodes": [
+        "node_modules/@intlify/core"
+      ],
+      "fixAvailable": true
+    },
+    "@intlify/core-base": {
+      "name": "@intlify/core-base",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        "@intlify/message-compiler",
+        "@intlify/shared",
+        {
+          "source": 1243629,
+          "name": "@intlify/core-base",
+          "dependency": "@intlify/core-base",
+          "title": "Vue I18n: `escapeParameter` does not escape named values when the same call also passes a list",
+          "url": "https://github.com/advisories/GHSA-8rc2-428q-7ww3",
+          "severity": "low",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=9.0.0-beta.12 <11.4.14"
+        },
+        {
+          "source": 1243648,
+          "name": "@intlify/core-base",
+          "dependency": "@intlify/core-base",
+          "title": "Vue I18n: escapeParameter does not prevent XSS through srcdoc in translation messages",
+          "url": "https://github.com/advisories/GHSA-83rm-6c8r-g728",
+          "severity": "high",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251609,
+          "name": "@intlify/core-base",
+          "dependency": "@intlify/core-base",
+          "title": "Vue I18n: escapeParameter sanitizer leaves elements open, so a translation can change how the rest of an SSR page is parsed",
+          "url": "https://github.com/advisories/GHSA-786j-gfwp-vhm5",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251633,
+          "name": "@intlify/core-base",
+          "dependency": "@intlify/core-base",
+          "title": "Vue I18n: sanitizeTranslatedHtml bypass via unterminated attribute values",
+          "url": "https://github.com/advisories/GHSA-9qc3-h48f-7h96",
+          "severity": "high",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        }
+      ],
+      "effects": [
+        "@intlify/core"
+      ],
+      "range": "<=11.4.13",
+      "nodes": [
+        "node_modules/@intlify/core-base"
+      ],
+      "fixAvailable": true
+    },
+    "@intlify/message-compiler": {
+      "name": "@intlify/message-compiler",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        "@intlify/shared"
+      ],
+      "effects": [],
+      "range": "10.0.8 || 11.2.5",
+      "nodes": [
+        "node_modules/@intlify/message-compiler"
+      ],
+      "fixAvailable": true
+    },
+    "@intlify/shared": {
+      "name": "@intlify/shared",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1243636,
+          "name": "@intlify/shared",
+          "dependency": "@intlify/shared",
+          "title": "Vue I18n: escapeParameter does not prevent XSS through srcdoc in translation messages",
+          "url": "https://github.com/advisories/GHSA-83rm-6c8r-g728",
+          "severity": "high",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251597,
+          "name": "@intlify/shared",
+          "dependency": "@intlify/shared",
+          "title": "Vue I18n: escapeParameter sanitizer leaves elements open, so a translation can change how the rest of an SSR page is parsed",
+          "url": "https://github.com/advisories/GHSA-786j-gfwp-vhm5",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251621,
+          "name": "@intlify/shared",
+          "dependency": "@intlify/shared",
+          "title": "Vue I18n: sanitizeTranslatedHtml bypass via unterminated attribute values",
+          "url": "https://github.com/advisories/GHSA-9qc3-h48f-7h96",
+          "severity": "high",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        }
+      ],
+      "effects": [
+        "@intlify/core",
+        "@intlify/core-base",
+        "@intlify/message-compiler",
+        "vue-i18n"
+      ],
+      "range": "10.0.8",
+      "nodes": [
+        "node_modules/@intlify/shared"
+      ],
+      "fixAvailable": true
+    },
+    "@nuxt/devtools": {
+      "name": "@nuxt/devtools",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1137074,
+          "name": "@nuxt/devtools",
+          "dependency": "@nuxt/devtools",
+          "title": "Unauthenticated Nuxt DevTools RPC allows arbitrary command execution on the developer's host",
+          "url": "https://github.com/advisories/GHSA-279x-mwfv-vcqv",
+          "severity": "critical",
+          "cwe": [
+            "CWE-94",
+            "CWE-306"
+          ],
+          "cvss": {
+            "score": 9.6,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:H"
+          },
+          "range": "<3.3.1"
+        },
+        "simple-git"
+      ],
+      "effects": [
+        "nuxt"
+      ],
+      "range": "<=3.4.2",
+      "nodes": [
+        "node_modules/@nuxt/devtools"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "@nuxt/nitro-server": {
+      "name": "@nuxt/nitro-server",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1122795,
+          "name": "@nuxt/nitro-server",
+          "dependency": "@nuxt/nitro-server",
+          "title": "Nuxt's route middleware is not enforced when rendering `.server.vue` pages via `/__nuxt_island/page_*`",
+          "url": "https://github.com/advisories/GHSA-hg3f-28rg-4jxj",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-284",
+            "CWE-288"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=4.2.0 <=4.4.5"
+        },
+        {
+          "source": 1122799,
+          "name": "@nuxt/nitro-server",
+          "dependency": "@nuxt/nitro-server",
+          "title": "Nuxt: `__nuxt_island` endpoint does not bind responses to request props, enabling shared-cache poisoning",
+          "url": "https://github.com/advisories/GHSA-g8wj-3cr3-6w7v",
+          "severity": "low",
+          "cwe": [
+            "CWE-79",
+            "CWE-349",
+            "CWE-444"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.2.0 <=4.4.5"
+        },
+        {
+          "source": 1242828,
+          "name": "@nuxt/nitro-server",
+          "dependency": "@nuxt/nitro-server",
+          "title": "Nuxt: Server-side route rules (`redirect`, `headers`, `proxy`, `ssr`) are skipped for case-variant paths when routing is case-insensitive",
+          "url": "https://github.com/advisories/GHSA-vjh5-4x84-xrqp",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-178",
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=4.2.0 <4.6.2"
+        },
+        {
+          "source": 1247434,
+          "name": "@nuxt/nitro-server",
+          "dependency": "@nuxt/nitro-server",
+          "title": "Nuxt: Incomplete fix for GHSA-6gq8-jgmh-3ffp: an encoded slash (`%2F`) in the request path bypasses route rules on catch-all page routes",
+          "url": "https://github.com/advisories/GHSA-f3x9-2chm-73c8",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-436",
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.2.0 <4.6.4"
+        }
+      ],
+      "effects": [
+        "nuxt"
+      ],
+      "range": "4.2.0 - 4.6.3",
+      "nodes": [
+        "node_modules/@nuxt/nitro-server"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "@nuxt/schema": {
+      "name": "@nuxt/schema",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1246688,
+          "name": "@nuxt/schema",
+          "dependency": "@nuxt/schema",
+          "title": "Nuxt dev server serves files from a parent directory with a stray lockfile or workspace file",
+          "url": "https://github.com/advisories/GHSA-mjrq-cffv-q4qc",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-552"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=3.5.0 <4.6.4"
+        }
+      ],
+      "effects": [
+        "nuxt"
+      ],
+      "range": "3.5.0 - 4.6.3",
+      "nodes": [
+        "node_modules/nuxt/node_modules/@nuxt/schema"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "@nuxt/test-utils": {
+      "name": "@nuxt/test-utils",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        "vitest"
+      ],
+      "effects": [],
+      "range": "3.19.2 - 3.23.0",
+      "nodes": [
+        "node_modules/@nuxt/test-utils"
+      ],
+      "fixAvailable": true
+    },
+    "@nuxt/ui": {
+      "name": "@nuxt/ui",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1136338,
+          "name": "@nuxt/ui",
+          "dependency": "@nuxt/ui",
+          "title": "@nuxt/ui: UAuthForm / UForm SSR markup omits `method`, leaking credentials via GET if submitted before hydration",
+          "url": "https://github.com/advisories/GHSA-gj2h-2fpw-fhv9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-200",
+            "CWE-598"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<4.8.1"
+        }
+      ],
+      "effects": [],
+      "range": "<4.8.1",
+      "nodes": [
+        "node_modules/@nuxt/ui"
+      ],
+      "fixAvailable": true
+    },
+    "@nuxt/vite-builder": {
+      "name": "@nuxt/vite-builder",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1244029,
+          "name": "@nuxt/vite-builder",
+          "dependency": "@nuxt/vite-builder",
+          "title": "Nuxt dev server exposes private runtime config through the Nitro dev bundle",
+          "url": "https://github.com/advisories/GHSA-648h-gw55-m2g7",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-200",
+            "CWE-538",
+            "CWE-552"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=3.0.0 <4.6.3"
+        },
+        "cssnano",
+        "nuxt"
+      ],
+      "effects": [
+        "nuxt"
+      ],
+      "range": "3.0.0 - 4.6.2",
+      "nodes": [
+        "node_modules/@nuxt/vite-builder"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "@simple-git/argv-parser": {
+      "name": "@simple-git/argv-parser",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1241198,
+          "name": "@simple-git/argv-parser",
+          "dependency": "@simple-git/argv-parser",
+          "title": "simple-git: `VISUAL` editor environment variable is omitted from unsafe editor detection",
+          "url": "https://github.com/advisories/GHSA-v5rq-49vh-5v5c",
+          "severity": "critical",
+          "cwe": [
+            "CWE-78",
+            "CWE-184"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<2.0.1"
+        }
+      ],
+      "effects": [
+        "simple-git"
+      ],
+      "range": "<2.0.1",
+      "nodes": [
+        "node_modules/@simple-git/argv-parser"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "@vitest/coverage-v8": {
+      "name": "@vitest/coverage-v8",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        "vitest"
+      ],
+      "effects": [],
+      "range": "2.1.0-beta.1 - 4.1.10",
+      "nodes": [
+        "node_modules/@vitest/coverage-v8"
+      ],
+      "fixAvailable": {
+        "name": "@vitest/coverage-v8",
+        "version": "5.1.2",
+        "isSemVerMajor": true
+      }
+    },
+    "@vitest/mocker": {
+      "name": "@vitest/mocker",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1193684,
+          "name": "@vitest/mocker",
+          "dependency": "@vitest/mocker",
+          "title": "Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock",
+          "url": "https://github.com/advisories/GHSA-82fw-gwwq-j7x9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-22"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=2.1.0 <4.1.11"
+        },
+        {
+          "source": 1242767,
+          "name": "@vitest/mocker",
+          "dependency": "@vitest/mocker",
+          "title": "Vitest: Code injection via unauthenticated manual mock registration",
+          "url": "https://github.com/advisories/GHSA-qxg6-89mg-rqv8",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-94",
+            "CWE-116",
+            "CWE-306"
+          ],
+          "cvss": {
+            "score": 4.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": ">=2.1.0-beta.7 <4.1.12"
+        }
+      ],
+      "effects": [
+        "vitest"
+      ],
+      "range": "<=4.1.11",
+      "nodes": [
+        "node_modules/@vitest/mocker"
+      ],
+      "fixAvailable": {
+        "name": "vitest",
+        "version": "5.1.2",
+        "isSemVerMajor": true
+      }
+    },
+    "css-select": {
+      "name": "css-select",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        "css-what"
+      ],
+      "effects": [
+        "svgo"
+      ],
+      "range": "2.1.0 - 6.0.0",
+      "nodes": [
+        "node_modules/css-select"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "css-what": {
+      "name": "css-what",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1252497,
+          "name": "css-what",
+          "dependency": "css-what",
+          "title": "css-what accepts and re-emits raw CSS structural delimiters in selectors (scope-escape / CSS injection in consumers)",
+          "url": "https://github.com/advisories/GHSA-4x64-245j-54h4",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N"
+          },
+          "range": ">=3.0.0 <8.1.0"
+        },
+        {
+          "source": 1252498,
+          "name": "css-what",
+          "dependency": "css-what",
+          "title": "css-what: Deeply nested selectors overflow the parser call stack",
+          "url": "https://github.com/advisories/GHSA-2xp8-p559-r942",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-674"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": ">=2.0.0 <8.1.0"
+        },
+        {
+          "source": 1252499,
+          "name": "css-what",
+          "dependency": "css-what",
+          "title": "css-what: Serializing deeply nested selector ASTs exhausts the call stack",
+          "url": "https://github.com/advisories/GHSA-9j36-46c5-8qff",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-674"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+          },
+          "range": ">=3.0.0 <8.1.0"
+        }
+      ],
+      "effects": [
+        "css-select",
+        "svgo"
+      ],
+      "range": "2.0.0 - 8.0.0",
+      "nodes": [
+        "node_modules/css-what"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "cssnano": {
+      "name": "cssnano",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        "cssnano-preset-default"
+      ],
+      "effects": [
+        "@nuxt/vite-builder"
+      ],
+      "range": "4.0.0-nightly.2020.1.9 - 4.0.0-rc.2 || 6.0.2 - 8.0.10",
+      "nodes": [
+        "node_modules/cssnano"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "cssnano-preset-default": {
+      "name": "cssnano-preset-default",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        "postcss-svgo"
+      ],
+      "effects": [
+        "cssnano"
+      ],
+      "range": "<=4.0.0-rc.2 || 6.0.2 - 9.7.0",
+      "nodes": [
+        "node_modules/cssnano-preset-default"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "nuxt": {
+      "name": "nuxt",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        "@nuxt/devtools",
+        "@nuxt/nitro-server",
+        "@nuxt/schema",
+        "@nuxt/vite-builder",
+        {
+          "source": 1120818,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Dev server discloses project absolute path and persistent workspace UUID via `/.well-known/appspecific/com.chrome.devtools.json`",
+          "url": "https://github.com/advisories/GHSA-rq7w-g337-39qq",
+          "severity": "low",
+          "cwe": [
+            "CWE-200"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=4.0.0-alpha.1 <4.4.7"
+        },
+        {
+          "source": 1120907,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Route-rule middleware bypass via case-sensitivity mismatch between vue-router and the routeRules matcher",
+          "url": "https://github.com/advisories/GHSA-mm7m-92g8-7m47",
+          "severity": "high",
+          "cwe": [
+            "CWE-178",
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=4.0.0 <4.4.7"
+        },
+        {
+          "source": 1122794,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt's route middleware is not enforced when rendering `.server.vue` pages via `/__nuxt_island/page_*`",
+          "url": "https://github.com/advisories/GHSA-hg3f-28rg-4jxj",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-284",
+            "CWE-288"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=4.0.0-alpha.1 <=4.4.5"
+        },
+        {
+          "source": 1122801,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: `__nuxt_island` endpoint does not bind responses to request props, enabling shared-cache poisoning",
+          "url": "https://github.com/advisories/GHSA-g8wj-3cr3-6w7v",
+          "severity": "low",
+          "cwe": [
+            "CWE-79",
+            "CWE-349",
+            "CWE-444"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.0.0-alpha.1 <=4.4.5"
+        },
+        {
+          "source": 1122807,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Reflected XSS in `navigateTo()` external redirect",
+          "url": "https://github.com/advisories/GHSA-fx6j-w5w5-h468",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-83"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.0.0-alpha.1 <=4.4.5"
+        },
+        {
+          "source": 1137044,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Unauthenticated out-of-memory crash via unbounded v-for expansion in island rendering",
+          "url": "https://github.com/advisories/GHSA-hxcr-hm88-mpq6",
+          "severity": "high",
+          "cwe": [
+            "CWE-400",
+            "CWE-770",
+            "CWE-789",
+            "CWE-1284"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=4.0.0 <4.5.1"
+        },
+        {
+          "source": 1137076,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Unauthorized Component Instantiation via Server Island Props",
+          "url": "https://github.com/advisories/GHSA-48hr-524c-v5w3",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-20"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.0.0 <4.5.1"
+        },
+        {
+          "source": 1137077,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt runtime payload cache discloses another user's SSR data across users and to unauthenticated clients",
+          "url": "https://github.com/advisories/GHSA-wm8w-6qjm-cv43",
+          "severity": "high",
+          "cwe": [
+            "CWE-524",
+            "CWE-862"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=4.4.0 <=4.5.0"
+        },
+        {
+          "source": 1137079,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Unauthenticated CPU exhaustion parsing and hashing the Nuxt island endpoint body before hash validation",
+          "url": "https://github.com/advisories/GHSA-9pgf-384g-p7mv",
+          "severity": "high",
+          "cwe": [
+            "CWE-407",
+            "CWE-770"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+          },
+          "range": ">=4.0.0 <4.5.1"
+        },
+        {
+          "source": 1137213,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Server-Side Remote Code Execution via Runtime Template Injection in Nuxt Server Island Props",
+          "url": "https://github.com/advisories/GHSA-9473-5f9j-94wq",
+          "severity": "high",
+          "cwe": [
+            "CWE-74",
+            "CWE-94"
+          ],
+          "cvss": {
+            "score": 8.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": ">=4.0.0 <4.5.1"
+        },
+        {
+          "source": 1144960,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Reflected XSS in `<NuxtLink>` via unsanitised `javascript:` or `data:` URL",
+          "url": "https://github.com/advisories/GHSA-934w-87qh-qr26",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-83"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=4.0.0 <4.4.7"
+        },
+        {
+          "source": 1193967,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Cross-site scripting via <NoScript> slot content in Nuxt's head components",
+          "url": "https://github.com/advisories/GHSA-m3q2-p4fw-w38m",
+          "severity": "low",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=4.0.0 <4.4.7"
+        },
+        {
+          "source": 1239039,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: URL-handling weaknesses in `navigateTo` and `reloadNuxtApp`: SSR open redirect, client-side script execution via the `open` option, and protocol-relative bypass in `reloadNuxtApp`",
+          "url": "https://github.com/advisories/GHSA-c9cv-mq2m-ppp3",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-601"
+          ],
+          "cvss": {
+            "score": 6.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": ">=4.0.0 <4.4.7"
+        },
+        {
+          "source": 1239535,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt dev server vite-node IPC socket is world-connectable on Linux",
+          "url": "https://github.com/advisories/GHSA-534h-c3cw-v3h9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-276"
+          ],
+          "cvss": {
+            "score": 5.5,
+            "vectorString": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=4.0.0 <4.4.7"
+        },
+        {
+          "source": 1242830,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Server-side route rules (`redirect`, `headers`, `proxy`, `ssr`) are skipped for case-variant paths when routing is case-insensitive",
+          "url": "https://github.com/advisories/GHSA-vjh5-4x84-xrqp",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-178",
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=4.0.0 <4.6.2"
+        },
+        {
+          "source": 1242831,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt server islands render `useHeadSafe` input without sanitisation",
+          "url": "https://github.com/advisories/GHSA-xfq5-w38q-pc2x",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:C/C:L/I:L/A:N"
+          },
+          "range": ">=3.13.0 <4.6.2"
+        },
+        {
+          "source": 1242832,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Incomplete fix for GHSA-934w-87qh-qr26: a `javascript:` URL prefixed with an ASCII control character executes from `<NuxtLink>` when `pages` is disabled",
+          "url": "https://github.com/advisories/GHSA-jjm6-p2m9-9w4x",
+          "severity": "low",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<4.6.0"
+        },
+        {
+          "source": 1242834,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Route rules are matched against the raw request path, so a percent-encoded segment can bypass `appMiddleware` on dynamic and catch-all routes",
+          "url": "https://github.com/advisories/GHSA-6gq8-jgmh-3ffp",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-436",
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.0.0 <4.4.4"
+        },
+        {
+          "source": 1247426,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt exposes the message and data of unhandled errors thrown during server rendering",
+          "url": "https://github.com/advisories/GHSA-96x6-fvhx-49hg",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-209"
+          ],
+          "cvss": {
+            "score": 5.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+          },
+          "range": ">=4.0.0 <4.6.4"
+        },
+        {
+          "source": 1247436,
+          "name": "nuxt",
+          "dependency": "nuxt",
+          "title": "Nuxt: Incomplete fix for GHSA-6gq8-jgmh-3ffp: an encoded slash (`%2F`) in the request path bypasses route rules on catch-all page routes",
+          "url": "https://github.com/advisories/GHSA-f3x9-2chm-73c8",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-436",
+            "CWE-863"
+          ],
+          "cvss": {
+            "score": 6.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N"
+          },
+          "range": ">=4.0.0 <4.6.4"
+        }
+      ],
+      "effects": [
+        "@nuxt/vite-builder"
+      ],
+      "range": "<=4.6.3",
+      "nodes": [
+        "node_modules/nuxt"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "postcss-svgo": {
+      "name": "postcss-svgo",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        "svgo"
+      ],
+      "effects": [
+        "cssnano-preset-default"
+      ],
+      "range": ">=6.0.1",
+      "nodes": [
+        "node_modules/postcss-svgo"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "simple-git": {
+      "name": "simple-git",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        "@simple-git/argv-parser",
+        {
+          "source": 1241199,
+          "name": "simple-git",
+          "dependency": "simple-git",
+          "title": "simple-git unsafe-operation guard does not block trailer command configuration",
+          "url": "https://github.com/advisories/GHSA-x6jw-m9v5-85vh",
+          "severity": "critical",
+          "cwe": [
+            "CWE-78",
+            "CWE-184"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=3.15.0 <4.0.1"
+        },
+        {
+          "source": 1241200,
+          "name": "simple-git",
+          "dependency": "simple-git",
+          "title": "simple-git allows command execution through unblocked Git configuration includes",
+          "url": "https://github.com/advisories/GHSA-g4wm-2vf7-vfgr",
+          "severity": "high",
+          "cwe": [
+            "CWE-77",
+            "CWE-78"
+          ],
+          "cvss": {
+            "score": 8.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": "<=3.36.0"
+        },
+        {
+          "source": 1244059,
+          "name": "simple-git",
+          "dependency": "simple-git",
+          "title": "simple-git: unsafe-operations plugin bypass via git long-option abbreviation (--receive-p/--exe) -> command execution (residual of CVE-2026-28291)",
+          "url": "https://github.com/advisories/GHSA-858h-whjf-mvg5",
+          "severity": "high",
+          "cwe": [
+            "CWE-77",
+            "CWE-88"
+          ],
+          "cvss": {
+            "score": 8.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": "<=3.36.0"
+        }
+      ],
+      "effects": [
+        "@nuxt/devtools"
+      ],
+      "range": "<=4.0.1",
+      "nodes": [
+        "node_modules/simple-git"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "svgo": {
+      "name": "svgo",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        "css-select",
+        "css-what"
+      ],
+      "effects": [
+        "postcss-svgo"
+      ],
+      "range": ">=2.0.0",
+      "nodes": [
+        "node_modules/svgo"
+      ],
+      "fixAvailable": {
+        "name": "nuxt",
+        "version": "4.7.1",
+        "isSemVerMajor": false
+      }
+    },
+    "tinypool": {
+      "name": "tinypool",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1241260,
+          "name": "tinypool",
+          "dependency": "tinypool",
+          "title": "Tinypool: Prototype Pollution gadget in worker options leads to Remote Code Execution",
+          "url": "https://github.com/advisories/GHSA-5gmw-xhrv-c9v3",
+          "severity": "critical",
+          "cwe": [
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<=2.1.0"
+        },
+        {
+          "source": 1241261,
+          "name": "tinypool",
+          "dependency": "tinypool",
+          "title": "Tinypool: Prototype Pollution Gadget to RCE in run() options",
+          "url": "https://github.com/advisories/GHSA-85c8-ppgw-ccpr",
+          "severity": "critical",
+          "cwe": [
+            "CWE-94",
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": "<2.1.2"
+        }
+      ],
+      "effects": [
+        "vitest"
+      ],
+      "range": "<=2.1.1",
+      "nodes": [
+        "node_modules/tinypool"
+      ],
+      "fixAvailable": {
+        "name": "vitest",
+        "version": "5.1.2",
+        "isSemVerMajor": true
+      }
+    },
+    "vitest": {
+      "name": "vitest",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        "@vitest/mocker",
+        {
+          "source": 1193683,
+          "name": "vitest",
+          "dependency": "vitest",
+          "title": "Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock",
+          "url": "https://github.com/advisories/GHSA-82fw-gwwq-j7x9",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-22"
+          ],
+          "cvss": {
+            "score": 5.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+          },
+          "range": ">=2.1.0 <4.1.11"
+        },
+        "tinypool"
+      ],
+      "effects": [
+        "@nuxt/test-utils",
+        "@vitest/coverage-v8"
+      ],
+      "range": "0.0.95 - 4.1.10",
+      "nodes": [
+        "node_modules/vitest"
+      ],
+      "fixAvailable": {
+        "name": "vitest",
+        "version": "5.1.2",
+        "isSemVerMajor": true
+      }
+    },
+    "vue-i18n": {
+      "name": "vue-i18n",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        "@intlify/core-base",
+        "@intlify/shared",
+        {
+          "source": 1243633,
+          "name": "vue-i18n",
+          "dependency": "vue-i18n",
+          "title": "Vue I18n: `escapeParameter` does not escape named values when the same call also passes a list",
+          "url": "https://github.com/advisories/GHSA-8rc2-428q-7ww3",
+          "severity": "low",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 0,
+            "vectorString": null
+          },
+          "range": ">=9.0.0-beta.5 <11.4.14"
+        },
+        {
+          "source": 1243656,
+          "name": "vue-i18n",
+          "dependency": "vue-i18n",
+          "title": "Vue I18n: escapeParameter does not prevent XSS through srcdoc in translation messages",
+          "url": "https://github.com/advisories/GHSA-83rm-6c8r-g728",
+          "severity": "high",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251617,
+          "name": "vue-i18n",
+          "dependency": "vue-i18n",
+          "title": "Vue I18n: escapeParameter sanitizer leaves elements open, so a translation can change how the rest of an SSR page is parsed",
+          "url": "https://github.com/advisories/GHSA-786j-gfwp-vhm5",
+          "severity": "moderate",
+          "cwe": [
+            "CWE-79",
+            "CWE-116"
+          ],
+          "cvss": {
+            "score": 5.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1251641,
+          "name": "vue-i18n",
+          "dependency": "vue-i18n",
+          "title": "Vue I18n: sanitizeTranslatedHtml bypass via unterminated attribute values",
+          "url": "https://github.com/advisories/GHSA-9qc3-h48f-7h96",
+          "severity": "high",
+          "cwe": [
+            "CWE-79"
+          ],
+          "cvss": {
+            "score": 7.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N"
+          },
+          "range": "=10.0.8"
+        },
+        {
+          "source": 1253075,
+          "name": "vue-i18n",
+          "dependency": "vue-i18n",
+          "title": "Vue I18n: Prototype Pollution via the `locale` argument of `mergeLocaleMessage`, `mergeDateTimeFormat` and `mergeNumberFormat`",
+          "url": "https://github.com/advisories/GHSA-mp7h-j8pr-w35w",
+          "severity": "high",
+          "cwe": [
+            "CWE-915",
+            "CWE-1321"
+          ],
+          "cvss": {
+            "score": 7.3,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L"
+          },
+          "range": ">=7.0.0 <=11.4.13"
+        }
+      ],
+      "effects": [],
+      "range": "7.0.0 - 11.4.13",
+      "nodes": [
+        "node_modules/vue-i18n"
+      ],
+      "fixAvailable": true
+    }
+  }
+}

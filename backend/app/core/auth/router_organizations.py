@@ -528,7 +528,10 @@ async def list_organization_exchange_rates(
             await db.execute(
                 select(OrganizationExchangeRateHistory)
                 .where(filter_clause)
-                .order_by(OrganizationExchangeRateHistory.effective_from.desc())
+                .order_by(
+                    OrganizationExchangeRateHistory.effective_from.desc(),
+                    OrganizationExchangeRateHistory.id.desc(),
+                )
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )

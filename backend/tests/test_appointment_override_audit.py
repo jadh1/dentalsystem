@@ -184,9 +184,7 @@ async def test_override_on_reschedule_lands_in_the_activity_journal(
     payload = entry.payload
     assert payload["rescheduled"] is True
     assert payload["outside_hours_override"] is True
-    assert (
-        payload["override_reason"] == "Clinic closing early; patient agreed to an earlier slot."
-    )
+    assert payload["override_reason"] == "Clinic closing early; patient agreed to an earlier slot."
 
     # The original create entry is untouched — this is a second, separate
     # entry, not a mutation of the first.

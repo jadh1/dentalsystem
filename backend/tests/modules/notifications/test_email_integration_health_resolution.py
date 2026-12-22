@@ -55,7 +55,9 @@ async def _clinic_smtp(db: AsyncSession, clinic_id, **overrides) -> ClinicSmtpSe
     return row
 
 
-async def _org_settings(db: AsyncSession, organization_id, **overrides) -> OrganizationEmailSettings:
+async def _org_settings(
+    db: AsyncSession, organization_id, **overrides
+) -> OrganizationEmailSettings:
     row = OrganizationEmailSettings(organization_id=organization_id, **overrides)
     db.add(row)
     await db.flush()

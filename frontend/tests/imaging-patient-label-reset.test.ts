@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // GitHub #141: a fresh patient search could replace `patientOptions` with
@@ -8,9 +7,12 @@ import { describe, expect, it } from 'vitest'
 // no item matches it. The fix keeps the selected label in its own ref,
 // always present in the rendered `items`, independent of the live search.
 
+// Mirrors vitest.config.ts's own moduleLayersPath resolution — see
+// dropdown-explicit-unset-state.test.ts's identical comment for why this
+// isn't fileURLToPath(new URL(..., import.meta.url)) anymore.
 const moduleLayersPath = existsSync('/module_layers')
   ? '/module_layers'
-  : fileURLToPath(new URL('../../backend/app/modules', import.meta.url))
+  : `${process.cwd()}/../backend/app/modules`
 
 const source = readFileSync(
   `${moduleLayersPath}/imaging_viewer/frontend/pages/imaging/index.vue`,

@@ -238,6 +238,7 @@ async def test_update_clinic_currency_rejects_invalid_iso(
 # real accounting basis for).
 # ---------------------------------------------------------------------------
 
+
 async def _org_clinic_setup(
     db: AsyncSession, secondary_currency: str | None = "LBP"
 ) -> tuple[dict[str, str], Clinic]:

@@ -38,9 +38,7 @@ async def copilot_integration_health(db: AsyncSession, clinic_id: UUID) -> Integ
     else:
         spec = get_provider_spec(settings.provider)
         configured = (
-            (not spec.needs_api_key)
-            or bool(get_configured_api_key(spec))
-            or settings.has_api_key
+            (not spec.needs_api_key) or bool(get_configured_api_key(spec)) or settings.has_api_key
         )
     # provider_usage_* only means anything for OpenRouter (the live /key
     # check) — for a direct openai/anthropic key it stays perpetually

@@ -248,6 +248,12 @@ async def test_refund_settlement_converts_base_amount_to_the_payments_own_curren
     assert r.status_code == 201, r.text
     assert r.json()["data"][0]["status"] == "executed"
 
+    # GitHub #378: the shared-session `client` fixture can leave `payment`'s
+    # `.refunds` collection cached from an earlier load, stale relative to
+    # the refund just inserted by the settlement call above (conftest.py's
+    # own documented caveat for this fixture — same established idiom as
+    # test_remove_budget_item and others).
+    db_session.expire_all()
     refunds = (
         await client.get(f"/api/v1/payments/{payment['id']}/refunds", headers=ctx["headers"])
     ).json()["data"]
@@ -290,6 +296,8 @@ async def test_pending_settlement_execution_converts_base_amount_to_the_payments
     )
     assert execute.status_code == 200, execute.text
 
+    # GitHub #378: see the matching comment in the 'refund' test above.
+    db_session.expire_all()
     refunds = (
         await client.get(f"/api/v1/payments/{payment['id']}/refunds", headers=ctx["headers"])
     ).json()["data"]

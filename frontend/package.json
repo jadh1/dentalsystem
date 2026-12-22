@@ -20,7 +20,8 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "audit:licenses": "npx --yes license-checker --production --json | node scripts/audit-licenses.mjs"
+    "audit:licenses": "npx --yes license-checker --production --json | node scripts/audit-licenses.mjs",
+    "knip": "knip"
   },
   "dependencies": {
     "@fontsource-variable/cairo": "^5.3.0",
@@ -47,6 +48,7 @@
     "@vue/test-utils": "^2.4.6",
     "eslint": "^10.0.3",
     "happy-dom": "^21.0.4",
+    "knip": "6.57.0",
     "typescript": "^5.9.3",
     "vitest": "^3.1.0",
     "vue-tsc": "^3.2.5"
@@ -61,6 +63,7 @@
     "minimatch": "^11.0.10",
     "esbuild": "^0.28.2",
     "@nuxt/devtools": "3.2.4",
-    "@nuxt/devtools-kit": "3.2.4"
+    "@nuxt/devtools-kit": "3.2.4",
+    "parse5": "^8.1.1"
   }
 }

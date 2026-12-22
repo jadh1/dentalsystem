@@ -18,10 +18,19 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import html
 import json
 from pathlib import Path
 from string import Template
 from typing import Any
+
+
+def esc(value: Any) -> str:
+    """Escapes any value that may originate from a test name, issue title,
+    evidence path, or error message before it is interpolated into HTML —
+    every one of those is untrusted content (a test file, a GitHub issue
+    title, a scanner's own message), never a trusted literal."""
+    return html.escape(str(value))
 
 
 def load_execution_files(paths: list[Path]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -164,8 +173,10 @@ PAGE_TEMPLATE = """<!doctype html>
     <div class="tile skip"><span class="n">$skipped</span><span class="l">Skipped</span></div>
   </div>
 
-  <h2>Suite breakdown (latest run)</h2>
-  $suite_cards
+  $test_section
+  $security_section
+  $typecheck_section
+  $infra_failures_section
 
   <h2>Execution history ($num_runs run$plural)</h2>
   $history_table
@@ -187,7 +198,7 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         return f"""
         <details class="suite-card">
           <summary class="suite-head">
-            <h3>{name} &mdash; NOT EXECUTED</h3>
+            <h3>{esc(name)} &mdash; NOT EXECUTED</h3>
             <span class="chip mute">not executed</span>
           </summary>
           <div class="empty-state">No report was provided for this suite in this run — it did not run, or its job failed before producing one. This is not the same as zero failures.</div>
@@ -197,10 +208,10 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         return f"""
         <details class="suite-card" open>
           <summary class="suite-head">
-            <h3>{name} &mdash; REPORT UNREADABLE</h3>
+            <h3>{esc(name)} &mdash; REPORT UNREADABLE</h3>
             <span class="chip crit">error</span>
           </summary>
-          <div class="empty-state">{suite.get("error", "unknown error")}</div>
+          <div class="empty-state">{esc(suite.get("error", "unknown error"))}</div>
         </details>
         """
 
@@ -215,7 +226,7 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         return f"""
         <details class="suite-card">
           <summary class="suite-head">
-            <h3>{name} &mdash; ran, 0 tests recorded</h3>
+            <h3>{esc(name)} &mdash; ran, 0 tests recorded</h3>
             <span class="chip mute">empty</span>
           </summary>
           <div class="empty-state">The suite's report was found and parsed successfully but contained no test records.</div>
@@ -238,7 +249,7 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
         chip = '<span class="chip good">passing</span>'
     errors_banner = ""
     if errors:
-        items = "".join(f"<li>{e}</li>" for e in errors)
+        items = "".join(f"<li>{esc(e)}</li>" for e in errors)
         errors_banner = (
             f'<div class="banner crit"><b>{len(errors)} runner-level error(s)</b> — '
             f"outside any individual test; the counts above only reflect tests that "
@@ -248,13 +259,15 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
     for t in suite.get("tests", []):
         evidence = t.get("evidence") or []
         evidence_html = (
-            "".join(f'<div class="evidence">{e}</div>' for e in evidence) if evidence else "&mdash;"
+            "".join(f'<div class="evidence">{esc(e)}</div>' for e in evidence)
+            if evidence
+            else "&mdash;"
         )
         retries = t.get("retries", 0)
         retry_note = f' <span class="chip mute">retried {retries}x</span>' if retries else ""
         rows.append(
-            f'<tr><td><span class="status-dot {t["status"]}"></span>{t["name"]}{retry_note}</td>'
-            f'<td>{t["status"]}</td><td>{t.get("duration_s", 0):.2f}s</td>'
+            f'<tr><td><span class="status-dot {esc(t["status"])}"></span>{esc(t["name"])}{retry_note}</td>'
+            f'<td>{esc(t["status"])}</td><td>{t.get("duration_s", 0):.2f}s</td>'
             f"<td>{evidence_html}</td></tr>"
         )
     table = (
@@ -266,13 +279,78 @@ def render_suite_card(name: str, suite: dict[str, Any]) -> str:
     return f"""
     <details class="suite-card" open>
       <summary class="suite-head">
-        <h3>{name} &mdash; {passed}/{total} passed, {failed} failed, {skipped} skipped</h3>
+        <h3>{esc(name)} &mdash; {passed}/{total} passed, {failed} failed, {skipped} skipped</h3>
         {chip}
       </summary>
       {errors_banner}
       {table}
     </details>
     """
+
+
+def render_test_section(suites: dict[str, Any]) -> str:
+    """Suites in the "test" domain — pass/fail execution statistics,
+    including axe-core a11y (still a pass/fail test assertion via
+    Playwright, not a fourth parallel domain)."""
+    cards = "".join(
+        render_suite_card(name, suite) for name, suite in suites.items() if suite.get("category") == "test"
+    )
+    if not cards:
+        return ""
+    return f"<h2>Test Execution</h2>{cards}"
+
+
+def render_security_section(suites: dict[str, Any]) -> str:
+    """Suites in the "security" domain — SARIF findings (Semgrep, Trivy)."""
+    cards = "".join(
+        render_suite_card(name, suite)
+        for name, suite in suites.items()
+        if suite.get("category") == "security"
+    )
+    if not cards:
+        return ""
+    return f"<h2>Security Findings</h2>{cards}"
+
+
+def render_typecheck_section(suites: dict[str, Any]) -> str:
+    """Suites in the "typecheck" domain — Pyright diagnostics."""
+    cards = "".join(
+        render_suite_card(name, suite)
+        for name, suite in suites.items()
+        if suite.get("category") == "typecheck"
+    )
+    if not cards:
+        return ""
+    return f"<h2>Type Diagnostics</h2>{cards}"
+
+
+def render_infra_failures_section(suites: dict[str, Any]) -> str:
+    """Cross-cutting view: any suite, from any domain, whose own execution
+    broke (`not_executed`/`error`) — not a fifth parallel domain, a filter
+    across the other three. A successful dashboard build must never be
+    read as proof the underlying tests passed: this section exists so a
+    suite that silently never ran, or whose report was unreadable, stays
+    visible even if a reader only skims the three domain sections above."""
+    broken = {
+        name: suite for name, suite in suites.items() if suite.get("status") in ("not_executed", "error")
+    }
+    if not broken:
+        return ""
+    rows = []
+    for name, suite in broken.items():
+        status = suite.get("status")
+        detail = esc(suite.get("error", "")) if status == "error" else "no report was produced"
+        rows.append(
+            f"<tr><td>{esc(name)}</td><td>{esc(suite.get('category', '?'))}</td>"
+            f"<td>{esc(status)}</td><td>{detail}</td></tr>"
+        )
+    return (
+        "<h2>Infrastructure Failures</h2>"
+        '<div class="banner crit">These suites never produced usable results this run — '
+        "absence here is not the same as a clean pass.</div>"
+        '<table><thead><tr><th>Suite</th><th>Category</th><th>Status</th><th>Detail</th></tr></thead>'
+        f"<tbody>{''.join(rows)}</tbody></table>"
+    )
 
 
 def render_history_table(runs: list[dict[str, Any]]) -> str:
@@ -282,7 +360,7 @@ def render_history_table(runs: list[dict[str, Any]]) -> str:
     for r in runs:
         t = r["totals"]
         rows.append(
-            f"<tr><td>{r.get('run_id', '?')}</td><td><code>{str(r.get('commit', '?'))[:10]}</code></td>"
+            f"<tr><td>{esc(r.get('run_id', '?'))}</td><td><code>{esc(str(r.get('commit', '?'))[:10])}</code></td>"
             f"<td>{t.get('total', 0)}</td><td>{t.get('passed', 0)}</td>"
             f"<td>{t.get('failed', 0)}</td><td>{t.get('skipped', 0)}</td></tr>"
         )
@@ -294,15 +372,15 @@ def render_history_table(runs: list[dict[str, Any]]) -> str:
 
 def render_defects_section(defects: list[dict[str, Any]], defects_error: str | None) -> str:
     if defects_error:
-        return f'<h2>Defects</h2><div class="banner crit">Could not load defects: {defects_error}</div>'
+        return f'<h2>Defects</h2><div class="banner crit">Could not load defects: {esc(defects_error)}</div>'
     if not defects:
         return ""
     rows = []
     for d in defects:
-        labels = ", ".join(l.get("name", "") for l in d.get("labels", []))
+        labels = ", ".join(esc(l.get("name", "")) for l in d.get("labels", []))
         rows.append(
-            f"<tr><td>#{d.get('number')}</td><td>{d.get('title', '')}</td>"
-            f"<td>{d.get('state', '')}</td><td>{labels}</td></tr>"
+            f"<tr><td>#{esc(d.get('number'))}</td><td>{esc(d.get('title', ''))}</td>"
+            f"<td>{esc(d.get('state', ''))}</td><td>{labels}</td></tr>"
         )
     return (
         "<h2>Defects (DF backlog)</h2>"
@@ -332,7 +410,7 @@ def main() -> None:
     if not runs:
         error_banner = (
             '<div class="banner crit">No valid execution report could be loaded. '
-            + " ".join(load_errors)
+            + " ".join(esc(e) for e in load_errors)
             + "</div>"
         )
         html = Template(PAGE_TEMPLATE).substitute(
@@ -348,7 +426,10 @@ def main() -> None:
             passed=0,
             failed=0,
             skipped=0,
-            suite_cards='<div class="empty-state">No data.</div>',
+            test_section='<div class="empty-state">No data.</div>',
+            security_section="",
+            typecheck_section="",
+            infra_failures_section="",
             history_table="",
             plural="s",
             defects_section="",
@@ -362,25 +443,27 @@ def main() -> None:
     if load_errors:
         error_banner = (
             '<div class="banner">Some inputs could not be loaded and are excluded below: '
-            + "; ".join(load_errors)
+            + "; ".join(esc(e) for e in load_errors)
             + "</div>"
         )
 
     integrity_warnings = latest.get("integrity_warnings", [])
     integrity_banner = ""
     if integrity_warnings:
-        items = "".join(f"<li>{w}</li>" for w in integrity_warnings)
+        items = "".join(f"<li>{esc(w)}</li>" for w in integrity_warnings)
         integrity_banner = (
             f'<div class="banner crit"><b>{len(integrity_warnings)} data-integrity warning(s)</b> '
             f"— the totals below already account for these (each duplicate counted once), "
             f"but the underlying report generation should be fixed:<ul>{items}</ul></div>"
         )
 
-    suite_cards = "".join(
-        render_suite_card(name, suite) for name, suite in latest.get("suites", {}).items()
-    )
-    if not suite_cards:
-        suite_cards = '<div class="empty-state">The latest run recorded no suites.</div>'
+    suites = latest.get("suites", {})
+    test_section = render_test_section(suites)
+    security_section = render_security_section(suites)
+    typecheck_section = render_typecheck_section(suites)
+    infra_failures_section = render_infra_failures_section(suites)
+    if not (test_section or security_section or typecheck_section):
+        test_section = '<div class="empty-state">The latest run recorded no suites.</div>'
 
     totals = latest["totals"]
     html = Template(PAGE_TEMPLATE).substitute(
@@ -396,7 +479,10 @@ def main() -> None:
         passed=totals.get("passed", 0),
         failed=totals.get("failed", 0),
         skipped=totals.get("skipped", 0),
-        suite_cards=suite_cards,
+        test_section=test_section,
+        security_section=security_section,
+        typecheck_section=typecheck_section,
+        infra_failures_section=infra_failures_section,
         history_table=render_history_table(runs),
         plural="" if len(runs) == 1 else "s",
         defects_section=render_defects_section(defects, defects_error),

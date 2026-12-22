@@ -40,13 +40,15 @@ async def _setup(db_session: AsyncSession, client: AsyncClient, auth_headers: di
     )
     db_session.add(clinic)
     await db_session.flush()
-    db_session.add(
-        ClinicMembership(id=uuid4(), user_id=user_id, clinic_id=clinic.id, role="admin")
-    )
+    db_session.add(ClinicMembership(id=uuid4(), user_id=user_id, clinic_id=clinic.id, role="admin"))
 
     vat = VatType(
-        id=uuid4(), clinic_id=clinic.id, names={"es": "General", "en": "Standard"}, rate=21,
-        is_default=True, is_system=True,
+        id=uuid4(),
+        clinic_id=clinic.id,
+        names={"es": "General", "en": "Standard"},
+        rate=21,
+        is_default=True,
+        is_system=True,
     )
     db_session.add(vat)
     await db_session.flush()

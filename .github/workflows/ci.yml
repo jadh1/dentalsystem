@@ -52,7 +52,7 @@ jobs:
 
       - name: Scan backend image
         uses: aquasecurity/trivy-action@v0.36.0
-        continue-on-error: true
+        if: success() || failure()
         with:
           image-ref: dentalpin-backend:ci
           format: sarif
@@ -62,7 +62,7 @@ jobs:
 
       - name: Scan frontend image
         uses: aquasecurity/trivy-action@v0.36.0
-        continue-on-error: true
+        if: success() || failure()
         with:
           image-ref: dentalpin-frontend:ci
           format: sarif
@@ -70,9 +70,12 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: "0"
 
+      - name: Validate Trivy reports
+        if: always()
+        run: |
+          python -c 'import json; from pathlib import Path; files=[Path("trivy-backend.sarif"), Path("trivy-frontend.sarif")]; assert all(isinstance(json.loads(p.read_text())["runs"], list) for p in files)'
       - name: Upload Trivy SARIF reports
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v5
         with:
           name: trivy-sarif
@@ -93,7 +96,7 @@ jobs:
     # parses — flagged by a rule aimed at XML *parsing*; log lines naming
     # "password reset" without logging an actual secret value; and the
     # treatment_plan/service.py:1673-1682 ORDER BY f-string — investigated
-    # and closed as a false positive, docs/qa/semgrep-baseline-investigation.md:
+    # and closed as a false positive, docs/technical/qa-semgrep-baseline-investigation.md:
     # `order_by` is one of 5 hardcoded literals selected by an if/elif
     # chain, and the `tab` value it branches on is independently
     # allowlist-checked by the router before this code runs; no path from
@@ -113,7 +116,6 @@ jobs:
         run: pip install semgrep
 
       - name: Run semgrep
-        continue-on-error: true
         run: |
           semgrep \
             --config=p/python --config=p/typescript \
@@ -122,13 +124,66 @@ jobs:
             --sarif --output=semgrep.sarif \
             backend/app frontend/app
 
+      - name: Validate Semgrep report
+        if: always()
+        run: python -c 'import json; assert isinstance(json.load(open("semgrep.sarif"))["runs"], list)'
       - name: Upload SARIF
         if: always()
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: semgrep-sarif
           path: semgrep.sarif
+          retention-days: 14
+
+  typecheck-pyright:
+    # Task 10 (QA infrastructure program, P05): duplicates static-analysis.yml's
+    # own Pyright step so qa-report (this same workflow) can download its
+    # artifact directly via actions/download-artifact — a separate GitHub
+    # Actions *workflow* (which static-analysis.yml is, triggered by the
+    # same push/PR but as its own independent run) cannot be depended on by
+    # `needs:` or have its artifacts pulled by the plain same-run
+    # download-artifact action at all. Running it twice (here and in
+    # static-analysis.yml) is deliberate, not an oversight — keeping
+    # static-analysis.yml's own PR check untouched avoids disturbing an
+    # existing, separately-reviewed required/optional check while giving
+    # qa-report a same-run artifact to aggregate.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install locked backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.12.9
+          uv sync --locked --extra dev
+
+      - name: Install type checker
+        run: python -m pip install pyright==1.1.407
+
+      - name: Collect and validate type report
+        shell: bash
+        run: |
+          mkdir -p static-reports
+          status=0
+          pyright --pythonpath backend/.venv/bin/python backend/app --outputjson > static-reports/pyright.json || status=$?
+          echo "Pyright exit: $status" >> "$GITHUB_STEP_SUMMARY"
+          python -c 'import json; d=json.load(open("static-reports/pyright.json")); assert isinstance(d["generalDiagnostics"], list); assert isinstance(d["summary"]["errorCount"], int)'
+          case "$status" in
+            0|1) ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Upload Pyright JSON report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pyright-json-report
+          path: static-reports/pyright.json
           retention-days: 14
 
   python-lock-freshness:
@@ -247,6 +302,19 @@ jobs:
       MAILPIT_HOST: localhost
       MAILPIT_SMTP_PORT: "1025"
       MAILPIT_API_PORT: "8025"
+      # CopilotSettingsService.update() (service.py) eagerly rejects
+      # selecting a key-requiring provider when neither a deployment-wide
+      # key nor a request-supplied key exists — correct production
+      # behavior, confirmed by reading that method directly, not a test
+      # bug. test_integration_health.py's managed-OpenRouter tests
+      # deliberately select "openrouter" with no clinic key, relying on
+      # this deployment-wide key the same way real production does
+      # (module CLAUDE.md's "Architecture A"). This value is never used
+      # to make a real network call in these tests (copilot_integration_
+      # health only checks the string is non-empty) — same unreachable-
+      # stub convention as DATABASE_URL/SECRET_KEY above and the
+      # CrossHair step in static-analysis.yml.
+      OPENROUTER_API_KEY: ci-stub-key
       # Unique per-shard coverage data file — two matrix jobs never share a
       # workspace, but both artifact names and the combine step in
       # backend-test need them distinguishable before download.
@@ -290,6 +358,7 @@ jobs:
         # Informational only — no threshold gate yet (QA Assessment
         # Decision D7 is still open). backend-test combines both shards'
         # data files into one report.
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-data-shard-${{ matrix.shard }}
@@ -664,6 +733,35 @@ jobs:
       - name: Check for legacy branding
         run: python scripts/check_no_legacy_branding.py
 
+  script-policy:
+    # GitHub #384 §2: reject unapproved executable/script/tool additions.
+    # Only meaningful on pull_request - the baseline is read from the PR's
+    # own base SHA (already-merged, already-reviewed), never from the
+    # candidate branch's own copy of the allowlist, so a PR cannot
+    # self-approve a new script by editing scripts/qa/script_policy_
+    # allowlist.json in the same diff. See check_script_policy.py's own
+    # docstring and scripts/qa/tests/test_check_script_policy.py for the
+    # worked proof. A push directly to main/develop has already gone
+    # through this gate as part of the PR that produced it, so it isn't
+    # re-checked here.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Check script/tool policy against the PR base
+        run: |
+          python scripts/qa/check_script_policy.py \
+            --baseline-ref "${{ github.event.pull_request.base.sha }}" \
+            --candidate-ref "${{ github.event.pull_request.head.sha }}"
+
   docs-portal-build:
     # Smoke test: the VitePress documentation portal (ADR 0009) builds
     # cleanly. Runs on every PR — fast (under a minute) and surfaces
@@ -818,6 +916,7 @@ jobs:
         # A third run, deliberately plain (no coverage instrumentation) —
         # feeds the qa-report job below. Same "no run-once-report-twice
         # mode" constraint as the coverage step above.
+        if: always()
         working-directory: frontend
         continue-on-error: true
         run: npx vitest run --reporter=json --outputFile=vitest-report.json
@@ -1085,7 +1184,7 @@ jobs:
     # script's own docstring) and merges them into one execution.json,
     # entirely informational, never gating.
     if: always()
-    needs: [backend-test-shards, frontend-test, e2e]
+    needs: [backend-test-shards, frontend-test, e2e, trivy, semgrep, typecheck-pyright]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1120,6 +1219,27 @@ jobs:
           name: playwright-json-reports
           path: reports/
 
+      - name: Download Trivy SARIF reports
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: trivy-sarif
+          path: reports/
+
+      - name: Download Semgrep SARIF report
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: reports/
+
+      - name: Download Pyright JSON report
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: pyright-json-report
+          path: reports/
+
       - name: Install pytest for the aggregator's own regression tests
         run: pip install pytest
 
@@ -1139,6 +1259,9 @@ jobs:
             --vitest reports/vitest-report.json \
             --playwright reports/playwright-report-e2e.json \
             --accessibility reports/playwright-report-a11y.json \
+            --semgrep reports/semgrep.sarif \
+            --trivy reports/trivy-backend.sarif --trivy reports/trivy-frontend.sarif \
+            --pyright reports/pyright.json \
             --out execution.json
           cat execution.json
 
@@ -1150,26 +1273,45 @@ jobs:
           path: execution.json
           retention-days: 90
 
-      - name: Fetch DF defect backlog
-        # Informational panel only — a failure here must not break the
-        # dashboard render below; render_dashboard.py treats a missing
-        # defects.json as "no defects section" (not an error state).
-        continue-on-error: true
+      - name: Fetch complete DF defect backlog (paginated)
+        # GitHub #205/#203/#204: `gh issue list --limit 200` was a
+        # single-shot request — this repo already has 204+ issues, so 4+
+        # were silently missing from every QA dashboard, with no error.
+        # fetch_all_issues.py uses `gh api --paginate` (follows the REST
+        # Link header to every page) and never returns [] on a genuine
+        # execution failure (auth, rate-limit, network) — per the Global
+        # Constraints "never mask" rule, this step is NOT
+        # continue-on-error: a real fetch failure must fail it loudly.
+        # render_dashboard.py's own "defects.json missing" banner remains
+        # the fallback for the separate, legitimate case of this step
+        # never having run at all (e.g. a workflow_dispatch without
+        # `issues: read`).
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh issue list --state all --limit 200 \
-            --json number,title,state,labels > defects.json
+          python scripts/qa/fetch_all_issues.py --repo "${{ github.repository }}" --out defects.json
+          python -c 'import json; data=json.load(open("defects.json")); assert isinstance(data, list)'
+
+      - name: Reconcile defects (duplicates + evidence-based test-coverage cross-reference)
+        # The GitHub Issues REST API already returns the full `body`
+        # field on every item by default (confirmed live against this
+        # repo) — defects.json above already carries it, so this reuses
+        # that one fetch rather than requesting a second one.
+        run: |
+          python scripts/qa/reconcile_defects.py --defects defects.json --repo-root . --out defect-reconciliation.json
+          python -c 'import json; d=json.load(open("defect-reconciliation.json")); assert "evidence" in d'
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: defect-reconciliation
+          path: defect-reconciliation.json
+          retention-days: 90
 
       - name: Render QA dashboard
         run: |
-          if [ -f defects.json ]; then
-            python scripts/qa/render_dashboard.py --execution execution.json \
-              --defects defects.json --out qa-dashboard.html
-          else
-            python scripts/qa/render_dashboard.py --execution execution.json \
-              --out qa-dashboard.html
-          fi
+          python scripts/qa/render_dashboard.py --execution execution.json \
+            --defects defects.json --out qa-dashboard.html
 
       - name: Upload QA dashboard
         if: always()

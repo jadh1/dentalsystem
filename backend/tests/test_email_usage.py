@@ -78,12 +78,8 @@ async def test_template_test_sends_never_inflate_local_usage_counts(
     sent/failed usage counts without moving integration health at all."""
     since = datetime.now(UTC) - timedelta(days=1)
     await _message(db_session, test_clinic.id, test_patient.id, status="sent")
-    await _message(
-        db_session, test_clinic.id, test_patient.id, status="sent", is_test_send=True
-    )
-    await _message(
-        db_session, test_clinic.id, test_patient.id, status="failed", is_test_send=True
-    )
+    await _message(db_session, test_clinic.id, test_patient.id, status="sent", is_test_send=True)
+    await _message(db_session, test_clinic.id, test_patient.id, status="failed", is_test_send=True)
 
     summary = await get_local_email_usage(db_session, test_clinic.id, since)
 

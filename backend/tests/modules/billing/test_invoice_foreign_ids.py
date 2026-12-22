@@ -113,7 +113,12 @@ async def test_line_edit_rejects_another_clinics_vat_type_and_keeps_the_rate(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rate", ["0", "19.123", "99.999", "100"])
 async def test_invoice_line_snapshots_the_full_documented_vat_range(
-    client: AsyncClient, auth_headers, test_patient, test_clinic: Clinic, db_session: AsyncSession, rate: str
+    client: AsyncClient,
+    auth_headers,
+    test_patient,
+    test_clinic: Clinic,
+    db_session: AsyncSession,
+    rate: str,
 ) -> None:
     """GitHub #9 (DF-08, FIN-14 follow-up): InvoiceItem.vat_rate was
     Numeric(5, 3), the same narrow precision as VatType.rate — exactly

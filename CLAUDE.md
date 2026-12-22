@@ -633,6 +633,67 @@ For modules with `removable=True`, also cover the round-trip uninstall (see `doc
 
 ---
 
+## Engineering standard (GitHub #204) — mandatory for every change, human or Claude Code
+
+Every change — feature, repair, refactor, migration, or a change to tests themselves — must identify
+the business rule it protects, demonstrate the implementation satisfies it, and report remaining
+uncertainty honestly. This supersedes no existing convention above; it's the review discipline that
+wraps around them.
+
+**Before editing**: read this file, the affected module's own `CLAUDE.md`, and the linked issue.
+Record starting branch/SHA, what's already dirty, and which work belongs to someone else — preserve
+it. Trace the real path (request → permissions → clinic/patient ownership → service → transaction →
+events → background jobs → read models/reports) and identify the authoritative amount/date/
+currency/state at each boundary that applies.
+
+**Demonstrating a defect or a feature**: for a reproducible bug, the smallest regression test that
+fails on the pre-fix revision *for the reported reason* — a setup failure is not a reproduction.
+Compute expected values independently (a worked example, a conservation rule) — never by calling the
+same helper being tested. If a failure is intermittent or environment-specific, say so explicitly and
+keep it open rather than silently declaring it fixed.
+
+**Implementing the repair**: fix the root cause at the authoritative boundary; reuse the canonical
+service rather than duplicating financial/business rules in the frontend, exports, and backend
+separately. Validate ownership/permissions/state transitions server-side. Preserve historical
+snapshots and audit history — never silently rewrite patient or financial history.
+
+**Verification by risk** — minimum evidence for what the change touches:
+
+| Touches | Minimum evidence |
+|---|---|
+| Money, discounts, currency, taxes | Exact decimal examples at the real precision boundary, refunds/reversals, agreement across UI/ledger/reports/export, stored value re-read after `expire_all()` (never trust a cached ORM object as the real persisted value). |
+| Clinical records, treatment plans | Patient identity, allowed state transitions, partial completion, reversal, immutable history, matching billing effects. |
+| Scheduling, integrations | Clinic-local dates, conflicts, cancellation, retries, duplicate/out-of-order delivery. |
+| Roles, tenancy, patient data | Same-clinic-wrong-patient, other-clinic, other-organization, revoked-permission cases — all denied correctly. |
+| Transactions, background jobs | Duplicate request, two independent transactions, commit/rollback, exactly-once business effects. |
+
+**Verifying the integrated change**: run the original failing case, nearby regressions, and the
+required CI suites on the exact integrated commit — a green local branch run does not certify a
+different commit. Never weaken assertions, widen exceptions, skip tests, or alter expected output
+merely to get a green run; a legitimate expectation change needs a documented reason. Classify
+missing/skipped/flaky/infrastructure-blocked checks separately from genuine failures, with an owner.
+
+**Evidence block** — use this in the PR description and the linked ticket (see
+`.github/pull_request_template.md`):
+
+```markdown
+Issue and business rule:
+Base SHA / candidate SHA / integrated SHA:
+Root cause and prior coverage gap:
+Pre-fix reproduction and failing assertion:
+New regression tests and independent expected values:
+Commands, CI links:
+Passed / failed / skipped / blocked:
+Remaining risk, follow-up owner:
+Decision: implemented / verification pending / verified
+```
+
+**Implemented** = the patch exists. **Verification pending** = required evidence is missing.
+**Verified** = the agreed checks passed on the integrated revision. Close a ticket only once its
+acceptance criteria are actually met with real evidence — not because a patch was written.
+
+---
+
 ## Environment
 
 ```bash

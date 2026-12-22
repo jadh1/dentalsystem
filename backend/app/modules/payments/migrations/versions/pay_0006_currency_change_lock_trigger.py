@@ -49,6 +49,5 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP TRIGGER IF EXISTS trg_lock_currency_payments ON payments")
     op.execute(
-        "DROP TRIGGER IF EXISTS trg_lock_currency_patient_earned_entries "
-        "ON patient_earned_entries"
+        "DROP TRIGGER IF EXISTS trg_lock_currency_patient_earned_entries ON patient_earned_entries"
     )

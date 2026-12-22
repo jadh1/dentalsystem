@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 // GitHub #140: switching the plan in OrthoCaseSheet.vue's link-plan picker
@@ -9,9 +8,12 @@ import { describe, expect, it } from 'vitest'
 // attached. Static source checks (no mount infra for this module-layer
 // component yet, same gap noted elsewhere in this session).
 
+// Mirrors vitest.config.ts's own moduleLayersPath resolution — see
+// dropdown-explicit-unset-state.test.ts's identical comment for why this
+// isn't fileURLToPath(new URL(..., import.meta.url)) anymore.
 const moduleLayersPath = existsSync('/module_layers')
   ? '/module_layers'
-  : fileURLToPath(new URL('../../backend/app/modules', import.meta.url))
+  : `${process.cwd()}/../backend/app/modules`
 
 const source = readFileSync(
   `${moduleLayersPath}/orthodontics/frontend/components/OrthoCaseSheet.vue`,

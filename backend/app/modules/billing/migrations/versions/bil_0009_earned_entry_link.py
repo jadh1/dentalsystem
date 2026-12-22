@@ -23,13 +23,13 @@ from alembic import op
 revision: str = "bil_0009"
 down_revision: str | None = "bil_0008"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+# patient_earned_entries is created by payments' pay_0001 — same shape as
+# bil_0004's own depends_on=("pay_0001",) for the invoice_payments FK.
+depends_on: str | Sequence[str] | None = ("pay_0001",)
 
 
 def upgrade() -> None:
-    op.add_column(
-        "invoice_items", sa.Column("earned_entry_id", sa.UUID(), nullable=True)
-    )
+    op.add_column("invoice_items", sa.Column("earned_entry_id", sa.UUID(), nullable=True))
     op.create_foreign_key(
         "fk_invoice_items_earned_entry_id",
         "invoice_items",
@@ -37,14 +37,10 @@ def upgrade() -> None:
         ["earned_entry_id"],
         ["id"],
     )
-    op.create_index(
-        "idx_invoice_items_earned_entry", "invoice_items", ["earned_entry_id"]
-    )
+    op.create_index("idx_invoice_items_earned_entry", "invoice_items", ["earned_entry_id"])
 
 
 def downgrade() -> None:
     op.drop_index("idx_invoice_items_earned_entry", table_name="invoice_items")
-    op.drop_constraint(
-        "fk_invoice_items_earned_entry_id", "invoice_items", type_="foreignkey"
-    )
+    op.drop_constraint("fk_invoice_items_earned_entry_id", "invoice_items", type_="foreignkey")
     op.drop_column("invoice_items", "earned_entry_id")

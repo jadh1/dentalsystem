@@ -20,12 +20,16 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aggregate_execution_report import (  # noqa: E402
+    EXPECTED_SUITES,
+    SUITE_CATEGORY,
     build_backend_suite,
     build_simple_suite,
     dedupe_junit_tests,
     main as aggregate_main,
     parse_junit,
     parse_playwright,
+    parse_pyright,
+    parse_sarif,
     parse_vitest,
 )
 from render_dashboard import main as render_main  # noqa: E402
@@ -245,6 +249,148 @@ def test_junit_file_with_zero_cases_is_empty_not_not_executed(tmp_path):
     assert warnings == []
 
 
+# -------------------------------------------- security/typecheck/a11y categories
+
+
+def test_parse_sarif_maps_error_results_to_failed(tmp_path):
+    sarif = {
+        "runs": [
+            {
+                "results": [
+                    {
+                        "ruleId": "R1",
+                        "level": "error",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "a.py"},
+                                    "region": {"startLine": 10},
+                                }
+                            }
+                        ],
+                    },
+                    {
+                        "ruleId": "R2",
+                        "level": "note",
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "b.py"},
+                                    "region": {"startLine": 5},
+                                }
+                            }
+                        ],
+                    },
+                ]
+            }
+        ]
+    }
+    path = tmp_path / "x.sarif"
+    path.write_text(json.dumps(sarif))
+    tests, errors = parse_sarif(path)
+    assert tests[0] == {"name": "R1 @ a.py:10", "status": "failed", "duration_s": 0.0}
+    assert tests[1]["status"] == "skipped"
+    assert errors == []
+
+
+def test_parse_sarif_result_with_no_location_falls_back(tmp_path):
+    sarif = {"runs": [{"results": [{"ruleId": "R3", "level": "error", "locations": []}]}]}
+    path = tmp_path / "x.sarif"
+    path.write_text(json.dumps(sarif))
+    tests, _ = parse_sarif(path)
+    assert tests[0]["name"] == "R3 @ ?:0"
+
+
+def test_parse_pyright_maps_error_severity_to_failed(tmp_path):
+    report = {
+        "generalDiagnostics": [
+            {
+                "rule": "reportGeneralTypeIssues",
+                "severity": "error",
+                "file": "x.py",
+                "range": {"start": {"line": 9}},
+            },
+            {
+                "rule": "reportUnusedVariable",
+                "severity": "warning",
+                "file": "y.py",
+                "range": {"start": {"line": 3}},
+            },
+        ],
+        "summary": {"errorCount": 1},
+    }
+    path = tmp_path / "pyright.json"
+    path.write_text(json.dumps(report))
+    tests, errors = parse_pyright(path)
+    assert tests[0]["status"] == "failed"
+    assert tests[0]["name"] == "reportGeneralTypeIssues @ x.py:10"
+    assert tests[1]["status"] == "skipped"
+    assert errors == []
+
+
+def test_expected_suites_now_includes_security_and_typecheck_and_a11y():
+    assert EXPECTED_SUITES == (
+        "backend_pytest",
+        "frontend_vitest",
+        "frontend_playwright",
+        "frontend_accessibility",
+        "security_semgrep",
+        "security_trivy",
+        "typecheck_pyright",
+    )
+
+
+def test_every_suite_category_key_matches_expected_suites():
+    assert set(SUITE_CATEGORY) == set(EXPECTED_SUITES)
+
+
+def test_a11y_is_categorized_as_test_not_a_separate_domain():
+    assert SUITE_CATEGORY["frontend_accessibility"] == "test"
+    assert SUITE_CATEGORY["security_semgrep"] == "security"
+    assert SUITE_CATEGORY["security_trivy"] == "security"
+    assert SUITE_CATEGORY["typecheck_pyright"] == "typecheck"
+
+
+def test_main_wires_new_suites_as_not_executed_when_absent(tmp_path, monkeypatch):
+    out = tmp_path / "execution.json"
+    monkeypatch.setattr(sys, "argv", ["prog", "--out", str(out)])
+    aggregate_main()
+    report = json.loads(out.read_text())
+    for name in (
+        "frontend_accessibility",
+        "security_semgrep",
+        "security_trivy",
+        "typecheck_pyright",
+    ):
+        assert report["suites"][name]["status"] == "not_executed"
+        assert report["suites"][name]["category"] == SUITE_CATEGORY[name]
+
+
+def test_main_ingests_a_pyright_report_into_the_typecheck_category(tmp_path, monkeypatch):
+    pyright_path = tmp_path / "pyright.json"
+    pyright_path.write_text(
+        json.dumps(
+            {
+                "generalDiagnostics": [
+                    {
+                        "rule": "reportGeneralTypeIssues",
+                        "severity": "error",
+                        "file": "x.py",
+                        "range": {"start": {"line": 9}},
+                    }
+                ],
+                "summary": {"errorCount": 1},
+            }
+        )
+    )
+    out = tmp_path / "execution.json"
+    monkeypatch.setattr(sys, "argv", ["prog", "--pyright", str(pyright_path), "--out", str(out)])
+    aggregate_main()
+    report = json.loads(out.read_text())
+    assert report["suites"]["typecheck_pyright"]["status"] == "ok"
+    assert report["suites"]["typecheck_pyright"]["category"] == "typecheck"
+    assert report["suites"]["typecheck_pyright"]["failed"] == 1
+
 # ------------------------------- runner-level failures outside individual
 # ------------------------------- test results (GitHub #134, DF-130)
 #
@@ -413,6 +559,11 @@ def test_valid_json_missing_required_collection_is_error_not_empty(tmp_path, par
 
 
 def render_dashboard_html_from_suite(name: str, suite: dict) -> str:
+    # Real execution.json always has `category` on every suite (aggregate_
+    # execution_report.main() applies SUITE_CATEGORY unconditionally) — set
+    # it here too so render_test_section doesn't filter this synthetic
+    # suite out as uncategorized.
+    suite = {**suite, "category": suite.get("category", "test")}
     execution = {
         "run_id": "local",
         "commit": "local",

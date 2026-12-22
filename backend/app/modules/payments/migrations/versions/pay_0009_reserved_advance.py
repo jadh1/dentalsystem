@@ -25,7 +25,9 @@ from alembic import op
 revision: str = "pay_0009"
 down_revision: str | None = "pay_0008"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+# budgets is created by budget's bud_0001 — same shape as bil_0004's own
+# depends_on=("pay_0001",) for a cross-module FK.
+depends_on: str | Sequence[str] | None = ("bud_0001",)
 
 
 def upgrade() -> None:

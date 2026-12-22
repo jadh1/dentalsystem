@@ -212,7 +212,20 @@ LINE_EXCEPTIONS: dict[str, tuple[str, ...]] = {
     # This workflow's own comment names the patterns the job below checks
     # for — same self-reference exemption as this script's own
     # PATH_EXCEPTIONS entry, just inside a YAML comment instead of Python.
-    ".github/workflows/ci.yml": ("Fails on any unauthorized legacy-branding reference",),
+    #
+    # The docker image tags below name the actual current repo/compose
+    # project ("dentalpin"), not the deprecated "DentalPin" product
+    # brand — a literal-string collision, not a legacy-branding
+    # reference.
+    ".github/workflows/ci.yml": (
+        "Fails on any unauthorized legacy-branding reference",
+        "dentalpin-backend:ci",
+        "dentalpin-frontend:ci",
+    ),
+    # Evidentiary quote of real docker inspect/logs output from a past
+    # investigation — the container name is the actual repo/compose
+    # project name, not the deprecated brand. Never retroactively edited.
+    "CLAUDE.md": ("dentalpin-db_test-1",),
 }
 
 # Individual-contributor / team authorship credits — never rebranded,

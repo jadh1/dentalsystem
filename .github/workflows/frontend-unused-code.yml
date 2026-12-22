@@ -1,0 +1,56 @@
+name: Frontend unused code (Knip, report only)
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, develop]
+    paths: ['frontend/**', '.github/workflows/frontend-unused-code.yml']
+  push:
+    branches: [main]
+    paths: ['frontend/**', '.github/workflows/frontend-unused-code.yml']
+permissions:
+  contents: read
+jobs:
+  knip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Run Knip (report-only findings, execution failures still fail the step)
+        working-directory: frontend
+        run: |
+          status=0
+          # Knip's Nuxt plugin boots Nuxt internally to resolve layers/
+          # auto-imports, and some of Nuxt's own modules (i18n,
+          # nuxt-icon) write informational lines straight to stdout —
+          # confirmed directly (not assumed) by running this locally:
+          # the real --reporter json payload is always the single LAST
+          # line, everything before it is that noise. `tail -n1` is the
+          # fix, not a generic "just redirect stderr" guess — a plain
+          # redirect still leaves the noise mixed into the same stream.
+          npx knip --reporter json > knip-raw.json || status=$?
+          tail -n1 knip-raw.json > knip-report.json
+          python3 -c 'import json; d=json.load(open("knip-report.json")); assert isinstance(d["issues"], list)'
+          echo "Knip exit: $status" >> "$GITHUB_STEP_SUMMARY"
+          case "$status" in
+            0|1) ;;  # 1 = knip found unused code, a finding not a crash
+            *) exit "$status" ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: knip-report
+          path: frontend/knip-report.json
+          retention-days: 14
