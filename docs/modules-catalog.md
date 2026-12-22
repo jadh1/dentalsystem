@@ -14,7 +14,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `activity_journal` | 0.1.0 | community | — | manual | yes | 1 | 0 | 33 | yes |
 | `agenda` | 0.4.0 | official | patients, catalog, odontogram | auto | no | 4 | 11 | 1 | yes |
 | `billing` | 0.1.0 | official | patients, catalog, budget, payments | auto | no | 3 | 4 | 4 | yes |
-| `budget` | 0.1.0 | official | patients, catalog, odontogram | auto | no | 5 | 9 | 3 | yes |
+| `budget` | 0.1.0 | official | patients, catalog, odontogram | auto | no | 5 | 9 | 4 | yes |
 | `calendar_sync` | 0.1.0 | community | agenda | auto | yes | 2 | 0 | 4 | yes |
 | `catalog` | 0.1.0 | official | — | auto | no | 3 | 0 | 1 | yes |
 | `clinical_notes` | 0.2.0 | official | patients, odontogram, treatment_plan, media, agenda | auto | no | 2 | 6 | 0 | yes |
@@ -224,6 +224,7 @@ Dental treatment quotes, versioning, signatures.
   - `budget.viewed`
 - **Events consumed:**
   - `treatment_plan.budget_sync_requested`
+  - `treatment_plan.bundle_added`
   - `treatment_plan.treatment_added`
   - `treatment_plan.treatment_removed`
 - **Module CLAUDE.md:** [`backend/app/modules/budget/CLAUDE.md`](../backend/app/modules/budget/CLAUDE.md)

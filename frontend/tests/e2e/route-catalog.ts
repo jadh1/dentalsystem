@@ -68,6 +68,8 @@ export const ROUTE_CATALOG: RouteEntry[] = [
   { module: 'host', path: '/settings/billing/vat-types', kind: 'authenticated' },
   { module: 'host', path: '/settings/clinical', kind: 'authenticated' },
   { module: 'host', path: '/settings/clinical/catalog', kind: 'authenticated' },
+  { module: 'host', path: '/settings/clinical/catalog-bundles', kind: 'authenticated' },
+  { module: 'host', path: '/settings/clinical/catalog-import-export', kind: 'authenticated' },
   { module: 'host', path: '/settings/communications', kind: 'authenticated' },
   { module: 'host', path: '/settings/communications/notifications', kind: 'authenticated' },
   { module: 'host', path: '/settings/general', kind: 'authenticated' },
