@@ -581,6 +581,7 @@ async def refund_payment(
 async def reserve_payment_amount(
     db: AsyncSession,
     *,
+    clinic_id: UUID,
     payment: Payment,
     amount: Decimal,
 ) -> None:
@@ -590,11 +591,21 @@ async def reserve_payment_amount(
     — Σ already-refunded + Σ already-reserved + this reservation must
     not exceed ``payment.amount``. Locks the payment row first, same as
     ``refund_payment``, so concurrent reservations can't both pass.
+
+    ``clinic_id`` is redundant with the caller's own clinic-scoped load
+    of ``payment`` (same defense-in-depth shape as ``refund_payment``'s
+    identical self-lock) — explicit here rather than trusting the
+    caller alone, and required by this codebase's tenant-isolation
+    structural guard (``test_tenant_scope_convention.py``).
     """
     if amount <= 0:
         raise PaymentWorkflowError("Reservation amount must be > 0")
 
-    await db.execute(select(Payment.id).where(Payment.id == payment.id).with_for_update())
+    await db.execute(
+        select(Payment.id)
+        .where(Payment.id == payment.id, Payment.clinic_id == clinic_id)
+        .with_for_update()
+    )
 
     result = await db.execute(
         select(func.coalesce(func.sum(Refund.amount), Decimal("0"))).where(

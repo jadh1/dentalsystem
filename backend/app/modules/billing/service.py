@@ -69,7 +69,7 @@ def active_invoice_link_clause():
 
 
 async def _budget_linked_discount_for_quantity(
-    db: AsyncSession, budget_item: Any, quantity: int
+    db: AsyncSession, clinic_id: UUID, budget_item: Any, quantity: int
 ) -> tuple[str | None, Decimal | None]:
     """GitHub #179: re-derive a budget-linked invoice line's discount
     from the FROZEN accepted-quote terms for a given ``quantity`` — the
@@ -82,6 +82,13 @@ async def _budget_linked_discount_for_quantity(
     again whenever a budget-linked line's quantity changes post-creation
     instead of leaving the discount amount stale from whatever quantity
     it was originally prorated at.
+
+    ``clinic_id`` scopes the budget lookup explicitly rather than
+    trusting ``budget_item.budget_id`` alone — this codebase's
+    tenant-isolation structural guard (``test_tenant_scope_convention
+    .py``) requires it, and it's real defense in depth: a data-
+    integrity bug elsewhere could otherwise let this cross a tenant
+    boundary.
     """
     from app.modules.budget.models import Budget
     from app.modules.budget.pricing import EffectiveRateView, allocate_global_discount
@@ -89,7 +96,7 @@ async def _budget_linked_discount_for_quantity(
     budget = (
         await db.execute(
             select(Budget)
-            .where(Budget.id == budget_item.budget_id)
+            .where(Budget.id == budget_item.budget_id, Budget.clinic_id == clinic_id)
             .options(selectinload(Budget.items))
         )
     ).scalar_one()
@@ -987,7 +994,7 @@ class InvoiceItemService:
 
             if "discount_value" not in data and "discount_type" not in data:
                 discount_type, discount_value = await _budget_linked_discount_for_quantity(
-                    db, budget_item, new_quantity
+                    db, clinic_id, budget_item, new_quantity
                 )
                 item.discount_type = discount_type
                 item.discount_value = discount_value

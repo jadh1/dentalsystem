@@ -42,14 +42,17 @@ function deferred<T>() {
 // `vi.mock` here threw `ReferenceError: useTreasury is not defined`).
 const statementMock = vi.fn()
 const listAccountsMock = vi.fn()
-vi.stubGlobal('useTreasury', () => ({
-  listAccounts: listAccountsMock,
-  createAccount: vi.fn(),
-  updateAccount: vi.fn(),
-  transfer: vi.fn(),
-  statement: statementMock,
-  correct: vi.fn()
-}))
+function stubUseTreasury() {
+  vi.stubGlobal('useTreasury', () => ({
+    listAccounts: listAccountsMock,
+    createAccount: vi.fn(),
+    updateAccount: vi.fn(),
+    transfer: vi.fn(),
+    statement: statementMock,
+    correct: vi.fn()
+  }))
+}
+stubUseTreasury()
 // Host-level composables resolve through Nuxt's `#imports` virtual module,
 // which `mockNuxtImport` patches directly (unlike the module-layer case
 // above, where the compiled call site points at a real file, not `#imports`).
@@ -61,6 +64,17 @@ mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
 
 describe('treasury/index.vue account switching (GitHub #196)', () => {
   beforeEach(() => {
+    // Re-assert the global stub before every test, not just once at file
+    // load (CI, 2026-12-22: this suite passes in isolation and in every
+    // smaller combination tried, but fails intermittently inside the full
+    // 99-file run with a REAL network call reaching `useApi()`'s $fetch —
+    // proof the module-scope stub above was not the active `useTreasury`
+    // binding for that run. Root cause not pinned down with certainty
+    // (suspected: some other file's `vi.stubGlobal`/environment teardown
+    // interaction under full-suite thread scheduling), but re-stubbing
+    // per-test is free and closes the most likely failure mode regardless
+    // of which mechanism clears it.
+    stubUseTreasury()
     statementMock.mockReset()
     listAccountsMock.mockReset()
     listAccountsMock.mockResolvedValue([account('A', 'Caja A'), account('B', 'Caja B')])

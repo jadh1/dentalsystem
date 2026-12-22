@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(CI tenant-scope guard): `reserve_payment_amount`'s self-lock query
+  (`select(Payment.id).where(Payment.id == payment.id).with_for_update()`) had no `clinic_id`
+  filter, tripping `test_tenant_scope_convention.py`'s structural guard. Added a required
+  `clinic_id: UUID` keyword-only parameter, used in the lock query — the same defense-in-depth
+  shape `refund_payment` already uses for its own identical self-lock. Updated the one call
+  site (`billing/settlement.py`'s `create_settlement`, `pending` branch).
 - fix(GitHub #182): `refund_payment`'s cap only ever summed executed `Refund` rows against
   `payment.amount` — it had no way to know billing had already earmarked part of this same
   payment for a `pending` credit-note refund that hasn't executed yet. An ordinary direct

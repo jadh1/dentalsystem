@@ -52,15 +52,18 @@ def _review_date_from_adr(card: str) -> dt.date:
 
 # package name (pip-audit's own "name" field, lowercase) -> accepted finding IDs
 #
-# Intentionally empty, 2026-12-13: the only two entries this ever held
-# (ecdsa, python-jose, both under ADR 0053) were retired by migrating off
-# `python-jose` to `PyJWT` — the durable fix ADR 0053 itself scoped as a
-# follow-up rather than bundling into the exception. `ecdsa` was never a
-# direct dependency; it was pulled in solely by `python-jose[cryptography]`
-# and is gone from `uv.lock` now that package is. See ADR 0053's
-# "Resolved" update for the full closure record. Add a new entry here only
-# alongside a matching ADR exception card (policy, see module docstring).
-ACCEPTED_EXCEPTIONS: dict[str, dict] = {}
+# `pillow` CVE-2026-137940 (ADR 0057, 2026-12-22): an `ImageMath` divide/
+# modulo integer-overflow crash (DoS only), no fixed version released yet.
+# This codebase never calls `ImageMath` anywhere (see the ADR's reachability
+# analysis) — accepted as not reachable, time-limited to the ADR's own
+# review date. Add a new entry here only alongside a matching ADR exception
+# card (policy, see module docstring).
+ACCEPTED_EXCEPTIONS: dict[str, dict] = {
+    "pillow": {
+        "ids": {"CVE-2026-137940", "GHSA-rr9w-vmjp-9cg9"},
+        "card": "docs/adr/0057-pillow-imagemath-vulnerability-exception.md",
+    },
+}
 
 
 def main() -> int:

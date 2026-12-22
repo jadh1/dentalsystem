@@ -372,6 +372,7 @@ async def create_settlement(
             try:
                 await reserve_payment_amount(
                     db,
+                    clinic_id=clinic_id,
                     payment=payment,
                     amount=_amount_in_payment_currency(amount, payment),
                 )

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- fix(CI tenant-scope guard): `_budget_linked_discount_for_quantity`'s `Budget` lookup
+  (`select(Budget).where(Budget.id == budget_item.budget_id)`) had no `clinic_id` filter,
+  tripping `test_tenant_scope_convention.py`'s structural guard. Added a required
+  `clinic_id: UUID` parameter, used in the lookup; the one call site inside `update_item`
+  already had `clinic_id` in scope.
 - fix(GitHub #172, #180, #181 · credit-note line integrity): three defects in how a
   credit-note's own lines are created and edited.
   - **#172**: an absolute discount is stored as a positive magnitude regardless of the line's
