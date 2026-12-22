@@ -482,6 +482,41 @@ class TreatmentBundleResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class CsvRowError(BaseModel):
+    """One row-level problem from a CSV/XLSX import (GitHub #51, DF-50)."""
+
+    row: int
+    message: str
+
+
+class CatalogImportReport(BaseModel):
+    """Dry-run validation or commit result for a catalog CSV/XLSX upload."""
+
+    total: int
+    to_create: int
+    to_update: int
+    created: int = 0
+    updated: int = 0
+    errors: list[CsvRowError]
+
+
+class CatalogImportLogResponse(BaseModel):
+    """One row of CSV/XLSX import history — see ``CatalogImportLog``."""
+
+    id: UUID
+    clinic_id: UUID
+    source: str
+    total_rows: int
+    created_count: int
+    updated_count: int
+    skipped_count: int
+    error_count: int
+    performed_by_user_id: UUID
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class TreatmentBundleBrief(BaseModel):
     """Brief bundle info for lists."""
 

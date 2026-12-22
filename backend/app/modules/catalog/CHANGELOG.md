@@ -26,6 +26,24 @@
   (#611). Gated on `catalog.read`, not `write` — export-only staff never need to mutate.
   3 new tests (`test_catalog_csv_export.py`).
 
+- feat(GitHub #51, DF-50 · B11, import half): `POST /catalog/items/import.csv` (dispatched by
+  filename extension to CSV or `.xlsx`, one shared endpoint — same convention as `patients`'
+  identical importer) completes the round trip. A blank `id` creates a new item
+  (`CatalogItemCreate`-validated); a present `id` updates **only that item's commercial fields**
+  (price, cost, names merged into the existing dict, VAT, active flag) — never its
+  code/category identity, deliberately avoiding re-implementing the router's system-item
+  structural-field lock a second time here. A create-shaped row colliding on
+  `(code_system, internal_code)` with a live item resolves to an update instead of a 409 —
+  reimporting the same file twice never duplicates. Duplicate `id`, duplicate
+  `(code_system, internal_code)`, and duplicate column headers within one file are all rejected.
+  Size/zip-bomb caps copied from `patients.csv_import` (independent per-module files, not a
+  shared base — the established convention, confirmed for `patients`/`expenses`). New
+  `CatalogImportLog` audit row (migration `cat_0010_catalog_import_log.py`), written in the same
+  transaction as any created/updated items — never on a dry run — plus
+  `GET /catalog/items/import.csv/history`. 9 new tests (`test_catalog_csv_import.py`), including
+  the idempotent-retry case and a genuine mid-batch-failure transactional-rollback proof (same
+  precedent as patients' own equivalent test).
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` was `Numeric(5, 3)`, which only fits
   up to 99.999 — the documented upper boundary of exactly 100 was `le=100`-permitted at the
   schema layer but couldn't actually be stored. Widened to `Numeric(6, 3)` (migration

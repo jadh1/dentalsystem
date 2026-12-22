@@ -3,8 +3,9 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response, StreamingResponse
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
@@ -12,7 +13,18 @@ from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
 from .csv_export import build_items_csv, build_items_xlsx
+from .csv_import import (
+    MAX_CSV_BYTES,
+    MAX_XLSX_BYTES,
+    CsvImportError,
+    import_catalog_items,
+    read_upload_limited,
+    validate_catalog_file,
+)
+from .models import CatalogImportLog
 from .schemas import (
+    CatalogImportLogResponse,
+    CatalogImportReport,
     CatalogItemBrief,
     CatalogItemCreate,
     CatalogItemResponse,
@@ -408,6 +420,111 @@ async def export_items_xlsx(
         content=content,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=catalog_items.xlsx"},
+    )
+
+
+@router.post("/items/import.csv", response_model=ApiResponse[CatalogImportReport])
+async def import_items_csv(
+    file: Annotated[UploadFile, File()],
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    dry_run: bool = Query(default=True),
+) -> ApiResponse[CatalogImportReport]:
+    """Import catalog items from CSV or `.xlsx`, dispatched by filename
+    extension (GitHub #51, DF-50 · B11). Dry-run (default) validates and
+    previews only; `dry_run=false` commits every error-free row and
+    writes exactly one `CatalogImportLog` row, in the same transaction
+    as any created/updated items.
+
+    A blank `id` creates a new item; a present `id` updates only that
+    item's commercial fields (price, cost, names, VAT, active flag) —
+    never its code/category identity. See `csv_import.py`'s module
+    docstring for the full column contract and idempotent-retry
+    behavior.
+    """
+    filename = file.filename or ""
+    is_xlsx = filename.lower().endswith(".xlsx")
+    try:
+        content = await read_upload_limited(file, MAX_XLSX_BYTES if is_xlsx else MAX_CSV_BYTES)
+        intents, errors, total = await validate_catalog_file(
+            db, ctx.clinic_id, content, filename=filename
+        )
+    except CsvImportError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+    to_create = sum(1 for i in intents if i["action"] == "create")
+    to_update = sum(1 for i in intents if i["action"] == "update")
+
+    created = 0
+    updated = 0
+    if not dry_run:
+        # get_db's own exception handling rolls back the whole session on
+        # any unhandled error — the created/updated items and this log
+        # row land together or not at all (same guarantee as patients'
+        # identical import pipeline).
+        if intents:
+            created, updated = await import_catalog_items(db, ctx.clinic_id, intents)
+        db.add(
+            CatalogImportLog(
+                clinic_id=ctx.clinic_id,
+                source="xlsx" if is_xlsx else "csv",
+                total_rows=total,
+                created_count=created,
+                updated_count=updated,
+                skipped_count=len(errors),
+                error_count=len(errors),
+                performed_by_user_id=ctx.user_id,
+            )
+        )
+
+    return ApiResponse(
+        data=CatalogImportReport(
+            total=total,
+            to_create=to_create,
+            to_update=to_update,
+            created=created,
+            updated=updated,
+            errors=errors,
+        )
+    )
+
+
+@router.get(
+    "/items/import.csv/history",
+    response_model=PaginatedApiResponse[CatalogImportLogResponse],
+)
+async def get_import_history(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1, le=1_000_000),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> PaginatedApiResponse[CatalogImportLogResponse]:
+    """History of CSV/XLSX catalog-import commits for this clinic,
+    newest first. Dry runs never appear here — only real commits."""
+    total = (
+        await db.execute(
+            select(func.count(CatalogImportLog.id)).where(
+                CatalogImportLog.clinic_id == ctx.clinic_id
+            )
+        )
+    ).scalar() or 0
+    result = await db.execute(
+        select(CatalogImportLog)
+        .where(CatalogImportLog.clinic_id == ctx.clinic_id)
+        .order_by(CatalogImportLog.created_at.desc(), CatalogImportLog.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    logs = result.scalars().all()
+    return PaginatedApiResponse(
+        data=[CatalogImportLogResponse.model_validate(log) for log in logs],
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 

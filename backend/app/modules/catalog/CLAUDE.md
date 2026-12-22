@@ -60,6 +60,21 @@ None.
   `catalog.write` for bundle mutations (a bundle is a sellable composite product, same tier as a
   treatment), not `catalog.admin` (reserved for categories/VAT types — taxonomy/tax policy, a
   different tier).
+- **Catalog CSV/XLSX round trip** (GitHub #51, DF-50 · B11): `csv_export.py`/`csv_import.py` are
+  the catalog-only export/edit/reimport pair — one shared `POST /items/import.csv` endpoint
+  dispatches by filename extension to CSV or `.xlsx` (same convention as `patients`' identical
+  importer), and the size/zip-bomb-defense constants are copied, not imported, from
+  `patients.csv_import` (catalog has `manifest.depends = []`; cross-module imports are
+  forbidden). An **update** row (`id` present) only ever applies commercial fields
+  (`default_price`, `cost_price`, `names` merged into the existing dict, `vat_type_id`,
+  `is_active`) — `category_key`/`internal_code`/`code_system`/`code_system_version` are read
+  from the file but never applied on an update, which is what lets this bypass the router's
+  system-item structural-field lock entirely rather than re-implementing it a second time here.
+  A **create** row (`id` blank) that collides on `(code_system, internal_code)` with a live item
+  silently resolves to an update instead of hitting the DB's unique constraint — reimporting the
+  same exported file twice is idempotent. `CatalogImportLog` (migration
+  `cat_0010_catalog_import_log.py`) is written only on a real commit, in the same transaction as
+  the rows it describes.
 - **Session template** (``CatalogItemSession``) is optional per item;
   when present, the sum of ``default_price`` across sessions must
   equal the item's ``default_price`` (tolerance ±0.01). PUT

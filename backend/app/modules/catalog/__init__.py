@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.core.plugins import BaseModule
 
 from .models import (
+    CatalogImportLog,
     TreatmentBundle,
     TreatmentCatalogItem,
     TreatmentCategory,
@@ -57,6 +58,7 @@ class CatalogModule(BaseModule):
             TreatmentCatalogItem,
             TreatmentOdontogramMapping,
             TreatmentBundle,
+            CatalogImportLog,
         ]
 
     def get_router(self) -> APIRouter:

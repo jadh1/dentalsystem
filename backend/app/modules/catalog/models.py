@@ -343,6 +343,32 @@ class TreatmentBundleMember(Base, TimestampMixin):
     )
 
 
+class CatalogImportLog(Base, TimestampMixin):
+    """Audit trail for a committed catalog CSV/XLSX import (GitHub #51, DF-50 · B11).
+
+    One row per non-dry-run commit, written in the same transaction as
+    the created/updated items (mirrors ``patients.PatientImportLog``).
+    Never written on a dry run.
+    """
+
+    __tablename__ = "catalog_import_logs"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+
+    source: Mapped[str] = mapped_column(String(10))  # "csv" | "xlsx"
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    created_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    performed_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+
+    clinic: Mapped["Clinic"] = relationship()
+
+    __table_args__ = (Index("idx_catalog_import_logs_clinic", "clinic_id", "created_at"),)
+
+
 class TreatmentOdontogramMapping(Base, TimestampMixin):
     """Bridge between catalog items and odontogram visualization.
 
