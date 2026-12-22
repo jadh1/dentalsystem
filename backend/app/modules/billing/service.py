@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -59,7 +59,7 @@ async def _budget_linked_discount_for_quantity(
     instead of leaving the discount amount stale from whatever quantity
     it was originally prorated at.
     """
-    from app.modules.budget.models import Budget, BudgetItem
+    from app.modules.budget.models import Budget
     from app.modules.budget.pricing import EffectiveRateView, allocate_global_discount
 
     budget = (
@@ -890,8 +890,14 @@ class InvoiceItemService:
         # payload, so a reorder-only PUT leaves every stored amount
         # (line_subtotal/line_discount/line_tax/line_total) untouched.
         price_affecting = bool(
-            {"unit_price", "quantity", "discount_type", "discount_value", "vat_type_id",
-             "vat_exempt_reason"}
+            {
+                "unit_price",
+                "quantity",
+                "discount_type",
+                "discount_value",
+                "vat_type_id",
+                "vat_exempt_reason",
+            }
             & data.keys()
         )
 
@@ -925,9 +931,7 @@ class InvoiceItemService:
             from .payment_bridge import lock_budget
 
             budget_item = (
-                await db.execute(
-                    select(BudgetItem).where(BudgetItem.id == item.budget_item_id)
-                )
+                await db.execute(select(BudgetItem).where(BudgetItem.id == item.budget_item_id))
             ).scalar_one()
             await lock_budget(db, clinic_id, budget_item.budget_id)
 
@@ -1915,6 +1919,43 @@ class InvoiceService:
             )
         )
 
+        # GitHub #170: a batch with the same budget_item_id repeated
+        # across two rows would otherwise validate each row against the
+        # SAME pre-loop `available_qty` independently, letting both pass
+        # even though the budget item only has enough for one. Reject
+        # the batch outright under the budget lock already taken above —
+        # simpler and unambiguous than guessing how to split one
+        # budget_item_id's capacity across duplicate rows.
+        seen_budget_item_ids: set[str] = set()
+        for item_spec in items:
+            bid = str(item_spec["budget_item_id"])
+            if bid in seen_budget_item_ids:
+                raise ValueError(f"Budget item {bid} appears more than once in this request")
+            seen_budget_item_ids.add(bid)
+
+        # GitHub #178: cumulative absolute discount already assigned to
+        # ACTIVE invoice lines for each budget item in this batch, so
+        # the LAST partial invoice of a budget item can reconcile to the
+        # exact remaining entitlement instead of re-deriving its own
+        # independently-rounded share — three 1-unit invoices of a
+        # 3-unit, 1.00-fixed-discount line must sum to exactly 1.00, not
+        # 0.99 (0.33 x 3) or 1.02 (0.34 x 3).
+        already_assigned_discount: dict[str, Decimal] = {}
+        if seen_budget_item_ids:
+            rows = await db.execute(
+                select(InvoiceItem.budget_item_id, func.sum(InvoiceItem.discount_value))
+                .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+                .where(
+                    InvoiceItem.budget_item_id.in_([UUID(bid) for bid in seen_budget_item_ids]),
+                    InvoiceItem.discount_type == "absolute",
+                    Invoice.deleted_at.is_(None),
+                    Invoice.status.notin_(("voided", "cancelled")),
+                    Invoice.credit_note_for_id.is_(None),
+                )
+                .group_by(InvoiceItem.budget_item_id)
+            )
+            already_assigned_discount = {str(row[0]): row[1] for row in rows.all()}
+
         for item_spec in items:
             budget_item_id = str(item_spec["budget_item_id"])
             budget_item = budget_items_map.get(budget_item_id)
@@ -1952,9 +1993,20 @@ class InvoiceService:
             if global_share == 0 and budget_item.discount_type == "percentage":
                 discount_type, discount_value = "percentage", budget_item.discount_value
             elif line_discount > 0:
-                ratio = Decimal(quantity) / Decimal(budget_item.quantity)
                 discount_type = "absolute"
-                discount_value = (line_discount * ratio).quantize(Decimal("0.01"))
+                if quantity == available_qty:
+                    # GitHub #178: this invoice consumes every remaining
+                    # unit of the budget item — reconcile to the exact
+                    # remainder of the entitlement rather than a fresh,
+                    # independently-rounded ratio, so the sum across
+                    # every partial invoice of this budget item is
+                    # always exactly `line_discount`, never a cent off.
+                    discount_value = line_discount - already_assigned_discount.get(
+                        budget_item_id, Decimal("0")
+                    )
+                else:
+                    ratio = Decimal(quantity) / Decimal(budget_item.quantity)
+                    discount_value = (line_discount * ratio).quantize(Decimal("0.01"))
             else:
                 discount_type, discount_value = None, None
 

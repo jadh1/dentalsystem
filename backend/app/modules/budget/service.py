@@ -220,6 +220,16 @@ class BudgetItemService:
         columns — ``None`` on a NOT NULL field (quantity, unit_price,
         display_order) is ignored rather than turned into a DB error.
         """
+        # GitHub #177: a metadata-only edit (display_order, notes) must
+        # never re-price the line under today's tax/discount policy —
+        # only an edit that actually touches a price-affecting field
+        # does. Checked against the raw payload before any mutation, so
+        # a reorder-only PUT leaves every stored amount untouched.
+        price_affecting = bool(
+            {"unit_price", "quantity", "discount_type", "discount_value", "vat_type_id"}
+            & data.keys()
+        )
+
         for key, value in data.items():
             if not hasattr(item, key):
                 continue
@@ -227,9 +237,10 @@ class BudgetItemService:
                 continue
             setattr(item, key, value)
 
-        # Recalculate line totals
-        taxation_enabled = await taxation_enabled_for_clinic(db, item.clinic_id)
-        BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
+        if price_affecting:
+            # Recalculate line totals
+            taxation_enabled = await taxation_enabled_for_clinic(db, item.clinic_id)
+            BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
 
         await db.flush()
 

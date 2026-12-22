@@ -425,3 +425,108 @@ async def test_earned_linked_draft_line_never_drops_out_of_receivable(
     assert Decimal(after_issue["receivable"]) == Decimal("90.00"), (
         "issuing must only move the charge between buckets, never change the total"
     )
+
+
+async def test_voiding_an_earned_linked_draft_restores_it_and_allows_relinking(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #169: voiding a draft that links a direct treatment's
+    earned entry must not make the 90 charge vanish from both
+    receivable buckets, and must not permanently block the entry from
+    being linked to a fresh draft afterward."""
+    ctx = await _setup(db_session)
+    await _perform_treatment(client, ctx)
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    earned_entry_id = eligible.json()["data"][0]["id"]
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    invoice_id = invoice.json()["data"]["id"]
+    link = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": earned_entry_id},
+    )
+    assert link.status_code == 201, link.text
+
+    voided = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/void", headers=ctx["headers"], json={}
+    )
+    assert voided.status_code == 200, voided.text
+
+    after_void = await _receivable(client, ctx)
+    assert Decimal(after_void["receivable"]) == Decimal("90.00"), (
+        "voiding the draft must not make the charge disappear from receivable entirely"
+    )
+
+    still_eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    assert earned_entry_id in [e["id"] for e in still_eligible.json()["data"]], (
+        "a voided draft's link must not permanently block the earned entry from being "
+        "offered for re-linking"
+    )
+
+    new_invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    relink = await client.post(
+        f"/api/v1/billing/invoices/{new_invoice.json()['data']['id']}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": earned_entry_id},
+    )
+    assert relink.status_code == 201, relink.text
+
+    after_relink = await _receivable(client, ctx)
+    assert Decimal(after_relink["receivable"]) == Decimal("90.00"), (
+        "exactly one restored direct charge, not double-counted by the old voided link"
+    )
+
+
+async def test_deleting_an_earned_linked_draft_restores_it_and_allows_relinking(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #169: `delete_invoice` only ever sets `deleted_at` --
+    `status` stays `draft`. A soft-deleted draft's earned-linked line
+    must not keep contributing to receivable (it would double-count
+    against the now-freed earned entry) nor keep blocking a fresh link."""
+    ctx = await _setup(db_session)
+    await _perform_treatment(client, ctx)
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    earned_entry_id = eligible.json()["data"][0]["id"]
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    invoice_id = invoice.json()["data"]["id"]
+    link = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": earned_entry_id},
+    )
+    assert link.status_code == 201, link.text
+
+    deleted = await client.delete(f"/api/v1/billing/invoices/{invoice_id}", headers=ctx["headers"])
+    assert deleted.status_code == 204, deleted.text
+
+    after_delete = await _receivable(client, ctx)
+    assert Decimal(after_delete["receivable"]) == Decimal("90.00"), (
+        "a soft-deleted draft (status stays 'draft', deleted_at set) must not keep its "
+        "line double-counted once the earned entry is freed"
+    )
+
+    still_eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    assert earned_entry_id in [e["id"] for e in still_eligible.json()["data"]]

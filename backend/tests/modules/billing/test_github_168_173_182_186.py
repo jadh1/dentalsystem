@@ -108,7 +108,10 @@ async def _setup(db: AsyncSession, *, secondary_currency: str = "LBP") -> dict:
     )
     db.add(
         InvoiceSeries(
-            id=uuid4(), clinic_id=clinic.id, prefix="RECT", series_type="credit_note",
+            id=uuid4(),
+            clinic_id=clinic.id,
+            prefix="RECT",
+            series_type="credit_note",
             is_default=True,
         )
     )
@@ -234,9 +237,7 @@ async def test_full_refund_exceeding_the_native_cap_by_rounding_snaps_to_exact_b
 
     ctx = await _setup(db_session)
     budget, inv = await _budget_with_invoice(db_session, ctx, str(base_equiv))
-    payment = await _pay_native_into_budget(
-        client, ctx, budget.id, "100000", str(base_equiv)
-    )
+    payment = await _pay_native_into_budget(client, ctx, budget.id, "100000", str(base_equiv))
     await _issue(client, ctx, inv.id)
 
     credit_note = await _credit_note(client, ctx, inv.id)
@@ -279,9 +280,7 @@ async def test_full_refund_leaving_a_native_remainder_by_rounding_snaps_to_exact
 
     ctx = await _setup(db_session)
     budget, inv = await _budget_with_invoice(db_session, ctx, str(base_equiv))
-    payment = await _pay_native_into_budget(
-        client, ctx, budget.id, "1000000", str(base_equiv)
-    )
+    payment = await _pay_native_into_budget(client, ctx, budget.id, "1000000", str(base_equiv))
     await _issue(client, ctx, inv.id)
 
     credit_note = await _credit_note(client, ctx, inv.id)
@@ -355,9 +354,9 @@ async def test_reduction_cannot_exceed_the_unpaid_principal(
     )
     assert r.status_code == 400, r.text
 
-    after = (
-        await client.get(f"/api/v1/billing/invoices/{inv.id}", headers=ctx["headers"])
-    ).json()["data"]
+    after = (await client.get(f"/api/v1/billing/invoices/{inv.id}", headers=ctx["headers"])).json()[
+        "data"
+    ]
     assert Decimal(str(after["balance_due"])) == Decimal("20.00"), (
         "rejected reduction must leave the original invoice's balance unchanged"
     )

@@ -37,14 +37,10 @@ def upgrade() -> None:
         ["credit_for_item_id"],
         ["id"],
     )
-    op.create_index(
-        "idx_invoice_items_credit_for_item", "invoice_items", ["credit_for_item_id"]
-    )
+    op.create_index("idx_invoice_items_credit_for_item", "invoice_items", ["credit_for_item_id"])
 
 
 def downgrade() -> None:
     op.drop_index("idx_invoice_items_credit_for_item", table_name="invoice_items")
-    op.drop_constraint(
-        "fk_invoice_items_credit_for_item_id", "invoice_items", type_="foreignkey"
-    )
+    op.drop_constraint("fk_invoice_items_credit_for_item_id", "invoice_items", type_="foreignkey")
     op.drop_column("invoice_items", "credit_for_item_id")

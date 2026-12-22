@@ -461,7 +461,6 @@ async def test_an_ordinary_refund_cannot_consume_a_pending_credit_notes_reservat
     )
 
 
-
 @pytest.mark.asyncio
 async def test_reallocating_a_payment_away_cannot_strand_a_pending_credit_notes_funding_link(
     client: AsyncClient,
@@ -522,7 +521,11 @@ async def test_reallocating_a_payment_away_cannot_strand_a_pending_credit_notes_
 
     r = await client.post(
         f"/api/v1/payments/{payment['id']}/reallocate",
-        json={"allocations": [{"target_type": "budget", "target_id": str(budget_b.id), "amount": "100.00"}]},
+        json={
+            "allocations": [
+                {"target_type": "budget", "target_id": str(budget_b.id), "amount": "100.00"}
+            ]
+        },
         headers=auth_headers,
     )
     assert r.status_code == 422, (

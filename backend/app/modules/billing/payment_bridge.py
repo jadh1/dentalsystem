@@ -16,14 +16,16 @@ by design (ADR 0010) — they are the patient's credit until reassigned.
 from __future__ import annotations
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.budget.models import Budget
+from app.modules.payments.models import Payment as PaymentModel
 from app.modules.payments.models import PaymentAllocation
+from app.modules.payments.models import Refund as RefundModel
 from app.modules.payments.workflow import (
     PaymentWorkflowError,
     release_reserved_advances_for_budget,
@@ -144,6 +146,30 @@ async def reconcile_payment(
     )
     objective: dict[UUID, Decimal] = {row[0]: row[1] for row in objective_rows.all()}
 
+    # GitHub #190: `objective`/`current`/`remaining` above are GROSS —
+    # this payment's own allocation amount, before any refund. A link's
+    # `amount` is later netted AGAIN by `compute_paid_summary`'s own
+    # refund-ratio adjustment (`refunded * imputed / payment.amount`)
+    # whenever anything reads the invoice's paid/due figures. Capping a
+    # NEW link directly at the invoice's NET `balance_due` (mixing a
+    # gross quantity with a net one) applies that same refund ratio
+    # twice — once implicitly here, once again every time
+    # `compute_paid_summary` runs — permanently under-crediting the
+    # invoice and, because the shortfall stays visible as more
+    # "remaining" on a later idempotent re-run, growing on each repeat
+    # call instead of converging. Scale the cap back up by this
+    # payment's own refund ratio so the GROSS amount linked nets to
+    # exactly `balance_due`, not a refund-ratio multiple short of it.
+    payment_amount = await db.scalar(
+        select(PaymentModel.amount).where(PaymentModel.id == payment_id)
+    )
+    refunded_total = await db.scalar(
+        select(func.coalesce(func.sum(RefundModel.amount), ZERO)).where(
+            RefundModel.payment_id == payment_id
+        )
+    )
+    refund_ratio = (refunded_total / payment_amount) if payment_amount > ZERO else ZERO
+
     linked_rows = await db.execute(
         select(InvoicePayment, Invoice.budget_id)
         .join(Invoice, Invoice.id == InvoicePayment.invoice_id)
@@ -168,7 +194,20 @@ async def reconcile_payment(
             remaining = target - current
             for invoice in await _open_invoices(db, clinic_id, budget_id, prefer_invoice_id):
                 _, balance_due = await compute_paid_summary(db, clinic_id, invoice.id)
-                take = min(remaining, balance_due)
+                if balance_due <= ZERO:
+                    continue
+                if refund_ratio >= 1:
+                    # Fully refunded payment: any gross amount nets to
+                    # zero, so there is no gross figure that funds any
+                    # part of balance_due — take whatever's left purely
+                    # to keep the gross objective/current bookkeeping
+                    # itself consistent.
+                    gross_needed = remaining
+                else:
+                    gross_needed = (balance_due / (Decimal("1") - refund_ratio)).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                take = min(remaining, gross_needed)
                 if take <= ZERO:
                     continue
                 db.add(

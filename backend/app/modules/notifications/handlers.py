@@ -734,9 +734,7 @@ class NotificationHandlers:
                 "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
                 "items": invoice_items,
                 "subtotal": float(invoice.subtotal),
-                "total_discount": float(invoice.total_discount)
-                if invoice.total_discount
-                else None,
+                "total_discount": float(invoice.total_discount) if invoice.total_discount else None,
                 "total_tax": float(invoice.total_tax) if invoice.total_tax else None,
                 "total": float(invoice.total),
                 "balance_due": float(balance_due),

@@ -737,7 +737,9 @@ class InvoiceWorkflowService:
                     )
                 already_credited_qty[original_item.id] = already + quantity
 
-                credit_item = _build_credit_item(original_item, quantity, original_item.display_order)
+                credit_item = _build_credit_item(
+                    original_item, quantity, original_item.display_order
+                )
                 original_taxed = effective_rate_from_line_tax(original_item) != 0
                 await InvoiceService.calculate_item_totals(
                     credit_item, taxation_enabled=original_taxed

@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.notifications.models import CommunicationMessage
 from tests.modules.billing.helpers import accepted_budget, invoice_from_budget
-from tests.test_budget import budget_clinic_setup  # noqa: F401  (re-exported fixture)
 
 B = "/api/v1/billing/invoices"
 TODAY = date.today().isoformat()
@@ -56,9 +55,7 @@ async def test_sending_an_issued_invoice_actually_queues_an_email_with_the_real_
     inv = await _issued_invoice(client, h, budget_clinic_setup)
     assert inv["total"] == "100.00"
 
-    r = await client.post(
-        f"{B}/{inv['id']}/send-email", json={"send_method": "email"}, headers=h
-    )
+    r = await client.post(f"{B}/{inv['id']}/send-email", json={"send_method": "email"}, headers=h)
     assert r.status_code == 200, r.text
 
     row = (
@@ -95,9 +92,7 @@ async def test_sending_a_partially_paid_invoice_reports_the_real_outstanding_amo
     )
     assert r.status_code == 201, r.text
 
-    r = await client.post(
-        f"{B}/{inv['id']}/send-email", json={"send_method": "email"}, headers=h
-    )
+    r = await client.post(f"{B}/{inv['id']}/send-email", json={"send_method": "email"}, headers=h)
     assert r.status_code == 200, r.text
 
     row = (
