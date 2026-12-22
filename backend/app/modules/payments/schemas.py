@@ -285,6 +285,13 @@ class LedgerEntry(BaseModel):
     # own refund action).
     base_currency_equivalent: Decimal | None = None
 
+    # Payment-only (GitHub #189). Set when this payment has an on-account
+    # allocation reserved (SET-01) for a future budget — lets the UI show
+    # which payments are earmarked and offer a release action, without a
+    # separate round-trip. `None` once released or for a plain allocation.
+    reserved_for_budget_id: UUID | None = None
+    reserved_amount: Decimal | None = None
+
     # Earned-only enrichment. None for payment/refund rows.
     treatment_id: UUID | None = None
     treatment_name: str | None = None

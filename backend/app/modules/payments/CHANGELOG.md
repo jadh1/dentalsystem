@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- feat(GitHub #189): staff can now reserve, inspect, and release a patient advance from the
+  collection UI — the capability existed end-to-end on the backend (SET-01, #185/#187/#188) with
+  no UI at all. `PaymentCreateModal.vue`'s "a cuenta" destination gained an optional "reserve for
+  a future budget" picker (reuses `AllocationTargetSelect`, feeds `reserved_for_budget_id` into
+  the sole allocation); `LedgerEntry`/`PatientLedgerEntry` now surface `reserved_for_budget_id`/
+  `reserved_amount` for a payment row so `PatientPaymentsPanel.vue` can show a "Reserved advance"
+  badge and a confirm-gated "Release reservation" row-menu action (calls the existing
+  `/reallocate` endpoint with the reservation cleared — no new backend endpoint needed). EN/FR/AR
+  strings added. **Verification**: `vue-tsc --noEmit` and `eslint` both clean across the whole
+  host + module-layer tree; no component-level unit test harness exists yet for this module's
+  Vue files (none of its components have one), and live-browser verification was not run for
+  this specific change — reported honestly rather than claimed. `BudgetCollectModal.vue` and
+  `PaymentReallocateModal.vue` (direct-to-budget semantics) are deliberately unchanged, per the
+  ticket's own distinction between "assign to a budget now" and "reserve for later."
 - fix(GitHub #188): `PaymentHistory` snapshots at creation, reassignment, and automatic release
   all omitted `reserved_for_budget_id` (and, for the pre-flush "created"/"reallocated" cases,
   the allocation's own `id`) — a reservation moved from quote A to B could appear in the audit

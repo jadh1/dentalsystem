@@ -684,3 +684,52 @@ async def test_rolled_back_reallocation_creates_no_history_entry(
     assert [r.action for r in rows] == ["created"], (
         "a rejected reallocation must not leave a partial or phantom history row"
     )
+
+
+# --------------------------------------------------------------- GitHub #189
+# The collection UI's "inspect" need: the patient ledger's payment rows
+# must surface which budget (if any) a payment is reserved for, and the
+# reserved amount — without a second round-trip per row.
+
+
+@pytest.mark.asyncio
+async def test_ledger_payment_row_surfaces_reservation_for_inspect_ui(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    budget = await _budget(db_session, test_clinic, test_patient, "200.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "on_account", "amount": "150.00", "reserved_for_budget_id": str(budget.id)}],
+    )
+
+    ledger = (
+        await client.get(
+            f"/api/v1/payments/patients/{test_patient.id}/ledger", headers=auth_headers
+        )
+    ).json()["data"]
+    row = next(e for e in ledger["timeline"] if e["reference_id"] == payment["id"])
+    assert row["reserved_for_budget_id"] == str(budget.id)
+    assert Decimal(row["reserved_amount"]) == Decimal("150.00")
+
+    # Releasing it (the UI's action) must clear both fields on the next read.
+    release = await client.post(
+        f"/api/v1/payments/{payment['id']}/reallocate",
+        json={"allocations": [{"target_type": "on_account", "amount": "150.00"}]},
+        headers=auth_headers,
+    )
+    assert release.status_code == 200, release.text
+
+    ledger_after = (
+        await client.get(
+            f"/api/v1/payments/patients/{test_patient.id}/ledger", headers=auth_headers
+        )
+    ).json()["data"]
+    row_after = next(e for e in ledger_after["timeline"] if e["reference_id"] == payment["id"])
+    assert row_after["reserved_for_budget_id"] is None
+    assert row_after["reserved_amount"] is None

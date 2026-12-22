@@ -146,6 +146,12 @@ const formError = ref<string | null>(null)
 // while the split hasn't been edited by hand (issue #178).
 const primaryTarget = ref<string>(props.defaultBudgetId || 'on_account')
 const patientBudgetCount = ref(0)
+// GitHub #189: an on-account collection can be earmarked for a specific
+// future budget (SET-01) — excluded from spendable credit and from the
+// general FIFO sweep until that budget is actually billed. Only shown
+// (and only meaningful) when the destination is "a cuenta".
+const reserveForBudget = ref(false)
+const reserveForBudgetId = ref<string>('')
 // Unlocked-patient picker (issue #179) — only used at /payments/new,
 // where isPatientLocked is false. Source of truth for form.patient_id;
 // synced below so every other reference in this file (canSubmit,
@@ -188,6 +194,8 @@ watch(() => props.open, async (isOpen) => {
     splitManually.value = false
     moduleRail.value = null
     handoff.value = false
+    reserveForBudget.value = false
+    reserveForBudgetId.value = ''
     await nextTick()
     amountInputRef.value?.focus()
     amountInputRef.value?.select()
@@ -209,9 +217,23 @@ watch(() => form.value.amount, (newAmount) => {
 
 watch(primaryTarget, (target) => {
   const sole = soleAllocation()
+  if (sole) {
+    sole.target_type = target === 'on_account' ? 'on_account' : 'budget'
+    sole.target_id = target === 'on_account' ? undefined : target
+  }
+  // A reservation only makes sense for an on-account collection —
+  // switching to a direct budget target drops it.
+  if (target !== 'on_account') {
+    reserveForBudget.value = false
+    reserveForBudgetId.value = ''
+  }
+})
+
+// GitHub #189: mirror the reservation picker into the sole allocation.
+watch([reserveForBudget, reserveForBudgetId], ([enabled, budgetId]) => {
+  const sole = soleAllocation()
   if (!sole) return
-  sole.target_type = target === 'on_account' ? 'on_account' : 'budget'
-  sole.target_id = target === 'on_account' ? undefined : target
+  sole.reserved_for_budget_id = enabled && budgetId ? budgetId : undefined
 })
 
 // Sync the picker into form.patient_id. Switching to a *different*
@@ -223,6 +245,8 @@ watch(selectedPatient, (patient, previous) => {
   if (patient?.id === previous?.id) return
   primaryTarget.value = 'on_account'
   splitManually.value = false
+  reserveForBudget.value = false
+  reserveForBudgetId.value = ''
   form.value.allocations = [{
     target_type: 'on_account',
     target_id: undefined,
@@ -469,6 +493,32 @@ function handleKeydown(e: KeyboardEvent) {
           <p class="mt-1 text-xs text-muted">
             {{ primaryTarget === 'on_account' ? t('payments.target.onAccountHint') : t('payments.target.budgetHint') }}
           </p>
+
+          <!-- GitHub #189: earmark this a-cuenta collection for a
+               specific future budget (SET-01) — excluded from spendable
+               credit until that budget is actually billed. -->
+          <div
+            v-if="primaryTarget === 'on_account' && !splitManually"
+            class="mt-2"
+          >
+            <label class="flex items-center gap-2 text-sm text-default">
+              <UCheckbox v-model="reserveForBudget" />
+              {{ t('payments.new.reserveForBudget') }}
+            </label>
+            <AllocationTargetSelect
+              v-if="reserveForBudget"
+              v-model="reserveForBudgetId"
+              :patient-id="form.patient_id"
+              budgets-only
+              class="mt-1"
+            />
+            <p
+              v-if="reserveForBudget"
+              class="mt-1 text-xs text-muted"
+            >
+              {{ t('payments.new.reserveForBudgetHint') }}
+            </p>
+          </div>
         </div>
         <div
           v-else

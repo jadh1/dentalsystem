@@ -41,7 +41,9 @@ const { t } = useI18n()
 const { formatDate: formatOrgDate } = useOrgDateTime()
 const { can } = usePermissions()
 const { format: formatCurrency } = useCurrency()
-const { fetchPatientLedger, fetchPendingCharges } = usePayments()
+const { fetchPatientLedger, fetchPendingCharges, reallocate } = usePayments()
+const toast = useToast()
+const { confirm } = useConfirm()
 
 const ledger = ref<PatientLedger | null>(null)
 const pendingCharges = ref<PendingCharge[]>([])
@@ -178,11 +180,34 @@ function treatmentStatusLabel(status: string | null | undefined): string {
 }
 
 function entryMeta(entry: PatientLedgerEntry): string[] {
+  // GitHub #189: inspect — a reserved advance shows as a distinct
+  // badge rather than looking like plain, spendable on-account credit.
+  if (entry.entry_type === 'payment' && entry.reserved_for_budget_id) {
+    return [t('payments.patientPanel.timeline.reservedBadge')]
+  }
   if (entry.entry_type !== 'earned') return []
   const parts: string[] = []
   if (entry.treatment_status) parts.push(treatmentStatusLabel(entry.treatment_status))
   if (entry.professional_name) parts.push(t('payments.patientPanel.timeline.drPrefix', { name: entry.professional_name }))
   return parts
+}
+
+async function releaseReservation(entry: PatientLedgerEntry) {
+  const ok = await confirm({
+    title: t('payments.patientPanel.timeline.rowMenu.release'),
+    message: t('payments.patientPanel.timeline.releaseConfirm'),
+    confirmColor: 'primary'
+  })
+  if (!ok) return
+  const updated = await reallocate(entry.reference_id, {
+    allocations: [{ target_type: 'on_account', amount: Number(entry.reserved_amount ?? entry.amount) }]
+  })
+  if (updated) {
+    toast.add({ title: t('payments.reallocate.success'), color: 'success' })
+    refresh()
+  } else {
+    toast.add({ title: t('payments.reallocate.error'), color: 'error' })
+  }
 }
 
 async function refresh() {
@@ -243,6 +268,13 @@ function rowMenuItems(entry: PatientLedgerEntry) {
         }
         showReallocate.value = true
       }
+    })
+  }
+  if (canCollect.value && entry.reserved_for_budget_id) {
+    items.push({
+      label: t('payments.patientPanel.timeline.rowMenu.release'),
+      icon: 'i-lucide-lock-open',
+      onSelect: () => releaseReservation(entry)
     })
   }
   if (canRefund.value) {

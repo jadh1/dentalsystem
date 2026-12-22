@@ -96,7 +96,9 @@
       "errSum": "Allocation sum must equal the amount",
       "errUnknown": "Could not record the payment. Try again.",
       "methodRecord": "Record a payment already received",
-      "methodCollect": "Collect now"
+      "methodCollect": "Collect now",
+      "reserveForBudget": "Reserve for a future budget",
+      "reserveForBudgetHint": "Excluded from spendable credit until this budget is actually invoiced."
     },
     "methods": {
       "cash": "Cash",
@@ -219,8 +221,11 @@
         },
         "rowMenu": {
           "refund": "Refund",
-          "reallocate": "Assign to quote…"
-        }
+          "reallocate": "Assign to quote…",
+          "release": "Release reservation"
+        },
+        "reservedBadge": "Reserved advance",
+        "releaseConfirm": "Release this reservation? The amount becomes plain, spendable on-account credit again."
       },
       "refundModal": {
         "title": "Refund payment",

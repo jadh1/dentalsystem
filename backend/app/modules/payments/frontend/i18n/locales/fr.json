@@ -96,7 +96,9 @@
       "errSum": "La somme des allocations doit être égale au montant",
       "errUnknown": "Impossible d'enregistrer le paiement. Réessayez.",
       "methodRecord": "Enregistrer un paiement déjà reçu",
-      "methodCollect": "Encaisser maintenant"
+      "methodCollect": "Encaisser maintenant",
+      "reserveForBudget": "Réserver pour un devis à venir",
+      "reserveForBudgetHint": "Exclu du crédit disponible tant que ce devis n'est pas facturé."
     },
     "methods": {
       "cash": "Espèces",
@@ -219,8 +221,11 @@
         },
         "rowMenu": {
           "refund": "Rembourser",
-          "reallocate": "Affecter à un devis…"
-        }
+          "reallocate": "Affecter à un devis…",
+          "release": "Libérer la réservation"
+        },
+        "reservedBadge": "Avance réservée",
+        "releaseConfirm": "Libérer cette réservation ? Le montant redevient un crédit à-valoir ordinaire et disponible."
       },
       "refundModal": {
         "title": "Rembourser le paiement",

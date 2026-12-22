@@ -820,15 +820,22 @@ class LedgerService:
         result = await db.execute(
             select(Payment)
             .where(Payment.clinic_id == clinic_id, Payment.patient_id == patient_id)
+            .options(selectinload(Payment.allocations))
             .order_by(Payment.payment_date)
         )
         for p in result.scalars().all():
+            # GitHub #189: surface the first reserved allocation, if any —
+            # the realistic shape (one allocation per payment) covers the
+            # UI's "inspect + release" need without a second query.
+            reserved = next((a for a in p.allocations if a.reserved_for_budget_id), None)
             entries.append(
                 LedgerEntry(
                     entry_type="payment",
                     occurred_at=datetime.combine(p.payment_date, datetime.min.time(), tzinfo=UTC),
                     amount=p.amount,
                     base_currency_equivalent=p.base_currency_equivalent,
+                    reserved_for_budget_id=reserved.reserved_for_budget_id if reserved else None,
+                    reserved_amount=reserved.amount if reserved else None,
                     reference_id=p.id,
                     description=p.method,
                 )

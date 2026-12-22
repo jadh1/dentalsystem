@@ -1512,6 +1512,10 @@ export interface PatientLedgerEntry {
   // to sum to exactly this, and `amount` is the native collected
   // currency, which only matches it for a base-currency payment.
   base_currency_equivalent?: number | null
+  // GitHub #189: set when this payment has an on-account allocation
+  // reserved (SET-01) for a future budget.
+  reserved_for_budget_id?: string | null
+  reserved_amount?: number | null
   reference_id: string
   description?: string
   // Earned-only enrichment populated by the timeline builder when
