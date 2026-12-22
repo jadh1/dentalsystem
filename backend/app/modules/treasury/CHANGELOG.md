@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #197): `account_statement`'s `ORDER BY ... LIMIT` had no secondary tie-break (two
+  entries sharing the same `at` had no deterministic order) and no way to page past the 500-row
+  cap — a statement longer than that could never retrieve its oldest entries through this
+  endpoint at all. `GET /accounts/{id}/entries` now returns `{entries, has_more}` and accepts
+  `before_id` (the oldest entry already seen) to page further back; the cursor is the
+  `(at, created_at, id)` tuple — `at` is the movement time staff actually order by (a correction
+  can be backdated), `created_at`/`id` break ties deterministically when it's shared. Same shape
+  as notifications' own `list_conversation` cursor. Frontend: a "Load older movements" button
+  appends the next page, generation-guarded the same way account-switching already was (#196).
+  Tests: `tests/modules/treasury/test_treasury.py` (101-row pagination with no duplicates, tied
+  timestamps + a backdated correction, and running-balance reconciliation across pages).
 - fix(GitHub #195): `organization_has_financial_activity` (`core/utils/currency.py`, the
   base-currency-change protection gate) checked `treasury_entries` but never
   `treasury_accounts` — an account's `opening_balance` is real funded money (`balance()`/

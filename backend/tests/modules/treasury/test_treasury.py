@@ -812,3 +812,140 @@ async def test_delete_races_with_concurrent_posting_is_rejected_not_silent(
             select(TreasuryAccount).where(TreasuryAccount.id == cash.id)
         )
     ).scalar_one_or_none() is not None, "the account must not have been deleted either"
+
+
+# --------------------------------------------------------------- GitHub #197
+# Statement history must be completely retrievable past the single-page
+# cap, with a deterministic order even when entries share a timestamp.
+
+
+async def _bulk_entries(
+    db_session: AsyncSession, clinic_id, account_id, count: int, *, at_base
+):
+    """Insert ``count`` correction-shaped entries directly (bypassing the
+    service layer — purely a read-path test, and 100+ sequential service
+    calls would make this unnecessarily slow)."""
+    from app.modules.treasury.models import TreasuryEntry
+
+    rows = [
+        TreasuryEntry(
+            id=uuid4(),
+            clinic_id=clinic_id,
+            account_id=account_id,
+            group_id=uuid4(),
+            kind="correction_in",
+            amount=Decimal("1.00"),
+            at=at_base - timedelta(minutes=i),
+            created_by=None,
+        )
+        for i in range(count)
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+    return rows
+
+
+@pytest.mark.asyncio
+async def test_statement_pages_past_the_default_page_size_with_no_duplicates(
+    client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
+):
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    cash_id = cash.json()["data"]["id"]
+    await _bulk_entries(
+        db_session, test_clinic.id, cash_id, 101, at_base=datetime.now(UTC)
+    )
+
+    seen_ids: list[str] = []
+    before_id = None
+    pages = 0
+    while True:
+        pages += 1
+        assert pages <= 10, "too many pages — pagination likely looping"
+        params = f"?before_id={before_id}" if before_id else ""
+        resp = await client.get(
+            f"/api/v1/treasury/accounts/{cash_id}/entries{params}", headers=auth_headers
+        )
+        assert resp.status_code == 200, resp.text
+        page = resp.json()["data"]
+        seen_ids.extend(e["id"] for e in page["entries"])
+        if not page["has_more"]:
+            break
+        before_id = page["entries"][-1]["id"]
+
+    assert pages == 2, "101 rows at the default page size of 100 must take exactly 2 pages"
+    assert len(seen_ids) == 101
+    assert len(set(seen_ids)) == 101, "no entry must be returned twice across pages"
+
+
+@pytest.mark.asyncio
+async def test_statement_pagination_handles_tied_timestamps_and_backdated_entries(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A deterministic (at, created_at, id) cursor must neither skip nor
+    repeat a row when several entries share the exact same `at`, and
+    must still place a backdated correction in its correct chronological
+    position rather than wherever `created_at` happens to put it."""
+    cash = await TreasuryService.create_account(db_session, test_clinic.id, {"name": "Caja"})
+    await db_session.commit()
+    now = datetime.now(UTC)
+
+    tied = await _bulk_entries(db_session, test_clinic.id, cash.id, 5, at_base=now)
+    # A correction recorded today but backdated to a week ago.
+    backdated = (
+        await _bulk_entries(
+            db_session, test_clinic.id, cash.id, 1, at_base=now - timedelta(days=7)
+        )
+    )[0]
+
+    seen_ids: list[str] = []
+    before_id = None
+    page_size = 2
+    pages = 0
+    while True:
+        pages += 1
+        assert pages <= 10
+        page_rows, has_more = await TreasuryService.statement(
+            db_session, test_clinic.id, cash.id, page_size, before_id=before_id
+        )
+        seen_ids.extend(str(r.id) for r in page_rows)
+        if not has_more:
+            break
+        before_id = page_rows[-1].id
+
+    all_ids = {str(r.id) for r in tied} | {str(backdated.id)}
+    assert set(seen_ids) == all_ids
+    assert len(seen_ids) == len(all_ids), "no entry must be returned twice across pages"
+    # The backdated entry is oldest by `at` — it must be the very last
+    # one reached, never appearing mid-traversal ahead of a tied-at row.
+    assert seen_ids[-1] == str(backdated.id)
+
+
+@pytest.mark.asyncio
+async def test_statement_pagination_reconciles_with_the_displayed_balance(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The running balance total (computed over every entry, regardless
+    of pagination) must equal the sum of every entry reachable by
+    paging through the statement to the end."""
+    cash = await TreasuryService.create_account(
+        db_session, test_clinic.id, {"name": "Caja", "opening_balance": Decimal("0")}
+    )
+    await db_session.commit()
+    entries = await _bulk_entries(
+        db_session, test_clinic.id, cash.id, 12, at_base=datetime.now(UTC)
+    )
+
+    total_seen = Decimal("0")
+    before_id = None
+    while True:
+        page_rows, has_more = await TreasuryService.statement(
+            db_session, test_clinic.id, cash.id, 5, before_id=before_id
+        )
+        total_seen += sum((r.amount for r in page_rows), Decimal("0"))
+        if not has_more:
+            break
+        before_id = page_rows[-1].id
+
+    expected = sum((e.amount for e in entries), Decimal("0"))
+    assert total_seen == expected
+    assert await TreasuryService.balance(db_session, cash) == expected

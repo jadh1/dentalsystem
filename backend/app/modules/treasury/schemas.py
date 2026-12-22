@@ -81,3 +81,16 @@ class EntryResponse(BaseModel):
     at: datetime
     memo: str | None
     created_by: UUID | None = None
+
+
+class StatementPageResponse(BaseModel):
+    """One cursor page of an account statement (GitHub #197).
+
+    ``has_more`` is true when an older page exists — the client pages
+    further into history by passing the id of the oldest entry already
+    seen (the last one in ``entries``) as the next request's
+    ``before_id``.
+    """
+
+    entries: list[EntryResponse]
+    has_more: bool

@@ -28,6 +28,10 @@ const selectedId = ref<string | null>(null)
 const isLoading = ref(false)
 const entriesLoading = ref(false)
 const entriesError = ref<string | null>(null)
+// GitHub #197: the statement endpoint now pages — entries.length can
+// exceed the old 500-row hard cap by loading further pages.
+const hasMoreEntries = ref(false)
+const isLoadingMoreEntries = ref(false)
 // GitHub #196: monotonic generation guard — two code paths used to write
 // `entries.value` independently after their own await, with no check that
 // a response still belonged to the currently-selected account. Switching
@@ -106,17 +110,42 @@ const entryColumns = [
 async function loadEntries(accountId: string) {
   const requestId = ++entriesRequestId
   entries.value = []
+  hasMoreEntries.value = false
   entriesError.value = null
   entriesLoading.value = true
   try {
     const result = await statement(accountId)
     if (requestId !== entriesRequestId || accountId !== selectedId.value) return
-    entries.value = result
+    entries.value = result.entries
+    hasMoreEntries.value = result.hasMore
   } catch (e: unknown) {
     if (requestId !== entriesRequestId || accountId !== selectedId.value) return
     entriesError.value = errorDetail(e) ?? String(e)
   } finally {
     if (requestId === entriesRequestId) entriesLoading.value = false
+  }
+}
+
+// GitHub #197: appends the next older page — guarded by the same
+// generation id so a stale "load more" response (account switched
+// mid-flight) never gets appended onto the wrong account's list.
+async function loadMoreEntries() {
+  if (!selectedId.value || !hasMoreEntries.value || isLoadingMoreEntries.value) return
+  const accountId = selectedId.value
+  const requestId = entriesRequestId
+  const lastId = entries.value.at(-1)?.id
+  if (!lastId) return
+  isLoadingMoreEntries.value = true
+  try {
+    const result = await statement(accountId, lastId)
+    if (requestId !== entriesRequestId || accountId !== selectedId.value) return
+    entries.value = [...entries.value, ...result.entries]
+    hasMoreEntries.value = result.hasMore
+  } catch (e: unknown) {
+    if (requestId !== entriesRequestId || accountId !== selectedId.value) return
+    entriesError.value = errorDetail(e) ?? String(e)
+  } finally {
+    isLoadingMoreEntries.value = false
   }
 }
 
@@ -369,6 +398,20 @@ onMounted(refresh)
             >{{ isOut(row.original.kind) ? '−' : '' }}{{ formatMoney(row.original.amount) }}</span>
           </template>
         </UTable>
+        <div
+          v-if="!entriesLoading && !entriesError && hasMoreEntries"
+          class="flex justify-center pt-2"
+        >
+          <UButton
+            variant="ghost"
+            size="sm"
+            :loading="isLoadingMoreEntries"
+            :disabled="isLoadingMoreEntries"
+            @click="loadMoreEntries"
+          >
+            {{ t('treasury.loadMoreEntries') }}
+          </UButton>
+        </div>
       </UCard>
     </div>
 

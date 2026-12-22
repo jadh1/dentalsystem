@@ -37,6 +37,7 @@
       "correction_out": "Correction out",
       "opening": "Opening"
     },
-    "refreshFailedAfterWrite": "The operation saved, but the view couldn't refresh — reload the page to see it."
+    "refreshFailedAfterWrite": "The operation saved, but the view couldn't refresh — reload the page to see it.",
+    "loadMoreEntries": "Load older movements"
   }
 }

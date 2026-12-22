@@ -37,6 +37,7 @@
       "correction_out": "Correction de sortie",
       "opening": "Ouverture"
     },
-    "refreshFailedAfterWrite": "L'opération a été enregistrée, mais l'affichage n'a pas pu être actualisé — rechargez la page pour la voir."
+    "refreshFailedAfterWrite": "L'opération a été enregistrée, mais l'affichage n'a pas pu être actualisé — rechargez la page pour la voir.",
+    "loadMoreEntries": "Charger les mouvements plus anciens"
   }
 }

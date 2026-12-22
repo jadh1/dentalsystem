@@ -22,6 +22,7 @@ from .schemas import (
     AccountUpdate,
     CorrectionRequest,
     EntryResponse,
+    StatementPageResponse,
     TransferRequest,
 )
 from .service import TreasuryIdempotencyConflictError, TreasuryService
@@ -113,7 +114,7 @@ async def delete_account(
 
 @router.get(
     "/accounts/{account_id}/entries",
-    response_model=ApiResponse[list[EntryResponse]],
+    response_model=ApiResponse[StatementPageResponse],
 )
 async def account_statement(
     account_id: UUID,
@@ -121,10 +122,21 @@ async def account_statement(
     _: Annotated[None, Depends(require_permission("treasury.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     limit: int = Query(default=100, ge=1, le=500),
-) -> ApiResponse[list[EntryResponse]]:
+    before_id: UUID | None = Query(default=None),
+) -> ApiResponse[StatementPageResponse]:
+    """GitHub #197: ``before_id`` (the id of the oldest entry already
+    seen) pages further back in history — the 500-row cap on a single
+    page is unchanged, but is no longer the end of what's retrievable.
+    """
     await _ensure_account(db, ctx.clinic_id, account_id)
-    rows = await TreasuryService.statement(db, ctx.clinic_id, account_id, limit)
-    return ApiResponse(data=[EntryResponse.model_validate(r) for r in rows])
+    rows, has_more = await TreasuryService.statement(
+        db, ctx.clinic_id, account_id, limit, before_id=before_id
+    )
+    return ApiResponse(
+        data=StatementPageResponse(
+            entries=[EntryResponse.model_validate(r) for r in rows], has_more=has_more
+        )
+    )
 
 
 # --- Movements -------------------------------------------------------------

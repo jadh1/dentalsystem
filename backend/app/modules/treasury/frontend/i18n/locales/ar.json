@@ -37,6 +37,7 @@
       "correction_out": "تسوية صادرة",
       "opening": "افتتاحي"
     },
-    "refreshFailedAfterWrite": "تم حفظ العملية، لكن تعذر تحديث العرض — أعد تحميل الصفحة لرؤيتها."
+    "refreshFailedAfterWrite": "تم حفظ العملية، لكن تعذر تحديث العرض — أعد تحميل الصفحة لرؤيتها.",
+    "loadMoreEntries": "تحميل حركات أقدم"
   }
 }

@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from fastapi import status as http_status
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -441,15 +441,61 @@ class TreasuryService:
 
     @staticmethod
     async def statement(
-        db: AsyncSession, clinic_id: UUID, account_id: UUID, limit: int = 100
-    ) -> list[TreasuryEntry]:
+        db: AsyncSession,
+        clinic_id: UUID,
+        account_id: UUID,
+        limit: int = 100,
+        before_id: UUID | None = None,
+    ) -> tuple[list[TreasuryEntry], bool]:
+        """One cursor page of an account's statement, newest first.
+
+        GitHub #197: the old unconditional ``ORDER BY ... LIMIT`` (no
+        secondary tie-break on ``created_at``/``id``, and no way to
+        page past the 500-row cap at all) meant a statement past that
+        size could never retrieve its oldest entries through this
+        endpoint, and two entries sharing the same ``at`` had no
+        deterministic order between them. ``before_id`` (the id of the
+        oldest entry already seen) walks further back in history; the
+        ``(at, created_at, id)`` tuple is the deterministic cursor —
+        ``at`` is the movement time staff actually care about ordering
+        by (a manual correction can be backdated), ``created_at``/``id``
+        break ties when two entries share it. Fetches one extra row to
+        learn whether an older page exists without a second COUNT.
+        """
+        conditions = [
+            TreasuryEntry.account_id == account_id,
+            TreasuryEntry.clinic_id == clinic_id,
+        ]
+        if before_id is not None:
+            anchor = await db.get(TreasuryEntry, before_id)
+            if (
+                anchor is not None
+                and anchor.clinic_id == clinic_id
+                and anchor.account_id == account_id
+            ):
+                conditions.append(
+                    or_(
+                        TreasuryEntry.at < anchor.at,
+                        and_(
+                            TreasuryEntry.at == anchor.at,
+                            TreasuryEntry.created_at < anchor.created_at,
+                        ),
+                        and_(
+                            TreasuryEntry.at == anchor.at,
+                            TreasuryEntry.created_at == anchor.created_at,
+                            TreasuryEntry.id < anchor.id,
+                        ),
+                    )
+                )
+        page_size = min(limit, 500)
         stmt = (
             select(TreasuryEntry)
-            .where(
-                TreasuryEntry.account_id == account_id,
-                TreasuryEntry.clinic_id == clinic_id,
+            .where(*conditions)
+            .order_by(
+                TreasuryEntry.at.desc(), TreasuryEntry.created_at.desc(), TreasuryEntry.id.desc()
             )
-            .order_by(TreasuryEntry.at.desc(), TreasuryEntry.created_at.desc())
-            .limit(min(limit, 500))
+            .limit(page_size + 1)
         )
-        return (await db.execute(stmt)).scalars().all()
+        rows = list((await db.execute(stmt)).scalars().all())
+        has_more = len(rows) > page_size
+        return rows[:page_size], has_more

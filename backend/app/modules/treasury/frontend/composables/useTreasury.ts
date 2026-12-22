@@ -63,11 +63,14 @@ export function useTreasury() {
     return response.data
   }
 
-  async function statement(accountId: string): Promise<TreasuryEntry[]> {
-    const response = await api.get<ApiResponse<TreasuryEntry[]>>(
-      `/api/v1/treasury/accounts/${accountId}/entries`
+  async function statement(
+    accountId: string, beforeId?: string
+  ): Promise<{ entries: TreasuryEntry[], hasMore: boolean }> {
+    const query = beforeId ? `?before_id=${beforeId}` : ''
+    const response = await api.get<ApiResponse<{ entries: TreasuryEntry[], has_more: boolean }>>(
+      `/api/v1/treasury/accounts/${accountId}/entries${query}`
     )
-    return response.data
+    return { entries: response.data.entries, hasMore: response.data.has_more }
   }
 
   async function correct(
