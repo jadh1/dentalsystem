@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #182): `refund_payment`'s cap only ever summed executed `Refund` rows against
+  `payment.amount` — it had no way to know billing had already earmarked part of this same
+  payment for a `pending` credit-note refund that hasn't executed yet. An ordinary direct
+  refund could consume that headroom, after which the pending portion's own execution failed
+  (no cancellation path exists for a pending settlement portion, so it stayed stuck forever).
+  New `Payment.reserved_amount` (migration `pay_0013`) is a payments-owned column billing
+  writes into (never imports — ADR 0010 stays intact) via the `Payment` row it already loads;
+  `refund_payment`'s cap folds it in, and a new `reserve_payment_amount` helper lets a caller
+  earmark it under the same lock. A caller *executing* its own already-reserved portion passes
+  the new `release_reservation` parameter to release that exact amount as part of the same
+  locked call, so it's never counted against itself. Tests:
+  `tests/modules/billing/test_payment_bridge.py`.
+
 - fix(GitHub #158, #159, #160, #164): closed the four confirmed defects in the cross-patient/
   clinic-wide report aggregates this module's own CLAUDE.md had flagged as a "scoped, documented
   limitation" — `PaymentReadService.summaries_by_patients`, `.patient_ids_with_debt`,
