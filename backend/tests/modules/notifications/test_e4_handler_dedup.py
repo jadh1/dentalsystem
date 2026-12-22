@@ -125,7 +125,7 @@ async def test_appointment_reschedule_double_publish_enqueues_once(
         "new_start_time": new_start.isoformat(),
     }
 
-    await NotificationHandlers.on_appointment_updated(payload)
-    await NotificationHandlers.on_appointment_updated(payload)
+    await NotificationHandlers.on_appointment_updated(payload, db=db_session)
+    await NotificationHandlers.on_appointment_updated(payload, db=db_session)
 
     assert await _message_count(db_session, test_clinic.id, "appointment_reschedule") == 1

@@ -29,6 +29,18 @@ class ResendDomainsAuthError(ResendDomainsError):
     """401/403 — the configured key does not authorize this call."""
 
 
+class ResendDomainsAmbiguousError(ResendDomainsError):
+    """GitHub #98 (DF-97): a transport-level failure (timeout, connection
+    reset, …) — we never got a response at all, so the outcome is
+    genuinely unknown. Resend may have processed the request before we
+    gave up waiting. Distinct from the base class (a real HTTP response,
+    even an error one, means Resend definitely reached a conclusion) so
+    callers can tell "confirmed this didn't happen" apart from "don't
+    know" and avoid marking an uncertain operation as permanently
+    failed.
+    """
+
+
 class ResendDomainsClient:
     """Thin wrapper over Resend's ``/domains`` endpoints.
 
@@ -51,11 +63,14 @@ class ResendDomainsClient:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
                 response = await client.request(method, url, headers=self._headers(), **kwargs)
         except httpx.HTTPError as exc:
-            # A transport-level failure (timeout, connection error) —
-            # wrapped so every caller can catch one exception type for
-            # "this call didn't succeed," never a raw httpx exception
-            # leaking past this client's own boundary.
-            raise ResendDomainsError(f"Resend Domains API request failed: {exc}") from exc
+            # A transport-level failure (timeout, connection error) — no
+            # response was ever received, so the outcome is ambiguous,
+            # not a confirmed rejection (GitHub #98, DF-97). Still a
+            # ResendDomainsError (callers that only need "this call
+            # didn't succeed" keep working unchanged), but callers that
+            # need to react differently to "unknown" can catch the
+            # subclass specifically.
+            raise ResendDomainsAmbiguousError(f"Resend Domains API request failed: {exc}") from exc
         if response.status_code in (401, 403):
             raise ResendDomainsAuthError(
                 f"Resend Domains API authentication failed (status {response.status_code})"

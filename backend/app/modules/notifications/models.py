@@ -649,6 +649,15 @@ class EmailSuppression(Base):
     No ``TimestampMixin`` — this table has no mutable "last updated"
     concept (a suppression is upserted by reason, not edited field by
     field); ``created_at`` alone is enough.
+
+    GitHub #93 (DF-92): ``active``/``last_event_at`` added so a webhook
+    event can never reverse a chronologically newer decision. A
+    "removed" event no longer hard-deletes the row (``active=False``
+    instead) — the row is the tombstone a later-arriving-but-older
+    event needs to be correctly rejected against. ``last_event_at`` is
+    the webhook's own event timestamp (Resend/Svix's ``svix-timestamp``),
+    not ``created_at``/our receipt time — see ``public_router.py``'s
+    ``_upsert_suppression``/``_remove_suppression``.
     """
 
     __tablename__ = "email_suppressions"
@@ -662,6 +671,8 @@ class EmailSuppression(Base):
     provider: Mapped[str] = mapped_column(String(50))
     email_address: Mapped[str] = mapped_column(String(255))
     reason: Mapped[str] = mapped_column(String(20))  # "bounce" | "complaint" | "manual"
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

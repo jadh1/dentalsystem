@@ -11,16 +11,37 @@ failed and mark it so.
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.email.resend_domains import ResendDomainsClient, ResendDomainsError
+from app.core.email.resend_domains import (
+    ResendDomainsAmbiguousError,
+    ResendDomainsClient,
+    ResendDomainsError,
+)
 
-from .models import OrganizationEmailDomain
+from .models import OrganizationEmailDomain, OrganizationEmailQuota
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_STUCK_AFTER_MINUTES = 30
+
+
+class DomainNotEntitledError(Exception):
+    """Raised when the organization has no custom-domain entitlement."""
+
+
+class DomainCapacityError(Exception):
+    """Raised when organization or platform domain capacity is exhausted.
+
+    ``scope`` is ``"organization"`` or ``"platform"`` — the router
+    translates each to its own 409 message without naming the other
+    tenant.
+    """
+
+    def __init__(self, scope: str) -> None:
+        self.scope = scope
+        super().__init__(f"{scope} domain capacity exhausted")
 
 
 def build_resend_domains_client() -> ResendDomainsClient:
@@ -81,6 +102,69 @@ async def set_platform_max_total_domains(db: AsyncSession, limit: int, *, actor_
     return limit
 
 
+async def reserve_and_create_domain(
+    db: AsyncSession, organization_id, hostname: str, region: str = "us-east-1"
+) -> OrganizationEmailDomain:
+    """Entitlement + capacity-checked domain creation (GitHub #100,
+    DF-99) — the single chokepoint ``create_email_domain``
+    (router_organizations.py) delegates to.
+
+    Two concurrent requests used to each count existing domains, both
+    see a free slot, and both insert — exceeding the configured limit.
+    Serialized here, before either count or the Resend API call:
+    ``OrganizationEmailQuota``'s own row (``organization_id`` is its
+    primary key) is locked for the organization-scoped cap; a Postgres
+    advisory transaction lock stands in for the platform-wide cap,
+    which has no single row to lock. Both locks are held for the
+    duration of this transaction, so a second racing call — for the
+    same organization or a different one — blocks here until the first
+    commits or rolls back, and its own count queries then see the
+    first call's result rather than stale state.
+
+    GitHub #98 (DF-97): a "failed" row is a confirmed rejection —
+    nothing was ever created, locally or at Resend — so it must not
+    permanently occupy a capacity slot; only non-failed rows count
+    against either limit.
+    """
+    quota = (
+        await db.execute(
+            select(OrganizationEmailQuota)
+            .where(OrganizationEmailQuota.organization_id == organization_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if quota is None or not quota.custom_domains_enabled:
+        raise DomainNotEntitledError()
+
+    # Platform-wide serialization — no single row always exists to
+    # lock, so an advisory lock keyed by a fixed namespace stands in.
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended("email_domain_create:platform", 0)))
+    )
+
+    own_count = await db.scalar(
+        select(func.count())
+        .select_from(OrganizationEmailDomain)
+        .where(
+            OrganizationEmailDomain.organization_id == organization_id,
+            OrganizationEmailDomain.status != "failed",
+        )
+    )
+    if own_count >= quota.max_domains:
+        raise DomainCapacityError("organization")
+
+    total_count = await db.scalar(
+        select(func.count())
+        .select_from(OrganizationEmailDomain)
+        .where(OrganizationEmailDomain.status != "failed")
+    )
+    max_total = await get_platform_max_total_domains(db)
+    if total_count >= max_total:
+        raise DomainCapacityError("platform")
+
+    return await create_domain_with_recovery(db, organization_id, hostname, region=region)
+
+
 async def create_domain_with_recovery(
     db: AsyncSession, organization_id, hostname: str, region: str = "us-east-1"
 ) -> OrganizationEmailDomain:
@@ -102,6 +186,17 @@ async def create_domain_with_recovery(
     client = build_resend_domains_client()
     try:
         result = await client.create(hostname, region=region)
+    except ResendDomainsAmbiguousError:
+        # GitHub #98 (DF-97): outcome unknown — Resend may have created
+        # this domain before we lost the response. Leave the row in
+        # "creating" (already committed above, pre-API-call) rather
+        # than marking it "failed" — only reconcile_stuck_domain_
+        # operations' own list()-by-hostname cross-reference can
+        # authoritatively resolve this, once it's had time to.
+        logger.warning(
+            f"Resend domain creation outcome unknown (ambiguous error) for organization {organization_id}"
+        )
+        return row
     except ResendDomainsError:
         logger.error(f"Resend domain creation failed for organization {organization_id}")
         row.status = "failed"

@@ -29,10 +29,16 @@ WEBHOOK = "/api/v1/notifications/public/resend-webhook"
 _SECRET = "whsec_" + base64.b64encode(b"test-resend-webhook-secret!!").decode()
 
 
-def _signed_headers(payload: dict, secret: str = _SECRET) -> tuple[bytes, dict]:
+def _signed_headers(
+    payload: dict,
+    secret: str = _SECRET,
+    *,
+    timestamp: int | None = None,
+    event_id: str | None = None,
+) -> tuple[bytes, dict]:
     raw = json.dumps(payload).encode()
-    svix_id = f"msg_{payload.get('type', 'x')}_{id(payload)}"
-    svix_timestamp = str(int(time.time()))
+    svix_id = event_id or f"msg_{payload.get('type', 'x')}_{id(payload)}_{time.time_ns()}"
+    svix_timestamp = str(timestamp if timestamp is not None else int(time.time()))
     decoded_key = base64.b64decode(secret.removeprefix("whsec_"))
     signed_content = f"{svix_id}.{svix_timestamp}.{raw.decode()}".encode()
     digest = hmac.new(decoded_key, signed_content, hashlib.sha256).digest()
@@ -344,9 +350,14 @@ async def test_suppression_added_event_upserts_same_as_suppressed(
 
 
 @pytest.mark.asyncio
-async def test_suppression_removed_event_deletes_suppression_row_idempotently(
+async def test_suppression_removed_event_marks_the_row_inactive_idempotently(
     client: AsyncClient, db_session: AsyncSession
 ):
+    """GitHub #93 (DF-92): a removal no longer hard-deletes the row — it
+    flips ``active=False`` and keeps ``last_event_at``, so a later,
+    chronologically-older event has a tombstone to be rejected against
+    (see the ordering tests below). A plain hard-delete would lose that
+    state entirely."""
     db_session.add(
         EmailSuppression(
             clinic_id=None,
@@ -366,18 +377,14 @@ async def test_suppression_removed_event_deletes_suppression_row_idempotently(
     first = await client.post(WEBHOOK, content=raw, headers=headers)
     assert first.status_code == 200
 
-    remaining = (
-        (
-            await db_session.execute(
-                select(EmailSuppression).where(
-                    EmailSuppression.email_address == "removable@example.com"
-                )
+    suppression = (
+        await db_session.execute(
+            select(EmailSuppression).where(
+                EmailSuppression.email_address == "removable@example.com"
             )
         )
-        .scalars()
-        .all()
-    )
-    assert remaining == []
+    ).scalar_one()
+    assert suppression.active is False
 
     # Removing again (a different event_id, same underlying fact) must be a no-op, not an error.
     raw2, headers2 = _signed_headers(
@@ -388,6 +395,196 @@ async def test_suppression_removed_event_deletes_suppression_row_idempotently(
     )
     second = await client.post(WEBHOOK, content=raw2, headers=headers2)
     assert second.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_older_removal_cannot_reverse_a_newer_complaint(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """GitHub #93 (DF-92): a delayed 'removed' event with an OLDER
+    svix-timestamp than a complaint we already recorded must not lift
+    the suppression — the complaint is the chronologically newer, and
+    therefore authoritative, decision."""
+    now = int(time.time())
+    complaint_raw, complaint_headers = _signed_headers(
+        {
+            "type": "email.complained",
+            "data": {"email_id": "re_order_1", "to": ["ordering-a@example.com"]},
+        },
+        timestamp=now,
+    )
+    resp = await client.post(WEBHOOK, content=complaint_raw, headers=complaint_headers)
+    assert resp.status_code == 200
+
+    stale_removal_raw, stale_removal_headers = _signed_headers(
+        {
+            "type": "suppression.removed",
+            "data": {"email_id": "re_order_2", "to": ["ordering-a@example.com"]},
+        },
+        timestamp=now - 60,
+    )
+    resp = await client.post(WEBHOOK, content=stale_removal_raw, headers=stale_removal_headers)
+    assert resp.status_code == 200
+
+    suppression = (
+        await db_session.execute(
+            select(EmailSuppression).where(
+                EmailSuppression.email_address == "ordering-a@example.com"
+            )
+        )
+    ).scalar_one()
+    assert suppression.active is True
+    assert suppression.reason == "complaint"
+
+
+@pytest.mark.asyncio
+async def test_delayed_bounce_older_than_a_removal_does_not_reactivate_suppression(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """GitHub #93 (DF-92): the symmetric case — an original bounce, a
+    genuinely newer removal, then a delayed retry of the ORIGINAL bounce
+    (older than the removal) arriving last. The removal must stand."""
+    now = int(time.time())
+    bounce_raw, bounce_headers = _signed_headers(
+        {
+            "type": "email.bounced",
+            "data": {"email_id": "re_order_3", "to": ["ordering-b@example.com"]},
+        },
+        timestamp=now - 120,
+    )
+    assert (
+        await client.post(WEBHOOK, content=bounce_raw, headers=bounce_headers)
+    ).status_code == 200
+
+    removal_raw, removal_headers = _signed_headers(
+        {
+            "type": "suppression.removed",
+            "data": {"email_id": "re_order_4", "to": ["ordering-b@example.com"]},
+        },
+        timestamp=now,
+    )
+    assert (
+        await client.post(WEBHOOK, content=removal_raw, headers=removal_headers)
+    ).status_code == 200
+
+    delayed_retry_raw, delayed_retry_headers = _signed_headers(
+        {
+            "type": "email.bounced",
+            "data": {"email_id": "re_order_5", "to": ["ordering-b@example.com"]},
+        },
+        timestamp=now - 60,
+    )
+    resp = await client.post(WEBHOOK, content=delayed_retry_raw, headers=delayed_retry_headers)
+    assert resp.status_code == 200
+
+    suppression = (
+        await db_session.execute(
+            select(EmailSuppression).where(
+                EmailSuppression.email_address == "ordering-b@example.com"
+            )
+        )
+    ).scalar_one()
+    assert suppression.active is False
+
+
+@pytest.mark.asyncio
+async def test_genuinely_newer_bounce_after_removal_reactivates_suppression(
+    client: AsyncClient, db_session: AsyncSession
+):
+    """A removal followed by an actually-newer bounce must reactivate
+    the suppression — only chronologically-OLDER events get rejected."""
+    now = int(time.time())
+    bounce_raw, bounce_headers = _signed_headers(
+        {
+            "type": "email.bounced",
+            "data": {"email_id": "re_order_6", "to": ["ordering-c@example.com"]},
+        },
+        timestamp=now - 120,
+    )
+    assert (
+        await client.post(WEBHOOK, content=bounce_raw, headers=bounce_headers)
+    ).status_code == 200
+
+    removal_raw, removal_headers = _signed_headers(
+        {
+            "type": "suppression.removed",
+            "data": {"email_id": "re_order_7", "to": ["ordering-c@example.com"]},
+        },
+        timestamp=now - 60,
+    )
+    assert (
+        await client.post(WEBHOOK, content=removal_raw, headers=removal_headers)
+    ).status_code == 200
+
+    new_bounce_raw, new_bounce_headers = _signed_headers(
+        {
+            "type": "email.bounced",
+            "data": {"email_id": "re_order_8", "to": ["ordering-c@example.com"]},
+        },
+        timestamp=now,
+    )
+    resp = await client.post(WEBHOOK, content=new_bounce_raw, headers=new_bounce_headers)
+    assert resp.status_code == 200
+
+    suppression = (
+        await db_session.execute(
+            select(EmailSuppression).where(
+                EmailSuppression.email_address == "ordering-c@example.com"
+            )
+        )
+    ).scalar_one()
+    assert suppression.active is True
+    assert suppression.reason == "bounce"
+
+
+async def _upsert_or_race(email: str, reason: str, event_at_ts: int) -> str:
+    """Same real-two-connection shape as
+    ``_insert_webhook_event_or_detect_replay`` above, but exercising
+    ``_upsert_suppression`` directly — the finding's 'concurrent
+    delivery' case (two different events for the same, previously
+    unseen, recipient racing each other), not the event-id dedup path
+    that helper already covers."""
+    from datetime import UTC, datetime
+
+    from app.modules.notifications.public_router import _upsert_suppression
+
+    async with async_session_maker() as db:
+        await _upsert_suppression(db, email, reason, datetime.fromtimestamp(event_at_ts, tz=UTC))
+        await db.commit()
+        return "ok"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_suppression_events_for_a_new_recipient_never_crash_or_duplicate(
+    db_session: AsyncSession,
+):
+    """GitHub #93 (DF-92): two genuinely independent connections racing
+    to be the FIRST suppression row for the same, previously-unseen
+    recipient. Before this fix, the second writer's insert would hit
+    ``email_suppressions``' own unique constraint uncaught — this proves
+    the race resolves to exactly one row, with no crash."""
+    now = int(time.time())
+    results = await asyncio.gather(
+        _upsert_or_race("racer@example.com", "bounce", now),
+        _upsert_or_race("racer@example.com", "complaint", now + 1),
+        return_exceptions=True,
+    )
+    for outcome in results:
+        assert not isinstance(outcome, Exception), outcome
+
+    rows = (
+        (
+            await db_session.execute(
+                select(EmailSuppression).where(
+                    EmailSuppression.email_address == "racer@example.com"
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    assert rows[0].active is True
 
 
 @pytest.mark.asyncio

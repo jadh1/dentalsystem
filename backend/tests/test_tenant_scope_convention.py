@@ -168,6 +168,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "_resolve_treatment_category_key",
     ): "treatment_id from a trusted internal event payload; worst case resolves a catalog key, never patient data",
     (
+        "modules/treatment_plan/events.py",
+        "_resolve_treatment_name",
+    ): "same shape as _resolve_treatment_category_key directly above (GitHub #30, DF-29) — treatment_id from a trusted internal event payload, worst case resolves a catalog display name, never patient data",
+    (
         "modules/verifactu/hook.py",
         "_resolve_id_factura_anterior",
     ): "invoice.id already loaded/authorized by its caller",
@@ -237,6 +241,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("modules/notifications/public_router.py", "_remove_suppression"): (
         "EmailSuppression is a platform-wide list by design (clinic_id=None) "
         "— lookup/removal mirrors _upsert_suppression's own scope"
+    ),
+    ("modules/notifications/public_router.py", "_locked_suppression_query"): (
+        "GitHub #93 (DF-92): the shared, row-locked lookup both "
+        "_upsert_suppression and _remove_suppression now call — same "
+        "platform-wide-by-design scope as those two above, just factored "
+        "out so the row lock isn't duplicated"
     ),
 }
 

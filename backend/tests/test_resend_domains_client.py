@@ -14,8 +14,10 @@ from pydantic import SecretStr
 
 from app.core.email.resend_domains import (
     RESEND_DOMAINS_API_URL,
+    ResendDomainsAmbiguousError,
     ResendDomainsAuthError,
     ResendDomainsClient,
+    ResendDomainsError,
 )
 
 
@@ -147,3 +149,31 @@ async def test_401_raises_a_classified_auth_error(respx_mock):
 
     with pytest.raises(ResendDomainsAuthError):
         await client.list()
+
+
+@pytest.mark.asyncio
+async def test_500_raises_the_plain_confirmed_error_not_ambiguous(respx_mock):
+    """GitHub #98 (DF-97): a real HTTP response — even an error one —
+    means Resend definitely received and processed the request to some
+    conclusion. Only a transport-level failure (no response at all) is
+    genuinely ambiguous."""
+    respx_mock.post(RESEND_DOMAINS_API_URL).mock(return_value=httpx.Response(500, json={}))
+    client = _client()
+
+    with pytest.raises(ResendDomainsError) as exc_info:
+        await client.create("clinic.example.com")
+    assert not isinstance(exc_info.value, ResendDomainsAmbiguousError)
+
+
+@pytest.mark.asyncio
+async def test_transport_timeout_raises_ambiguous_error(respx_mock):
+    """GitHub #98 (DF-97): a timeout means the outcome is genuinely
+    unknown — Resend may have created the domain and we simply never
+    saw the response. This must be distinguishable from a confirmed
+    rejection so the caller can leave the local row recoverable instead
+    of marking it permanently failed."""
+    respx_mock.post(RESEND_DOMAINS_API_URL).mock(side_effect=httpx.ConnectTimeout("timed out"))
+    client = _client()
+
+    with pytest.raises(ResendDomainsAmbiguousError):
+        await client.create("clinic.example.com")

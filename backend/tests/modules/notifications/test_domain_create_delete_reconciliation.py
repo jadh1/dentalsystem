@@ -90,6 +90,29 @@ async def test_create_failure_marks_row_failed(db_session, respx_mock):
 
 
 @pytest.mark.asyncio
+async def test_create_timeout_leaves_row_creating_for_reconciliation(db_session, respx_mock):
+    """GitHub #98 (DF-97): a lost/timed-out response must NOT be treated
+    as a confirmed rejection. The row has to stay in "creating" (no
+    resend_domain_id) so the existing reconciliation sweep — already
+    proven by test_reconciliation_adopts_orphaned_resend_domain_found_via_list
+    above — gets the chance to cross-reference Resend's own list() by
+    hostname later, instead of the domain being stranded: remotely
+    created (maybe), locally marked "failed" and unreachable by any
+    automated path, forever occupying the hostname and a quota slot."""
+    import httpx as httpx_module
+
+    org = await _org(db_session)
+    respx_mock.post(RESEND_DOMAINS_API_URL).mock(
+        side_effect=httpx_module.ConnectTimeout("timed out")
+    )
+
+    row = await create_domain_with_recovery(db_session, org.id, "clinic.example.com")
+
+    assert row.status == "creating"
+    assert row.resend_domain_id is None
+
+
+@pytest.mark.asyncio
 async def test_reconciliation_adopts_orphaned_resend_domain_found_via_list(db_session, respx_mock):
     org = await _org(db_session)
     stuck = OrganizationEmailDomain(

@@ -637,7 +637,13 @@ class EmailService:
             suppression = (
                 await db.execute(
                     select(EmailSuppression).where(
-                        EmailSuppression.email_address == normalized_recipient
+                        EmailSuppression.email_address == normalized_recipient,
+                        # GitHub #93 (DF-92): a lifted suppression now
+                        # keeps its row (as a tombstone for ordering),
+                        # it no longer disappears — the send gate must
+                        # check the row's current state, not just
+                        # whether a row exists at all.
+                        EmailSuppression.active.is_(True),
                     )
                 )
             ).scalar_one_or_none()

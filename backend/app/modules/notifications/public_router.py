@@ -144,42 +144,93 @@ def register_domain_event_handler(handler: DomainEventHandler) -> None:
     _domain_event_handler = handler
 
 
-async def _upsert_suppression(db: AsyncSession, email_address: str | None, reason: str) -> None:
+def _locked_suppression_query(normalized: str):
+    return (
+        select(EmailSuppression)
+        .where(
+            EmailSuppression.provider == "resend",
+            EmailSuppression.email_address == normalized,
+        )
+        .with_for_update()
+    )
+
+
+async def _upsert_suppression(
+    db: AsyncSession, email_address: str | None, reason: str, event_at: datetime
+) -> None:
+    """Apply a bounce/complaint/suppression event — but only if it is not
+    OLDER than whatever this recipient's row already reflects (GitHub
+    #93, DF-92). Resend/Svix webhook deliveries are not guaranteed to
+    arrive in the order the underlying events actually happened; without
+    this check, a delayed event could silently reverse a chronologically
+    newer decision (e.g. un-suppressing an address a later, already-
+    processed complaint had suppressed).
+
+    Row-locked (``with_for_update``) once the row exists, so two
+    concurrent deliveries for the *same* recipient serialize instead of
+    racing a lost update. A brand-new recipient instead risks a genuine
+    unique-constraint race between two concurrent first-events — handled
+    with this codebase's standard optimistic-insert-or-recover shape
+    (CLAUDE.md "Backend patterns": ``add()`` inside ``begin_nested()``,
+    no extra ``rollback()``), then re-fetched *with* the lock to apply
+    the same ordering check as the normal path.
+    """
     if not email_address:
         return
     normalized = normalize_email_address(email_address)
-    existing = (
-        await db.execute(
-            select(EmailSuppression).where(
-                EmailSuppression.provider == "resend",
-                EmailSuppression.email_address == normalized,
-            )
-        )
-    ).scalar_one_or_none()
+    existing = (await db.execute(_locked_suppression_query(normalized))).scalar_one_or_none()
     if existing is None:
-        db.add(
-            EmailSuppression(
-                clinic_id=None, provider="resend", email_address=normalized, reason=reason
-            )
+        try:
+            async with db.begin_nested():
+                db.add(
+                    EmailSuppression(
+                        clinic_id=None,
+                        provider="resend",
+                        email_address=normalized,
+                        reason=reason,
+                        active=True,
+                        last_event_at=event_at,
+                    )
+                )
+            return
+        except IntegrityError:
+            existing = (await db.execute(_locked_suppression_query(normalized))).scalar_one()
+
+    if existing.last_event_at is not None and event_at < existing.last_event_at:
+        logger.info(
+            "resend webhook: stale suppression event (%s) ignored, a newer decision is already recorded",
+            reason,
         )
-    else:
-        existing.reason = reason
+        return
+    existing.reason = reason
+    existing.active = True
+    existing.last_event_at = event_at
 
 
-async def _remove_suppression(db: AsyncSession, email_address: str | None) -> None:
+async def _remove_suppression(
+    db: AsyncSession, email_address: str | None, event_at: datetime
+) -> None:
+    """Lift a suppression — same ordering guard as ``_upsert_suppression``.
+
+    Never hard-deletes the row (GitHub #93, DF-92): the row is the
+    tombstone a later-arriving-but-chronologically-older event needs in
+    order to be correctly rejected. An address never suppressed in the
+    first place has no row and nothing to retain, so that case stays a
+    true no-op.
+    """
     if not email_address:
         return
     normalized = normalize_email_address(email_address)
-    existing = (
-        await db.execute(
-            select(EmailSuppression).where(
-                EmailSuppression.provider == "resend",
-                EmailSuppression.email_address == normalized,
-            )
+    existing = (await db.execute(_locked_suppression_query(normalized))).scalar_one_or_none()
+    if existing is None:
+        return
+    if existing.last_event_at is not None and event_at < existing.last_event_at:
+        logger.info(
+            "resend webhook: stale removal event ignored, a newer decision is already recorded"
         )
-    ).scalar_one_or_none()
-    if existing is not None:
-        await db.delete(existing)
+        return
+    existing.active = False
+    existing.last_event_at = event_at
 
 
 def _recipient_from_payload(data: dict) -> str | None:
@@ -236,6 +287,15 @@ async def resend_webhook(
     if not isinstance(data, dict):
         data = {}
 
+    # The webhook's own event timestamp (GitHub #93, DF-92) — Svix's
+    # already-verified svix-timestamp, not our receipt time, so two
+    # suppression-affecting events can be ordered correctly even when
+    # they arrive at this endpoint out of sequence.
+    try:
+        event_at = datetime.fromtimestamp(int(svix_timestamp), tz=UTC)
+    except (TypeError, ValueError):
+        event_at = datetime.now(UTC)
+
     event = EmailWebhookEvent(
         provider="resend",
         event_id=svix_id,
@@ -265,19 +325,19 @@ async def resend_webhook(
     elif event_type == "email.bounced":
         msg = await apply_delivery_status(db, email_id, "bounced")
         applied = msg is not None
-        await _upsert_suppression(db, _recipient_from_payload(data), "bounce")
+        await _upsert_suppression(db, _recipient_from_payload(data), "bounce", event_at)
     elif event_type == "email.complained":
         msg = await apply_delivery_status(db, email_id, "complained")
         applied = msg is not None
-        await _upsert_suppression(db, _recipient_from_payload(data), "complaint")
+        await _upsert_suppression(db, _recipient_from_payload(data), "complaint", event_at)
     elif event_type in ("email.suppressed", "suppression.added"):
         # Resend's own auto-suppression (hard bounce/complaint) or a
         # manually-added entry — not necessarily preceded by a
         # bounced/complained event this backend already saw.
-        await _upsert_suppression(db, _recipient_from_payload(data), "bounce")
+        await _upsert_suppression(db, _recipient_from_payload(data), "bounce", event_at)
         applied = True
     elif event_type == "suppression.removed":
-        await _remove_suppression(db, _recipient_from_payload(data))
+        await _remove_suppression(db, _recipient_from_payload(data), event_at)
         applied = True
     else:
         # Unrecognized event, or a domain.* event with no handler yet —

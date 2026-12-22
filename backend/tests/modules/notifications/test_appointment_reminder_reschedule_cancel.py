@@ -235,7 +235,8 @@ async def test_appointment_updated_retracts_stale_reminder_for_old_slot(
             "appointment_id": str(appointment.id),
             "patient_id": str(patient.id),
             "rescheduled": True,
-        }
+        },
+        db=db_session,
     )
 
     await db_session.refresh(stale)
@@ -306,7 +307,8 @@ async def test_a_field_only_edit_never_retracts_the_queued_reminder(
             "clinic_id": str(test_clinic.id),
             "appointment_id": str(appointment.id),
             "patient_id": str(patient.id),
-        }
+        },
+        db=db_session,
     )
 
     await db_session.refresh(queued)
@@ -379,7 +381,8 @@ async def test_ics_sequence_strictly_increases_across_successive_reschedules(
                 "rescheduled": True,
                 "old_start_time": start.isoformat(),
                 "new_start_time": new_start.isoformat(),
-            }
+            },
+            db=db_session,
         )
         row = (
             (

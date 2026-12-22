@@ -35,10 +35,11 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 
 from .domain_reconciliation import (
+    DomainCapacityError,
+    DomainNotEntitledError,
     build_resend_domains_client,
-    create_domain_with_recovery,
     delete_domain_with_recovery,
-    get_platform_max_total_domains,
+    reserve_and_create_domain,
 )
 from .domain_refresh import apply_domain_status_evidence, is_pending_removal
 from .models import OrganizationEmailDomain, OrganizationEmailQuota, OrganizationEmailSettings
@@ -166,36 +167,22 @@ async def create_email_domain(
     _: Annotated[None, Depends(require_org_permission("org_email_domains.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[OrganizationEmailDomainResponse]:
-    quota = await db.get(OrganizationEmailQuota, ctx.organization_id)
-    if quota is None or not quota.custom_domains_enabled:
+    try:
+        row = await reserve_and_create_domain(
+            db, ctx.organization_id, data.hostname, region=data.region
+        )
+    except DomainNotEntitledError:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your organization is not entitled to custom sending domains.",
         )
-
-    own_count = await db.scalar(
-        select(func.count())
-        .select_from(OrganizationEmailDomain)
-        .where(OrganizationEmailDomain.organization_id == ctx.organization_id)
-    )
-    if own_count >= quota.max_domains:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Your organization has reached its maximum number of domains.",
+    except DomainCapacityError as exc:
+        detail = (
+            "Your organization has reached its maximum number of domains."
+            if exc.scope == "organization"
+            else "The platform has reached its total domain capacity."
         )
-
-    total_count = await db.scalar(select(func.count()).select_from(OrganizationEmailDomain))
-    max_total = await get_platform_max_total_domains(db)
-    if total_count >= max_total:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="The platform has reached its total domain capacity.",
-        )
-
-    try:
-        row = await create_domain_with_recovery(
-            db, ctx.organization_id, data.hostname, region=data.region
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     except IntegrityError:
         await db.rollback()
         # Generic on purpose: never names the other organization, never
@@ -226,7 +213,14 @@ async def get_email_domain_entitlement(
     current_count = await db.scalar(
         select(func.count())
         .select_from(OrganizationEmailDomain)
-        .where(OrganizationEmailDomain.organization_id == ctx.organization_id)
+        .where(
+            OrganizationEmailDomain.organization_id == ctx.organization_id,
+            # GitHub #98 (DF-97): a "failed" row never consumed a real
+            # slot — keep this consistent with reserve_and_create_domain's
+            # own count, so the UI never shows "at capacity" while a new
+            # domain would actually be accepted.
+            OrganizationEmailDomain.status != "failed",
+        )
     )
     return ApiResponse(
         data=OrganizationDomainEntitlementResponse(

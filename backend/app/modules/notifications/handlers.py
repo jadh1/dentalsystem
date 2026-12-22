@@ -266,7 +266,7 @@ class NotificationHandlers:
             logger.error(f"Error handling appointment.cancelled: {e}", exc_info=True)
 
     @staticmethod
-    async def on_appointment_updated(data: dict[str, Any]) -> None:
+    async def on_appointment_updated(data: dict[str, Any], *, db: AsyncSession) -> None:
         """Handle appointment.updated event (a plain field edit; a status
         change goes through APPOINTMENT_STATUS_CHANGED instead, not this
         handler).
@@ -287,21 +287,23 @@ class NotificationHandlers:
         ``appointment_reschedule`` notification in that case, same as any
         other business-event handler below.
 
-        Own-session (ADR 0019) by choice, not by publisher constraint:
-        **correction, GitHub #70 (DF-69)** — ``agenda/service.py`` now
-        publishes ``APPOINTMENT_UPDATED`` WITH ``db=`` (a same-session race
-        in `calendar_sync`'s own subscriber meant a professional
-        reassignment's new value could be invisible to an own-session
-        reader before the publisher's commit; see that module's
-        `events.py`). The event bus dispatches per-handler
-        (`core/events/bus.py`), so this handler declaring no ``db``
-        parameter keeps opening its own session exactly as before —
-        nothing here required the change. Retraction (an SMTP-adjacent
-        side effect, not a DB write the request needs to see) has no
-        reason to join the publisher's transaction, same as
-        `on_patient_created` below.
+        Transactional (ADR 0019) — **fixed GitHub #87 (DF-86)**: this used
+        to declare no ``db`` parameter and open its own, independent
+        session. ``agenda/service.py``'s ``update_appointment`` flushes the
+        new ``start_time`` and publishes with ``db=db`` while still inside
+        its own, uncommitted transaction — an own-session reader can't see
+        that flush under READ COMMITTED, so the re-read here returned the
+        STALE, pre-reschedule row. The reschedule email/ICS "new" time was
+        then built from that stale row — the same value as "old" — and
+        this handler's own independent commit meant a later rollback of
+        the actual reschedule still left that wrong notification durably
+        queued. Sharing the publisher's session (same pattern every
+        sibling handler in this file already uses) fixes both: the
+        flushed new value is visible immediately, and the queued message
+        only survives if the outer request's own commit does. Wrapped in
+        its own savepoint (module docstring) so a failure here can never
+        fail the reschedule itself.
         """
-        from app.database import async_session_maker
         from app.modules.agenda.models import Appointment
         from app.modules.notifications.gateway import NotificationGateway
         from app.modules.patients.models import Patient
@@ -314,7 +316,7 @@ class NotificationHandlers:
             return
 
         try:
-            async with async_session_maker() as db:
+            async with db.begin_nested():
                 result = await db.execute(
                     select(Appointment).where(
                         Appointment.clinic_id == clinic_id, Appointment.id == appointment_id
@@ -413,8 +415,7 @@ class NotificationHandlers:
                             context=context,
                             patient_id=patient.id,
                             triggered_by_event="appointment.updated",
-                            # E4: own-session, no bus-level redelivery — but
-                            # a double-submitted reschedule request
+                            # E4: a double-submitted reschedule request
                             # publishes APPOINTMENT_UPDATED twice for the
                             # same logical reschedule, which without a
                             # dedup_key would double-send. Same slot-aware
@@ -428,8 +429,6 @@ class NotificationHandlers:
                                 f"{appointment.start_time.isoformat()}"
                             ),
                         )
-
-                await db.commit()
         except Exception as e:
             logger.error(f"Error handling appointment.updated: {e}", exc_info=True)
 

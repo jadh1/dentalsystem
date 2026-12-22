@@ -22,10 +22,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import event_bus
 from app.core.events.types import EventType
+from app.core.i18n_names import catalog_name
 
 from .models import PlannedTreatmentItem, PlannedTreatmentItemSession
 
 logger = logging.getLogger(__name__)
+
+
+async def _resolve_treatment_name(db: AsyncSession, treatment_id: UUID) -> str | None:
+    """Look up the catalog display name for a Treatment (GitHub #30, DF-29).
+
+    Mirrors ``_resolve_treatment_category_key`` below — same join, same
+    reason ``odontogram``/``catalog`` are in this module's ``depends``.
+    Used so ``on_appointment_completed``/``on_treatment_performed``
+    publish the same ``item_name`` manual completion
+    (``service.py``'s ``_finalize_item``) already included; without it
+    the completion email falls back to generic wording.
+    """
+    from app.modules.catalog.models import TreatmentCatalogItem
+    from app.modules.odontogram.models import Treatment
+
+    result = await db.execute(
+        select(TreatmentCatalogItem.names)
+        .join(Treatment, Treatment.catalog_item_id == TreatmentCatalogItem.id)
+        .where(Treatment.id == treatment_id)
+    )
+    names = result.scalar_one_or_none()
+    return catalog_name(names) if names else None
 
 
 async def _resolve_treatment_category_key(db: AsyncSession, treatment_id: UUID) -> str | None:
@@ -97,6 +120,7 @@ async def on_appointment_completed(data: dict[str, Any], *, db: AsyncSession) ->
         item.completed_without_appointment = False
 
         category_key = await _resolve_treatment_category_key(db, item.treatment_id)
+        item_name = await _resolve_treatment_name(db, item.treatment_id)
         await event_bus.publish(
             EventType.TREATMENT_PLAN_TREATMENT_COMPLETED,
             {
@@ -107,6 +131,7 @@ async def on_appointment_completed(data: dict[str, Any], *, db: AsyncSession) ->
                 "patient_id": data.get("patient_id"),
                 "triggered_by": "appointment_completed",
                 "treatment_category_key": category_key,
+                "item_name": item_name,
             },
             db=db,
         )
@@ -294,6 +319,7 @@ async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> N
     )
 
     category_key = await _resolve_treatment_category_key(db, item.treatment_id)
+    item_name = await _resolve_treatment_name(db, item.treatment_id)
     await event_bus.publish(
         EventType.TREATMENT_PLAN_TREATMENT_COMPLETED,
         {
@@ -304,6 +330,7 @@ async def on_treatment_performed(data: dict[str, Any], *, db: AsyncSession) -> N
             "patient_id": data.get("patient_id"),
             "triggered_by": "odontogram_performed",
             "treatment_category_key": category_key,
+            "item_name": item_name,
         },
         db=db,
     )
