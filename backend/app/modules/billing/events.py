@@ -30,7 +30,7 @@ from app.database import async_session_maker
 from app.modules.payments.models import PatientEarnedEntry
 
 from .models import Invoice, InvoiceItem, InvoicePayment
-from .service import InvoiceItemService, InvoiceSeriesService
+from .service import InvoiceItemService, InvoiceSeriesService, active_invoice_link_clause
 from .settlement import build_reversal_settlement_portions, create_settlement
 from .workflow import InvoiceWorkflowService
 
@@ -158,12 +158,19 @@ async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> No
     if not original_ids:
         return
 
+    # GitHub #169: only an ACTIVE link is this reversal's business. A
+    # stale link to an already-voided or soft-deleted-draft invoice
+    # (e.g. from an earlier delete+re-link cycle) is dead weight -
+    # left unfiltered, this handler used to find that invoice too and
+    # reject the whole reversal with 409 ("does not know how to
+    # correct" a voided invoice), even when the treatment's real,
+    # currently-active invoice line was a perfectly correctable draft.
     rows = (
         await db.execute(
             select(InvoiceItem, Invoice)
             .join(Invoice, InvoiceItem.invoice_id == Invoice.id)
             .options(selectinload(Invoice.items))
-            .where(InvoiceItem.earned_entry_id.in_(original_ids))
+            .where(InvoiceItem.earned_entry_id.in_(original_ids), active_invoice_link_clause())
         )
     ).all()
     if not rows:

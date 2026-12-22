@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- fix(GitHub #169): a direct-treatment invoice line's `earned_entry_id` link
+  outlived its own invoice. `delete_invoice` (soft-delete a draft) and
+  `void_invoice` both leave the line's `earned_entry_id` untouched, so four
+  independent call sites each kept treating a now-dead link as live: the
+  re-link guard (`create_from_earned_entry`) blocked a real re-invoice
+  forever, `list_uninvoiced_earned_entries` permanently excluded the entry
+  from "uninvoiced," `PatientReceivableService`'s draft-manual bucket had no
+  `deleted_at` filter (kept counting a deleted draft) while its uninvoiced
+  bucket stayed excluded (voiding made the same charge vanish from receivable
+  entirely), and `events.on_treatment_reversed` could find the stale link's
+  voided invoice and reject the whole reversal with 409. Added
+  `service.active_invoice_link_clause()` - one predicate
+  (`status NOT IN ('voided','cancelled') AND deleted_at IS NULL`) - and used
+  it at all four sites. Tests: `tests/test_patient_receivable.py`
+  (delete/void restore-as-uninvoiced, manual-charge-still-drops-out
+  contrast case).
+
 - fix(GitHub #74, #75, #76 · logic-defect resolution program, Phase P2): three more finance
   correctness defects, in the patient-receivable and credit-note-settlement code the P1 pass
   above already touched.
