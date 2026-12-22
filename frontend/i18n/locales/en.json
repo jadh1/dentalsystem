@@ -2341,7 +2341,6 @@
     "items": {
       "title": "Treatments",
       "add": "Add treatment",
-      "addBundle": "Add bundle",
       "addSelected": "Add {count} treatment | Add {count} treatments",
       "remove": "Remove treatment",
       "empty": "No treatments in this plan",
@@ -2620,6 +2619,7 @@
     "items": {
       "title": "Treatments",
       "add": "Add treatment",
+      "addBundle": "Add bundle",
       "remove": "Remove treatment",
       "edit": "Edit treatment",
       "empty": "No treatments in this quote",

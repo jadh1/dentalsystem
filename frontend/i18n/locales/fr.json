@@ -2341,7 +2341,6 @@
     "items": {
       "title": "Traitements",
       "add": "Ajouter un traitement",
-      "addBundle": "Ajouter un forfait",
       "addSelected": "Ajouter {count} traitement | Ajouter {count} traitements",
       "remove": "Retirer le traitement",
       "empty": "Aucun traitement dans ce plan",
@@ -2620,6 +2619,7 @@
     "items": {
       "title": "Traitements",
       "add": "Ajouter un traitement",
+      "addBundle": "Ajouter un forfait",
       "remove": "Retirer le traitement",
       "edit": "Modifier le traitement",
       "empty": "Aucun traitement dans ce devis",
