@@ -400,12 +400,17 @@ async def create_item(
     if data.vat_type_id:
         await _check_vat_type(db, ctx.clinic_id, data.vat_type_id)
 
-    # Check for duplicate code
-    existing = await CatalogService.get_item_by_code(db, ctx.clinic_id, data.internal_code)
+    # Check for duplicate code within the same code system (#49, DF-48)
+    existing = await CatalogService.get_item_by_code(
+        db, ctx.clinic_id, data.internal_code, data.code_system
+    )
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Item with code '{data.internal_code}' already exists",
+            detail=(
+                f"Item with code '{data.internal_code}' already exists "
+                f"in code system '{data.code_system}'"
+            ),
         )
 
     try:
@@ -425,6 +430,8 @@ async def create_item(
 SYSTEM_ITEM_LOCKED_FIELDS = frozenset(
     {
         "internal_code",
+        "code_system",
+        "code_system_version",
         "category_id",
         "pricing_strategy",
         "treatment_scope",
@@ -475,13 +482,19 @@ async def update_item(
     if data.vat_type_id and data.vat_type_id != item.vat_type_id:
         await _check_vat_type(db, ctx.clinic_id, data.vat_type_id)
 
-    # Check code uniqueness if changing
-    if data.internal_code and data.internal_code != item.internal_code:
-        existing = await CatalogService.get_item_by_code(db, ctx.clinic_id, data.internal_code)
-        if existing:
+    # Check (code_system, internal_code) uniqueness if either is changing
+    # (#49, DF-48) — moving an item into a system/code pair another item
+    # already owns must be rejected the same as creating a fresh collision.
+    new_code = data.internal_code if data.internal_code is not None else item.internal_code
+    new_system = data.code_system if data.code_system is not None else item.code_system
+    if (new_code, new_system) != (item.internal_code, item.code_system):
+        existing = await CatalogService.get_item_by_code(db, ctx.clinic_id, new_code, new_system)
+        if existing and existing.id != item.id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Item with code '{data.internal_code}' already exists",
+                detail=(
+                    f"Item with code '{new_code}' already exists in code system '{new_system}'"
+                ),
             )
 
     try:

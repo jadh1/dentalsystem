@@ -192,6 +192,10 @@ class CatalogItemCreate(BaseModel):
     """Schema for creating a catalog item."""
 
     internal_code: str = Field(min_length=1, max_length=50)
+    # GitHub #49 (DF-48 · B9): which nomenclature internal_code belongs
+    # to. "internal" (default) is this clinic's own ad hoc namespace.
+    code_system: str = Field(default="internal", min_length=1, max_length=20)
+    code_system_version: str | None = Field(default=None, max_length=20)
     category_id: UUID
     names: dict[str, str] = Field(default_factory=dict)
     descriptions: dict[str, str] | None = None
@@ -237,6 +241,8 @@ class CatalogItemUpdate(BaseModel):
     """Schema for updating a catalog item."""
 
     internal_code: str | None = Field(default=None, min_length=1, max_length=50)
+    code_system: str | None = Field(default=None, min_length=1, max_length=20)
+    code_system_version: str | None = Field(default=None, max_length=20)
     category_id: UUID | None = None
     names: dict[str, str] | None = None
     descriptions: dict[str, str] | None = None
@@ -287,6 +293,8 @@ class CatalogItemResponse(BaseModel):
     clinic_id: UUID
     category_id: UUID
     internal_code: str
+    code_system: str
+    code_system_version: str | None
     names: dict[str, str]
     descriptions: dict[str, str] | None
 

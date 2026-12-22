@@ -24,7 +24,9 @@ class SessionTemplateError(ValueError):
 
 
 # Nullable item columns a client can clear by sending ``null``.
-_CLEARABLE_ITEM_FIELDS = frozenset({"default_price", "cost_price", "default_duration_minutes"})
+_CLEARABLE_ITEM_FIELDS = frozenset(
+    {"default_price", "cost_price", "default_duration_minutes", "code_system_version"}
+)
 
 
 def validate_session_template(
@@ -446,12 +448,20 @@ class CatalogService:
         db: AsyncSession,
         clinic_id: UUID,
         internal_code: str,
+        code_system: str = "internal",
     ) -> TreatmentCatalogItem | None:
-        """Get a catalog item by its internal code."""
+        """Get a catalog item by its (code_system, internal_code) pair.
+
+        GitHub #49 (DF-48): the same literal code can exist once per
+        system — a lookup scoped only by ``internal_code`` would treat
+        a CCAM code and an unrelated CDT code sharing that string as
+        the same item.
+        """
         result = await db.execute(
             select(TreatmentCatalogItem)
             .where(
                 TreatmentCatalogItem.clinic_id == clinic_id,
+                TreatmentCatalogItem.code_system == code_system,
                 TreatmentCatalogItem.internal_code == internal_code,
                 TreatmentCatalogItem.deleted_at.is_(None),
             )

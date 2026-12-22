@@ -148,6 +148,16 @@ class TreatmentCatalogItem(Base, TimestampMixin):
 
     # Identification
     internal_code: Mapped[str] = mapped_column(String(50))  # e.g., "CORONA-01", "ENDO-01"
+    # GitHub #49 (DF-48 · B9): which nomenclature internal_code belongs
+    # to. "internal" (default) is the clinic's own ad hoc code
+    # namespace — every pre-existing row means exactly that, unchanged.
+    # A real code system (e.g. "CCAM", "CDT") lets the same literal code
+    # string be reused across systems without colliding — see the
+    # unique index below.
+    code_system: Mapped[str] = mapped_column(String(20), default="internal")
+    # Version/edition of that code system (e.g. "2026"). Not meaningful
+    # for "internal" — nullable.
+    code_system_version: Mapped[str | None] = mapped_column(String(20), default=None)
 
     # Localized content
     names: Mapped[dict] = mapped_column(JSONB, default=dict)  # {"es": "Corona", "en": "Crown"}
@@ -217,9 +227,12 @@ class TreatmentCatalogItem(Base, TimestampMixin):
         # Partial: a deleted item frees its code. delete_item is a soft delete
         # with no restore, and get_item_by_code (the 409 pre-check) skips
         # deleted rows — a full constraint made a re-used code 500 (#736).
+        # Scoped by code_system too (GitHub #49, DF-48): the same literal
+        # code string is legitimately reused across different nomenclatures.
         Index(
-            "uq_catalog_item_clinic_code",
+            "uq_catalog_item_clinic_system_code",
             "clinic_id",
+            "code_system",
             "internal_code",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),

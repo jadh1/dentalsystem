@@ -22,7 +22,9 @@ created per clinic on the first newly-created import.
 prefixed with ``MIG-`` instead of the raw Gesdén code, because the
 source can carry duplicate codes (e.g. multiple tariff variants share
 a code) which would violate the catalog's
-``uq_catalog_item_clinic_code`` constraint.
+``uq_catalog_item_clinic_system_code`` constraint (every mapped row
+uses the default ``code_system="internal"``, so this mapper's own rows
+still collide on code alone, same as before GitHub #49/DF-48).
 """
 
 from __future__ import annotations

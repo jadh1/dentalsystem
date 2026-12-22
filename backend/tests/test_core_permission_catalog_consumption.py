@@ -157,4 +157,6 @@ def test_reserved_core_permissions_are_real_catalog_entries() -> None:
     """Catches a stale reserved entry for a permission that was renamed
     or removed from the catalog entirely."""
     unknown = sorted(RESERVED_CORE_PERMISSIONS - set(CORE_PERMISSIONS))
-    assert not unknown, f"RESERVED_CORE_PERMISSIONS names permissions not in CORE_PERMISSIONS: {unknown}"
+    assert not unknown, (
+        f"RESERVED_CORE_PERMISSIONS names permissions not in CORE_PERMISSIONS: {unknown}"
+    )
