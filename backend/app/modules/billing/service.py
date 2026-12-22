@@ -30,18 +30,42 @@ from .models import (
 )
 
 
-def _active_invoice_clause():
-    """GitHub #169: a single "this invoice is a live financial document"
-    predicate — ``voided``/``cancelled`` and soft-deleted (``deleted_at``
-    set; a plain draft delete never changes ``status`` away from
-    ``"draft"``, so ``status`` alone misses that case) invoices must never
-    count toward a receivable total, block an earned-entry re-link, or be
-    treated as a valid target by the FIN-13 reversal handler. Used
-    wherever this module decides whether an ``InvoiceItem``'s link to an
-    earned entry is still "active" — keep every such call site on this
-    one predicate rather than re-deriving it ad hoc.
+def active_invoice_link_clause():
+    """GitHub #169 (DIR-01 follow-up): the one predicate for "this
+    ``InvoiceItem.earned_entry_id`` link still counts" - used
+    identically everywhere a link's *current* liveness matters: blocking
+    re-linking (``create_from_earned_entry``), the "uninvoiced" query
+    (``list_uninvoiced_earned_entries``), patient receivables
+    (``PatientReceivableService``), and which invoice a treatment
+    reversal is allowed to act on (``events.on_treatment_reversed``).
+
+    Before this, each of those four sites checked a different (or no)
+    subset of invoice state: a *voided* link blocked re-linking forever
+    even though voiding clearly meant "this never happened"; a
+    soft-deleted *draft* link did too, since ``delete_invoice`` only
+    sets ``deleted_at`` and never touches ``status`` (it stays
+    ``"draft"``) - so ``status``-only checks (as the receivable query's
+    draft-manual bucket used) missed it, while an unscoped "any matching
+    row" check (as the re-link guard and uninvoiced query used) wrongly
+    caught it. A later treatment reversal could then find that same
+    stale, inactive link's invoice and reject with 409, never reaching
+    the real one.
+
+    ``status`` excludes ``voided``/``cancelled`` (terminal, "never
+    happened" states - ``cancelled`` is set directly by a country
+    compliance hook, hooks.py, without touching ``deleted_at``, so the
+    status check is required even though ``voided`` also sets it).
+    ``deleted_at IS NULL`` additionally excludes a soft-deleted draft,
+    which keeps its ``status`` unchanged. Matches the established
+    inline pattern already used for the credit-note cap check
+    (``InvoiceWorkflowService.create_credit_note``'s already-creditable
+    sum), now factored out and reused everywhere a link's liveness
+    matters.
     """
-    return and_(Invoice.status.notin_(("voided", "cancelled")), Invoice.deleted_at.is_(None))
+    return and_(
+        Invoice.status.notin_(("voided", "cancelled")),
+        Invoice.deleted_at.is_(None),
+    )
 
 
 async def _budget_linked_discount_for_quantity(
@@ -756,16 +780,15 @@ class InvoiceItemService:
         if entry.patient_id != invoice.patient_id:
             raise ValueError("Earned entry belongs to a different patient than this invoice")
 
-        # GitHub #169: only an ACTIVE link blocks re-invoicing — a draft
-        # that was voided, or a draft invoice that was soft-deleted
-        # (status stays "draft", only ``deleted_at`` is set), must free
-        # the earned entry for a fresh link rather than permanently
-        # blocking it.
+        # GitHub #169: only an ACTIVE link blocks re-linking - a link
+        # whose invoice was voided or soft-deleted means "this never
+        # happened" for billing purposes, and must not permanently
+        # strand the entry as uninvoiceable.
         already_invoiced = (
             await db.execute(
                 select(InvoiceItem.id)
                 .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
-                .where(InvoiceItem.earned_entry_id == entry.id, _active_invoice_clause())
+                .where(InvoiceItem.earned_entry_id == entry.id, active_invoice_link_clause())
                 .limit(1)
             )
         ).first()
@@ -832,13 +855,14 @@ class InvoiceItemService:
         it was never invoiced before the reversal landed, the treatment
         it represents no longer stands and must not become billable.
         """
-        # GitHub #169: only an ACTIVE invoice item's link counts as
-        # "already invoiced" — a voided/cancelled/soft-deleted invoice's
-        # line must not permanently keep the entry out of this list.
+        # GitHub #169: only an ACTIVE link makes an entry "already
+        # invoiced" - a link to a voided or soft-deleted invoice means
+        # "this never happened," and the entry must become invoiceable
+        # again rather than being permanently excluded.
         invoiced_subquery = (
             select(InvoiceItem.earned_entry_id)
             .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
-            .where(InvoiceItem.earned_entry_id.is_not(None), _active_invoice_clause())
+            .where(InvoiceItem.earned_entry_id.is_not(None), active_invoice_link_clause())
         )
         reversed_subquery = select(PatientEarnedEntry.reverses_entry_id).where(
             PatientEarnedEntry.reverses_entry_id.is_not(None)
@@ -1119,9 +1143,10 @@ class PatientReceivableService:
             )
             uninvoiced_earned_gross += entry.amount + (entry.amount * rate / Decimal("100"))
 
-        # GitHub #169: a soft-deleted draft (``delete_invoice`` only ever
-        # sets ``deleted_at`` — ``status`` stays ``"draft"``) must not
-        # keep contributing its line(s) to the patient's receivable.
+        # GitHub #169: a soft-deleted draft keeps status="draft"
+        # (delete_invoice only sets deleted_at) - without excluding it
+        # here too, a deleted draft's manual/direct-treatment line kept
+        # counting toward receivables forever.
         draft_manual_total_row = await db.execute(
             select(func.coalesce(func.sum(InvoiceItem.line_total), Decimal("0")))
             .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
