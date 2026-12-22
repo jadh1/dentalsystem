@@ -1284,7 +1284,86 @@ health:
   entry first. GitHub issue updated with this evidence; `qa:needs-investigation` label N/A (#153
   never carried one).
 
-**#52/#53/#54/#155**: see their own entries below, added as each is completed in this same batch.
+**#52/#53/#54 — scheduled sends, multi-offset reminders, per-type channel routing.** All three
+confirmed as real, live gaps (not stale findings) against current source before touching
+anything, implemented, and closed the same session, commit `4b12c259`. Each reuses existing
+mechanisms rather than new architecture — no new tables, no new dependencies:
+- **#52** (`NotificationGateway.enqueue`'s `scheduled_at`, `cancel_scheduled`, wired into `POST
+  /notifications/send` + a new `cancel-scheduled` endpoint) — quiet hours composed against the
+  *scheduled* instant, not enqueue-time "now."
+- **#53** (`offsets_hours_before` in the existing generic `settings.appointment_reminder`
+  JSONB) — the dedup_key only gains an offset suffix when more than one offset is configured, so
+  a clinic that never touches the new field keeps the exact legacy key and can't duplicate a row
+  a pre-#53 sweep already queued.
+- **#54** (`_clinic_channels`'s per-type `channel_order` override, email/whatsapp only) — found
+  and fixed an incidental gap in the same pass: `POST /notifications/send`'s own upfront
+  recipient check assumed "no explicit `channels` ⇒ email is the only possible wire," no longer
+  true once per-type auto-routing can pick WhatsApp first with no `channels` param at all.
+
+Full notifications module regression after all three: 371/371 passed. See
+`backend/app/modules/notifications/CHANGELOG.md`/`CLAUDE.md` for the complete per-ticket
+writeups, worked examples, and test lists.
+
+**#155 — custom email templates: new/duplicate/publish/archive, draft/published/archived
+lifecycle with recoverable version history, a declared+validated variable schema for custom
+keys, and an explicit manual-use send path.** The largest item in this batch, and the only one
+where implementing it surfaced a genuine security defect rather than just a feature gap:
+
+- **Found and fixed while implementing, not the ticket's own ask**: `EmailService`'s one shared
+  Jinja2 `Environment` — rendering both trusted file-based templates AND clinic-authored
+  overrides/custom templates via `from_string()` on the same instance — had no defense against a
+  malicious *template author* (only `autoescape`, a defense against malicious *data*). Any
+  account already holding `notifications.templates.write` could plant a classic SSTI payload
+  (`''.__class__.__mro__[1].__subclasses__()`, confirmed live under a plain `Environment` to
+  return the real, full list of loaded Python subclasses) and execute arbitrary code the next
+  time that template rendered. Fixed by switching to `jinja2.sandbox.SandboxedEnvironment` —
+  confirmed the same payload now raises `SecurityError`, and that ordinary template rendering
+  (every one of the 22 built-in keys, every registered filter) is unaffected: the full existing
+  template test suite (parity/preview/test-send/SMTP integration/provider-production) ran
+  64/64 clean afterward.
+- `NotificationTemplate` gains `status` (migration `notif_0026`, defaults `"published"` so every
+  pre-#155 row/caller is unaffected), `required_variables`, and `trigger_event` (informational
+  only — a custom key can never be a real `NotificationType`, so this never auto-wires a new
+  trigger). New `NotificationTemplateVersion` table, snapshotting the *pre-change* content on
+  every real content edit.
+- New `POST /notifications/templates/{id}/send-to-patient` — the only way to reach a custom
+  template at all, since the existing manual-send endpoint's `notification_type` is a closed
+  enum a custom key can never belong to; goes through the same real gateway (consent/
+  suppression/quota/dedup) as every other send, never a parallel wire.
+- #154 (visual drag-and-drop editor + a new MJML dependency) explicitly **not** touched, per the
+  product owner's own authorization — the existing Jinja + raw HTML/CSS editing surface was kept
+  and extended instead.
+- **Real regression caught by the full module suite before closing out, not just the new
+  tests**: `create_template`'s activation-validation gate silently evaluated false for the
+  ordinary "override a system template" flow (which never mentions the new `status` field at
+  all) — `EmailTemplateCreate.model_dump()` includes every field, so an unspecified `status`
+  arrives as an explicit `None`, and `.get(key, default)`'s fallback never fires on a *present*
+  `None`, only a genuinely missing key. Caught by the pre-existing
+  `test_activating_an_override_missing_a_required_variable_is_rejected` (expected 400, got
+  201) — fixed by normalizing the explicit `None` to `"published"` before either the
+  validation check or the ORM constructor call. Full notifications + email-template suite
+  re-run clean afterward (189 passed on the targeted re-run; 614 across the full combined
+  suite including this file).
+- Backend: 24 new tests (`test_email_template_lifecycle.py`) + 5 new (`test_email_template_
+  sandboxing.py`). Frontend: `EmailTemplatesPage.vue`/`useEmailTemplates.ts` gained the
+  corresponding UI (New/Duplicate/Publish/Archive/Versions/Send-to-patient, a declared-
+  variables + intended-use field pair shown only for a custom key); strings shipped en/ar/fr
+  only per this file's own "Code style" policy, with the existing locale-parity test's named-
+  exception mechanism widened for the 9 secondary host locales (`EMAIL_TEMPLATE_LIFECYCLE_155_
+  KEYS`, same shape as every prior entry in that map). Full frontend suite: 818/818 passed.
+- **Pre-existing environment finding, not caused by this work**: applying migration
+  `notif_0026` to this shared sandbox's dev database hit a `DuplicateColumnError` on an
+  *earlier*, unrelated migration (`notif_0024`'s own `email_suppressions.active` column) —
+  the dev DB's physical schema is ahead of what `alembic_version` claims (stamped at
+  `notif_0023` while the column already exists), almost certainly a concurrent session's
+  migration run that applied the DDL but didn't commit the version-stamp before being
+  interrupted. Did not attempt to force-fix the shared dev database (not safe to guess at
+  without knowing what that other session still has in flight) — all verification for this
+  ticket ran against the test database instead (`Base.metadata.create_all()`, unaffected by
+  the dev DB's alembic drift). `notif_0026` itself is untouched by this and ready to apply
+  once the drift ahead of it is resolved by whoever owns it.
+
+See `backend/app/modules/notifications/CHANGELOG.md`/`CLAUDE.md` for the complete writeup.
 
 ---
 

@@ -331,6 +331,49 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   `channels` param at all — it now checks against `effective_channels = data.channels or
   NotificationGateway._clinic_channels(db, ctx.clinic_id, data.notification_type)`.
 
+- **Email template rendering is sandboxed (`jinja2.sandbox.SandboxedEnvironment`, found and
+  fixed while implementing GitHub #155) — never revert this to a plain `Environment`.**
+  `EmailService._jinja_env` renders both the trusted file-based system templates AND clinic-
+  authored overrides/custom templates via `from_string()` on the exact same instance — any
+  account holding `notifications.templates.write` can supply `body_html`/`body_text`/`subject`
+  directly. A plain `Environment` only autoescapes *interpolated data*; it has no defense at all
+  against a malicious *template author*, and a classic Jinja2 SSTI payload
+  (`''.__class__.__mro__[1].__subclasses__()`) executes arbitrary Python the next time that
+  template renders. Confirmed exploitable under a plain `Environment` directly (not assumed)
+  before applying the fix. See `tests/test_email_template_sandboxing.py`.
+
+- **Draft/published/archived lifecycle (GitHub #155): `get_template` (the send-time lookup)
+  requires `status == "published"`, not just `is_active`.** The two flags are independent and
+  both pre-date and post-date this change on purpose: `is_active` is the older, simple per-row
+  on/off toggle (unchanged, still exposed in the edit form); `status` is the new 3-state
+  lifecycle (`create_template`/`update_template` default it to `"published"` — every pre-#155
+  caller and row keeps behaving exactly as before). A draft or archived row can still be read/
+  edited/previewed by an admin (`get_template_by_id` has no status filter — it's for the admin
+  CRUD surface, not the send path) but never resolves for a real send. `publish_template` is the
+  one place a draft's content is actually validated against activation rules — authoring a draft
+  deliberately skips that check, so an admin can save incomplete work-in-progress.
+
+- **Custom (non-catalog) template variable validation is a *different* function from the
+  catalog-key one, not an extended branch of it (GitHub #155).**
+  `validate_required_variables` (existing, catalog keys only) introspects the real Jinja *file*
+  on disk and does a substring check — there is no file for a custom key, so it silently
+  validates nothing for one, by design (pre-#155 behavior, confirmed before touching anything).
+  `validate_custom_variable_schema` (new) is the custom-key counterpart: a typed, AST-based check
+  (`EmailService.required_variables_from_source`, parsing the template's own un-saved source
+  directly) against the template's own declared `required_variables` column — the two never run
+  on the same template (`_validate_for_activation` picks one or the other by
+  `template_key in EMAIL_TEMPLATE_KEYS`).
+
+- **`NotificationTemplateVersion` snapshots the *pre-change* content, not the post-change
+  content (GitHub #155) — don't "simplify" this to snapshot after `setattr`.**
+  `update_template` calls `_snapshot_version` *before* applying `data` onto the live row, so the
+  version row captures what the template used to say. `create_template`/`duplicate_template`
+  snapshot immediately after construction instead — there, the "pre-change" state and the
+  initial content are the same thing (version 1). An update with no real content change (e.g.
+  only toggling `is_active`) does not snapshot at all — `content_changed` compares each of
+  `subject`/`body_html`/`body_text`/`description`/`required_variables` against the live row's
+  current value first.
+
 ## Related ADRs
 
 - `docs/adr/0001-modular-plugin-architecture.md`

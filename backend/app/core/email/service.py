@@ -12,7 +12,8 @@ from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
 
-from jinja2 import Environment, FileSystemLoader, meta, select_autoescape
+from jinja2 import FileSystemLoader, meta, select_autoescape
+from jinja2.sandbox import SandboxedEnvironment
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email.providers.base import (
@@ -206,7 +207,7 @@ class EmailService:
     def __init__(self) -> None:
         """Initialize the email service."""
         self._provider: EmailProvider | None = None
-        self._jinja_env: Environment | None = None
+        self._jinja_env: SandboxedEnvironment | None = None
         self._initialized = False
 
     def _initialize(self) -> None:
@@ -271,9 +272,25 @@ class EmailService:
                     f"Unknown email provider '{settings.EMAIL_PROVIDER}', falling back to console"
                 )
 
-        # Initialize Jinja2 environment for templates
+        # Initialize Jinja2 environment for templates.
+        #
+        # GitHub #155 (and its own prior exposure, Stage 1/2): this one
+        # Environment instance renders both the trusted, file-based system
+        # templates AND clinic-authored overrides/custom templates via
+        # ``from_string()`` (same class, same sandbox settings — see
+        # ``_render_template``). A plain ``Environment`` has no defense
+        # against a template *author* — only against untrusted *data*
+        # (autoescape) — so any account holding `notifications.templates
+        # .write` could already plant a classic Jinja2 SSTI payload (e.g.
+        # walking `''.__class__.__mro__[1].__subclasses__()`) that runs
+        # arbitrary Python the next time that template renders, server-side,
+        # at actual send time. `SandboxedEnvironment` blocks unsafe
+        # attribute/item access and unsafe operations on template-supplied
+        # expressions while leaving ordinary `{{ patient.first_name }}`-
+        # style access and every registered filter working exactly as
+        # before. Regression: `tests/test_email_template_sandboxing.py`.
         if TEMPLATES_DIR.exists():
-            self._jinja_env = Environment(
+            self._jinja_env = SandboxedEnvironment(
                 loader=FileSystemLoader(str(TEMPLATES_DIR)),
                 autoescape=select_autoescape(["html", "xml"]),
                 trim_blocks=True,
@@ -1204,14 +1221,11 @@ class EmailService:
             return None
         return source
 
-    def required_variables(self, template_key: str, locale: str) -> set[str] | None:
-        """The context keys ``{locale}/{template_key}.html`` actually
-        references, derived from the template's own source via Jinja's
-        static analyzer (``meta.find_undeclared_variables``) rather than a
-        second, hand-written manifest that could silently drift from the
-        real file. Returns ``None`` when the file doesn't exist (so a
-        caller can distinguish "no variables needed" from "no such
-        template") rather than an empty set for both.
+    def _undeclared_variables_in_ast(self, ast) -> set[str]:
+        """Shared by ``required_variables`` (a known file's source) and
+        ``required_variables_from_source`` (GitHub #155 — arbitrary,
+        not-yet-saved source, e.g. a custom clinic template) — the same
+        AST-walking correction either way.
 
         ``find_undeclared_variables`` is a conservative heuristic, not a
         real scope analyzer (the Jinja docs say as much) -- confirmed
@@ -1223,6 +1237,29 @@ class EmailService:
         template itself. Walked the AST directly for
         ``Assign``/``AssignBlock``/``Import`` targets and subtract those
         too, rather than accept the false positives.
+        """
+        from jinja2 import nodes
+
+        declared: set[str] = set()
+        for node in ast.find_all((nodes.Assign, nodes.AssignBlock)):
+            if isinstance(node.target, nodes.Name):
+                declared.add(node.target.name)
+        for node in ast.find_all(nodes.Import):
+            # Jinja's own `Import.target` is a plain `str` (the alias),
+            # not a `Name` node -- unlike Assign/AssignBlock above.
+            if isinstance(node.target, str):
+                declared.add(node.target)
+
+        return meta.find_undeclared_variables(ast) - _ALWAYS_PROVIDED_CONTEXT_KEYS - declared
+
+    def required_variables(self, template_key: str, locale: str) -> set[str] | None:
+        """The context keys ``{locale}/{template_key}.html`` actually
+        references, derived from the template's own source via Jinja's
+        static analyzer rather than a second, hand-written manifest that
+        could silently drift from the real file. Returns ``None`` when
+        the file doesn't exist (so a caller can distinguish "no variables
+        needed" from "no such template") rather than an empty set for
+        both.
         """
         self._initialize()
         if not self._jinja_env or not self._jinja_env.loader:
@@ -1238,20 +1275,35 @@ class EmailService:
         except Exception:
             logger.warning(f"Failed to parse {template_key}/{locale} for variable introspection")
             return None
+        return self._undeclared_variables_in_ast(ast)
 
-        from jinja2 import nodes
-
-        declared: set[str] = set()
-        for node in ast.find_all((nodes.Assign, nodes.AssignBlock)):
-            if isinstance(node.target, nodes.Name):
-                declared.add(node.target.name)
-        for node in ast.find_all(nodes.Import):
-            # Jinja's own `Import.target` is a plain `str` (the alias),
-            # not a `Name` node -- unlike Assign/AssignBlock above.
-            if isinstance(node.target, str):
-                declared.add(node.target)
-
-        return meta.find_undeclared_variables(ast) - _ALWAYS_PROVIDED_CONTEXT_KEYS - declared
+    def required_variables_from_source(self, *sources: str | None) -> set[str]:
+        """GitHub #155: the union of variable names referenced across one
+        or more arbitrary Jinja source strings (typically a custom
+        template's own subject/body_html/body_text, none of which has a
+        file on disk to introspect) — the typed, AST-based counterpart to
+        ``notifications.service.validate_required_variables``'s substring
+        check, which only ever worked for a catalog key with a real file.
+        Parsing untrusted source is itself safe (it never executes
+        anything); only ``render()`` needs the sandbox. A source that
+        fails to parse is skipped for that one piece rather than raising
+        — the caller's own publish-time Jinja syntax check (a real
+        ``.render()`` against sample data) is what should surface a
+        genuine syntax error, not this introspection pass.
+        """
+        self._initialize()
+        if not self._jinja_env:
+            return set()
+        found: set[str] = set()
+        for source in sources:
+            if not source:
+                continue
+            try:
+                ast = self._jinja_env.parse(source)
+            except Exception:
+                continue
+            found |= self._undeclared_variables_in_ast(ast)
+        return found
 
     async def health_check(self) -> bool:
         """Check if the email service is healthy.

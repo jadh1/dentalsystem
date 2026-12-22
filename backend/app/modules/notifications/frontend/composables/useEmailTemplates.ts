@@ -25,6 +25,13 @@ export interface EmailTemplate {
    *  Program Stage 1 catalog); "db_system" = a legacy system DB row (none
    *  exist today); "override" = this clinic's own customization. */
   source: 'file' | 'db_system' | 'override'
+  /** GitHub #155: draft/published/archived lifecycle. */
+  status: 'draft' | 'published' | 'archived'
+  /** GitHub #155: declared variable schema for a custom (non-catalog) key. */
+  required_variables: string[] | null
+  /** GitHub #155: informational manual-use/event-mapping intent, never
+   *  an automatic trigger by itself. */
+  trigger_event: string | null
   created_at: string | null
   updated_at: string | null
 }
@@ -35,6 +42,8 @@ export interface EmailTemplateUpdate {
   body_text?: string | null
   description?: string | null
   is_active?: boolean
+  required_variables?: string[] | null
+  trigger_event?: string | null
 }
 
 export interface EmailTemplateCreate {
@@ -46,6 +55,22 @@ export interface EmailTemplateCreate {
   body_text?: string | null
   description?: string | null
   is_active?: boolean
+  /** Omit to keep the existing "override a system template, live
+   *  immediately" behaviour. Pass "draft" from the New/Duplicate flows. */
+  status?: 'draft' | 'published' | 'archived'
+  required_variables?: string[] | null
+  trigger_event?: string | null
+}
+
+export interface EmailTemplateVersion {
+  id: string
+  subject: string | null
+  body_html: string | null
+  body_text: string | null
+  description: string | null
+  required_variables: string[] | null
+  created_at: string
+  created_by_user_id: string | null
 }
 
 /** Communications Repair Program Stage 2. */
@@ -232,6 +257,137 @@ export function useEmailTemplates() {
     }
   }
 
+  // ---- GitHub #155: duplicate / publish / archive / versions ------------
+  const isDuplicating = useState<boolean>('notifications:templates:duplicating', () => false)
+  const isPublishing = useState<boolean>('notifications:templates:publishing', () => false)
+  const isArchiving = useState<boolean>('notifications:templates:archiving', () => false)
+
+  async function duplicateTemplate(
+    id: string,
+    data: { new_template_key?: string, new_locale?: string }
+  ): Promise<EmailTemplate | null> {
+    isDuplicating.value = true
+    try {
+      const response = await api.post<ApiResponse<EmailTemplate>>(
+        `/api/v1/notifications/templates/${id}/duplicate`,
+        data,
+        { errorToast: false }
+      )
+      toast.add({ title: t('notifications.templatesPage.duplicated'), color: 'success' })
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.duplicateFailed')),
+        color: 'error'
+      })
+      return null
+    } finally {
+      isDuplicating.value = false
+    }
+  }
+
+  async function publishTemplate(id: string): Promise<EmailTemplate | null> {
+    isPublishing.value = true
+    try {
+      const response = await api.post<ApiResponse<EmailTemplate>>(
+        `/api/v1/notifications/templates/${id}/publish`,
+        {},
+        { errorToast: false }
+      )
+      toast.add({ title: t('notifications.templatesPage.published'), color: 'success' })
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.publishFailed')),
+        color: 'error'
+      })
+      return null
+    } finally {
+      isPublishing.value = false
+    }
+  }
+
+  async function archiveTemplate(id: string, force = false): Promise<EmailTemplate | null> {
+    isArchiving.value = true
+    try {
+      const response = await api.post<ApiResponse<EmailTemplate>>(
+        `/api/v1/notifications/templates/${id}/archive`,
+        { force },
+        { errorToast: false }
+      )
+      toast.add({ title: t('notifications.templatesPage.archived'), color: 'success' })
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.archiveFailed')),
+        color: 'error'
+      })
+      return null
+    } finally {
+      isArchiving.value = false
+    }
+  }
+
+  async function fetchVersions(id: string): Promise<EmailTemplateVersion[]> {
+    try {
+      const response = await api.get<ApiResponse<EmailTemplateVersion[]>>(
+        `/api/v1/notifications/templates/${id}/versions`,
+        { errorToast: false }
+      )
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.versionsFailed')),
+        color: 'error'
+      })
+      return []
+    }
+  }
+
+  async function restoreVersion(templateId: string, versionId: string): Promise<EmailTemplate | null> {
+    try {
+      const response = await api.post<ApiResponse<EmailTemplate>>(
+        `/api/v1/notifications/templates/${templateId}/versions/${versionId}/restore`,
+        {},
+        { errorToast: false }
+      )
+      toast.add({ title: t('notifications.templatesPage.restored'), color: 'success' })
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.restoreFailed')),
+        color: 'error'
+      })
+      return null
+    }
+  }
+
+  async function sendTemplateToPatient(
+    templateId: string,
+    data: { patient_id: string, context?: Record<string, unknown> }
+  ): Promise<{ success: boolean, message: string, log_id: string | null } | null> {
+    try {
+      const response = await api.post<ApiResponse<{ success: boolean, message: string, log_id: string | null }>>(
+        `/api/v1/notifications/templates/${templateId}/send-to-patient`,
+        data,
+        { errorToast: false }
+      )
+      return response.data
+    } catch (e) {
+      toast.add({
+        title: t('common.error'),
+        description: errorMessage(e, t('notifications.templatesPage.errors.sendFailed')),
+        color: 'error'
+      })
+      return null
+    }
+  }
+
   return {
     templates: readonly(templates),
     total: readonly(total),
@@ -239,11 +395,20 @@ export function useEmailTemplates() {
     isSaving: readonly(isSaving),
     isPreviewing: readonly(isPreviewing),
     isTestSending: readonly(isTestSending),
+    isDuplicating: readonly(isDuplicating),
+    isPublishing: readonly(isPublishing),
+    isArchiving: readonly(isArchiving),
     fetchTemplates,
     createTemplate,
     updateTemplate,
     deleteTemplate,
     previewTemplate,
-    sendTestEmail
+    sendTestEmail,
+    duplicateTemplate,
+    publishTemplate,
+    archiveTemplate,
+    fetchVersions,
+    restoreVersion,
+    sendTemplateToPatient
   }
 }

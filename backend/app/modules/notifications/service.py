@@ -20,6 +20,7 @@ from .models import (
     CommunicationMessage,
     NotificationPreference,
     NotificationTemplate,
+    NotificationTemplateVersion,
 )
 
 # Default locale used for patient-facing communications when neither a
@@ -124,6 +125,9 @@ class NotificationService:
             "description": row.description,
             "is_active": row.is_active,
             "is_system": row.is_system,
+            "status": row.status,
+            "required_variables": row.required_variables,
+            "trigger_event": row.trigger_event,
             "source": "override" if row.clinic_id is not None else "db_system",
             "created_at": row.created_at,
             "updated_at": row.updated_at,
@@ -153,6 +157,9 @@ class NotificationService:
             "description": None,
             "is_active": True,
             "is_system": True,
+            "status": "published",
+            "required_variables": None,
+            "trigger_event": None,
             "source": "file",
             "created_at": None,
             "updated_at": None,
@@ -244,6 +251,12 @@ class NotificationService:
         """Get a template by key, locale and channel.
 
         Priority: clinic-specific > system template.
+
+        GitHub #155: also requires ``status == "published"`` — a draft
+        (a brand-new custom template an admin is still authoring) must
+        never be picked up for a real send. Every pre-#155 row defaults
+        to "published" (model + migration backfill), so this is a no-op
+        for every existing override/system template.
         """
         # First try clinic-specific
         result = await db.execute(
@@ -253,6 +266,7 @@ class NotificationService:
                 NotificationTemplate.locale == locale,
                 NotificationTemplate.channel == channel,
                 NotificationTemplate.is_active == True,  # noqa: E712
+                NotificationTemplate.status == "published",
             )
         )
         template = result.scalar_one_or_none()
@@ -267,6 +281,7 @@ class NotificationService:
                 NotificationTemplate.locale == locale,
                 NotificationTemplate.channel == channel,
                 NotificationTemplate.is_active == True,  # noqa: E712
+                NotificationTemplate.status == "published",
             )
         )
         return result.scalar_one_or_none()
@@ -321,20 +336,132 @@ class NotificationService:
         )
 
     @staticmethod
-    async def create_template(
-        db: AsyncSession,
-        clinic_id: UUID,
-        data: dict,
-    ) -> NotificationTemplate:
-        """Create a new email template for a clinic."""
-        if data.get("is_active", True) and data.get("channel", "email") == "email":
+    def validate_custom_variable_schema(
+        required_variables: list[str] | None,
+        subject: str | None,
+        body_html: str | None,
+        body_text: str | None,
+    ) -> list[str]:
+        """Undeclared variable names a custom (non-catalog) template's own
+        content actually references but its declared ``required_variables``
+        schema doesn't list (GitHub #155) — a typed, AST-based check (via
+        ``EmailService.required_variables_from_source``), not the
+        substring proxy ``validate_required_variables`` above uses (that
+        one only ever works for a catalog key with a real file to
+        introspect; a custom key has no file at all).
+
+        The declared schema is the *complete* allow-list — anything the
+        template references outside it is flagged, so an admin either
+        adds the variable to the schema or removes it from the template,
+        rather than shipping a template that silently renders a variable
+        no caller will ever supply.
+        """
+        referenced = email_service.required_variables_from_source(subject, body_html, body_text)
+        declared = set(required_variables or [])
+        return sorted(referenced - declared)
+
+    @staticmethod
+    def _validate_for_activation(
+        template_key: str,
+        locale: str,
+        channel: str,
+        body_html: str | None,
+        body_text: str | None,
+        subject: str | None,
+        required_variables: list[str] | None,
+    ) -> None:
+        """Shared by create/update/publish — raises ``ValueError`` if this
+        content isn't safe to go live. Catalog keys get the existing
+        substring check against the real file's own required variables;
+        a custom (non-catalog) key gets the new, typed, AST-based check
+        against its own declared schema instead (GitHub #155) — the two
+        are mutually exclusive by construction (a catalog key already has
+        a file-derived schema and never needs an admin-declared one)."""
+        if channel != "email":
+            return
+        if template_key in EMAIL_TEMPLATE_KEYS:
             missing = NotificationService.validate_required_variables(
-                data["template_key"], data["locale"], data.get("body_html"), data.get("subject")
+                template_key, locale, body_html, subject
             )
             if missing:
                 raise ValueError(
                     f"Cannot activate template: missing required variable(s): {', '.join(missing)}"
                 )
+        else:
+            undeclared = NotificationService.validate_custom_variable_schema(
+                required_variables, subject, body_html, body_text
+            )
+            if undeclared:
+                raise ValueError(
+                    "Cannot activate template: references undeclared variable(s) "
+                    f"not in its own required_variables schema: {', '.join(undeclared)}"
+                )
+
+    @staticmethod
+    def _snapshot_version(
+        db: AsyncSession, template: NotificationTemplate, created_by_user_id: UUID | None
+    ) -> None:
+        """One append-only content snapshot (GitHub #155) — call with the
+        content *about to be in effect* (the new state on create/duplicate,
+        the pre-change state right before applying an update so the prior
+        content is recoverable)."""
+        db.add(
+            NotificationTemplateVersion(
+                template_id=template.id,
+                subject=template.subject,
+                body_html=template.body_html,
+                body_text=template.body_text,
+                description=template.description,
+                required_variables=template.required_variables,
+                created_by_user_id=created_by_user_id,
+            )
+        )
+
+    @staticmethod
+    async def create_template(
+        db: AsyncSession,
+        clinic_id: UUID,
+        data: dict,
+        created_by_user_id: UUID | None = None,
+    ) -> NotificationTemplate:
+        """Create a new email template for a clinic.
+
+        ``data["status"]`` defaults to "published" (the model's own
+        column default) when omitted — the existing "override a system
+        template" edit flow never sets it and must keep creating a live
+        row immediately. The new "New"/"Duplicate" actions explicitly
+        pass ``status="draft"``, in which case activation validation is
+        skipped entirely (nothing can send a draft yet; forcing a fully
+        valid draft from the first keystroke defeats the point of
+        drafting) — it's enforced for real at publish time instead, by
+        ``publish_template`` below.
+
+        ``data`` arrives from ``EmailTemplateCreate.model_dump()`` — a
+        plain (non-``exclude_none``) dump, so a field the client never
+        mentioned is present as an explicit ``None``, not absent. A
+        bare ``data.get("status", "published")`` would never see that
+        default, since ``.get``'s fallback only fires on a genuinely
+        *missing* key — an explicit ``None`` short-circuits it to
+        ``None == "published"`` (always false), silently skipping
+        activation validation for every normal override-creation call
+        that never mentions ``status`` at all. Normalizing it before
+        anything else closes that, and also means the ORM constructor
+        below never passes an explicit ``status=None`` that would
+        override the column's own "published" default the same way.
+        """
+        if data.get("status") is None:
+            data["status"] = "published"
+
+        if data["status"] == "published" and data.get("is_active", True):
+            NotificationService._validate_for_activation(
+                data["template_key"],
+                data["locale"],
+                data.get("channel", "email"),
+                data.get("body_html"),
+                data.get("body_text"),
+                data.get("subject"),
+                data.get("required_variables"),
+            )
 
         template = NotificationTemplate(
             clinic_id=clinic_id,
@@ -342,6 +469,8 @@ class NotificationService:
             **data,
         )
         db.add(template)
+        await db.flush()
+        NotificationService._snapshot_version(db, template, created_by_user_id)
         await db.commit()
         await db.refresh(template)
         return template
@@ -351,6 +480,7 @@ class NotificationService:
         db: AsyncSession,
         template: NotificationTemplate,
         data: dict,
+        created_by_user_id: UUID | None = None,
     ) -> NotificationTemplate:
         """Update an email template."""
         if template.is_system:
@@ -358,18 +488,34 @@ class NotificationService:
 
         merged = {
             "body_html": template.body_html,
+            "body_text": template.body_text,
             "subject": template.subject,
             "is_active": template.is_active,
+            "required_variables": template.required_variables,
+            "status": template.status,
             **{k: v for k, v in data.items() if v is not None},
         }
-        if merged["is_active"] and template.channel == "email":
-            missing = NotificationService.validate_required_variables(
-                template.template_key, template.locale, merged["body_html"], merged["subject"]
+        if merged["status"] == "published" and merged["is_active"]:
+            NotificationService._validate_for_activation(
+                template.template_key,
+                template.locale,
+                template.channel,
+                merged["body_html"],
+                merged["body_text"],
+                merged["subject"],
+                merged["required_variables"],
             )
-            if missing:
-                raise ValueError(
-                    f"Cannot activate template: missing required variable(s): {', '.join(missing)}"
-                )
+
+        content_changed = any(
+            data.get(field) is not None and data[field] != getattr(template, field)
+            for field in ("subject", "body_html", "body_text", "description", "required_variables")
+        )
+        if content_changed:
+            # Snapshot the state as it was *before* this update -- the
+            # point of a version history is recovering what it used to
+            # say, not re-recording what it's about to become (the live
+            # row itself already is that).
+            NotificationService._snapshot_version(db, template, created_by_user_id)
 
         for key, value in data.items():
             if value is not None:
@@ -390,6 +536,184 @@ class NotificationService:
 
         await db.delete(template)
         await db.commit()
+
+    @staticmethod
+    async def duplicate_template(
+        db: AsyncSession,
+        clinic_id: UUID,
+        source: NotificationTemplate,
+        new_template_key: str | None = None,
+        new_locale: str | None = None,
+        created_by_user_id: UUID | None = None,
+    ) -> NotificationTemplate:
+        """Copy a template's content into a new row (GitHub #155's
+        "Duplicate" action) — a new ``template_key`` and/or ``locale``
+        must be given (the unique constraint on
+        (clinic_id, template_key, locale, channel) otherwise forbids an
+        exact in-place copy). Common real use: duplicating an existing
+        locale's content to seed a new one, or branching a custom
+        template under a related key. Always starts as a draft,
+        regardless of the source's own status — a duplicate is a new
+        authoring act, never an instant republish of someone else's
+        content.
+        """
+        if new_template_key is None and new_locale is None:
+            raise ValueError("duplicate requires a new template_key and/or locale")
+        target_key = new_template_key or source.template_key
+        target_locale = new_locale or source.locale
+        if target_key == source.template_key and target_locale == source.locale:
+            raise ValueError("duplicate target must differ from the source (key or locale)")
+
+        existing = await db.execute(
+            select(NotificationTemplate).where(
+                NotificationTemplate.clinic_id == clinic_id,
+                NotificationTemplate.template_key == target_key,
+                NotificationTemplate.locale == target_locale,
+                NotificationTemplate.channel == source.channel,
+            )
+        )
+        if existing.scalar_one_or_none() is not None:
+            raise ValueError(
+                f"a template already exists for ({target_key}, {target_locale}, {source.channel})"
+            )
+
+        duplicate = NotificationTemplate(
+            clinic_id=clinic_id,
+            is_system=False,
+            status="draft",
+            channel=source.channel,
+            template_key=target_key,
+            locale=target_locale,
+            subject=source.subject,
+            body_html=source.body_html,
+            body_text=source.body_text,
+            description=source.description,
+            required_variables=source.required_variables,
+            trigger_event=source.trigger_event,
+        )
+        db.add(duplicate)
+        await db.flush()
+        NotificationService._snapshot_version(db, duplicate, created_by_user_id)
+        await db.commit()
+        await db.refresh(duplicate)
+        return duplicate
+
+    @staticmethod
+    async def publish_template(
+        db: AsyncSession,
+        clinic_id: UUID,
+        template: NotificationTemplate,
+    ) -> NotificationTemplate:
+        """Move a draft (or a previously archived template) to
+        "published" — the one place draft content is actually validated
+        against activation rules, since authoring a draft deliberately
+        skips that check (see ``create_template``'s own docstring)."""
+        if template.is_system:
+            raise ValueError("Cannot modify system templates")
+        if template.clinic_id != clinic_id:
+            raise LookupError("Template not found")
+
+        NotificationService._validate_for_activation(
+            template.template_key,
+            template.locale,
+            template.channel,
+            template.body_html,
+            template.body_text,
+            template.subject,
+            template.required_variables,
+        )
+        template.status = "published"
+        await db.commit()
+        await db.refresh(template)
+        return template
+
+    @staticmethod
+    async def archive_template(
+        db: AsyncSession,
+        clinic_id: UUID,
+        template: NotificationTemplate,
+        force: bool = False,
+    ) -> NotificationTemplate:
+        """Retire a template without deleting it (GitHub #155) — keeps
+        its version history intact, unlike ``delete_template``.
+
+        Warns (raises, unless ``force=True``) when archiving would leave
+        this (key, locale, channel) with no other published row anywhere
+        this clinic can reach — for a catalog key that's harmless (the
+        file-based default takes back over), but for a custom key (no
+        file fallback exists at all) it means nothing could ever resolve
+        for that key again.
+        """
+        if template.is_system:
+            raise ValueError("Cannot modify system templates")
+        if template.clinic_id != clinic_id:
+            raise LookupError("Template not found")
+
+        if not force and template.template_key not in EMAIL_TEMPLATE_KEYS:
+            other_published = await db.execute(
+                select(NotificationTemplate.id).where(
+                    NotificationTemplate.id != template.id,
+                    NotificationTemplate.template_key == template.template_key,
+                    NotificationTemplate.locale == template.locale,
+                    NotificationTemplate.channel == template.channel,
+                    NotificationTemplate.status == "published",
+                    (NotificationTemplate.clinic_id == clinic_id)
+                    | (NotificationTemplate.clinic_id.is_(None)),
+                )
+            )
+            if other_published.first() is None:
+                raise ValueError(
+                    f"'{template.template_key}' ({template.locale}) has no file-based default — "
+                    "archiving this would leave it unsendable. Pass force=true to confirm."
+                )
+
+        template.status = "archived"
+        await db.commit()
+        await db.refresh(template)
+        return template
+
+    @staticmethod
+    async def list_versions(
+        db: AsyncSession,
+        clinic_id: UUID,
+        template: NotificationTemplate,
+    ) -> list[NotificationTemplateVersion]:
+        if template.clinic_id != clinic_id:
+            raise LookupError("Template not found")
+        result = await db.execute(
+            select(NotificationTemplateVersion)
+            .where(NotificationTemplateVersion.template_id == template.id)
+            .order_by(NotificationTemplateVersion.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def restore_version(
+        db: AsyncSession,
+        clinic_id: UUID,
+        template: NotificationTemplate,
+        version: NotificationTemplateVersion,
+        created_by_user_id: UUID | None = None,
+    ) -> NotificationTemplate:
+        """Copy a past version's content back onto the live row. Snapshots
+        the pre-restore content first — restoring is itself a content
+        change, same as any other edit, so it must be undoable too."""
+        if template.is_system:
+            raise ValueError("Cannot modify system templates")
+        if template.clinic_id != clinic_id:
+            raise LookupError("Template not found")
+        if version.template_id != template.id:
+            raise LookupError("Version not found")
+
+        NotificationService._snapshot_version(db, template, created_by_user_id)
+        template.subject = version.subject
+        template.body_html = version.body_html
+        template.body_text = version.body_text
+        template.description = version.description
+        template.required_variables = version.required_variables
+        await db.commit()
+        await db.refresh(template)
+        return template
 
     @staticmethod
     async def upsert_provider_template(

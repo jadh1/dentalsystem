@@ -2,6 +2,80 @@
 
 ## Unreleased
 
+- **security fix, found while implementing GitHub #155**: `EmailService`'s one shared Jinja2
+  `Environment` — used for both trusted file-based system templates AND clinic-authored
+  overrides/custom templates via `from_string()` — had no sandboxing against a malicious
+  *template author*, only `autoescape` against malicious interpolated *data* (a completely
+  different concern). Any account already holding `notifications.templates.write` could plant a
+  classic Jinja2 SSTI payload (confirmed live: `''.__class__.__mro__[1].__subclasses__()` under
+  a plain `Environment` returns the real, full list of loaded Python subclasses) that executes
+  arbitrary code the next time that template renders, server-side. Switched to
+  `jinja2.sandbox.SandboxedEnvironment` — confirmed the same payload now raises `SecurityError`,
+  and that ordinary template usage (variable interpolation, loops, every registered filter) is
+  unaffected: full module regression (`test_email_template_parity.py`,
+  `test_email_template_preview.py`, `test_email_template_test_send.py`,
+  `test_email_smtp_mailpit_integration.py`, `test_email_provider_production.py`) 64/64 passed.
+  New `tests/test_email_template_sandboxing.py` (5 tests) locks this in directly against
+  `EmailService._jinja_env`, not just indirectly through one exploit string.
+
+- feat(GitHub #155): custom email templates — new/duplicate/publish/archive, draft/published/
+  archived lifecycle with recoverable version history, a declared+validated variable schema for
+  custom (non-catalog) keys, and an explicit manual-use send path.
+  - `NotificationTemplate` gains `status` (migration `notif_0026`, default `"published"` —
+    every pre-#155 row and caller keeps behaving exactly as before: overriding a system template
+    stays live immediately), `required_variables` (JSONB), and `trigger_event` (informational
+    only — a custom key can never be a real `NotificationType`, so this never auto-wires a new
+    trigger by itself). New `NotificationTemplateVersion` table: one append-only snapshot per
+    content-changing save, written with the *pre-change* content so a past version is actually
+    recoverable, not a re-recording of what the row is about to become.
+  - `NotificationService.get_template` (the send-time lookup) now also requires
+    `status == "published"` — a draft is never resolved for a real send, even a brand-new custom
+    key with zero file-based fallback.
+  - New `validate_custom_variable_schema` — the typed, AST-based check the issue's own
+    acceptance criteria asked for ("not substring checks alone"), via a new
+    `EmailService.required_variables_from_source` (parses arbitrary, not-yet-saved Jinja source
+    using the same `Assign`/`AssignBlock`/`Import` false-positive correction
+    `required_variables` already uses for a real file). Catalog keys keep the existing
+    file-derived substring check unchanged — the two are mutually exclusive by construction.
+  - New service methods: `duplicate_template` (always starts as a draft, regardless of the
+    source's own status; requires a different key and/or locale, since the unique constraint
+    forbids an exact in-place copy), `publish_template` (the one place a draft's content is
+    actually validated — authoring a draft deliberately skips that check), `archive_template`
+    (warns — raises unless `force=True` — when archiving would leave a custom key with no
+    other published row and no file fallback), `list_versions`/`restore_version`.
+  - New endpoints: `POST /templates/{id}/duplicate`, `.../publish`, `.../archive`,
+    `GET .../versions`, `POST .../versions/{version_id}/restore`.
+  - New `POST /templates/{id}/send-to-patient` — the only way to reach a *custom* template at
+    all: the existing `POST /notifications/send`'s `notification_type` is a closed
+    `PatientNotificationType` enum a custom key can never belong to. Clinic-scoped, requires
+    `status == "published"` (never auto-sends a draft), goes through the real
+    `NotificationGateway.enqueue` (same consent/suppression/quota/dedup path as every other
+    send — never a parallel, unaudited wire).
+  - Frontend (`EmailTemplatesPage.vue` + `useEmailTemplates.ts`): New/Duplicate/Publish/
+    Archive/Versions/Send-to-patient actions, a declared-variables + intended-use field pair
+    shown only for a custom (non-catalog) key, status badges. Strings shipped en/ar/fr only
+    (root CLAUDE.md "Code style"); `tests/i18n/locale-parity.test.ts`'s existing named-exception
+    mechanism (`EMAIL_TEMPLATE_LIFECYCLE_155_KEYS`) widened for the 9 secondary host locales,
+    same shape as every prior entry in that map.
+  - Tests: `tests/test_email_template_lifecycle.py` (new, 24 tests) — draft lifecycle,
+    activation validation (both catalog-file and custom-schema paths), duplicate, publish,
+    archive (with/without `force`), version snapshot/restore semantics (snapshots the
+    *pre-change* state, a no-op edit snapshots nothing), tenant isolation on every new
+    endpoint, and the send-to-patient path end-to-end through the real gateway.
+  - **Real regression caught by the full module suite, fixed before closing out**:
+    `create_template`'s own activation-validation gate (`data.get("status", "published") ==
+    "published"`) silently evaluated false — skipping validation entirely — for the ordinary
+    "override a system template" HTTP flow that never mentions `status` at all.
+    `EmailTemplateCreate.model_dump()` includes every field, so an unspecified `status` arrives
+    as an explicit `None`, not an absent key — `.get(key, default)`'s fallback only fires on a
+    genuinely missing key, never on a present `None`. Confirmed broken by the pre-existing
+    `test_activating_an_override_missing_a_required_variable_is_rejected` (expected 400, got
+    201) before fixing; fixed by normalizing `data["status"]` to `"published"` immediately when
+    `None`, before either the validation check or the ORM constructor call (which would
+    otherwise have received an explicit `status=None`, itself overriding the column's own
+    default the same way). Re-ran the exact failing test plus the full notifications +
+    email-template suite (614 tests total across both full passes) clean afterward.
+
 - feat(GitHub #54, DF-53 · B33): a clinic can now set a per-notification-type channel order
   (e.g. invoices via email, reminders via WhatsApp) instead of one `preferred_channel`/
   `fallback_enabled` pair for everything. `NotificationGateway._clinic_channels` checks

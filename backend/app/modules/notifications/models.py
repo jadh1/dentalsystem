@@ -138,12 +138,39 @@ class NotificationTemplate(Base, TimestampMixin):
     variables: Mapped[dict | None] = mapped_column(JSONB, default=None)
     description: Mapped[str | None] = mapped_column(String(500), default=None)
 
+    # GitHub #155: draft/published/archived lifecycle. Default "published"
+    # is deliberate, not an oversight — every pre-#155 caller (the existing
+    # "override a system template" edit flow) creates a row that must stay
+    # live immediately, exactly as before. Only the NEW "New"/"Duplicate"
+    # actions explicitly request "draft" so a brand-new template can be
+    # authored without ever auto-sending (service.py's create_template/
+    # get_template enforce this — see their own docstrings).
+    status: Mapped[str] = mapped_column(String(20), default="published", server_default="published")
+    # Declared, typed variable schema for a custom (non-catalog) template —
+    # the catalog's 22 built-in keys still derive this from their real
+    # Jinja file instead (service.validate_required_variables); a custom
+    # key has no file to introspect, so an admin declares it explicitly.
+    required_variables: Mapped[list[str] | None] = mapped_column(JSONB, default=None)
+    # Explicit manual-use / event-mapping (GitHub #155 acceptance
+    # criteria): names the NotificationType this custom template is meant
+    # to be triggered for via POST /notifications/send, or NULL for
+    # "manual send only, never auto-triggered." A custom key can never be
+    # a real NotificationType (that enum is closed), so this is purely
+    # documentation/intent for staff — it does not itself wire up a new
+    # automatic trigger.
+    trigger_event: Mapped[str | None] = mapped_column(String(100), default=None)
+
     # Flags
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     # Relationships
     clinic: Mapped["Clinic | None"] = relationship(foreign_keys=[clinic_id])
+    versions: Mapped[list["NotificationTemplateVersion"]] = relationship(
+        back_populates="template",
+        cascade="all, delete-orphan",
+        order_by="NotificationTemplateVersion.created_at.desc()",
+    )
 
     __table_args__ = (
         UniqueConstraint(
@@ -155,7 +182,43 @@ class NotificationTemplate(Base, TimestampMixin):
         ),
         Index("idx_notification_templates_clinic", "clinic_id"),
         Index("idx_notification_templates_key", "template_key"),
+        CheckConstraint(
+            "status IN ('draft', 'published', 'archived')",
+            name="ck_notification_template_status",
+        ),
     )
+
+
+class NotificationTemplateVersion(Base):
+    """Append-only content snapshot for a ``NotificationTemplate`` (GitHub
+    #155) — one row per content-changing save (create/duplicate/update),
+    so an admin can see and restore a previous version. Status changes
+    alone (publish/archive) don't snapshot — there's no content to
+    restore from those.
+
+    No ``TimestampMixin``/``updated_at`` — a version, once written, is
+    never mutated; ``created_at`` alone is its full history.
+    """
+
+    __tablename__ = "notification_template_versions"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    template_id: Mapped[UUID] = mapped_column(
+        ForeignKey("notification_templates.id", ondelete="CASCADE"), index=True
+    )
+    subject: Mapped[str | None] = mapped_column(String(255), default=None)
+    body_html: Mapped[str | None] = mapped_column(Text, default=None)
+    body_text: Mapped[str | None] = mapped_column(Text, default=None)
+    description: Mapped[str | None] = mapped_column(String(500), default=None)
+    required_variables: Mapped[list[str] | None] = mapped_column(JSONB, default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+
+    template: Mapped["NotificationTemplate"] = relationship(back_populates="versions")
+
+    __table_args__ = (Index("idx_notification_template_versions_template", "template_id"),)
 
 
 class NotificationPreference(Base, TimestampMixin):
