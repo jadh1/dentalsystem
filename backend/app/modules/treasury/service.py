@@ -30,6 +30,11 @@ from .models import TreasuryAccount, TreasuryEntry
 CLOCK_SKEW = timedelta(minutes=5)
 
 
+class TreasuryIdempotencyConflictError(ValueError):
+    """GitHub #193: the caller's idempotency_key was already used for a
+    movement whose content doesn't match this one. Maps to 409."""
+
+
 def _is_duplicate_name_violation(exc: IntegrityError) -> bool:
     """GitHub #175: ``update_account``/``create_account`` used to map
     *every* ``IntegrityError`` to "An account with this name already
@@ -188,7 +193,50 @@ class TreasuryService:
         memo: str | None,
         at: datetime | None,
         created_by: UUID | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> list[TreasuryEntry]:
+        """GitHub #193: ``idempotency_key`` makes a lost-response retry
+        safe. The two legs get derived keys (``f"{key}:out"``/
+        ``f"{key}:in"``) — a full match on both, with matching
+        account/amount, replays the original legs; a partial match (or a
+        mismatch) is rejected rather than guessed at. A genuine
+        concurrent duplicate resolves via the same savepoint-then-reread
+        pattern ``payments.record_payment`` uses.
+        """
+        out_key = f"{idempotency_key}:out" if idempotency_key else None
+        in_key = f"{idempotency_key}:in" if idempotency_key else None
+        if idempotency_key:
+            existing_by_key = {
+                e.idempotency_key: e
+                for e in (
+                    await db.execute(
+                        select(TreasuryEntry).where(
+                            TreasuryEntry.clinic_id == clinic_id,
+                            TreasuryEntry.idempotency_key.in_([out_key, in_key]),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            }
+            if existing_by_key:
+                quantized = amount.quantize(Decimal("0.01"))
+                out_row = existing_by_key.get(out_key)
+                in_row = existing_by_key.get(in_key)
+                if (
+                    out_row is None
+                    or in_row is None
+                    or out_row.account_id != from_account.id
+                    or in_row.account_id != to_account.id
+                    or out_row.amount != quantized
+                    or in_row.amount != quantized
+                ):
+                    raise TreasuryIdempotencyConflictError(
+                        "idempotency_key already used for a different transfer"
+                    )
+                return [out_row, in_row]
+
         if from_account.id == to_account.id:
             raise HTTPException(
                 status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -219,6 +267,7 @@ class TreasuryService:
                 at=stamp,
                 memo=memo,
                 created_by=created_by,
+                idempotency_key=out_key,
             ),
             TreasuryEntry(
                 clinic_id=clinic_id,
@@ -229,10 +278,36 @@ class TreasuryService:
                 at=stamp,
                 memo=memo,
                 created_by=created_by,
+                idempotency_key=in_key,
             ),
         ]
-        db.add_all(legs)
-        await db.flush()
+        if idempotency_key:
+            # Two concurrent identical transfers both miss the pre-check
+            # above; the partial unique index arbitrates. Savepoint so
+            # the loser's failed INSERT doesn't poison the caller's
+            # transaction, then adopt the winner's legs.
+            try:
+                async with db.begin_nested():
+                    db.add_all(legs)
+                    await db.flush()
+            except IntegrityError:
+                winner_by_key = {
+                    e.idempotency_key: e
+                    for e in (
+                        await db.execute(
+                            select(TreasuryEntry).where(
+                                TreasuryEntry.clinic_id == clinic_id,
+                                TreasuryEntry.idempotency_key.in_([out_key, in_key]),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                }
+                return [winner_by_key[out_key], winner_by_key[in_key]]
+        else:
+            db.add_all(legs)
+            await db.flush()
         await event_bus.publish(
             EventType.TREASURY_TRANSFERRED,
             {
@@ -257,7 +332,32 @@ class TreasuryService:
         memo: str,
         at: datetime | None,
         created_by: UUID | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> TreasuryEntry:
+        """GitHub #193: same idempotency shape as :meth:`transfer`, for a
+        single-row manual correction."""
+        if idempotency_key:
+            existing = (
+                await db.execute(
+                    select(TreasuryEntry).where(
+                        TreasuryEntry.clinic_id == clinic_id,
+                        TreasuryEntry.idempotency_key == idempotency_key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                quantized = amount.quantize(Decimal("0.01"))
+                if (
+                    existing.account_id != account.id
+                    or existing.amount != quantized
+                    or existing.kind != f"correction_{direction}"
+                ):
+                    raise TreasuryIdempotencyConflictError(
+                        "idempotency_key already used for a different correction"
+                    )
+                return existing
+
         if not account.is_active:
             raise HTTPException(
                 status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -279,9 +379,26 @@ class TreasuryService:
             at=stamp,
             memo=memo,
             created_by=created_by,
+            idempotency_key=idempotency_key,
         )
-        db.add(row)
-        await db.flush()
+        if idempotency_key:
+            try:
+                async with db.begin_nested():
+                    db.add(row)
+                    await db.flush()
+            except IntegrityError:
+                winner = (
+                    await db.execute(
+                        select(TreasuryEntry).where(
+                            TreasuryEntry.clinic_id == clinic_id,
+                            TreasuryEntry.idempotency_key == idempotency_key,
+                        )
+                    )
+                ).scalar_one()
+                return winner
+        else:
+            db.add(row)
+            await db.flush()
         await event_bus.publish(
             EventType.TREASURY_CORRECTED,
             {

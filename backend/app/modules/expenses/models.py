@@ -6,7 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, Text
+from sqlalchemy import Date, DateTime, ForeignKey, Index, Numeric, String, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -42,3 +42,13 @@ class Expense(Base, TimestampMixin):
     # see ExpenseService.bulk_create. Unique per clinic via a partial
     # index (exp_0004); NULL (every non-import create) never collides.
     idempotency_key: Mapped[str | None] = mapped_column(String(100), default=None)
+
+    __table_args__ = (
+        Index(
+            "uq_expenses_clinic_idempotency",
+            "clinic_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )

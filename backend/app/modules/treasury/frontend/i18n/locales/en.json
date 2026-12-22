@@ -1,6 +1,8 @@
 {
   "treasury": {
-    "nav": { "title": "Treasury" },
+    "nav": {
+      "title": "Treasury"
+    },
     "title": "Treasury",
     "newAccount": "New account",
     "transfer": "Transfer",
@@ -34,6 +36,7 @@
       "correction_in": "Correction in",
       "correction_out": "Correction out",
       "opening": "Opening"
-    }
+    },
+    "refreshFailedAfterWrite": "The operation saved, but the view couldn't refresh — reload the page to see it."
   }
 }

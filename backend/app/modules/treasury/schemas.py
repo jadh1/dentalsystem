@@ -56,6 +56,10 @@ class TransferRequest(BaseModel):
     amount: Decimal = Field(gt=0, le=Decimal("9999999999.99"), max_digits=12, decimal_places=2)
     memo: str | None = Field(default=None, max_length=500)
     at: datetime | None = None
+    # Retry-safe transfer (GitHub #193): same key => the original two
+    # legs are returned. Capped shorter than payments' 100 to leave room
+    # for the ":out"/":in" suffix derived in TreasuryService.transfer.
+    idempotency_key: str | None = Field(default=None, max_length=94)
 
 
 class CorrectionRequest(BaseModel):
@@ -63,6 +67,7 @@ class CorrectionRequest(BaseModel):
     direction: Literal["in", "out"]
     memo: str = Field(min_length=1, max_length=500)
     at: datetime | None = None
+    idempotency_key: str | None = Field(default=None, max_length=100)
 
 
 class EntryResponse(BaseModel):

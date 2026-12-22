@@ -45,11 +45,28 @@ const transferFrom = ref<string | undefined>(undefined)
 const transferTo = ref<string | undefined>(undefined)
 const transferAmount = ref('')
 const transferMemo = ref('')
+// GitHub #193: one key per *attempt* — stable across a retry of the
+// same submission (double-click, lost-response resubmit) so the
+// backend's idempotency check can recognize it as the same operation;
+// reset only when the modal is freshly opened, i.e. a genuinely new
+// attempt. isSubmittingTransfer is the in-flight guard the submit
+// button disables on.
+const transferIdempotencyKey = ref('')
+const isSubmittingTransfer = ref(false)
 
 const showCorrectModal = ref(false)
 const correctAmount = ref('')
 const correctDirection = ref<'in' | 'out'>('in')
 const correctMemo = ref('')
+const correctIdempotencyKey = ref('')
+const isSubmittingCorrect = ref(false)
+
+watch(showTransferModal, (open) => {
+  if (open) transferIdempotencyKey.value = crypto.randomUUID()
+})
+watch(showCorrectModal, (open) => {
+  if (open) correctIdempotencyKey.value = crypto.randomUUID()
+})
 
 const selected = computed(() => accounts.value.find(a => a.id === selectedId.value))
 const activeAccounts = computed(() => accounts.value.filter(a => a.is_active))
@@ -140,25 +157,61 @@ async function toggleActive() {
   } catch (e: unknown) { fail(e) }
 }
 
+// GitHub #193: the write and the follow-up refresh() are deliberately
+// in separate try/catch blocks — a refresh() failure must never be
+// reported as if the transfer/correction itself failed; the money
+// movement already succeeded by that point.
 async function doTransfer() {
-  if (!transferFrom.value || !transferTo.value || !transferAmount.value) return
+  if (!transferFrom.value || !transferTo.value || !transferAmount.value || isSubmittingTransfer.value) return
+  isSubmittingTransfer.value = true
   try {
-    await transfer(transferFrom.value, transferTo.value, normAmount(transferAmount.value), transferMemo.value || undefined)
-    showTransferModal.value = false
-    transferMemo.value = ''
+    await transfer(
+      transferFrom.value,
+      transferTo.value,
+      normAmount(transferAmount.value),
+      transferMemo.value || undefined,
+      transferIdempotencyKey.value
+    )
+  } catch (e: unknown) {
+    isSubmittingTransfer.value = false
+    fail(e)
+    return
+  }
+  showTransferModal.value = false
+  transferMemo.value = ''
+  isSubmittingTransfer.value = false
+  try {
     await refresh()
-  } catch (e: unknown) { fail(e) }
+  } catch (e: unknown) {
+    toast.add({ title: t('treasury.transfer'), description: t('treasury.refreshFailedAfterWrite'), color: 'warning' })
+  }
 }
 
 async function doCorrect() {
-  if (!selectedId.value || !correctAmount.value || !correctMemo.value.trim()) return
+  if (!selectedId.value || !correctAmount.value || !correctMemo.value.trim() || isSubmittingCorrect.value) return
+  isSubmittingCorrect.value = true
   try {
-    await correct(selectedId.value, normAmount(correctAmount.value), correctDirection.value, correctMemo.value.trim())
-    showCorrectModal.value = false
-    correctAmount.value = ''
-    correctMemo.value = ''
+    await correct(
+      selectedId.value,
+      normAmount(correctAmount.value),
+      correctDirection.value,
+      correctMemo.value.trim(),
+      correctIdempotencyKey.value
+    )
+  } catch (e: unknown) {
+    isSubmittingCorrect.value = false
+    fail(e)
+    return
+  }
+  showCorrectModal.value = false
+  correctAmount.value = ''
+  correctMemo.value = ''
+  isSubmittingCorrect.value = false
+  try {
     await refresh()
-  } catch (e: unknown) { fail(e) }
+  } catch (e: unknown) {
+    toast.add({ title: t('treasury.correct'), description: t('treasury.refreshFailedAfterWrite'), color: 'warning' })
+  }
 }
 
 onMounted(refresh)
@@ -424,7 +477,11 @@ onMounted(refresh)
           >
             {{ t('common.close') }}
           </UButton>
-          <UButton @click="doTransfer">
+          <UButton
+            :disabled="isSubmittingTransfer"
+            :loading="isSubmittingTransfer"
+            @click="doTransfer"
+          >
             {{ t('treasury.transfer') }}
           </UButton>
         </div>
@@ -477,7 +534,8 @@ onMounted(refresh)
             {{ t('common.close') }}
           </UButton>
           <UButton
-            :disabled="!correctMemo.trim()"
+            :disabled="!correctMemo.trim() || isSubmittingCorrect"
+            :loading="isSubmittingCorrect"
             @click="doCorrect"
           >
             {{ t('treasury.correct') }}

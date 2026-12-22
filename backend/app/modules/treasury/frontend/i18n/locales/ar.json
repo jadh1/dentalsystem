@@ -1,6 +1,8 @@
 {
   "treasury": {
-    "nav": { "title": "الخزينة" },
+    "nav": {
+      "title": "الخزينة"
+    },
     "title": "الخزينة",
     "newAccount": "حساب جديد",
     "transfer": "تحويل",
@@ -34,6 +36,7 @@
       "correction_in": "تسوية واردة",
       "correction_out": "تسوية صادرة",
       "opening": "افتتاحي"
-    }
+    },
+    "refreshFailedAfterWrite": "تم حفظ العملية، لكن تعذر تحديث العرض — أعد تحميل الصفحة لرؤيتها."
   }
 }

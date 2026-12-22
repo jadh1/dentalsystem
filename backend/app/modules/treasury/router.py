@@ -24,7 +24,7 @@ from .schemas import (
     EntryResponse,
     TransferRequest,
 )
-from .service import TreasuryService
+from .service import TreasuryIdempotencyConflictError, TreasuryService
 
 router = APIRouter()
 
@@ -143,16 +143,20 @@ async def transfer(
 ) -> ApiResponse[list[EntryResponse]]:
     src = await _ensure_account(db, ctx.clinic_id, data.from_account_id)
     dst = await _ensure_account(db, ctx.clinic_id, data.to_account_id)
-    legs = await TreasuryService.transfer(
-        db,
-        ctx.clinic_id,
-        src,
-        dst,
-        data.amount,
-        data.memo,
-        data.at,
-        created_by=ctx.user_id,
-    )
+    try:
+        legs = await TreasuryService.transfer(
+            db,
+            ctx.clinic_id,
+            src,
+            dst,
+            data.amount,
+            data.memo,
+            data.at,
+            created_by=ctx.user_id,
+            idempotency_key=data.idempotency_key,
+        )
+    except TreasuryIdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     await db.commit()
     for leg in legs:
         await db.refresh(leg)
@@ -172,16 +176,20 @@ async def correct(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[EntryResponse]:
     row = await _ensure_account(db, ctx.clinic_id, account_id)
-    entry = await TreasuryService.correct(
-        db,
-        ctx.clinic_id,
-        row,
-        data.amount,
-        data.direction,
-        data.memo,
-        data.at,
-        created_by=ctx.user_id,
-    )
+    try:
+        entry = await TreasuryService.correct(
+            db,
+            ctx.clinic_id,
+            row,
+            data.amount,
+            data.direction,
+            data.memo,
+            data.at,
+            created_by=ctx.user_id,
+            idempotency_key=data.idempotency_key,
+        )
+    except TreasuryIdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     await db.commit()
     await db.refresh(entry)
     return ApiResponse(data=EntryResponse.model_validate(entry))

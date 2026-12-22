@@ -16,10 +16,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -73,6 +75,12 @@ class TreasuryEntry(Base, TimestampMixin):
     created_by: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id"), default=None, index=True
     )
+    # GitHub #193: retry-safe transfer/correction. A transfer's two legs
+    # get derived keys (f"{key}:out"/f"{key}:in"); a correction's single
+    # row uses the key directly. Unique per clinic via a partial index
+    # (tre_0003); NULL (every movement without a caller-supplied key)
+    # never collides.
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), default=None)
 
     __table_args__ = (
         CheckConstraint(
@@ -80,4 +88,11 @@ class TreasuryEntry(Base, TimestampMixin):
             name="ck_treasury_entries_kind",
         ),
         CheckConstraint("amount > 0", name="ck_treasury_entries_amount_positive"),
+        Index(
+            "uq_treasury_entries_clinic_idempotency",
+            "clinic_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )

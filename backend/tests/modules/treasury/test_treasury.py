@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
@@ -506,3 +507,224 @@ def test_account_update_schema_rejects_explicit_null_directly() -> None:
     with pytest.raises(ValidationError, match="is_active"):
         AccountUpdate(is_active=None)
     AccountUpdate()  # omitted — stays valid
+
+
+# --------------------------------------------------------------- GitHub #193
+# A lost-response retry of a transfer or correction must never post the
+# same movement twice — and a reused key with different content must be
+# rejected, not silently applied.
+
+
+@pytest.mark.asyncio
+async def test_transfer_sequential_retry_with_same_key_is_idempotent(
+    client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
+):
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
+
+    body = {
+        "from_account_id": cash_id,
+        "to_account_id": bank_id,
+        "amount": "30.00",
+        "idempotency_key": "tr-0001",
+    }
+    first = await client.post("/api/v1/treasury/transfers", json=body, headers=auth_headers)
+    assert first.status_code == 201, first.text
+    first_ids = {leg["id"] for leg in first.json()["data"]}
+
+    second = await client.post("/api/v1/treasury/transfers", json=body, headers=auth_headers)
+    assert second.status_code == 201, second.text
+    second_ids = {leg["id"] for leg in second.json()["data"]}
+    assert second_ids == first_ids
+
+    from app.modules.treasury.models import TreasuryEntry
+
+    rows = (
+        await db_session.execute(
+            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        )
+    ).scalars().all()
+    assert len(rows) == 2, "the retry must not post the movement a second time"
+
+
+@pytest.mark.asyncio
+async def test_transfer_same_key_different_amount_is_rejected(
+    client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
+):
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
+
+    first = await client.post(
+        "/api/v1/treasury/transfers",
+        json={
+            "from_account_id": cash_id,
+            "to_account_id": bank_id,
+            "amount": "30.00",
+            "idempotency_key": "tr-0002",
+        },
+        headers=auth_headers,
+    )
+    assert first.status_code == 201, first.text
+
+    second = await client.post(
+        "/api/v1/treasury/transfers",
+        json={
+            "from_account_id": cash_id,
+            "to_account_id": bank_id,
+            "amount": "99.00",
+            "idempotency_key": "tr-0002",
+        },
+        headers=auth_headers,
+    )
+    assert second.status_code == 409, second.text
+
+    from app.modules.treasury.models import TreasuryEntry
+
+    rows = (
+        await db_session.execute(
+            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        )
+    ).scalars().all()
+    assert len(rows) == 2
+    assert {r.amount for r in rows} == {Decimal("30.00")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_distinct_keys_both_post_genuinely_separate_transfers(
+    client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
+):
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
+
+    for key in ("tr-0003a", "tr-0003b"):
+        resp = await client.post(
+            "/api/v1/treasury/transfers",
+            json={
+                "from_account_id": cash_id,
+                "to_account_id": bank_id,
+                "amount": "10.00",
+                "idempotency_key": key,
+            },
+            headers=auth_headers,
+        )
+        assert resp.status_code == 201, resp.text
+
+    from app.modules.treasury.models import TreasuryEntry
+
+    rows = (
+        await db_session.execute(
+            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        )
+    ).scalars().all()
+    assert len(rows) == 4
+
+
+@pytest.mark.asyncio
+async def test_correction_sequential_retry_with_same_key_is_idempotent(
+    client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
+):
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    cash_id = cash.json()["data"]["id"]
+
+    body = {"amount": "5.00", "direction": "out", "memo": "fee", "idempotency_key": "co-0001"}
+    first = await client.post(
+        f"/api/v1/treasury/accounts/{cash_id}/corrections", json=body, headers=auth_headers
+    )
+    assert first.status_code == 201, first.text
+
+    second = await client.post(
+        f"/api/v1/treasury/accounts/{cash_id}/corrections", json=body, headers=auth_headers
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["data"]["id"] == first.json()["data"]["id"]
+
+    from app.modules.treasury.models import TreasuryEntry
+
+    rows = (
+        await db_session.execute(
+            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        )
+    ).scalars().all()
+    assert len(rows) == 1, "the combined ledger must not be reduced twice"
+
+
+@pytest.mark.asyncio
+async def test_correction_same_key_different_direction_is_rejected(
+    client, auth_headers, test_clinic: Clinic
+):
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    cash_id = cash.json()["data"]["id"]
+
+    first = await client.post(
+        f"/api/v1/treasury/accounts/{cash_id}/corrections",
+        json={"amount": "5.00", "direction": "out", "memo": "fee", "idempotency_key": "co-0002"},
+        headers=auth_headers,
+    )
+    assert first.status_code == 201, first.text
+
+    second = await client.post(
+        f"/api/v1/treasury/accounts/{cash_id}/corrections",
+        json={"amount": "5.00", "direction": "in", "memo": "fee", "idempotency_key": "co-0002"},
+        headers=auth_headers,
+    )
+    assert second.status_code == 409, second.text
+
+
+@pytest.mark.asyncio
+async def test_transfer_idempotency_concurrent_race_adopts_winner(
+    client, auth_headers, test_clinic: Clinic, db_session: AsyncSession, monkeypatch
+):
+    """Mirrors payments' test_idempotency_key_concurrent_race_adopts_winner:
+    injects the concurrent writer's legs between the pre-check and the
+    INSERT, proving the savepoint/reread path returns the winner's rows
+    instead of a 500."""
+    from sqlalchemy import text
+
+    from app.modules.treasury import service as treasury_service
+
+    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
+
+    original = treasury_service.TreasuryService._clinic_zone
+
+    async def zone_then_race(db, clinic_id):
+        result = await original(db, clinic_id)
+        await db.execute(
+            text(
+                "INSERT INTO treasury_entries (id, clinic_id, account_id, group_id, kind, "
+                " amount, at, idempotency_key, created_at, updated_at) VALUES "
+                "(gen_random_uuid(), :clinic, :cash, gen_random_uuid(), 'transfer_out', "
+                " 20.00, now(), 'tr-race:out', now(), now()), "
+                "(gen_random_uuid(), :clinic, :bank, gen_random_uuid(), 'transfer_in', "
+                " 20.00, now(), 'tr-race:in', now(), now())"
+            ),
+            {"clinic": test_clinic.id, "cash": cash_id, "bank": bank_id},
+        )
+        return result
+
+    monkeypatch.setattr(treasury_service.TreasuryService, "_clinic_zone", zone_then_race)
+
+    resp = await client.post(
+        "/api/v1/treasury/transfers",
+        json={
+            "from_account_id": cash_id,
+            "to_account_id": bank_id,
+            "amount": "20.00",
+            "idempotency_key": "tr-race",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    from app.modules.treasury.models import TreasuryEntry
+
+    rows = (
+        await db_session.execute(
+            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        )
+    ).scalars().all()
+    assert len(rows) == 2, "the race must converge on one pair of legs, not create a duplicate"

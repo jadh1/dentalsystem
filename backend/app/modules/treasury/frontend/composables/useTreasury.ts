@@ -46,10 +46,18 @@ export function useTreasury() {
     return response.data
   }
 
-  async function transfer(fromId: string, toId: string, amount: string, memo?: string): Promise<TreasuryEntry[]> {
+  async function transfer(
+    fromId: string, toId: string, amount: string, memo?: string, idempotencyKey?: string
+  ): Promise<TreasuryEntry[]> {
     const response = await api.post<ApiResponse<TreasuryEntry[]>>(
       '/api/v1/treasury/transfers',
-      { from_account_id: fromId, to_account_id: toId, amount, memo: memo || null },
+      {
+        from_account_id: fromId,
+        to_account_id: toId,
+        amount,
+        memo: memo || null,
+        idempotency_key: idempotencyKey
+      },
       { errorToast: false }
     )
     return response.data
@@ -63,11 +71,15 @@ export function useTreasury() {
   }
 
   async function correct(
-    accountId: string, amount: string, direction: 'in' | 'out', memo: string
+    accountId: string,
+    amount: string,
+    direction: 'in' | 'out',
+    memo: string,
+    idempotencyKey?: string
   ): Promise<TreasuryEntry> {
     const response = await api.post<ApiResponse<TreasuryEntry>>(
       `/api/v1/treasury/accounts/${accountId}/corrections`,
-      { amount, direction, memo },
+      { amount, direction, memo, idempotency_key: idempotencyKey },
       { errorToast: false }
     )
     return response.data

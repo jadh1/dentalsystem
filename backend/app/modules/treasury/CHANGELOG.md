@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #193): `TreasuryService.transfer`/`.correct` had no idempotency at all — a
+  lost-response retry (or a double-click with no in-flight guard) could post the same movement
+  twice. New optional `idempotency_key` on both request schemas; a transfer's two legs get
+  derived keys (`f"{key}:out"`/`f"{key}:in"`), a correction's single row uses the key directly.
+  Migration `tre_0003` + a matching `Index(...)` on the `TreasuryEntry` model itself (not just
+  the migration — `create_all()`-built test schemas only see constraints declared on the model;
+  found and fixed the same gap on `Expense` too, see that module's #192 entry, via a real
+  two-path concurrency test that silently passed 4 rows instead of 2 until this was caught). A
+  concurrent duplicate resolves via the same `begin_nested()`-savepoint-then-reread pattern
+  `record_payment` uses — proven with a real race simulation, not just the sequential-retry
+  case. Frontend: `pages/treasury/index.vue`'s transfer/correction submit buttons now disable
+  while in flight and generate one stable key per attempt (reused across a retry, refreshed only
+  when the modal reopens); the write and the follow-up `refresh()` now have separate error
+  handling, so a refresh failure is reported as "saved but couldn't reload," never as if the
+  money movement itself failed. Tests: `tests/modules/treasury/test_treasury.py` (sequential
+  retry, rejected mismatch, distinct keys, and the concurrent-race simulation).
 - fix(GitHub #175): `AccountUpdate` conflated "field omitted" with "field explicitly set to
   null" for `name`/`is_active` (both `NOT NULL` columns) — an explicit null reached
   `update_account`'s `setattr`, hit a NOT NULL violation at flush, and the service's own

@@ -1,6 +1,8 @@
 {
   "treasury": {
-    "nav": { "title": "Trésorerie" },
+    "nav": {
+      "title": "Trésorerie"
+    },
     "title": "Trésorerie",
     "newAccount": "Nouveau compte",
     "transfer": "Transférer",
@@ -34,6 +36,7 @@
       "correction_in": "Correction d'entrée",
       "correction_out": "Correction de sortie",
       "opening": "Ouverture"
-    }
+    },
+    "refreshFailedAfterWrite": "L'opération a été enregistrée, mais l'affichage n'a pas pu être actualisé — rechargez la page pour la voir."
   }
 }

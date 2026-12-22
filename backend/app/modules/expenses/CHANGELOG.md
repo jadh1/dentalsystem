@@ -11,9 +11,14 @@
   (category/amount/date/description); a partial match — e.g. a corrected resubmission reusing
   the same key — is rejected (409) rather than guessed at. A genuine concurrent duplicate commit
   resolves via the same `begin_nested()`-savepoint-then-reread pattern `record_payment` already
-  uses, not independently re-tested here (identical mechanism, already proven). Tests:
-  `tests/modules/expenses/test_expenses_csv.py` (sequential retry, rejected mismatch, distinct
-  keys both creating).
+  uses. Tests: `tests/modules/expenses/test_expenses_csv.py` (sequential retry, rejected
+  mismatch, distinct keys both creating). **Correction, same day**: the matching treasury fix
+  (#193) found a real bug this mechanism alone doesn't guard against — the unique index existed
+  only in the migration, never on the SQLAlchemy model's own `__table_args__`, so a
+  `create_all()`-built test schema never actually enforced it; a real concurrency test against
+  treasury silently returned 4 rows instead of 2 until this was caught. Added the matching
+  `Index(...)` to `Expense.__table_args__` here too — this module's own concurrent-duplicate
+  path was never independently race-tested, but shares the identical fix now.
 - fix(GitHub #175): `ExpenseUpdate` conflated "field omitted" with "field explicitly set to
   null" — an explicit `null` for `category`/`amount`/`expense_date` (all `NOT NULL` columns)
   reached `update_expense`'s `setattr` and hit a NOT NULL violation at commit, which fell
