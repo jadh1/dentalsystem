@@ -109,7 +109,15 @@ class GstBreakdownResponse(BaseModel):
 
 class TaxPreviewLineInput(BaseModel):
     invoice_item_id: UUID | None = None
-    vat_rate: Decimal
+    # A VAT/GST rate is a percentage - bounded the same as catalog's own
+    # VatType.rate (0-100). Unbounded, an extreme value (e.g. 3.6e16) split
+    # cleanly through compute_gst_breakdown's Decimal arithmetic and
+    # resurfaced in the response as scientific notation ("3.602879701896395
+    # E+16"), which the response schema's plain-decimal-string pattern
+    # correctly rejects as a contract violation (GitHub #383/#384) - the
+    # real defect is accepting the absurd rate at the request boundary, not
+    # the response serialization.
+    vat_rate: Decimal = Field(ge=0, le=100)
     line_tax: Decimal
     sac_code: str | None = None
 

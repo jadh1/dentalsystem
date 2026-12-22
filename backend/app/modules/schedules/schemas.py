@@ -9,11 +9,28 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+def _strip_time_format(schema: dict) -> None:
+    """Drop the auto-generated ``format: time`` keyword.
+
+    A shift's start/end are a clinic-local wall-clock time, deliberately
+    naive (no tzinfo) - the clinic's IANA zone lives separately on the
+    schedule itself, and a shift must apply the same way across a DST
+    transition. ``datetime.time``'s default JSON Schema annotates this as
+    ``format: time``, which OpenAPI/JSON Schema define per RFC3339
+    full-time - requiring a UTC offset (``09:00:00+02:00``). A strict
+    format validator (Schemathesis's response_schema_conformance check)
+    correctly flags the actual, intentional ``"09:00:00"`` wire value as
+    non-conformant against that claim (GitHub #383/#384). The value itself
+    is correct; only the over-claiming format annotation was wrong.
+    """
+    schema.pop("format", None)
+
+
 class ShiftIn(BaseModel):
     """Incoming shift time range."""
 
-    start_time: time
-    end_time: time
+    start_time: time = Field(json_schema_extra=_strip_time_format)
+    end_time: time = Field(json_schema_extra=_strip_time_format)
 
     @model_validator(mode="after")
     def check_order(self) -> ShiftIn:

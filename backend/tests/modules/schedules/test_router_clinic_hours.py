@@ -5,6 +5,26 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
+from app.modules.schedules.schemas import ShiftOut
+
+
+def test_shift_time_fields_do_not_claim_rfc3339_format():
+    """GitHub #383/#384 (Schemathesis): start_time/end_time are a clinic-
+    local wall-clock time, deliberately naive (no tzinfo - the clinic's
+    IANA zone lives separately on the schedule). FastAPI/Pydantic's
+    default `format: time` for a `datetime.time` field means RFC3339
+    full-time, which requires a UTC offset - the real, correct wire value
+    ("09:00:00") doesn't have one and was flagged as a response schema
+    conformance violation. The value was never wrong; only the
+    over-claiming format annotation was.
+    """
+    schema = ShiftOut.model_json_schema()
+    start_time_schema = schema["properties"]["start_time"]
+    end_time_schema = schema["properties"]["end_time"]
+    assert "format" not in start_time_schema, start_time_schema
+    assert "format" not in end_time_schema, end_time_schema
+    assert start_time_schema["type"] == "string"
+
 
 @pytest.mark.asyncio
 async def test_get_clinic_hours_returns_default(
