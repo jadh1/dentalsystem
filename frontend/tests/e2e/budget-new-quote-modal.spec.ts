@@ -8,8 +8,14 @@ import { test, expect } from './_fixtures'
  * the modal and land on the new quote's own page.
  */
 
-const PATIENT_SEARCH = 'Miller'
-const PATIENT_RESULT_TEXT = 'Miller, Ethan'
+// Seed patient 0's name is locale-dependent (backend/app/seeds/demo_data.py
+// PATIENTS_I18N[0]) — "Ethan Miller" only under the `en` seed locale. CI's
+// e2e job seeds with `--lang es` (ci.yml's own "Seed demo data" step), which
+// names this same patient "Pablo Fernández García" instead — this test
+// hardcoded the `en` name regardless, so the search never matched anything
+// under the locale CI actually seeds with.
+const PATIENT_SEARCH = 'Fernández'
+const PATIENT_RESULT_TEXT = 'Fernández García, Pablo'
 
 test.describe('budget — new quote modal', () => {
   test.use({ role: 'admin' })
