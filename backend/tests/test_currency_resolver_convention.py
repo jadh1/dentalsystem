@@ -139,6 +139,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "_patient_payment_history",
     ): "forwards an already-resolved service-layer value (ledger.currency), not a raw Clinic read",
     (
+        "modules/payments/workflow.py",
+        "record_mixed_currency_checkout",
+    ): "existing.currency — GitHub #171's idempotency-replay fingerprint check against an "
+    "already-persisted Payment row, the same frozen-snapshot shape as payments/schemas.py's "
+    "from_model above, not a Clinic/Organization read",
+    (
         "modules/payroll/service.py",
         "mask_profile",
     ): "PayrollProfile.currency — the staff member's own payroll currency field, not a Clinic/Organization read",
@@ -171,6 +177,11 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/billing/workflow.py",
         "create_credit_note",
     ): "original_invoice.currency — inherits CUR-08's snapshot from the invoice being corrected, not a Clinic/Organization read",
+    (
+        "modules/notifications/handlers.py",
+        "on_credit_note_issued",
+    ): "select(Invoice.currency) — GitHub #380's fallback read of CUR-08's own snapshot for a "
+    "legacy event payload that predates the field, not a Clinic/Organization read",
     # -- CUR-04 (financial architecture program F4): the resolver's own new entry point for
     #    "which two currencies can this organization collect in" -- same exemption shape as
     #    effective_currency/effective_clinic_currency above, just not hardcoded into the
