@@ -81,6 +81,16 @@ CORE_PERMISSIONS: Final[list[str]] = [
     # AI agent infrastructure
     "agents.view",
     "agents.supervise",
+    # RESERVED (GitHub #147, 2026-12-22) — no route or agent tool gates on
+    # this today; `agents.manage` covers the only existing write path
+    # (create_agent). Held for a future split between creating/deleting
+    # agent definitions (`agents.manage`) and editing an existing agent's
+    # own configuration — model, budget, tool allowlist — without
+    # create/delete rights, which does not exist as a distinct operation
+    # yet. `tests/test_core_permission_catalog_consumption.py`'s
+    # `RESERVED_CORE_PERMISSIONS` enforces that this stays true: the
+    # moment a real consumer is added, that test starts failing until the
+    # entry is removed from the reserved set there.
     "agents.configure",
     "agents.manage",
     # Unified cross-channel integration health view (B24)

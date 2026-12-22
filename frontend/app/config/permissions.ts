@@ -92,6 +92,9 @@ export const PERMISSIONS = {
   agents: {
     view: 'agents.view',
     supervise: 'agents.supervise',
+    // RESERVED (GitHub #147) — no page/component checks this today; see
+    // backend/app/core/auth/permissions.py's own comment on the same
+    // entry for why it's kept rather than removed.
     configure: 'agents.configure',
     manage: 'agents.manage'
   },
