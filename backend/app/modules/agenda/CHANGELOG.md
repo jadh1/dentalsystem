@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- fix(QA-60 agenda): three sites in `service.py` (`create_appointment`, `update_appointment`,
+  `assign_cabinet`) caught a slot-conflict `IntegrityError` from `db.flush()` and recovered with
+  a plain `await db.rollback()` — a bug of the same class CLAUDE.md's "Optimistic insert-or-
+  recover via `begin_nested()`" precedent already fixed in payments/notifications.
+  `Session.rollback()` always rolls back the *topmost* transaction, not just the failed flush;
+  `assign_cabinet`/`update_appointment`'s own setattr loop are reachable from inside one PUT
+  request alongside other field updates, so a bare rollback there discarded that earlier,
+  already-flushed work too, not just the rejected change. Each site is now `async with
+  db.begin_nested(): <the add()/setattr that's expected to possibly conflict> ; await
+  db.flush()` — per that same precedent's own rule, the mutation must happen *inside* the
+  block, not before it, or the pre-savepoint autoflush can consume the conflict before any
+  SAVEPOINT exists to scope the rollback to (confirmed directly: wrapping only the flush raised
+  `PendingRollbackError` instead of the intended `IntegrityError`).
+
+  Found while verifying the QA-60 required-proof scenario ("concurrent booking and failed
+  reschedule preserve original slot") had no existing test — it didn't; every prior conflict
+  test covered *creation*, never a reschedule into a conflicting slot. New
+  `test_failed_reschedule_preserves_the_original_slot`
+  (`tests/test_appointment_conflict_constraints.py`) covers it end-to-end over the real HTTP
+  path, and incidentally caught this bug via this module's own test fixture (one session shared
+  across a test's requests, same shape the production bug's blast radius needs — a `rollback()`
+  that only ever sees its own request's fresh transaction in production looks safe until
+  something earlier in that same transaction exists to lose). Full regression: 121 agenda tests
+  passing.
+
 - fix(GitHub #133, DF-129): `useContrastText.ts` was an independent,
   hand-rolled copy of the host's `readableTextColor` relative-luminance
   math, but picked "whichever of white/the dark token wins" rather than

@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -497,13 +496,29 @@ class AppointmentService:
             data.setdefault("cabinet_assigned_by", created_by)
 
         appointment = Appointment(clinic_id=clinic_id, **data)
-        db.add(appointment)
 
-        try:
+        # QA-60 (agenda): this used to be `db.add(appointment)` followed by
+        # `try: await db.flush() except IntegrityError: await db.rollback();
+        # raise` — two bugs. First, a plain Session.rollback() always rolls
+        # back the *topmost* transaction (its own documented behavior), not
+        # just this insert — in production each request gets its own fresh
+        # transaction so the blast radius was invisible there, but it's the
+        # same class of bug the payments/notifications precedent in
+        # CLAUDE.md § "Optimistic insert-or-recover via begin_nested()"
+        # already fixed elsewhere, and confirmed directly here too: a test
+        # sharing one session across several HTTP requests (this module's
+        # own fixture pattern) showed a rejected request's rollback wipe out
+        # unrelated, already-flushed work from earlier requests in the same
+        # test. Second — per that same precedent's own rule — `db.add()`
+        # must happen *inside* the `begin_nested()` block, not before it:
+        # entering `begin_nested()` auto-flushes any already-pending object
+        # first, *before* the SAVEPOINT itself exists, so if that pre-
+        # savepoint autoflush is what conflicts, there is no SAVEPOINT to
+        # roll back to and the failure falls through to the root
+        # transaction anyway.
+        async with db.begin_nested():
+            db.add(appointment)
             await db.flush()
-        except IntegrityError:
-            await db.rollback()
-            raise
 
         db.add(
             AppointmentStatusEvent(
@@ -645,15 +660,29 @@ class AppointmentService:
                 db, appointment.clinic_id, new_patient_id, planned_item_ids
             )
 
-        for key, value in data.items():
-            if value is not None:
-                setattr(appointment, key, value)
-
-        try:
+        # QA-60 (agenda): this used to be a bare `setattr(...)` loop
+        # followed by `try: await db.flush() except IntegrityError: await
+        # db.rollback(); raise`. Two bugs, same precedent as
+        # `create_appointment`'s own fix above (CLAUDE.md §
+        # "Optimistic insert-or-recover via begin_nested()"): a plain
+        # Session.rollback() rolls back the whole topmost transaction, not
+        # just this update — `assign_cabinet` is reachable from inside this
+        # same method (a cabinet change bundled with other fields in one
+        # PUT), so a bare rollback here would discard that earlier,
+        # already-flushed work too, not just this one update. And the
+        # `setattr` calls must happen *inside* `begin_nested()`, not
+        # before it — entering `begin_nested()` auto-flushes any already-
+        # dirty object first, before the SAVEPOINT exists, so mutating
+        # `appointment` beforehand means the conflict can surface during
+        # that pre-savepoint autoflush, with no SAVEPOINT yet to roll back
+        # to (confirmed directly: wrapping only the flush, not the
+        # setattr loop, raised `PendingRollbackError` instead of the
+        # intended `IntegrityError`).
+        async with db.begin_nested():
+            for key, value in data.items():
+                if value is not None:
+                    setattr(appointment, key, value)
             await db.flush()
-        except IntegrityError:
-            await db.rollback()
-            raise
 
         if planned_item_ids is not None:
             for existing in list(appointment.treatments):
@@ -912,28 +941,37 @@ class AppointmentService:
                 raise ValueError(f"Cabinet not found: {cabinet_id}")
 
         now = datetime.now(UTC)
-        db.add(
-            AppointmentCabinetEvent(
-                clinic_id=appointment.clinic_id,
-                appointment_id=appointment.id,
-                from_cabinet_id=from_cabinet_id,
-                to_cabinet_id=cabinet_id,
-                changed_at=now,
-                changed_by=changed_by,
-                note=note,
+
+        # QA-60 (agenda): this used to be a bare `db.add(...)` + four
+        # `appointment.xxx = ...` assignments followed by `try: await
+        # db.flush() except IntegrityError: await db.rollback(); raise`.
+        # Same two bugs as `create_appointment`'s own fix above (CLAUDE.md
+        # § "Optimistic insert-or-recover via begin_nested()"): a plain
+        # Session.rollback() rolls back the whole topmost transaction —
+        # `assign_cabinet` is reachable from inside `update_appointment`
+        # (a cabinet change bundled with other fields in one PUT), so a
+        # bare rollback here would discard that earlier, already-flushed
+        # work too, not just this cabinet assignment; and the add()/
+        # setattr calls must happen *inside* `begin_nested()`, not before
+        # it, or the pre-savepoint autoflush can consume the conflict
+        # before any SAVEPOINT exists to roll back to.
+        async with db.begin_nested():
+            db.add(
+                AppointmentCabinetEvent(
+                    clinic_id=appointment.clinic_id,
+                    appointment_id=appointment.id,
+                    from_cabinet_id=from_cabinet_id,
+                    to_cabinet_id=cabinet_id,
+                    changed_at=now,
+                    changed_by=changed_by,
+                    note=note,
+                )
             )
-        )
-
-        appointment.cabinet_id = cabinet_id
-        appointment.cabinet = target_cabinet.name if target_cabinet else None
-        appointment.cabinet_assigned_at = now if cabinet_id is not None else None
-        appointment.cabinet_assigned_by = changed_by if cabinet_id is not None else None
-
-        try:
+            appointment.cabinet_id = cabinet_id
+            appointment.cabinet = target_cabinet.name if target_cabinet else None
+            appointment.cabinet_assigned_at = now if cabinet_id is not None else None
+            appointment.cabinet_assigned_by = changed_by if cabinet_id is not None else None
             await db.flush()
-        except IntegrityError:
-            await db.rollback()
-            raise
 
         await event_bus.publish(
             EventType.APPOINTMENT_CABINET_CHANGED,
