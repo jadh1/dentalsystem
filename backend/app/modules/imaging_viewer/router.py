@@ -47,7 +47,7 @@ async def list_studies(
     _: Annotated[None, Depends(require_permission("imaging_viewer.studies.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     include_archived: bool = Query(default=False),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[ImagingStudyResponse]:
     items, total = await ImagingStudyService.list_studies(
@@ -191,7 +191,7 @@ async def rvg_list_imports(
     _: Annotated[None, Depends(require_permission("imaging_viewer.rvg.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: str | None = Query(default=None, alias="status"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[RvgImportResponse]:
     items, total = await RvgService.list_imports(

@@ -39,7 +39,7 @@ async def list_profiles(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("payroll.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[PayrollProfileResponse]:
     items, total = await ProfileService.list_profiles(db, ctx.clinic_id, page, page_size)
@@ -99,7 +99,7 @@ async def list_periods(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("payroll.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[PayrollPeriodResponse]:
     items, total = await PeriodService.list_periods(db, ctx.clinic_id, page, page_size)
@@ -177,7 +177,7 @@ async def list_entries(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("payroll.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[PayrollEntryResponse]:
     items, total = await EntryService.list_entries(db, ctx.clinic_id, period_id, page, page_size)

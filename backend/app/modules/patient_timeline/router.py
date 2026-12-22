@@ -27,7 +27,7 @@ async def get_patient_timeline(
     _: Annotated[None, Depends(require_permission("patient_timeline.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     category: str | None = Query(default=None, max_length=30),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> ApiResponse[TimelineResponse]:
     """Paginated timeline for a patient, optionally filtered by category."""

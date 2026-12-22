@@ -182,7 +182,7 @@ async def list_public_patients(
     phone: str | None = Query(default=None, max_length=32),
     email: str | None = Query(default=None, max_length=255),
     national_id: str | None = Query(default=None, max_length=50),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[PublicPatientResponse]:
     """List/find patients for the token's clinic.

@@ -30,7 +30,7 @@ async def list_medications(
     q: str | None = Query(default=None, max_length=150),
     form: str | None = Query(default=None),
     is_active: bool | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> PaginatedApiResponse[MedicationCatalogResponse]:
     items, total = await MedicationCatalogService.list_items(

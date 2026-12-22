@@ -37,7 +37,7 @@ async def list_supplier_ratings(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("supplier_ratings.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[SupplierRatingResponse]:
     items, total = await SupplierRatingsService.list_ratings(db, ctx.clinic_id, page, page_size)

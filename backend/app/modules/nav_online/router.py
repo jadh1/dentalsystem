@@ -128,7 +128,7 @@ async def list_records(
     _: Annotated[None, Depends(require_permission("nav_online.records.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     state: str | None = Query(default=None, max_length=20),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[NavRecordResponse]:
     stmt = select(NavOnlineRecord).where(NavOnlineRecord.clinic_id == ctx.clinic_id)

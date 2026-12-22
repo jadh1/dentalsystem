@@ -201,7 +201,7 @@ async def get_tooth_history(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("odontogram.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> PaginatedApiResponse[HistoryEntryWithUser]:
     await validate_patient_access(db, ctx.clinic_id, patient_id)
@@ -228,7 +228,7 @@ async def get_patient_odontogram_history(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("odontogram.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> PaginatedApiResponse[HistoryEntryWithUser]:
     await validate_patient_access(db, ctx.clinic_id, patient_id)
@@ -352,7 +352,7 @@ async def list_patient_treatments(
     clinical_type: str | None = Query(default=None),
     tooth_number: int | None = Query(default=None),
     catalog_item_id: UUID | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> PaginatedApiResponse[TreatmentResponse]:
     await validate_patient_access(db, ctx.clinic_id, patient_id)

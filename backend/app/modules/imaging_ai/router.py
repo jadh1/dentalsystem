@@ -105,7 +105,7 @@ async def list_jobs(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("imaging_ai.jobs.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[AiJobResponse]:
     items, total = await AiJobService.list_jobs(

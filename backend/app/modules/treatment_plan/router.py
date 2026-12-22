@@ -62,7 +62,7 @@ async def list_pipeline(
     _: Annotated[None, Depends(require_permission("treatment_plan.plans.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     tab: str = Query(..., description="One of: " + ", ".join(sorted(PIPELINE_TABS))),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
     doctor_id: UUID | None = Query(default=None),
     q: str | None = Query(default=None, description="Free-text search"),
@@ -103,7 +103,7 @@ async def list_treatment_plans(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("treatment_plan.plans.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
     patient_id: UUID | None = None,
     status: list[str] | None = Query(default=None),
@@ -138,7 +138,7 @@ async def list_patient_plans(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("treatment_plan.plans.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[TreatmentPlanResponse]:
     """List treatment plans for a specific patient."""

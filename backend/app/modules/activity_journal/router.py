@@ -35,7 +35,7 @@ async def list_entries(
     # (the expenses #245 lesson).
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[ActivityJournalEntryResponse]:
     entries, total = await ActivityJournalService.list_entries(

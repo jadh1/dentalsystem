@@ -249,6 +249,15 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
 _DATA_EXCEPTION_MESSAGES = {
     "22001": "A text value is longer than the field allows",
     "22003": "A numeric value is out of range",
+    # A string containing a lone UTF-16 surrogate or another code point the
+    # server's encoding can't store/convert (Schemathesis's fuzzer generates
+    # these routinely; a real client never sends one intentionally, but it
+    # is still client-supplied input, not a server bug) - GitHub #383/#384.
+    "22021": "A text value contains a character that cannot be stored",
+    "22P05": "A text value contains a character that cannot be stored",
+    # LIMIT/OFFSET derived from a client-supplied integer going negative.
+    "2201W": "A pagination value is out of range",
+    "2201X": "A pagination value is out of range",
 }
 
 

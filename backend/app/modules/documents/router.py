@@ -94,7 +94,7 @@ async def list_documents(
     patient_id: uuid.UUID | None = Query(default=None),
     document_type: str | None = Query(default=None),
     status: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[DocumentResponse]:
     """List documents with optional filters."""

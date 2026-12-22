@@ -61,7 +61,7 @@ async def list_allergies(
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),
     include_inactive: bool = Query(default=False),
-    limit: int = Query(default=500, le=1000),
+    limit: int = Query(default=500, ge=1, le=1000),
 ) -> ApiResponse[list[ReferenceAllergyResponse]]:
     rows = await MedicalReferenceService.search(
         db, ReferenceAllergy, ctx.clinic_id, q, active_only=not include_inactive, limit=limit
@@ -125,7 +125,7 @@ async def list_medications(
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),
     include_inactive: bool = Query(default=False),
-    limit: int = Query(default=500, le=1000),
+    limit: int = Query(default=500, ge=1, le=1000),
 ) -> ApiResponse[list[ReferenceMedicationResponse]]:
     rows = await MedicalReferenceService.search(
         db, ReferenceMedication, ctx.clinic_id, q, active_only=not include_inactive, limit=limit
@@ -189,7 +189,7 @@ async def list_surgeries(
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),
     include_inactive: bool = Query(default=False),
-    limit: int = Query(default=500, le=1000),
+    limit: int = Query(default=500, ge=1, le=1000),
 ) -> ApiResponse[list[ReferenceSurgeryResponse]]:
     rows = await MedicalReferenceService.search(
         db, ReferenceSurgery, ctx.clinic_id, q, active_only=not include_inactive, limit=limit
@@ -253,7 +253,7 @@ async def list_diseases(
     db: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),
     include_inactive: bool = Query(default=False),
-    limit: int = Query(default=500, le=1000),
+    limit: int = Query(default=500, ge=1, le=1000),
 ) -> ApiResponse[list[ReferenceDiseaseResponse]]:
     rows = await MedicalReferenceService.search(
         db, ReferenceDisease, ctx.clinic_id, q, active_only=not include_inactive, limit=limit

@@ -31,7 +31,7 @@ async def list_items(
     category: str | None = Query(default=None),
     low_stock: bool = Query(default=False),
     include_inactive: bool = Query(default=False),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[InventoryItemResponse]:
     items, total = await InventoryService.list_items(
@@ -131,7 +131,7 @@ async def list_movements(
     db: Annotated[AsyncSession, Depends(get_db)],
     item_id: UUID,
     reason: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> PaginatedApiResponse[StockMovementResponse]:
     """The audit trail for one item — every quantity change ever applied."""

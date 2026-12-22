@@ -390,7 +390,7 @@ async def report_transactions(
     db: Annotated[AsyncSession, Depends(get_db)],
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> PaginatedApiResponse[GstReportTransactionRow]:
     from .reports import list_transactions

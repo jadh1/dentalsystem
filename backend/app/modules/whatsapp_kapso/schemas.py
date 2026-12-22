@@ -7,15 +7,31 @@ from pydantic import BaseModel, Field
 
 from app.modules.notifications.models import NotificationType
 
+# Every field below is either a provider technical identifier (Meta/Kapso
+# never issue one containing a control character or non-ASCII code point)
+# or a secret this app generates/forwards verbatim. Each one eventually gets
+# interpolated into an outbound URL path segment or an HTTP header value
+# (client.py, KapsoService.resolve_credentials) - a control/non-ASCII
+# character surviving validation here previously surfaced far downstream as
+# a raw 500 ("Invalid non-printable ASCII character in URL" from httpx's own
+# URL parser, or "'ascii' codec can't encode characters" from header
+# encoding) instead of a 422 at the boundary that actually owns the value
+# (GitHub #383/#384). `\x20-\x7e` is the full printable-ASCII range.
+_ASCII_PRINTABLE = r"^[\x20-\x7e]*$"
+
 
 class KapsoSettingsUpdate(BaseModel):
-    api_key: str | None = Field(default=None, description="Kapso project API key (write-only).")
-    phone_number_id: str | None = Field(default=None, max_length=64)
-    business_account_id: str | None = Field(default=None, max_length=64)
-    webhook_secret: str | None = Field(
-        default=None, description="Webhook signing secret (write-only)."
+    api_key: str | None = Field(
+        default=None, pattern=_ASCII_PRINTABLE, description="Kapso project API key (write-only)."
     )
-    display_phone_number: str | None = Field(default=None, max_length=32)
+    phone_number_id: str | None = Field(default=None, max_length=64, pattern=_ASCII_PRINTABLE)
+    business_account_id: str | None = Field(default=None, max_length=64, pattern=_ASCII_PRINTABLE)
+    webhook_secret: str | None = Field(
+        default=None,
+        pattern=_ASCII_PRINTABLE,
+        description="Webhook signing secret (write-only).",
+    )
+    display_phone_number: str | None = Field(default=None, max_length=32, pattern=_ASCII_PRINTABLE)
     is_active: bool | None = None
 
 
@@ -186,9 +202,9 @@ class KapsoTemplateMapRequest(BaseModel):
 
 
 class KapsoTestRequest(BaseModel):
-    to_number: str = Field(..., max_length=32)
-    template_name: str = Field(..., max_length=200)
-    language: str = Field(default="es", max_length=10)
+    to_number: str = Field(..., max_length=32, pattern=_ASCII_PRINTABLE)
+    template_name: str = Field(..., max_length=200, pattern=_ASCII_PRINTABLE)
+    language: str = Field(default="es", max_length=10, pattern=_ASCII_PRINTABLE)
 
 
 class KapsoReadinessDimension(BaseModel):

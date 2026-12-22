@@ -111,7 +111,7 @@ async def list_appointments(
     professional_id: UUID | None = None,
     patient_id: UUID | None = None,
     appointment_status: str | None = Query(default=None, alias="status"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=100, ge=1, le=500),
     order: str = Query(default="asc", pattern="^(asc|desc)$"),
 ) -> PaginatedApiResponse[AppointmentResponse]:

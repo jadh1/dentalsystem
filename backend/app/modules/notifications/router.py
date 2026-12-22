@@ -5,6 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import (
@@ -199,7 +200,7 @@ async def list_templates(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("notifications.templates.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
     locale: str | None = Query(default=None, max_length=5),
     include_system: bool = Query(default=True),
@@ -253,7 +254,14 @@ async def create_template(
 
     Custom templates override system templates with the same key and locale.
     """
-    # Check if template already exists for this clinic
+    # Check if template already exists for this clinic. This is an
+    # optimistic pre-check, not the authoritative guard: get_template()
+    # only matches is_active=True rows, but the DB's unique constraint
+    # (clinic_id, template_key, locale, channel) covers inactive rows too
+    # - so an inactive template with the same key never trips this check,
+    # and the IntegrityError below is what actually catches it (GitHub
+    # #383/#384). It also closes the ordinary TOCTOU gap between this
+    # check and the insert for two concurrent creates.
     existing = await NotificationService.get_template(
         db, ctx.clinic_id, data.template_key, data.locale
     )
@@ -267,6 +275,12 @@ async def create_template(
         template = await NotificationService.create_template(db, ctx.clinic_id, data.model_dump())
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Template '{data.template_key}' for locale '{data.locale}' already exists",
+        )
     return ApiResponse(data=EmailTemplateResponse.model_validate(template))
 
 
@@ -652,7 +666,7 @@ async def list_email_logs(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("notifications.logs.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
     patient_id: UUID | None = Query(default=None),
     status: str | None = Query(default=None, max_length=20),
@@ -742,7 +756,7 @@ async def list_unassigned_messages(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("notifications.unassigned.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[UnassignedMessageResponse]:
     """Clinic-scoped inbound replies never attributed to a patient —

@@ -96,7 +96,7 @@ async def list_patient_snapshots(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("periodontogram.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> PaginatedApiResponse[SnapshotSummary]:
     await _ensure_patient(db, ctx.clinic_id, patient_id)

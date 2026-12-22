@@ -130,7 +130,7 @@ async def list_patient_documents(
     db: Annotated[AsyncSession, Depends(get_db)],
     document_type: str | None = Query(default=None),
     media_kind: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[DocumentResponse]:
     patient = await PatientService.get_patient(db, ctx.clinic_id, patient_id)
@@ -233,7 +233,7 @@ async def list_patient_photos(
     captured_from: datetime | None = Query(default=None),
     captured_to: datetime | None = Query(default=None),
     pair_status: Literal["all", "paired", "unpaired"] = Query(default="all"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=40, ge=1, le=200),
 ) -> PaginatedApiResponse[DocumentResponse]:
     patient = await PatientService.get_patient(db, ctx.clinic_id, patient_id)

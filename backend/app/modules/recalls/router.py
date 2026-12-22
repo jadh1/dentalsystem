@@ -82,7 +82,7 @@ async def list_recalls(
     patient_id: UUID | None = None,
     include_archived_patients: bool = False,
     include_do_not_contact: bool = False,
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> PaginatedApiResponse[RecallResponse]:
     filters = RecallFilters(

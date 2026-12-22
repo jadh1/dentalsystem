@@ -24,7 +24,7 @@ async def list_lab_orders(
     patient_id: UUID | None = Query(default=None),
     lab_contact_id: UUID | None = Query(default=None),
     order_status: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[LabOrderResponse]:
     orders, total = await LabOrderService.list_order_responses(

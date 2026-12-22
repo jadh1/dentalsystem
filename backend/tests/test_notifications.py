@@ -489,6 +489,34 @@ async def test_create_custom_template(client: AsyncClient, auth_headers: dict, t
 
 
 @pytest.mark.asyncio
+async def test_create_template_colliding_with_an_inactive_one_is_409_not_500(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """GitHub #383/#384 (Schemathesis): the duplicate pre-check in
+    ``create_template`` only matches ``is_active=True`` rows (via
+    ``get_template``), but the DB's own unique constraint on
+    (clinic_id, template_key, locale, channel) covers inactive rows
+    too. A second create for the same tuple used to sail past the
+    pre-check, then crash with a raw 500 (UniqueViolationError) at the
+    DB. It must now answer the same 409 the active-collision case
+    already did.
+    """
+    dup = {
+        "template_key": "dup_inactive_test",
+        "locale": "es",
+        "channel": "email",
+        "subject": "Subject",
+        "body_html": "<html><body>Body</body></html>",
+        "is_active": False,
+    }
+    first = await client.post("/api/v1/notifications/templates", json=dup, headers=auth_headers)
+    assert first.status_code == 201, first.text
+
+    second = await client.post("/api/v1/notifications/templates", json=dup, headers=auth_headers)
+    assert second.status_code == 409, second.text
+
+
+@pytest.mark.asyncio
 async def test_list_templates_shows_all_22_email_keys_with_zero_db_rows(
     client: AsyncClient, auth_headers: dict, test_clinic
 ):

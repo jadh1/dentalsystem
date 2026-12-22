@@ -26,7 +26,7 @@ async def list_suppliers(
     search: str | None = Query(default=None, max_length=200),
     is_preferred: bool | None = Query(default=None),
     include_inactive: bool = Query(default=False),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[SupplierResponse]:
     items, total = await SupplierService.list_suppliers(

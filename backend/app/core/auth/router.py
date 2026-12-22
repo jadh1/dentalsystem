@@ -1544,9 +1544,17 @@ class _BudgetSettingsResponse(BaseModel):
 
 def _read_budget_settings(raw: dict | None) -> _BudgetSettingsResponse:
     raw = raw or {}
+    expiry_days = raw.get("budget_expiry_days")
+    auto_close_days = raw.get("plan_auto_close_days_after_expiry")
     return _BudgetSettingsResponse(
-        budget_expiry_days=int(raw.get("budget_expiry_days", 30)),
-        plan_auto_close_days_after_expiry=int(raw.get("plan_auto_close_days_after_expiry", 30)),
+        # A stored explicit `null` (GitHub #383/#384: PATCH previously let a
+        # client write one straight through despite the field's ge=7/le=180
+        # constraint, since Pydantic never applies int validators to the
+        # None branch of `int | None`) must fall back to the same default
+        # as a genuinely missing key - int(None) raises TypeError, not a
+        # validation error, so this can't be left to `.get(key, 30)` alone.
+        budget_expiry_days=30 if expiry_days is None else int(expiry_days),
+        plan_auto_close_days_after_expiry=30 if auto_close_days is None else int(auto_close_days),
         budget_reminders_enabled=bool(raw.get("budget_reminders_enabled", False)),
         budget_public_auth_disabled=bool(raw.get("budget_public_auth_disabled", False)),
     )
@@ -1577,7 +1585,11 @@ async def update_budget_settings(
     """Update budget-related clinic settings (admin only)."""
     clinic = ctx.clinic
     current = dict(clinic.settings or {})
-    payload = data.model_dump(exclude_unset=True)
+    # exclude_unset only drops keys the client never sent; an explicit
+    # `null` for a constrained Optional field (e.g. budget_expiry_days)
+    # still comes through here and would persist past its own ge=7/le=180
+    # bound - treat "explicitly null" the same as "omitted" (#383/#384).
+    payload = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
     current.update(payload)
     clinic.settings = current
     await db.commit()

@@ -25,7 +25,7 @@ async def list_supplier_items(
     db: Annotated[AsyncSession, Depends(get_db)],
     supplier_id: UUID | None = Query(default=None),
     inventory_item_id: UUID | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[SupplierItemResponse]:
     items, total = await SupplierItemService.list_links(

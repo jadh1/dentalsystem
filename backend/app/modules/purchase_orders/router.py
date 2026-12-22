@@ -36,7 +36,7 @@ async def list_purchase_orders(
     db: Annotated[AsyncSession, Depends(get_db)],
     order_status: str | None = Query(default=None),
     supplier_id: UUID | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[PurchaseOrderResponse]:
     items, total = await PurchaseOrderService.list_order_responses(

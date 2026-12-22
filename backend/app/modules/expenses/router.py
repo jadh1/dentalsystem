@@ -35,7 +35,7 @@ async def list_expenses(
     # ``operator does not exist: date >= character varying``.
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[ExpenseResponse]:
     expenses, total = await ExpenseService.list_expenses(
@@ -54,7 +54,7 @@ async def monthly_totals(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("expenses.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    year: int = Query(...),
+    year: int = Query(..., ge=1900, le=2100),
     month: int = Query(..., ge=1, le=12),
 ) -> ApiResponse[list[ExpenseMonthlyTotal]]:
     totals = await ExpenseService.monthly_totals_by_category(db, ctx.clinic_id, year, month)

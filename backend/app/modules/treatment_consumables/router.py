@@ -29,7 +29,7 @@ async def list_links(
     db: Annotated[AsyncSession, Depends(get_db)],
     catalog_item_id: UUID | None = Query(default=None),
     inventory_item_id: UUID | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=100),
 ) -> PaginatedApiResponse[ConsumableLinkDetailed]:
     links, total = await TreatmentConsumablesService.list_links(

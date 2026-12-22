@@ -56,7 +56,7 @@ async def list_requests(
     db: Annotated[AsyncSession, Depends(get_db)],
     status: RequestStatus | None = Query(default=None),
     request_type: RequestType | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[GdprRequestResponse]:
     items, total = await GdprService.list_requests(
@@ -128,7 +128,7 @@ async def list_consents(
     _: Annotated[None, Depends(require_permission("gdpr.consents.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     patient_id: UUID | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[ConsentResponse]:
     items, total = await ConsentService.list_consents(
@@ -264,7 +264,7 @@ async def list_erasure_audit(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("gdpr.audit.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[ErasureAuditResponse]:
     items, total = await ErasureService.list_audit(
@@ -287,7 +287,7 @@ async def list_breaches(
     _: Annotated[None, Depends(require_permission("gdpr.breaches.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     status: BreachStatus | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[DataBreachResponse]:
     items, total = await DataBreachService.list(

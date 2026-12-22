@@ -225,7 +225,7 @@ async def list_jobs(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("migration_import.job.read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> PaginatedApiResponse[ImportJobResponse]:
     items, total = await ImportJobService.list_jobs(db, ctx.clinic_id, page, page_size)
@@ -272,7 +272,7 @@ async def list_warnings(
     db: Annotated[AsyncSession, Depends(get_db)],
     severity: str | None = Query(default=None),
     entity_type: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> PaginatedApiResponse[WarningResponse]:
     # Implicit auth check — confirm job belongs to the caller's clinic.
@@ -333,7 +333,7 @@ async def list_proposals(
     db: Annotated[AsyncSession, Depends(get_db)],
     operator_action: str | None = Query(default=None),
     proposed_action: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=1_000_000),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> PaginatedApiResponse[MappingDecisionResponse]:
     await _get_job_or_404(db, ctx.clinic_id, job_id)
