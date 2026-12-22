@@ -563,7 +563,7 @@ const ORG_FINANCIAL_AND_TEMPLATE_PREVIEW_KEYS = new Set([
   'notifications.templatesPage.testSendSuccess',
   'notifications.templatesPage.testSendRateLimited',
   'notifications.templatesPage.errors.previewFailed',
-  'notifications.templatesPage.errors.testSendFailed',
+  'notifications.templatesPage.errors.testSendFailed'
 ])
 
 const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
