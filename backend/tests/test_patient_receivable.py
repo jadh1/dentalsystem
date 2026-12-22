@@ -425,3 +425,169 @@ async def test_earned_linked_draft_line_never_drops_out_of_receivable(
     assert Decimal(after_issue["receivable"]) == Decimal("90.00"), (
         "issuing must only move the charge between buckets, never change the total"
     )
+
+
+async def test_deleting_a_draft_restores_its_direct_treatment_line_as_uninvoiced(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #169: delete_invoice only sets Invoice.deleted_at (status
+    stays "draft") and never touches the item's earned_entry_id - a
+    direct-treatment line on a deleted draft used to stay permanently
+    excluded from "uninvoiced" (the re-link guard checked for *any*
+    existing InvoiceItem row regardless of its invoice's state) while
+    simultaneously not counting toward receivable either (the draft-
+    manual bucket's own query had no deleted_at filter, but this
+    specific accounting only kept the SAME line counted while the
+    invoice stayed a non-deleted draft - deleting it dropped it from
+    that bucket too) - the charge vanished from the patient's balance
+    and could never be billed again. One legal re-link must now work.
+    """
+    ctx = await _setup(db_session)
+    treatment_id = await _perform_treatment(client, ctx)
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    entry_id = eligible.json()["data"][0]["id"]
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    invoice_id = invoice.json()["data"]["id"]
+    linked = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": entry_id},
+    )
+    assert linked.status_code == 201, linked.text
+
+    summary = await _receivable(client, ctx)
+    assert Decimal(summary["receivable"]) == Decimal("90.00"), (
+        "linked to a live draft - still fully receivable"
+    )
+
+    deleted = await client.delete(f"/api/v1/billing/invoices/{invoice_id}", headers=ctx["headers"])
+    assert deleted.status_code == 204, deleted.text
+
+    after_delete = await _receivable(client, ctx)
+    assert Decimal(after_delete["receivable"]) == Decimal("90.00"), (
+        "the treatment still happened - deleting the draft that held its stale link "
+        "must not make the charge vanish from the patient's balance"
+    )
+    assert Decimal(after_delete["uninvoiced_gross"]) == Decimal("90.00"), (
+        "exactly one restored direct charge, back in the uninvoiced bucket"
+    )
+
+    eligible_again = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    assert any(e["id"] == entry_id for e in eligible_again.json()["data"]), (
+        "the entry must become invoiceable again, not permanently stranded"
+    )
+
+    new_invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    new_invoice_id = new_invoice.json()["data"]["id"]
+    relinked = await client.post(
+        f"/api/v1/billing/invoices/{new_invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": entry_id},
+    )
+    assert relinked.status_code == 201, f"one legal re-link must succeed: {relinked.text}"
+
+    issued = await client.post(
+        f"/api/v1/billing/invoices/{new_invoice_id}/issue", headers=ctx["headers"], json={}
+    )
+    assert issued.status_code == 200, issued.text
+
+    reversed_resp = await client.post(
+        f"/api/v1/odontogram/treatments/{treatment_id}/reverse",
+        headers=ctx["headers"],
+        json={"reason": "GitHub #169 regression"},
+    )
+    assert reversed_resp.status_code == 200, (
+        f"reversal must find and correct the NEW active link, not reject on the stale "
+        f"deleted invoice's own link: {reversed_resp.text}"
+    )
+
+
+async def test_voiding_a_draft_restores_its_direct_treatment_line_as_uninvoiced(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Same bug, the void path: void_invoice sets status="voided" and
+    deleted_at, but also never touches the item's earned_entry_id - a
+    voided direct-treatment line used to vanish from BOTH receivable
+    buckets entirely (excluded from uninvoiced by the unscoped "any
+    link" check, and never counted anywhere since its invoice is no
+    longer "draft") while still permanently blocking re-invoicing."""
+    ctx = await _setup(db_session)
+    await _perform_treatment(client, ctx)
+
+    eligible = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    entry_id = eligible.json()["data"][0]["id"]
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    invoice_id = invoice.json()["data"]["id"]
+    await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items/from-earned-entry",
+        headers=ctx["headers"],
+        json={"earned_entry_id": entry_id},
+    )
+
+    voided = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/void", headers=ctx["headers"], json={}
+    )
+    assert voided.status_code == 200, voided.text
+
+    after_void = await _receivable(client, ctx)
+    assert Decimal(after_void["receivable"]) == Decimal("90.00"), (
+        "voiding must not make a real, already-performed treatment disappear from "
+        "the patient's balance"
+    )
+
+    eligible_again = await client.get(
+        f"/api/v1/billing/patients/{ctx['patient_id']}/uninvoiced-earned-entries",
+        headers=ctx["headers"],
+    )
+    assert any(e["id"] == entry_id for e in eligible_again.json()["data"])
+
+
+async def test_deleting_a_draft_drops_its_manual_charge_from_receivable(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Contrast case: a MANUAL line (no earned entry at all) has
+    nothing to "restore" - deleting its draft must still correctly
+    drop it from receivable entirely (zero deleted manual charges
+    counted), confirming the new deleted_at filter on the draft-manual
+    bucket query doesn't just add more counting by accident."""
+    ctx = await _setup(db_session)
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices", headers=ctx["headers"], json={"patient_id": ctx["patient_id"]}
+    )
+    invoice_id = invoice.json()["data"]["id"]
+    await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items",
+        headers=ctx["headers"],
+        json={"description": "Manual charge", "unit_price": "30.00", "quantity": 1},
+    )
+
+    before = await _receivable(client, ctx)
+    assert Decimal(before["receivable"]) == Decimal("30.00")
+
+    deleted = await client.delete(f"/api/v1/billing/invoices/{invoice_id}", headers=ctx["headers"])
+    assert deleted.status_code == 204, deleted.text
+
+    after = await _receivable(client, ctx)
+    assert Decimal(after["receivable"]) == Decimal("0.00"), (
+        "a manual charge on a deleted draft has nothing to restore - it must drop "
+        "out of receivable entirely, not keep counting"
+    )
