@@ -702,8 +702,9 @@ async def get_email_usage(
 ) -> ApiResponse[EmailUsageResponse]:
     """Local email usage for the clinic over the last ``days`` days
     (default 30), distinguished from provider-reported quota (SUB-A task
-    8) — see ``EmailUsageSummary``'s own docstring for why
-    ``provider_reported`` is explicitly best-effort/process-local.
+    8; persistence fixed GitHub #38, DF-37) — ``provider_reported`` is
+    the email provider's own real, platform-wide snapshot, never this
+    clinic's own number. See ``EmailUsageSummary``'s own docstring.
     """
     from datetime import UTC, datetime, timedelta
 

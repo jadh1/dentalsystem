@@ -800,7 +800,22 @@ class EmailService:
             message.from_email = resolved_from
             message.from_name = message.from_name or settings.EMAIL_FROM_NAME
 
-        return await provider.send(message, idempotency_key=idempotency_key)
+        result = await provider.send(message, idempotency_key=idempotency_key)
+
+        # GitHub #38 (DF-37): opportunistically persist whichever quota/
+        # rate-limit headers the provider returned, so GET /email-usage
+        # can report a real, multi-worker-safe platform-wide number
+        # instead of the previous always-None stub. Best-effort and
+        # non-blocking — `db=None` callers (e.g. identity/security email)
+        # simply skip this, same posture as the suppression check above.
+        if db is not None and provider.name == "resend" and result.provider_metadata:
+            from app.modules.notifications.usage import PlatformEmailProviderUsageService
+
+            await PlatformEmailProviderUsageService.record(
+                db, provider.name, result.provider_metadata
+            )
+
+        return result
 
     async def render_templated(
         self,

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- feat(GitHub #38, DF-37): Kapso-reported WABA usage reconciliation — **corrects this
+  module's own earlier "Known gaps" claim** ("Kapso's managed billing doesn't expose
+  per-customer spend") against Kapso's current, directly-confirmed API reference
+  (2026-12-22): `GET /platform/v1/whatsapp/accounts/{waba_id}/usage` exists and reports real,
+  Meta-billed usage (`billable_messages`, `customer_charge_micro_usd`) per WABA. New
+  `client.get_waba_usage` + `service.KapsoProviderUsageService.refresh` (mirrors
+  `copilot.service.ClinicBudgetGuard`'s sibling `refresh_provider_usage` exactly: never
+  fabricates a number, a failed sync only touches `provider_usage_sync_error`, the last
+  known-good figures and `provider_usage_synced_at` are left untouched). New columns on
+  `whatsapp_kapso_settings` (migration `wak_0011`): `provider_usage_billable_messages`,
+  `provider_usage_charge_micro_usd`, `provider_usage_period_{start,end}`,
+  `provider_usage_synced_at`, `provider_usage_sync_error` — distinct from, and never
+  conflated with, `WhatsappOrganizationQuota`'s own locally-incremented counters (this
+  deployment's own count of sends it itself issued, with zero visibility into whether
+  Kapso/Meta's own billing agrees). **Centrally-managed clinics only** — every
+  `KAPSO_PLATFORM_BASE` call authenticates with the central `KAPSO_API_KEY`, which has no
+  visibility into a self-managed clinic's own, separate Kapso project; that case reports a
+  clear "not applicable" error, never a fabricated figure. New `GET /provider-usage` (cached,
+  no network call) and `POST /provider-usage/refresh` (live check), same shape as copilot's
+  `/provider-usage[/refresh]`. Tests: `tests/modules/whatsapp_kapso/
+  test_provider_usage_reconciliation.py` (self-managed not-applicable, no-WABA-yet, a
+  successful live check, a failed one preserving last-known-good numbers, an unconfigured
+  clinic).
+
 - fix(GitHub #119, DF-116): `_process_inbound_message`/the retired
   `router._process_event` rollback path called
   `NotificationGateway.resolve_patient_by_phone` expecting at most one

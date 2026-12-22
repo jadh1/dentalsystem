@@ -260,8 +260,17 @@ on rollback, and reading them afterward for the failure log line crashes with `M
 
 - **Frontend**: no "Connect WhatsApp Business" UI yet. `KapsoSettingsPage.vue` still only exposes
   the self-managed form.
-- **Usage/quota tracking**: Kapso's managed billing doesn't expose per-customer spend — this must
-  stay app-side (count `communication_messages` per clinic) and is not yet built.
+- **Usage/quota tracking — corrected and closed, 2026-12-22 (GitHub #38, DF-37).** This line
+  originally claimed "Kapso's managed billing doesn't expose per-customer spend" — stale,
+  confirmed wrong against Kapso's own current, directly-fetched API reference:
+  `GET /platform/v1/whatsapp/accounts/{waba_id}/usage` exists and returns real, Meta-billed
+  per-WABA usage. `service.KapsoProviderUsageService.refresh` + `GET/POST
+  /provider-usage[/refresh]` now reconcile against it for centrally-managed clinics (a
+  self-managed clinic's own separate Kapso project is still genuinely unreachable by this
+  deployment's platform key — that part of the original claim was never wrong). The app-side
+  `communication_messages` count this line described is still the only source of
+  `WhatsappOrganizationQuota`'s own enforcement counters — Kapso's real usage is reported
+  alongside it for reconciliation, never substituted in as the enforcement source itself.
 - **`KAPSO_WEBHOOK_BASE_URL`**: required for automatic number-webhook registration to work at all;
   empty on any deployment that hasn't set it (this dev session uses an ngrok tunnel URL). As of
   the "fully managed WhatsApp" mandate's Phase 1 (2026-12-08/09), this and `KAPSO_API_KEY`/

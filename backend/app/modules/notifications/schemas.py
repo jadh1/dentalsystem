@@ -264,9 +264,14 @@ class EmailLogResponse(BaseModel):
 
 
 class EmailUsageResponse(BaseModel):
-    """SUB-A task 8: local email usage, distinguished from
-    provider-reported quota. See ``EmailUsageSummary``'s own docstring
-    (usage.py) for why ``provider_reported`` is explicitly best-effort."""
+    """SUB-A task 8 + GitHub #38 (DF-37): local email usage,
+    distinguished from provider-reported quota. ``local_counts`` is this
+    clinic's own send counts; ``provider_reported`` (when not ``None``)
+    is the sending provider's real, **platform-wide** usage/rate-limit
+    snapshot — every clinic on this deployment shares one email-provider
+    credential, so this is never this clinic's own number. See
+    ``EmailUsageSummary``'s own docstring (usage.py) for the full
+    distinction."""
 
     local_counts: dict[str, int]
     provider_reported: dict | None = None

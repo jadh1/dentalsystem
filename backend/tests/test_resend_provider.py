@@ -237,3 +237,59 @@ async def test_health_check_does_not_require_domain_management_scope(respx_mock)
     documented, final decision for a sending-scoped key."""
     provider = _provider()
     assert await provider.health_check() is True
+
+
+# --- GitHub #38 (DF-37): quota/rate-limit header capture ------------------
+
+
+@pytest.mark.asyncio
+async def test_send_success_captures_quota_headers_into_provider_metadata(respx_mock) -> None:
+    respx_mock.post(RESEND_API_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"id": "resend-msg-123"},
+            headers={
+                "x-resend-daily-quota": "100",
+                "x-resend-monthly-quota": "3000",
+                "ratelimit-limit": "10",
+                "ratelimit-remaining": "9",
+                "ratelimit-reset": "1",
+            },
+        )
+    )
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.provider_metadata == {
+        "x-resend-daily-quota": "100",
+        "x-resend-monthly-quota": "3000",
+        "ratelimit-limit": "10",
+        "ratelimit-remaining": "9",
+        "ratelimit-reset": "1",
+    }
+
+
+@pytest.mark.asyncio
+async def test_send_success_with_no_quota_headers_leaves_provider_metadata_none(
+    respx_mock,
+) -> None:
+    respx_mock.post(RESEND_API_URL).mock(return_value=httpx.Response(200, json={"id": "abc"}))
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.provider_metadata is None
+
+
+@pytest.mark.asyncio
+async def test_send_429_still_captures_quota_headers_alongside_failure_metadata(
+    respx_mock,
+) -> None:
+    respx_mock.post(RESEND_API_URL).mock(
+        return_value=httpx.Response(
+            429,
+            json={"message": "rate limited"},
+            headers={"retry-after": "30", "x-resend-daily-quota": "100"},
+        )
+    )
+    provider = _provider()
+    result = await provider.send(_message())
+    assert result.provider_metadata["x-resend-daily-quota"] == "100"
+    assert result.provider_metadata["retryable"] is True

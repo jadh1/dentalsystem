@@ -833,3 +833,41 @@ class OrganizationEmailDomain(Base, TimestampMixin):
     # webhook event renews contact but proves nothing, and must not
     # silently extend how long a stale "verified" is still trusted.
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class PlatformEmailProviderUsage(Base, TimestampMixin):
+    """GitHub #38 (DF-37): the current email provider's own real,
+    account-wide usage/rate-limit figures — never per-clinic.
+
+    This deployment has exactly one shared email-provider credential
+    (``RESEND_API_KEY``, see ``app/config.py``) — there is no per-clinic
+    Resend key, unlike (for example) WhatsApp's self-managed mode. So
+    this is a **singleton row** (fixed ``id=1``, enforced at the
+    application layer, never a clinic- or organization-scoped table) —
+    deliberately the opposite shape from every other settings model in
+    this module. Populated opportunistically from the quota/rate-limit
+    headers Resend documents on every API response
+    (``x-resend-daily-quota``/``x-resend-monthly-quota``/``ratelimit-*``,
+    confirmed against Resend's own current API reference, 2026-12-22) —
+    there is no separate "check usage" endpoint to poll instead (Resend
+    doesn't document one; usage beyond these headers is dashboard-only).
+
+    Replaces the previous ``EmailUsageSummary.provider_reported`` field
+    in ``usage.py``, which was unconditionally hardcoded to ``None`` —
+    not merely "process-local and stale" as an earlier version of this
+    codebase's own docs described it, but entirely unpopulated; nothing
+    ever wrote to it. See that module's own CHANGELOG entry for the full
+    writeup. Must never be reported back to a caller as "this clinic's
+    own usage" — same leak class CLAUDE.md already documents being fixed
+    for copilot's shared OpenRouter key.
+    """
+
+    __tablename__ = "platform_email_provider_usage"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    daily_quota: Mapped[int | None] = mapped_column(Integer, default=None)
+    monthly_quota: Mapped[int | None] = mapped_column(Integer, default=None)
+    rate_limit_limit: Mapped[int | None] = mapped_column(Integer, default=None)
+    rate_limit_remaining: Mapped[int | None] = mapped_column(Integer, default=None)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

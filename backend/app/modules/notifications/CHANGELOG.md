@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- fix(GitHub #38, DF-37): `EmailUsageSummary.provider_reported` (feeding `GET /email-usage`)
+  was unconditionally hardcoded to `None` in `usage.get_local_email_usage` — the design
+  described in `usage.py`'s own docstring (Resend response headers captured on
+  `EmailResult.provider_metadata`) was never actually wired up; nothing in the codebase wrote
+  to it. New `PlatformEmailProviderUsage` (migration `notif_0025`) is a persistent,
+  multi-worker-safe **singleton** row (fixed `id=1`) — this deployment shares exactly one
+  `RESEND_API_KEY` across every clinic, so the figure is deliberately platform-wide, never
+  per-clinic (same leak class CLAUDE.md already documents being fixed for copilot's shared
+  OpenRouter key). `ResendProvider.send()` (`core/email/providers/resend.py`) now captures
+  Resend's documented `x-resend-daily-quota`/`x-resend-monthly-quota`/`ratelimit-*` headers on
+  every response — success included, previously captured nowhere — and `EmailService.send()`
+  persists them via the new `PlatformEmailProviderUsageService.record` (best-effort, never
+  fails the send it's piggybacking on). `GET /email-usage`'s `provider_reported` is real and
+  `synced_at`-stamped now instead of always `None`. Tests: `tests/test_resend_provider.py`
+  (header capture on success/429), `tests/modules/notifications/
+  test_platform_email_provider_usage.py` (including a genuine two-independent-session proof
+  that a write survives past the session that made it — the exact property the old
+  process-local design lacked).
+
 - fix(GitHub #381): `on_invoice_sent` read `invoice.balance_due` directly off the ORM
   object — removed as a stored column (it's computed via `billing.compute_paid_summary` now,
   only present on the response schema) — and wrapped its whole body in a blanket

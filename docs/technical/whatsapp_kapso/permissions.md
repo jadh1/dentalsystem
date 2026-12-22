@@ -9,8 +9,8 @@ Namespaced by the registry from the module's `get_permissions()`.
 
 | Permission | Gates | Endpoints |
 |------------|-------|-----------|
-| `whatsapp_kapso.settings.read` | View connection status | `GET /api/v1/whatsapp_kapso/settings`, `GET /api/v1/whatsapp_kapso/readiness`, `GET /api/v1/whatsapp_kapso/connection`, `GET /api/v1/whatsapp_kapso/quota` |
-| `whatsapp_kapso.settings.write` | Manage credentials, sync + map templates, test send, onboard/disconnect, request assisted setup | `PUT /settings`, `POST /templates/sync`, `POST /templates/map`, `POST /test`, `POST /onboard`, `POST /onboard/disconnect`, `POST /assisted-onboarding-request` |
+| `whatsapp_kapso.settings.read` | View connection status | `GET /api/v1/whatsapp_kapso/settings`, `GET /api/v1/whatsapp_kapso/readiness`, `GET /api/v1/whatsapp_kapso/connection`, `GET /api/v1/whatsapp_kapso/quota`, `GET /api/v1/whatsapp_kapso/provider-usage` |
+| `whatsapp_kapso.settings.write` | Manage credentials, sync + map templates, test send, onboard/disconnect, request assisted setup, refresh Kapso-reported usage | `PUT /settings`, `POST /templates/sync`, `POST /templates/map`, `POST /test`, `POST /onboard`, `POST /onboard/disconnect`, `POST /assisted-onboarding-request`, `POST /provider-usage/refresh` |
 
 Default role mapping: **admin only** (`role_permissions = {"admin": ["*"]}`).
 

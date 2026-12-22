@@ -124,6 +124,30 @@ class ClinicWhatsappQuotaResponse(BaseModel):
     period_start: date
 
 
+class KapsoProviderUsageResponse(BaseModel):
+    """``GET/POST /whatsapp_kapso/provider-usage[/refresh]`` (GitHub #38).
+
+    Kapso's own real, Meta-billed usage for this clinic's WABA —
+    distinct from ``KapsoQuotaResponse``'s
+    ``centrally_managed_messages_used``/``self_managed_messages_used``,
+    which are this deployment's own locally-incremented counters. Never
+    conflated, same convention as copilot's ``ProviderUsageResponse``.
+    ``applicable=False`` for a self-managed clinic or one with no WABA
+    on record yet — the numeric fields are always ``None`` in that case,
+    never a fabricated zero.
+    """
+
+    applicable: bool
+    billable_messages: int | None = None
+    charge_micro_usd: int | None = None
+    period_start: datetime | None = None
+    period_end: datetime | None = None
+    synced_at: datetime | None = Field(
+        default=None, description="Last successful sync. None if never synced."
+    )
+    sync_error: str | None = None
+
+
 class PlatformQuotaDefaultResponse(BaseModel):
     amount: int
 
