@@ -78,8 +78,8 @@ const MODULES_PARTIAL_KEYS = new Set([
   'settings.modules.businessCategory.platform',
   // GitHub #207: six new overlapping category filters (Financial, AI,
   // Imaging, Analytics, Staff, Integrations) plus the "+N" badge
-  // disclosure — shipped en/ar/fr/es only, same mechanism as the original
-  // ten categories just above.
+  // disclosure — shipped en/ar/fr only (the three actively maintained
+  // locales), same mechanism as the original ten categories just above.
   'settings.modules.businessCategory.financial',
   'settings.modules.businessCategory.ai',
   'settings.modules.businessCategory.imaging',
@@ -331,7 +331,7 @@ const B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS = new Set([
   // black accent.
   'settings.brandColorPick',
   // GitHub #152: preset swatch grid + light/dark preview for the brand
-  // color picker — shipped en/ar/fr/es only, same mechanism as the two
+  // color picker — shipped en/ar/fr only, same mechanism as the two
   // brand-color keys just above.
   'settings.brandColorPresets',
   'settings.brandColorInvalid',
@@ -638,7 +638,7 @@ const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
 const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
   treasury: new Set(['treasury.date', 'treasury.type', 'treasury.entryMemo']),
   // GitHub #200: the "all time" preset + its incomplete-custom-range
-  // guard shipped en/fr/ar/es only — translator review pending for the
+  // guard shipped en/fr/ar only — translator review pending for the
   // rest, same mechanism as every other entry in this map.
   accounting_export: new Set([
     'accountingExport.presets.allTime',
