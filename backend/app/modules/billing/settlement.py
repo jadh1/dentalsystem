@@ -330,13 +330,30 @@ async def create_settlement(
 
         if settlement_type == "refund":
             payment = await _load_payment(db, clinic_id, payment_id)
+            # GitHub #168: build_reversal_settlement_portions flags a
+            # portion that drains a payment's entire native-currency
+            # headroom - using that exact headroom (resolved by
+            # refund_payment itself, under its own lock) avoids the
+            # lossy base<->native round-trip _amount_in_payment_currency
+            # would otherwise apply to an already-rounded base amount.
+            refund_amount = (
+                None
+                if spec.get("drain_full_native_headroom")
+                else _amount_in_payment_currency(amount, payment)
+            )
             try:
                 refund = await refund_payment(
                     db,
                     clinic_id=clinic_id,
                     payment=payment,
-                    amount=_amount_in_payment_currency(amount, payment),
-                    amount_tolerance=_native_rounding_tolerance(payment),
+                    amount=refund_amount,
+                    # GitHub #168: a safety net for any case the FIFO
+                    # allocator's own `drain_full_native_headroom` flag
+                    # doesn't cover (refund_amount not None here) — see
+                    # `refund_payment`'s own docstring.
+                    amount_tolerance=_native_rounding_tolerance(payment)
+                    if refund_amount is not None
+                    else Decimal("0"),
                     method=spec.get("method") or payment.method,
                     reason_code="credit_note",
                     reason_note=f"Credit note {credit_note.invoice_number or credit_note.id}",
@@ -541,7 +558,24 @@ async def build_reversal_settlement_portions(
         refundable = min(imputed, remaining_headroom_base)
         take = min(remaining, refundable)
         if take > ZERO:
-            portions.append({"settlement_type": "refund", "amount": take, "payment_id": payment_id})
+            portion: dict = {
+                "settlement_type": "refund",
+                "amount": take,
+                "payment_id": payment_id,
+            }
+            # GitHub #168: when this payment's own (rounded)
+            # base-currency headroom is the binding constraint, `take`
+            # is about to be converted back to this payment's native
+            # currency at execution - a lossy round-trip that can
+            # overshoot or undershoot the payment's real remaining
+            # balance by up to one base-currency minor unit's worth of
+            # native currency. Flag it so create_settlement drains the
+            # payment's exact native headroom directly instead of
+            # re-deriving a (possibly wrong) amount from this rounded
+            # base figure.
+            if take == remaining_headroom_base:
+                portion["drain_full_native_headroom"] = True
+            portions.append(portion)
             remaining -= take
 
     if remaining > ZERO:

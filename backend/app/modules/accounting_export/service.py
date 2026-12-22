@@ -16,7 +16,7 @@ import csv
 import io
 import zipfile
 from datetime import date
-from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,24 +46,51 @@ def _allocate_minor_units(
     UUID sort) so the same link always wins a given tie-break no matter
     what order the caller happened to list the weights in, or how many
     of its siblings got filtered out before reaching this function.
+
+    GitHub #167 (QA12-SPLIT-01): the floor/remainder used to go through
+    ``Decimal`` division (``target_total * 100 * weight / total_weight``)
+    at the ambient 28-significant-digit context. Two weights that are
+    mathematically proportional to the exact same fraction (e.g. 1:7:7
+    splitting a 10-cent target, where both the 1-share and each 7-share
+    reduce to an *identical* repeating 2/3 cents) can still round to
+    textually different last digits purely because one computation's
+    integer part consumes a significant digit the other's doesn't —
+    confirmed directly: ``Decimal(10)/Decimal(15)`` and
+    ``Decimal(70)/Decimal(15) - 4`` differ by 3e-28 despite both being
+    exactly 2/3. That epsilon silently broke the UUID tie-break for
+    links that should have tied, assigning the residual to the wrong
+    link (the ticket's worked example: expected 0.01/0.05/0.04, got
+    0.00/0.05/0.05 — link 1's cent went to link 3 instead, tested below).
+    Fixed by never dividing at all until the final floor/modulo: every
+    weight is scaled to an exact integer number of minor units first
+    (safe since a money weight already has at most 2 decimal places, so
+    ``weight * 100`` is an exact integer-valued Decimal with no
+    rounding), then the whole allocation is integer quotient/remainder
+    against one shared denominator — exact by construction, so two
+    mathematically tied shares are now bit-for-bit, not epsilon-apart.
     """
     total_weight = sum((w for _, w in weights), Decimal("0"))
     if total_weight <= 0 or target_total == 0:
         return {k: Decimal("0.00") for k, _ in weights}
 
     target_cents = int((target_total * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    weight_units = {
+        key: int((weight * 100).to_integral_value(rounding=ROUND_HALF_UP))
+        for key, weight in weights
+    }
+    total_weight_units = sum(weight_units.values())
 
-    exact_cents: dict[UUID, Decimal] = {}
+    remainder_units: dict[UUID, int] = {}
     floor_cents: dict[UUID, int] = {}
-    for key, weight in weights:
-        share_cents = target_total * 100 * weight / total_weight
-        exact_cents[key] = share_cents
-        floor_cents[key] = int(share_cents.to_integral_value(rounding=ROUND_FLOOR))
+    for key, _ in weights:
+        numerator = target_cents * weight_units[key]
+        floor_cents[key] = numerator // total_weight_units
+        remainder_units[key] = numerator % total_weight_units
 
     residual = target_cents - sum(floor_cents.values())
     ranked = sorted(
         (key for key, _ in weights),
-        key=lambda key: (-(exact_cents[key] - floor_cents[key]), str(key)),
+        key=lambda key: (-remainder_units[key], str(key)),
     )
     for key in ranked[: max(residual, 0)]:
         floor_cents[key] += 1

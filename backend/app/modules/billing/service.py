@@ -1316,12 +1316,16 @@ class InvoiceService:
         itself (the stored classification) is never touched here.
 
         GitHub #166 (QA04-DISC-01): a percentage discount above 100% was
-        never rejected, producing a negative taxable amount/total for an
-        ordinary line. Same fix, same reasoning, as budget's identical
-        ``BudgetItemService._calculate_line_totals`` — this is the single
-        correct choke point regardless of which field a partial update
-        touched, since callers always mutate the item's own
-        ``discount_type``/``discount_value`` before calling this.
+        never rejected — ``create_item``/``update_item`` both mutate the
+        item's own ``discount_type``/``discount_value`` onto the already-
+        loaded row *before* calling this, so by the time this runs they
+        already reflect the final merged state regardless of whether a
+        partial update touched one field or both, making this the single
+        correct choke point for the check (not the Create/Update schemas,
+        which only ever see one request's own fields). A percentage must
+        be rejected outright past 100, never silently clamped, since
+        clamping would silently charge a different discount than the one
+        actually requested.
 
         GitHub #172: an absolute discount is stored as a positive
         magnitude regardless of the line's own sign — a credit-note line

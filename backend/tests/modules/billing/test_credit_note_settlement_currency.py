@@ -17,11 +17,11 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import (
@@ -34,9 +34,14 @@ from app.core.auth.models import (
     User,
 )
 from app.core.auth.service import create_access_token, hash_password
-from app.modules.billing.models import Invoice, InvoiceItem, InvoiceSeries
+from app.modules.billing.models import Invoice, InvoiceItem, InvoicePayment, InvoiceSeries
+from app.modules.billing.service import InvoiceService
+from app.modules.billing.settlement import build_reversal_settlement_portions, create_settlement
 from app.modules.budget.models import Budget
 from app.modules.patients.models import Patient
+from app.modules.payments.models import Payment, Refund
+
+ZERO = Decimal("0.00")
 
 TODAY = date.today().isoformat()
 
@@ -46,7 +51,7 @@ def _headers(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _setup(db: AsyncSession) -> dict:
+async def _setup(db: AsyncSession, *, rate: str = "100000") -> dict:
     org = Organization(
         id=uuid4(),
         name="Settlement Currency Test Org",
@@ -62,7 +67,7 @@ async def _setup(db: AsyncSession) -> dict:
             organization_id=org.id,
             base_currency="USD",
             secondary_currency="LBP",
-            rate=Decimal("100000"),
+            rate=Decimal(rate),
             effective_from=datetime.now(UTC),
         )
     )
@@ -345,3 +350,168 @@ async def test_refund_settlement_correctly_reopens_the_invoice_balance(
         "unit-mismatched ratio"
     )
     assert Decimal(str(after["balance_due"])) == Decimal("40.00")
+
+
+async def _native_payment_into_invoice(
+    db: AsyncSession, ctx: dict, inv: Invoice, native_amount: str, base_equivalent: str, rate: str
+) -> Payment:
+    """Direct construction (bypassing the HTTP endpoint) so the native
+    amount, its base-currency equivalent, and the frozen fx_rate_applied
+    are each exactly what the test chooses - needed to pin the precise
+    worked examples from GitHub #168 rather than relying on whatever a
+    fresh conversion happens to compute."""
+    created_by = (await db.execute(select(User))).scalars().first().id
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=ctx["clinic"].id,
+        patient_id=ctx["patient"].id,
+        amount=Decimal(native_amount),
+        currency="LBP",
+        base_currency_equivalent=Decimal(base_equivalent),
+        fx_rate_applied=Decimal(rate),
+        method="cash",
+        payment_date=date.today(),
+        recorded_by=created_by,
+    )
+    db.add(payment)
+    await db.flush()
+    db.add(
+        InvoicePayment(
+            id=uuid4(),
+            clinic_id=ctx["clinic"].id,
+            invoice_id=inv.id,
+            payment_id=payment.id,
+            amount=Decimal(base_equivalent),
+            created_by=created_by,
+        )
+    )
+    await db.commit()
+    return payment
+
+
+@pytest.mark.asyncio
+async def test_automatic_reversal_refunds_the_exact_native_headroom_on_overshoot(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """GitHub #168: at 89,500 LBP/USD, a 100,000 LBP payment's base
+    equivalent rounds UP to 1.12 USD (true value 1.1173...). Converting
+    that 1.12 back to native for execution (the old code path) gives
+    100,240 LBP - 240 MORE than the payment ever held, which
+    refund_payment's own cap correctly rejects. The automatic FIN-13
+    reversal flow (build_reversal_settlement_portions + create_settlement,
+    the exact pair events.py calls together) must settle this without
+    error, refunding exactly 100,000 LBP - not fail, and not overshoot.
+
+    Invoice issuance and credit-note creation go through HTTP (like
+    every other test in this file) - direct service calls on a bare
+    db_session object need every relationship the service touches
+    (invoice.clinic.organization, etc.) pre-eager-loaded exactly the
+    way the real request's ClinicContext dependency does, which this
+    fixture doesn't replicate; the HTTP layer already does it
+    correctly. Only the two functions under test here - which the
+    real on_treatment_reversed handler also calls directly, never via
+    HTTP - are called as plain service functions.
+    """
+    ctx = await _setup(db_session, rate="89500")
+    clinic_id = UUID(ctx["clinic_id"])
+    budget, inv = await _budget_with_invoice(db_session, ctx, "1.12")
+    payment = await _native_payment_into_invoice(db_session, ctx, inv, "100000", "1.12", "89500")
+    payment_id = payment.id
+    invoice_id = inv.id
+    await _issue(client, ctx, invoice_id)
+    credit_note_data = await _credit_note(client, ctx, invoice_id)
+    credit_note_id = UUID(credit_note_data["id"])
+
+    # Capture every id needed below as a plain value before expiring -
+    # touching an already-expired ORM attribute (even `.id`) triggers an
+    # implicit reload this fixture's session can't do outside a request.
+    created_by = (await db_session.execute(select(User))).scalars().first().id
+    db_session.expire_all()
+    inv = await InvoiceService.get_invoice(db_session, clinic_id, invoice_id)
+    credit_note = await InvoiceService.get_invoice(db_session, clinic_id, credit_note_id)
+
+    portions = await build_reversal_settlement_portions(
+        db_session,
+        clinic_id=clinic_id,
+        original_invoice=inv,
+        credit_note_value=-credit_note.total,
+        settlement_preference="refund",
+    )
+    assert any(p.get("drain_full_native_headroom") for p in portions), (
+        "the only payment is fully drained by this reversal - must be flagged"
+    )
+
+    created = await create_settlement(
+        db_session,
+        clinic_id=clinic_id,
+        credit_note=credit_note,
+        portions=portions,
+        created_by=created_by,
+    )
+    assert all(p.status == "executed" for p in created)
+
+    db_session.expire_all()
+    refund_total = await db_session.scalar(
+        select(func.coalesce(func.sum(Refund.amount), ZERO)).where(Refund.payment_id == payment_id)
+    )
+    assert refund_total == Decimal("100000.00"), (
+        f"expected exactly 100,000 LBP refunded, got {refund_total}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_automatic_reversal_refunds_the_exact_native_headroom_on_undershoot(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """GitHub #168: at 89,500 LBP/USD, a 1,000,000 LBP payment's base
+    equivalent rounds DOWN to 11.17 USD (true value 11.1731...).
+    Converting that 11.17 back to native for execution (the old code
+    path) gives 999,715 LBP - 285 LESS than the patient is actually
+    owed on this true final reversal, with no error raised to flag the
+    shortfall. The automatic FIN-13 reversal flow must refund exactly
+    1,000,000 LBP, not silently leave 285 LBP unrefunded.
+
+    See the overshoot test above for why invoice issuance and credit-
+    note creation go through HTTP here.
+    """
+    ctx = await _setup(db_session, rate="89500")
+    clinic_id = UUID(ctx["clinic_id"])
+    budget, inv = await _budget_with_invoice(db_session, ctx, "11.17")
+    payment = await _native_payment_into_invoice(db_session, ctx, inv, "1000000", "11.17", "89500")
+    payment_id = payment.id
+    invoice_id = inv.id
+    await _issue(client, ctx, invoice_id)
+    credit_note_data = await _credit_note(client, ctx, invoice_id)
+    credit_note_id = UUID(credit_note_data["id"])
+
+    created_by = (await db_session.execute(select(User))).scalars().first().id
+    db_session.expire_all()
+    inv = await InvoiceService.get_invoice(db_session, clinic_id, invoice_id)
+    credit_note = await InvoiceService.get_invoice(db_session, clinic_id, credit_note_id)
+
+    portions = await build_reversal_settlement_portions(
+        db_session,
+        clinic_id=clinic_id,
+        original_invoice=inv,
+        credit_note_value=-credit_note.total,
+        settlement_preference="refund",
+    )
+    assert any(p.get("drain_full_native_headroom") for p in portions)
+
+    created = await create_settlement(
+        db_session,
+        clinic_id=clinic_id,
+        credit_note=credit_note,
+        portions=portions,
+        created_by=created_by,
+    )
+    assert all(p.status == "executed" for p in created)
+
+    db_session.expire_all()
+    refund_total = await db_session.scalar(
+        select(func.coalesce(func.sum(Refund.amount), ZERO)).where(Refund.payment_id == payment_id)
+    )
+    assert refund_total == Decimal("1000000.00"), (
+        f"expected exactly 1,000,000 LBP refunded (the patient's full entitlement), "
+        f"got {refund_total} - a silent {Decimal('1000000.00') - refund_total} LBP shortfall"
+    )

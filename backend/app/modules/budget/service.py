@@ -254,6 +254,21 @@ class BudgetItemService:
         ``taxation_enabled=False`` (§10): the rate used for ``line_tax``
         is forced to 0 for this calculation only — ``item.vat_rate``
         itself (the stored classification) is never touched here.
+
+        GitHub #166 (QA04-DISC-01): a percentage discount above 100% was
+        never rejected — ``create_item``/``update_item`` both mutate the
+        item's own ``discount_type``/``discount_value`` onto the row
+        (new or already-loaded) *before* calling this, so by the time
+        this runs they already reflect the final merged state regardless
+        of whether a partial update touched one field or both, making
+        this the single correct choke point (not the Create/Update
+        schemas, which only ever see one request's own fields). An
+        absolute discount already clamps to the line subtotal below; a
+        percentage must be rejected outright past 100, never silently
+        clamped, since clamping would silently charge a different
+        discount than the one actually requested. Same fix, same
+        reasoning, as billing's identical InvoiceService
+        .calculate_item_totals.
         """
         # Line subtotal = unit_price * quantity
         item.line_subtotal = item.unit_price * item.quantity

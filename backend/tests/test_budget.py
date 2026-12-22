@@ -485,6 +485,68 @@ async def test_item_with_discount(
 
 
 @pytest.mark.asyncio
+async def test_create_item_rejects_percentage_discount_above_100(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+):
+    """GitHub #166 (QA04-DISC-01): price 100, discount_type percentage,
+    discount_value 125 must be rejected (400), not silently yield a
+    negative line_discount/line_total."""
+    create_response = await client.post(
+        "/api/v1/budget/budgets",
+        json={"patient_id": budget_clinic_setup["patient_id"], "valid_from": "2024-01-01"},
+        headers=auth_headers,
+    )
+    budget_id = create_response.json()["data"]["id"]
+
+    response = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/items",
+        json={
+            "catalog_item_id": budget_clinic_setup["catalog_item_id"],
+            "quantity": 1,
+            "discount_type": "percentage",
+            "discount_value": 125,
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 400, response.text
+
+
+@pytest.mark.asyncio
+async def test_update_item_rejects_percentage_discount_above_100_on_merged_state(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+):
+    """The same check must fire on a partial PUT that only sends
+    discount_value against an item whose discount_type is already
+    "percentage" from a prior request - the schema alone cannot see
+    that merged state, so the check must live where the final values
+    are actually assembled."""
+    create_response = await client.post(
+        "/api/v1/budget/budgets",
+        json={"patient_id": budget_clinic_setup["patient_id"], "valid_from": "2024-01-01"},
+        headers=auth_headers,
+    )
+    budget_id = create_response.json()["data"]["id"]
+    item = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/items",
+        json={
+            "catalog_item_id": budget_clinic_setup["catalog_item_id"],
+            "quantity": 1,
+            "discount_type": "percentage",
+            "discount_value": 10,
+        },
+        headers=auth_headers,
+    )
+    item_id = item.json()["data"]["id"]
+
+    response = await client.put(
+        f"/api/v1/budget/budgets/{budget_id}/items/{item_id}",
+        json={"discount_value": 125},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400, response.text
+
+
+@pytest.mark.asyncio
 async def test_update_item_explicit_null_clears_discount(
     client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
 ):

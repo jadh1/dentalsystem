@@ -438,7 +438,7 @@ async def refund_payment(
     *,
     clinic_id: UUID,
     payment: Payment,
-    amount: Decimal,
+    amount: Decimal | None,
     method: str,
     reason_code: str,
     reason_note: str | None,
@@ -448,34 +448,54 @@ async def refund_payment(
 ) -> Refund:
     """Create a Refund row, enforcing the per-payment cap.
 
-    GitHub #168: ``amount`` is sometimes derived by converting a
-    base-currency figure (already rounded to the base-currency's own
-    2-decimal convention) back into this payment's *native* currency via
-    its frozen ``fx_rate_applied`` — a lossy round-trip that can land a
-    few native units on either side of what's actually left on the
-    payment, for a genuinely full/final refund. ``amount_tolerance``
-    (in this payment's native currency) lets a caller declare how large
-    that specific rounding error can possibly be; when the requested
-    ``amount`` is within it of the payment's real remaining native
-    balance, this snaps to that exact remaining balance instead of
-    rejecting a legitimate full refund for being a few units "too high",
-    or silently leaving a few native units stranded, unrefunded, when it
-    was meant to drain the payment exactly. Zero (the default) preserves
-    the exact cap for every ordinary, non-FX refund.
+    ``amount=None`` means "refund exactly whatever remains, net of any
+    reservation" (GitHub #168): a caller that already knows it intends
+    to drain this payment's entire remaining headroom — e.g.
+    ``settlement.build_reversal_settlement_portions``'s automatic
+    FIFO allocation, when a payment's base-currency-converted headroom
+    is the binding constraint — must not instead pass a base-currency
+    amount independently re-converted back to this payment's own
+    currency via its frozen ``fx_rate_applied``. That round-trip
+    (native → base, rounded to 2 decimals, → native again) is lossy:
+    a 100,000 LBP headroom at 89,500 LBP/USD converts to 1.12 USD
+    (rounds up from 1.1173...) and back to 100,240 LBP — 240 LBP
+    *more* than the payment ever held, rejected by the cap check below;
+    a 1,000,000 LBP headroom converts to 11.17 USD (rounds down) and
+    back to 999,715 LBP — 285 LBP *less* than the patient is actually
+    owed on a true final reversal, with no error raised at all to flag
+    the shortfall. Resolving ``None`` to the exact remaining headroom
+    here, under the same lock the cap check already takes, is exact by
+    construction (no conversion involved) and can never itself violate
+    the cap.
+
+    GitHub #168 (manually-specified portions / pending execution — out
+    of scope for the automatic-FIFO ``amount=None`` fix above, since
+    only the FIFO allocator can reliably declare up front "this is a
+    full drain"): ``amount_tolerance`` covers the identical round-trip
+    error for every other caller. When the requested (already-
+    converted) ``amount`` is within ``amount_tolerance`` of the
+    payment's real remaining headroom, this snaps to that exact
+    remaining amount instead of rejecting a legitimate full refund for
+    being a few units "too high", or silently stranding a few native
+    units when it was meant to drain the payment exactly. Zero (the
+    default) preserves the exact cap for every ordinary refund.
 
     GitHub #182: the cap also reserves ``payment.reserved_amount`` —
     native-currency headroom another module (billing, for a ``pending``
     credit-note settlement portion) has already earmarked for a refund
     that hasn't executed yet. An ordinary direct refund (which never
     passes ``release_reservation``) therefore cannot consume headroom a
-    pending commitment is counting on. ``release_reservation`` lets the
-    caller that is *executing* its own already-reserved portion release
-    that exact amount from ``reserved_amount`` as part of this same
-    locked call, so the portion being spent is never counted against
-    itself (it would otherwise show up both in ``reserved_amount`` and,
-    the instant this succeeds, in ``already_refunded``).
+    pending commitment is counting on — including when it passes
+    ``amount=None``, which resolves against headroom net of other
+    reservations, never the payment's raw remaining balance.
+    ``release_reservation`` lets the caller that is *executing* its own
+    already-reserved portion release that exact amount from
+    ``reserved_amount`` as part of this same locked call, so the
+    portion being spent is never counted against itself (it would
+    otherwise show up both in ``reserved_amount`` and, the instant this
+    succeeds, in ``already_refunded``).
     """
-    if amount <= 0:
+    if amount is not None and amount <= 0:
         raise PaymentWorkflowError("Refund amount must be > 0")
 
     # Serialize concurrent refunds on the same payment (audit S3/C1, #97):
@@ -491,8 +511,14 @@ async def refund_payment(
     already_refunded: Decimal = result.scalar_one()
     other_reserved = payment.reserved_amount - release_reservation
     remaining = payment.amount - already_refunded - other_reserved
-    if amount_tolerance > 0 and abs(amount - remaining) <= amount_tolerance:
+
+    if amount is None:
         amount = remaining
+    elif amount_tolerance > 0 and abs(amount - remaining) <= amount_tolerance:
+        amount = remaining
+
+    if amount <= 0:
+        raise PaymentWorkflowError("Refund amount must be > 0")
     if already_refunded + other_reserved + amount > payment.amount:
         raise PaymentWorkflowError(
             f"Refund {amount} exceeds remaining cap {remaining} for payment {payment.id} "

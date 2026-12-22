@@ -10,7 +10,7 @@ import io
 import zipfile
 from datetime import date
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth.models import Clinic, ClinicMembership, User
 from app.core.auth.permissions import has_permission
 from app.core.auth.service import create_access_token, hash_password
-from app.modules.accounting_export.service import AccountingExportService
+from app.modules.accounting_export.service import AccountingExportService, _allocate_minor_units
 from app.modules.billing.models import Invoice, InvoiceItem, InvoicePayment
 from app.modules.billing.service import InvoiceService
 from app.modules.patients.models import Patient
@@ -407,6 +407,116 @@ async def test_equal_thirds_refund_correction_never_rounds_away_to_zero(
     corrections = [r["importe"] for r in pay_rows if r["importe"] < 0]
     assert sum(corrections) == Decimal("-0.01")
     assert len(corrections) == 1, "only one of the three equal links may receive the surviving cent"
+
+
+def test_allocate_minor_units_1_7_7_matches_exact_rational_tie_break():
+    """GitHub #167 (QA12-SPLIT-01): weights 1.00/7.00/7.00 splitting a
+    0.10 target have exact shares 2/3, 4+2/3, 4+2/3 cents — the first
+    and every other link's *fractional remainder* is mathematically
+    identical (2/3), so the two cents of residual must go to the two
+    smallest UUIDs among all three (a genuine three-way tie), never
+    preferring link 2/3 over link 1 just because they were computed via
+    a different division (``70/15`` vs ``10/15``) that happens to round
+    to a different last digit at 28-digit Decimal precision. Pinned
+    against the ticket's own expected output, computed independently by
+    hand (floor(2/3 cent)=0 for all three, residual=2, exact three-way
+    tie breaks by ascending UUID), not by calling this same helper.
+    """
+    k1, k2, k3 = uuid4(), uuid4(), uuid4()
+    while not (k1 < k2 < k3):  # pin a known ascending order for the assertion below
+        k1, k2, k3 = uuid4(), uuid4(), uuid4()
+    weights = [(k1, Decimal("1.00")), (k2, Decimal("7.00")), (k3, Decimal("7.00"))]
+
+    result = _allocate_minor_units(weights, Decimal("0.10"))
+    assert result[k1] == Decimal("0.01")
+    assert result[k2] == Decimal("0.05")
+    assert result[k3] == Decimal("0.04")
+    assert sum(result.values()) == Decimal("0.10")
+
+    # Reversed listing order must not change the outcome - the tie-break
+    # is keyed on the UUID itself, never on list position.
+    reversed_result = _allocate_minor_units(list(reversed(weights)), Decimal("0.10"))
+    assert reversed_result == result
+
+    # 7,1,1 splitting 0.03 cents: floors are 2/0/0 (21/9=2.33, 3/9=0.33
+    # each) with all three remainders exactly tied at 1/3 - only one
+    # residual cent this time, so it goes to the single smallest UUID
+    # (k1), landing on k1=3, not an even 1/1/1 split.
+    weights_711 = [(k1, Decimal("7.00")), (k2, Decimal("1.00")), (k3, Decimal("1.00"))]
+    result_711 = _allocate_minor_units(weights_711, Decimal("0.03"))
+    assert result_711[k1] == Decimal("0.03")
+    assert result_711[k2] == Decimal("0.00")
+    assert result_711[k3] == Decimal("0.00")
+    assert sum(result_711.values()) == Decimal("0.03")
+
+
+@pytest.mark.asyncio
+async def test_refund_correction_splits_1_7_7_weighted_links_by_exact_tie_break(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """End-to-end version of the direct unit test above, through the
+    real payment/refund/export path - not just the pure helper.
+
+    The allocation's tie-break key is ``InvoicePayment.id`` (confirmed
+    directly in service.py's ``payment_rows``), so the three links'
+    ids are pinned here to a known ascending order matching the ticket's
+    own canonical scenario (weight 1.00 gets the smallest id) - without
+    that control, which two of the three genuinely-tied links win the
+    residual is legitimately UUID-dependent and the exact per-link
+    amounts aren't a meaningful assertion, only the conservation sum is.
+    With the ids pinned, the per-link amounts are deterministic too.
+    """
+    user_id = await _me(client, auth_headers)
+    invs = [
+        await _invoice(
+            db_session, test_clinic.id, test_patient.id, user_id, number=f"FAC-SPLIT-{i}"
+        )
+        for i in range(3)
+    ]
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=test_patient.id,
+        amount=Decimal("15.00"),
+        currency="EUR",
+        base_currency_equivalent=Decimal("15.00"),
+        method="card",
+        payment_date=date(2026, 5, 16),
+        recorded_by=user_id,
+    )
+    db_session.add(payment)
+    await db_session.flush()
+    for i, (inv, amount) in enumerate(
+        zip(invs, [Decimal("1.00"), Decimal("7.00"), Decimal("7.00")], strict=True), start=1
+    ):
+        db_session.add(
+            InvoicePayment(
+                id=UUID(int=i),  # ascending 1, 2, 3 - matches the ticket's own vector
+                clinic_id=test_clinic.id,
+                invoice_id=inv.id,
+                payment_id=payment.id,
+                amount=amount,
+                created_by=user_id,
+            )
+        )
+    await db_session.flush()
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("0.10"))
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+
+    corrections_by_invoice_number = {
+        r["factura"]: r["importe"] for r in pay_rows if r["importe"] < 0
+    }
+    assert sum(corrections_by_invoice_number.values()) == Decimal("-0.10")
+    assert corrections_by_invoice_number[invs[0].invoice_number] == Decimal("-0.01")
+    assert corrections_by_invoice_number[invs[1].invoice_number] == Decimal("-0.05")
+    assert corrections_by_invoice_number[invs[2].invoice_number] == Decimal("-0.04")
 
 
 @pytest.mark.asyncio
