@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+- fix(GitHub #37, DF-36): real dollar-based AI cost accounting + concurrency-safe spending
+  enforcement, superseding the always-zero `cost_cents`/`period_cost_cents` and the completely
+  unenforced `monthly_cost_limit_cents` (confirmed by grep before this: zero write sites for
+  the former, zero enforcement call sites for the latter — `ClinicBudgetGuard.check()` only
+  ever read `monthly_token_limit`, so a clinic with no token limit but a configured dollar
+  limit was never actually restricted, regardless of real spend).
+  - **Real cost, not a static per-model price table**: `core.llm.base.Usage` gains
+    `cost_usd: float | None`, populated in `openai_provider.py` from OpenRouter's own
+    `usage.cost` field (confirmed against OpenRouter's current docs, 2026-12-22 — included
+    automatically on every Chat Completions response, streaming or not, no opt-in parameter
+    needed). Threaded through `orchestrator.TurnUsage`/`BudgetGuard.record()` end to end. Other
+    providers that don't report cost (Anthropic's native API, etc.) correctly leave it `None`
+    — never a guessed figure standing in for a real one. Because the number comes from the
+    provider's own per-request accounting, switching models mid-period doesn't desync
+    enforcement the way a locally-maintained price table would.
+  - **Columns renamed and widened** (migration `cop_0009`): `cost_cents`/`period_cost_cents`/
+    `monthly_cost_limit_cents` → `*_micro_usd` (cents was far too coarse for a call that often
+    costs a fraction of a cent) and from `Integer` to `BigInteger` (caught by a test, not
+    inspection: a 32-bit column caps a running total at ~$2,147, which a long-lived
+    conversation or an uncapped clinic can realistically exceed — `whatsapp_kapso`'s own
+    `provider_usage_charge_micro_usd` already used `BigInteger` for the identical reason). New
+    `copilot_messages.cost_micro_usd` for per-turn granularity (that table's existing
+    `input_tokens`/`output_tokens` were, independently, also never populated by any code path —
+    now fixed alongside the cost fix in `bridge.py`'s `_persist_tail`, which zips each
+    `TurnUsage` event onto its one corresponding assistant message).
+  - **`ClinicBudgetGuard.check()` now evaluates the token limit and the dollar limit
+    independently** — the exact defect this ticket reports: the old version returned `True`
+    unconditionally whenever `monthly_token_limit` was `None`, even with a real dollar ceiling
+    configured. Both are now checked under the same existing `SELECT ... FOR UPDATE` row lock
+    (A2-dep.copilot-budget), so simultaneous requests/retries can't jointly exceed either cap —
+    proven with a genuine two-connection race test, mirroring the existing token-concurrency
+    regression.
+  - **The $10/month managed-AI default** (CLAUDE.md SC-1, explicitly authorized 2026-12-13) is
+    seeded on `CopilotSettingsService.get_or_create` for every brand-new clinic — but **never
+    applies to a clinic using its own API key**, regardless of the stored value, reconciling the
+    managed allowance with the customer-owned-key policy (ADR 0055 explicitly defers that
+    reconciliation to SC-1's own scope). Honestly scoped per-clinic, not per-organization as
+    CLAUDE.md's wording literally says — a true shared per-organization pool (mirroring
+    `whatsapp_kapso.WhatsappOrganizationQuota`'s own multi-stage build) is separately-scoped
+    follow-up work, not attempted here.
+  - **An optional, OFF-BY-DEFAULT platform-wide cap** across every managed-AI clinic's combined
+    spend (`PlatformSetting` key, best-effort unlocked aggregate — a coarse safety net, not a
+    per-transaction guarantee) — deliberately never defaulted to an invented number ("do not
+    introduce unapproved platform-funded allowances"); absent configuration, there is no
+    additional ceiling beyond each clinic's own.
+  - **Automatic provider-usage monitoring** (`tasks.refresh_all_provider_usage`, every 6h):
+    live-checks OpenRouter's own `/key` endpoint for every clinic with its own configured key —
+    never a managed clinic, whose "usage" would just be the deployment-wide shared key's
+    platform-aggregate balance (the same leak class the existing `_provider_usage_response`
+    leak-fix already guards against on the read path). Per-clinic failure isolation, same shape
+    as the morning-digest task.
+  - Tests: `tests/test_llm_orchestrator.py` (cost threading, multiple-models, exactly-once-per-
+    round-trip), `tests/test_copilot_dollar_budget.py` (enforcement, the $10 default, own-key
+    bypass, concurrency, platform-wide cap on/off), `tests/test_copilot_bridge.py` (per-message
+    persistence), `tests/test_copilot_provider_usage_auto_refresh.py` (scope + isolation).
+
 - fix(GitHub #111, DF-110): `copilot_integration_health`'s `configured` field required a
   clinic-level encrypted API key unconditionally — an admin who explicitly selected a keyless
   provider (Ollama) or who relies on this deployment's own managed/shared OpenRouter credentials

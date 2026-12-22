@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
 from app.core.agents.models import Agent, AgentAuditLog
+from app.core.auth.models import PlatformSetting
 from app.core.email.encryption import decrypt_password, encrypt_password
 from app.core.llm.base import ContentBlock, LLMConfigError
 from app.core.llm.factory import get_configured_api_key, get_provider_spec
@@ -22,6 +23,32 @@ from .serde import content_to_json
 
 # agent_audit_logs.status values that count as a failed tool call.
 _FAILED_STATUSES = ("FAILED", "BLOCKED")
+
+#: GitHub #37 (DF-36), CLAUDE.md SC-1: the explicitly authorized $10/month
+#: default managed-AI allowance. Applied per-clinic at settings-creation
+#: time (see ``get_or_create``) only when the clinic has no own API key —
+#: a clinic bringing its own key is never Dentisflow-capped, full stop.
+#: **Scoping note, honestly disclosed rather than silently assumed**: the
+#: authorization describes this as "per organization"; this
+#: implementation applies it per-clinic (the existing granularity of
+#: every field on ``CopilotSettings``, including the pre-existing
+#: ``monthly_token_limit`` this mirrors) — a multi-clinic organization
+#: today gets $10 per managed clinic, not one shared $10 pool across the
+#: whole organization. Aggregating correctly to a true per-organization
+#: pool (mirroring ``whatsapp_kapso.WhatsappOrganizationQuota``'s own
+#: multi-stage build) is additional, separately-scoped follow-up work,
+#: not attempted here.
+_MANAGED_DEFAULT_MONTHLY_COST_LIMIT_MICRO_USD = 10_000_000  # $10.00
+
+#: Optional, OFF BY DEFAULT platform-wide ceiling across every
+#: managed-AI clinic's combined spend this period — a second, coarser
+#: safety net protecting this deployment's own shared OpenRouter
+#: balance, independent of any one clinic's own cap. Deliberately never
+#: defaulted to an invented number ("do not introduce unapproved
+#: platform-funded allowances" — the $10 figure above is the one
+#: number CLAUDE.md's SC-1 authorization actually names; this is not
+#: it) — absent ``PlatformSetting`` row means no additional ceiling.
+_PLATFORM_WIDE_CAP_SETTING_KEY = "copilot_ai_platform_wide_monthly_cap_micro_usd"
 
 
 class CopilotSettingsService:
@@ -39,6 +66,14 @@ class CopilotSettingsService:
             model=default_spec.default_model,
             redaction_enabled=app_settings.COPILOT_REDACTION_DEFAULT,
             period_start=datetime.now(UTC).date().replace(day=1),
+            # GitHub #37 (DF-36), CLAUDE.md SC-1: a brand-new row always
+            # starts with no own key (there is no api_key param to this
+            # method) — i.e. managed mode — so the authorized $10/month
+            # default applies from the very first turn. Irrelevant the
+            # moment an admin configures the clinic's own key:
+            # `ClinicBudgetGuard.check()` skips this cap entirely whenever
+            # `has_api_key` is true, regardless of this stored value.
+            monthly_cost_limit_micro_usd=_MANAGED_DEFAULT_MONTHLY_COST_LIMIT_MICRO_USD,
         )
         db.add(row)
         try:
@@ -64,7 +99,7 @@ class CopilotSettingsService:
             row.period_start = first_of_month
             row.period_input_tokens = 0
             row.period_output_tokens = 0
-            row.period_cost_cents = 0
+            row.period_cost_micro_usd = 0
         return row
 
     @staticmethod
@@ -96,7 +131,7 @@ class CopilotSettingsService:
                 data = {**data, "model": spec.default_model}
         # The limits are nullable, and null means "no limit": unlike the fields
         # below, an explicit None is a value here.
-        for field in ("monthly_token_limit", "monthly_cost_limit_cents"):
+        for field in ("monthly_token_limit", "monthly_cost_limit_micro_usd"):
             if field in data:
                 setattr(row, field, data[field])
         for field in (
@@ -571,6 +606,7 @@ class ConversationService:
         blocks: list[ContentBlock],
         input_tokens: int = 0,
         output_tokens: int = 0,
+        cost_micro_usd: int | None = None,
     ) -> CopilotMessage:
         msg = CopilotMessage(
             conversation_id=conv.id,
@@ -580,6 +616,7 @@ class ConversationService:
             content=content_to_json(blocks),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            cost_micro_usd=cost_micro_usd,
         )
         db.add(msg)
         await db.flush()
@@ -587,11 +624,28 @@ class ConversationService:
 
 
 class ClinicBudgetGuard:
-    """BudgetGuard backed by ``copilot_settings`` monthly token counters.
+    """BudgetGuard backed by ``copilot_settings`` monthly token + cost
+    counters.
 
     Mutates the settings + conversation rows in place; the caller commits.
-    Cost accounting is token-based in v1 (cost_cents stays 0 without a
-    pricing table).
+    **Real dollar accounting (GitHub #37, DF-36)**: cost comes from the
+    provider's OWN reported ``Usage.cost_usd`` per completed round-trip
+    (OpenRouter's Chat Completions response includes a real ``cost``
+    field automatically — see ``core.llm.base.Usage``'s own docstring),
+    never a locally-maintained per-model price table — correct
+    regardless of which model a clinic happens to be using, or how many
+    different models it switches between within a period. A provider
+    that doesn't report cost leaves it ``None`` for that call; the
+    dollar ceiling simply isn't advanced for a call this deployment has
+    no real cost figure for, rather than guessing.
+
+    **The dollar ceiling never applies to a clinic using its own API
+    key** (``self._s.has_api_key``) — that clinic pays its own provider
+    bill directly; Dentisflow has no business imposing a spending limit
+    on money that was never Dentisflow's. The only enforcement that can
+    ever gate an own-key clinic is a cap *that clinic's own admin* set
+    via ``monthly_token_limit``/``monthly_cost_limit_micro_usd`` itself —
+    exactly the same self-service field, just now dollar-denominated.
 
     Concurrency (A2-dep.copilot-budget, Phase 1 reconciliation D.3/D.4):
     ``check()`` takes a ``SELECT ... FOR UPDATE`` on the clinic's
@@ -620,29 +674,99 @@ class ClinicBudgetGuard:
         self._s = settings_row
         self._conv = conv
         self.threshold_crossed = False
+        #: The most recently recorded call's own cost, in micro-USD —
+        #: set by `record()`, read by `bridge.py` to attribute cost onto
+        #: the one `CopilotMessage` row that call corresponds to. `None`
+        #: before any call, or when the provider didn't report cost.
+        self.last_cost_micro_usd: int | None = None
+
+    def _effective_cost_limit_micro_usd(self) -> int | None:
+        """``None`` whenever no dollar ceiling applies — either because
+        none is configured, or because this clinic pays its own
+        provider bill (``has_api_key``), which Dentisflow never caps."""
+        if self._s.has_api_key:
+            return None
+        return self._s.monthly_cost_limit_micro_usd
 
     async def check(self) -> bool:
-        limit = self._s.monthly_token_limit
-        if limit is None:
-            return True
+        token_limit = self._s.monthly_token_limit
+        cost_limit = self._effective_cost_limit_micro_usd()
+        # GitHub #37 (DF-36): the original version returned True here
+        # whenever `monthly_token_limit` was None, *unconditionally* —
+        # even when a real dollar ceiling was configured, that ceiling
+        # was silently never checked at all. Both dimensions are now
+        # evaluated independently; only "neither applies" skips the lock.
+        if token_limit is None and cost_limit is None:
+            return not await self._platform_wide_cap_exceeded()
+
         await self._db.execute(
             select(CopilotSettings.clinic_id)
             .where(CopilotSettings.clinic_id == self._s.clinic_id)
             .with_for_update()
         )
         await self._db.refresh(
-            self._s, attribute_names=["period_input_tokens", "period_output_tokens"]
+            self._s,
+            attribute_names=[
+                "period_input_tokens",
+                "period_output_tokens",
+                "period_cost_micro_usd",
+            ],
         )
-        used = self._s.period_input_tokens + self._s.period_output_tokens
-        return used < limit
+        if token_limit is not None:
+            used_tokens = self._s.period_input_tokens + self._s.period_output_tokens
+            if used_tokens >= token_limit:
+                return False
+        if cost_limit is not None and self._s.period_cost_micro_usd >= cost_limit:
+            return False
+        return not await self._platform_wide_cap_exceeded()
 
-    def record(self, input_tokens: int, output_tokens: int) -> None:
+    async def _platform_wide_cap_exceeded(self) -> bool:
+        """Best-effort, unlocked aggregate check across every managed-AI
+        clinic's combined spend this period — a coarser, OFF-BY-DEFAULT
+        safety net, never a per-clinic guarantee. Deliberately not row-
+        locked (locking every managed clinic's row on every turn would
+        be a real contention/perf cost for a ceiling most deployments
+        never configure); a narrow race at the exact boundary is an
+        accepted, documented trade-off — the same "correctness-safe-not-
+        optimal" posture `verifactu`'s own scheduled jobs already use in
+        this codebase for a coarse ceiling, not a per-transaction one.
+        Skips the query entirely (zero added cost) when unconfigured.
+        """
+        if self._s.has_api_key:
+            return False  # never applies to an own-key clinic
+        setting = await self._db.get(PlatformSetting, _PLATFORM_WIDE_CAP_SETTING_KEY)
+        if setting is None:
+            return False
+        try:
+            cap = int(setting.value["amount_micro_usd"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        first_of_month = datetime.now(UTC).date().replace(day=1)
+        total = await self._db.scalar(
+            select(func.coalesce(func.sum(CopilotSettings.period_cost_micro_usd), 0)).where(
+                CopilotSettings.api_key_encrypted.is_(None),
+                CopilotSettings.period_start == first_of_month,
+            )
+        )
+        return (total or 0) >= cap
+
+    def record(self, input_tokens: int, output_tokens: int, cost_usd: float | None = None) -> None:
         self._s.period_input_tokens += input_tokens
         self._s.period_output_tokens += output_tokens
         self._conv.total_input_tokens += input_tokens
         self._conv.total_output_tokens += output_tokens
-        limit = self._s.monthly_token_limit
-        if limit:
+
+        cost_micro_usd = round(cost_usd * 1_000_000) if cost_usd is not None else None
+        self.last_cost_micro_usd = cost_micro_usd
+        if cost_micro_usd is not None:
+            self._s.period_cost_micro_usd += cost_micro_usd
+            self._conv.cost_micro_usd += cost_micro_usd
+
+        token_limit = self._s.monthly_token_limit
+        if token_limit:
             used = self._s.period_input_tokens + self._s.period_output_tokens
-            if used >= int(limit * 0.8):
+            if used >= int(token_limit * 0.8):
                 self.threshold_crossed = True
+        cost_limit = self._effective_cost_limit_micro_usd()
+        if cost_limit and self._s.period_cost_micro_usd >= int(cost_limit * 0.8):
+            self.threshold_crossed = True

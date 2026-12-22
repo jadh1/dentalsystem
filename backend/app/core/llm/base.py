@@ -96,10 +96,25 @@ class ToolUse:
 
 @dataclass
 class Usage:
-    """Token accounting for one provider completion."""
+    """Token (and, where the provider reports one, real dollar cost)
+    accounting for one provider completion.
+
+    ``cost_usd`` (GitHub #37, DF-36) is the provider's OWN reported
+    actual cost for this exact request — never a locally-estimated
+    figure from a static per-model price table. OpenRouter's Chat
+    Completions response includes a ``usage.cost`` field automatically
+    on every request (confirmed against OpenRouter's own current docs,
+    2026-12-22; no opt-in parameter needed, works for both streaming and
+    non-streaming). Providers that don't report cost (Anthropic's native
+    API, a bare OpenAI-compatible endpoint with no such extension) leave
+    this ``None`` — an honest "unknown," never a guess — so a caller
+    must treat ``None`` as "cost not available for this call," not as
+    zero.
+    """
 
     input_tokens: int
     output_tokens: int
+    cost_usd: float | None = None
 
 
 @dataclass

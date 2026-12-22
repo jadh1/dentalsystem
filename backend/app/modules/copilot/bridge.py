@@ -151,10 +151,42 @@ async def _history(db: AsyncSession, conv: CopilotConversation) -> list[Provider
 
 
 async def _persist_tail(
-    db: AsyncSession, conv: CopilotConversation, history: list[ProviderMessage], start: int
+    db: AsyncSession,
+    conv: CopilotConversation,
+    history: list[ProviderMessage],
+    start: int,
+    usages: list[TurnUsage] | None = None,
 ) -> None:
+    """Persist every message appended since ``start``.
+
+    GitHub #37 (DF-36): ``usages`` is every ``TurnUsage`` the turn
+    yielded, in order — the orchestrator emits exactly one per completed
+    provider round-trip, and appends exactly one assistant message per
+    round-trip too (``orchestrator.run_turn``'s own loop structure), so
+    zipping them positionally onto the assistant-role messages in this
+    tail is correct. User/tool messages carry no usage of their own.
+    """
+    usage_iter = iter(usages or [])
     for msg in history[start:]:
-        await ConversationService.append_message(db, conv, role=msg.role.value, blocks=msg.content)
+        if msg.role == Role.ASSISTANT:
+            usage = next(usage_iter, None)
+            await ConversationService.append_message(
+                db,
+                conv,
+                role=msg.role.value,
+                blocks=msg.content,
+                input_tokens=usage.input_tokens if usage else 0,
+                output_tokens=usage.output_tokens if usage else 0,
+                cost_micro_usd=(
+                    round(usage.cost_usd * 1_000_000)
+                    if usage is not None and usage.cost_usd is not None
+                    else None
+                ),
+            )
+        else:
+            await ConversationService.append_message(
+                db, conv, role=msg.role.value, blocks=msg.content
+            )
 
 
 async def drive_turn(
@@ -191,6 +223,7 @@ async def drive_turn(
     )
 
     start = len(history)
+    usages: list[TurnUsage] = []
     async for ev in run_turn(
         ctx=ctx,
         provider=provider,
@@ -203,8 +236,10 @@ async def drive_turn(
         budget=budget,
         dialect=_dialect_for(conv.provider),
     ):
+        if isinstance(ev, TurnUsage):
+            usages.append(ev)
         yield ev
-    await _persist_tail(db, conv, history, start)
+    await _persist_tail(db, conv, history, start, usages)
 
 
 async def resume_turn(
@@ -264,6 +299,7 @@ async def resume_turn(
         await ConversationService.append_message(db, conv, role="tool", blocks=tool_msg.content)
 
     start = len(history)
+    usages: list[TurnUsage] = []
     async for ev in run_turn(
         ctx=ctx,
         provider=provider,
@@ -276,8 +312,10 @@ async def resume_turn(
         budget=budget,
         dialect=_dialect_for(conv.provider),
     ):
+        if isinstance(ev, TurnUsage):
+            usages.append(ev)
         yield ev
-    await _persist_tail(db, conv, history, start)
+    await _persist_tail(db, conv, history, start, usages)
 
 
 def _find_pending(history: list[ProviderMessage], call_id: str) -> ToolUseBlock | None:

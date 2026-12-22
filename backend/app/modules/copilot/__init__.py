@@ -88,7 +88,7 @@ class CopilotModule(BaseModule):
     def get_scheduled_jobs(self) -> list[ScheduledJob]:
         # Morning digest — hourly gate; the task matches each clinic's
         # digest_hour against the current hour and no-ops otherwise.
-        from .tasks import send_morning_digests
+        from .tasks import refresh_all_provider_usage, send_morning_digests
 
         return [
             ScheduledJob(
@@ -97,6 +97,16 @@ class CopilotModule(BaseModule):
                 trigger="cron",
                 trigger_args={"minute": 0},
                 name="Send the copilot morning digest to opted-in clinics (hourly gate)",
+            ),
+            ScheduledJob(
+                id="copilot_refresh_provider_usage",
+                func=refresh_all_provider_usage,
+                trigger="interval",
+                trigger_args={"hours": 6},
+                name=(
+                    "GitHub #37: automatically refresh OpenRouter's own usage/limit "
+                    "for every clinic using its own API key"
+                ),
             ),
         ]
 

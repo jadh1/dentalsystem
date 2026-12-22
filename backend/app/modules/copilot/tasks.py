@@ -303,3 +303,62 @@ async def send_morning_digests(now: datetime | None = None) -> None:
         *(_send_for_clinic(cid, today, sem) for cid, today in due),
         return_exceptions=False,
     )
+
+
+async def refresh_all_provider_usage() -> None:
+    """GitHub #37 (DF-36), CLAUDE.md SC-1 "automatic usage monitoring":
+    periodically live-check OpenRouter's own ``/key`` endpoint for every
+    clinic that configured its own API key, instead of relying entirely
+    on an admin manually hitting ``POST /provider-usage/refresh``.
+
+    **Own-key clinics only** — ``CopilotSettingsService
+    .refresh_provider_usage`` itself already enforces this (resolves the
+    key via ``decrypted_api_key``, no-ops with a clear
+    ``provider_usage_sync_error`` when absent) and it is the only
+    correct scope here too: the deployment-wide shared key's own
+    OpenRouter balance is a platform-aggregate figure across every
+    managed clinic funded off it, never one clinic's own usage — the
+    same leak this deployment's own leak-fix (``_provider_usage_response``
+    in ``router.py``) already guards against on the read path. Refreshing
+    it here on a schedule for a managed clinic would do nothing useful
+    (it would no-op) and risks someone later "fixing" the no-op into the
+    exact leak that was already closed — so this task deliberately never
+    even queries a managed-mode row.
+
+    One session per clinic, isolated failures (same shape as the digest
+    task) — a timeout or an invalid key for one clinic must never block
+    the rest.
+    """
+    async with async_session_maker() as db:
+        clinic_ids = (
+            (
+                await db.execute(
+                    select(CopilotSettings.clinic_id).where(
+                        CopilotSettings.provider == "openrouter",
+                        CopilotSettings.api_key_encrypted.isnot(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    if not clinic_ids:
+        return
+    sem = asyncio.Semaphore(_CLINIC_CONCURRENCY)
+    await asyncio.gather(
+        *(_refresh_provider_usage_for_clinic(cid, sem) for cid in clinic_ids),
+        return_exceptions=False,
+    )
+
+
+async def _refresh_provider_usage_for_clinic(clinic_id: UUID, sem: asyncio.Semaphore) -> None:
+    from .service import CopilotSettingsService
+
+    async with sem, async_session_maker() as db:
+        try:
+            await CopilotSettingsService.refresh_provider_usage(db, clinic_id)
+            await db.commit()
+        except Exception:
+            logger.warning(
+                "Scheduled provider-usage refresh failed for clinic %s", clinic_id, exc_info=True
+            )

@@ -368,3 +368,46 @@ async def test_reject_does_not_execute(db_session, test_clinic) -> None:
         select(func.count()).select_from(Patient).where(Patient.first_name == "Ana")
     )
     assert count == 0  # rejected → never created
+
+
+@pytest.mark.asyncio
+async def test_assistant_message_persists_its_own_real_cost(db_session, test_clinic) -> None:
+    """GitHub #37 (DF-36): the assistant message this turn produces must
+    carry the provider's own reported cost for that one round-trip —
+    and the conversation/settings totals must reflect it too."""
+    conv, settings_row, user_id, agent_id, session_id = await _setup(db_session, test_clinic.id)
+    provider = _FakeProvider(
+        [[TextDelta("Hola"), Usage(8, 5, cost_usd=0.00042), Done("stop")]]
+    )
+
+    await _drive(db_session, conv, settings_row, user_id, agent_id, session_id, provider)
+
+    assistant_msg = (
+        await db_session.execute(
+            select(CopilotMessage)
+            .where(CopilotMessage.conversation_id == conv.id, CopilotMessage.role == "assistant")
+        )
+    ).scalar_one()
+    assert assistant_msg.input_tokens == 8
+    assert assistant_msg.output_tokens == 5
+    assert assistant_msg.cost_micro_usd == 420
+    assert conv.cost_micro_usd == 420
+    assert settings_row.period_cost_micro_usd == 420
+
+
+@pytest.mark.asyncio
+async def test_user_and_tool_messages_carry_no_cost_of_their_own(db_session, test_clinic) -> None:
+    conv, settings_row, user_id, agent_id, session_id = await _setup(db_session, test_clinic.id)
+    provider = _FakeProvider(
+        [[TextDelta("Hola"), Usage(8, 5, cost_usd=0.001), Done("stop")]]
+    )
+
+    await _drive(db_session, conv, settings_row, user_id, agent_id, session_id, provider)
+
+    user_msg = (
+        await db_session.execute(
+            select(CopilotMessage)
+            .where(CopilotMessage.conversation_id == conv.id, CopilotMessage.role == "user")
+        )
+    ).scalar_one()
+    assert user_msg.cost_micro_usd is None

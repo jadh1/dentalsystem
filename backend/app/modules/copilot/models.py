@@ -23,6 +23,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -66,7 +67,14 @@ class CopilotConversation(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     total_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     total_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    cost_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # GitHub #37 (DF-36): renamed from the never-populated `cost_cents`
+    # (cents is far too coarse a unit for a single LLM call, which
+    # routinely costs a fraction of a cent) — micro-USD (1e-6 USD),
+    # matching the precedent `whatsapp_kapso`'s own Kapso-usage
+    # reconciliation already uses for the identical reason. Now actually
+    # written by `ClinicBudgetGuard.record` from the provider's own
+    # reported `Usage.cost_usd`.
+    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class CopilotMessage(Base):
@@ -89,6 +97,13 @@ class CopilotMessage(Base):
     content: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # GitHub #37 (DF-36): new — per-message real dollar cost (micro-USD,
+    # 1e-6 USD), the provider's own reported `Usage.cost_usd` for the one
+    # completed round-trip this assistant message represents. ``None``
+    # when the provider didn't report a cost for this call, or for a
+    # user/tool message (which has no cost of its own) — never 0 standing
+    # in for "unknown."
+    cost_micro_usd: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -149,7 +164,17 @@ class CopilotSettings(Base):
     redaction_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     # NULL → no ceiling.
     monthly_token_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    monthly_cost_limit_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # GitHub #37 (DF-36): renamed from `monthly_cost_limit_cents`, which
+    # had zero enforcement call sites anywhere in the codebase (confirmed
+    # by grep — `ClinicBudgetGuard.check()` only ever read
+    # `monthly_token_limit`) and was too coarse a unit regardless. Now
+    # the real dollar ceiling `ClinicBudgetGuard.check()` enforces,
+    # seeded to the authorized $10/month managed-AI default
+    # (`CopilotSettingsService._MANAGED_DEFAULT_MONTHLY_COST_LIMIT_MICRO_USD`)
+    # for a clinic with no own API key, left `None` (no Dentisflow-
+    # imposed ceiling) for a clinic using its own key — see
+    # `get_or_create`'s own docstring.
+    monthly_cost_limit_micro_usd: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Morning digest (proactivity v1 + v2): opt-in deterministic daily email.
     digest_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # digest_hour is interpreted in the clinic's IANA timezone
@@ -165,7 +190,11 @@ class CopilotSettings(Base):
     period_start: Mapped[date] = mapped_column(Date, nullable=False)
     period_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     period_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    period_cost_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # GitHub #37 (DF-36): renamed from `period_cost_cents` (same
+    # never-populated, too-coarse-a-unit defect as the conversation/
+    # message-level columns above) — now actually accumulated by
+    # `ClinicBudgetGuard.record`.
+    period_cost_micro_usd: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
     # Live usage/remaining-limit as OpenRouter's own /key endpoint reports
     # it right now — distinct from the period_* self-tracked counters
