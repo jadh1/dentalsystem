@@ -694,6 +694,60 @@ async def release_reserved_advances_for_budget(
     return allocations
 
 
+async def release_reservation_on_terminal_budget(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    budget_id: UUID,
+    actor_id: UUID,
+) -> list[PaymentAllocation]:
+    """GitHub #187: release any on-account reservation still pointed at a
+    budget that just became terminal *without* being billed (rejected,
+    cancelled, or expired). Unlike ``release_reserved_advances_for_budget``
+    (triggered by the budget's own first invoice issue), there is no
+    invoice to apply the money to here — the reservation is simply
+    cleared, returning the money to the patient's own unrestricted
+    on-account balance with full audit history. Idempotent: a budget with
+    no reservation (the common case) touches no row. ``PaymentHistory.
+    changed_by`` is NOT NULL, so the automatic expiry sweep (no human
+    actor) passes the budget's own ``created_by`` — same fallback
+    ``BudgetWorkflowService.check_expired_budgets`` already uses for its
+    own history entry.
+    """
+    result = await db.execute(
+        select(PaymentAllocation)
+        .where(
+            PaymentAllocation.clinic_id == clinic_id,
+            PaymentAllocation.target_type == "on_account",
+            PaymentAllocation.reserved_for_budget_id == budget_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    allocations = list(result.scalars().all())
+    now = _now()
+    for alloc in allocations:
+        previous_state = {
+            "target_type": alloc.target_type,
+            "reserved_for_budget_id": str(budget_id),
+        }
+        alloc.reserved_for_budget_id = None
+        db.add(
+            PaymentHistory(
+                clinic_id=clinic_id,
+                payment_id=alloc.payment_id,
+                action="reserved_advance_terminal",
+                changed_by=actor_id,
+                changed_at=now,
+                previous_state=previous_state,
+                new_state={"target_type": "on_account", "reserved_for_budget_id": None},
+            )
+        )
+    if allocations:
+        await db.flush()
+    return allocations
+
+
 async def record_mixed_currency_checkout(
     db: AsyncSession,
     *,

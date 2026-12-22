@@ -21,7 +21,13 @@ from fastapi import APIRouter
 from app.core.events import EventType
 from app.core.plugins import BaseModule
 
-from .events import on_session_completed, on_treatment_performed, on_treatment_reversed
+from .events import (
+    on_budget_expired,
+    on_budget_rejected_or_cancelled,
+    on_session_completed,
+    on_treatment_performed,
+    on_treatment_reversed,
+)
 from .models import (
     PatientEarnedEntry,
     Payment,
@@ -96,4 +102,11 @@ class PaymentsModule(BaseModule):
             # FIN-13 (financial architecture program F3): compensating
             # negative earned entry for a reversed treatment.
             EventType.ODONTOGRAM_TREATMENT_REVERSED: on_treatment_reversed,
+            # GitHub #187: release any on-account reservation still
+            # pointed at a budget that became terminal without being
+            # billed. budget.rejected/cancelled are transactional
+            # (db=db); budget.expired is not (batched sweep).
+            EventType.BUDGET_REJECTED: on_budget_rejected_or_cancelled,
+            EventType.BUDGET_CANCELLED: on_budget_rejected_or_cancelled,
+            EventType.BUDGET_EXPIRED: on_budget_expired,
         }

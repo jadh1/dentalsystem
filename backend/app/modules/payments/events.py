@@ -403,3 +403,73 @@ async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> No
             .on_conflict_do_nothing(index_elements=["reverses_entry_id"])
         )
         await db.execute(stmt)
+
+
+# --------------------------------------------------------------- GitHub #187
+# A budget that becomes terminal (rejected/cancelled/expired) without ever
+# being billed must release any on-account advance reserved for it — the
+# only existing release path (release_reserved_advances_for_budget) fires
+# solely on the budget's own first invoice issue, so a reservation against
+# a budget that never reaches that point stayed stuck forever.
+
+
+async def on_budget_rejected_or_cancelled(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """Transactional (ADR 0019): published with ``db=db`` by both
+    ``budget.rejected`` and ``budget.cancelled`` — the budget's own status
+    change and the reservation release must not disagree."""
+    from .workflow import release_reservation_on_terminal_budget
+
+    clinic_id = _parse_uuid(data.get("clinic_id"))
+    budget_id = _parse_uuid(data.get("budget_id"))
+    actor_id = _parse_uuid(data.get("cancelled_by")) or _parse_uuid(data.get("rejected_by"))
+    if clinic_id is None or budget_id is None:
+        return
+    if actor_id is None:
+        # budget.rejected doesn't echo an actor — fall back to the
+        # budget's own creator, same convention the budget module itself
+        # uses for its history entry on this same transition.
+        row = (
+            await db.execute(select(Budget.created_by).where(Budget.id == budget_id))
+        ).scalar_one_or_none()
+        actor_id = row
+    if actor_id is None:
+        logger.warning(
+            "budget %s terminal with a reservation but no resolvable actor — skipping release",
+            budget_id,
+        )
+        return
+    await release_reservation_on_terminal_budget(
+        db, clinic_id=clinic_id, budget_id=budget_id, actor_id=actor_id
+    )
+
+
+async def on_budget_expired(data: dict[str, Any]) -> None:
+    """Own-session (not transactional): ``budget.expired`` is published by
+    the automatic expiry sweep without ``db=`` — it batches many budgets
+    in one call, and one subscriber failure must not roll back every
+    other budget's already-flushed expiry alongside it."""
+    from app.database import async_session_maker
+
+    from .workflow import release_reservation_on_terminal_budget
+
+    clinic_id = _parse_uuid(data.get("clinic_id"))
+    budget_id = _parse_uuid(data.get("budget_id"))
+    if clinic_id is None or budget_id is None:
+        return
+
+    async with async_session_maker() as db:
+        try:
+            row = (
+                await db.execute(select(Budget.created_by).where(Budget.id == budget_id))
+            ).scalar_one_or_none()
+            if row is None:
+                return
+            await release_reservation_on_terminal_budget(
+                db, clinic_id=clinic_id, budget_id=budget_id, actor_id=row
+            )
+            await db.commit()
+        except Exception:
+            logger.exception(
+                "budget.expired reservation release failed for budget %s", budget_id
+            )
+            await db.rollback()

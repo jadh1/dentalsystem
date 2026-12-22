@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #187): the only existing reserved-advance release path
+  (`release_reserved_advances_for_budget`) fires solely when its named budget's first invoice is
+  issued — a reservation against a budget that instead becomes terminal without ever being
+  billed (rejected, cancelled, or the automatic expiry sweep) had no disposition at all and
+  stayed reserved forever. New `release_reservation_on_terminal_budget` clears
+  `reserved_for_budget_id` back to a plain unrestricted on-account allocation, with full audit
+  history, subscribed to `budget.rejected`/`budget.cancelled` (transactional, `db=db`) and
+  `budget.expired` (own-session — that sweep batches many budgets and isn't published
+  transactionally). **Known remaining gap, documented rather than silently left**: a *draft*
+  budget soft-deleted via `delete_budget` publishes no event at all today, so a reservation
+  against a draft (rare — drafts are rarely funded in practice, but not impossible) isn't covered
+  by this fix; would need a new budget-module event, out of scope for this pass. Tests:
+  `tests/modules/payments/test_reserved_advance_release.py`.
 - fix(GitHub #185): `_validate_allocations_for_clinic` (shared by `record_payment` and
   `reallocate_payment`) checked a budget/reservation target's `clinic_id` but never its
   `patient_id` — a staff selection error or a stale form could credit one patient's invoice (or

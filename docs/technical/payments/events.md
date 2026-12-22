@@ -30,6 +30,8 @@ leave an orphan entry behind (issue #183).
 |-------|---------|--------|
 | `odontogram.treatment.performed` | `payments/events.py::on_treatment_performed` | Upserts one `PatientEarnedEntry` with `source_session_id = NULL` for the event's `unit_price`. Skips when `unit_price` is `null` — that means the revenue was already attributed per-session (see below). |
 | `treatment_plan.item_session_completed` | `payments/events.py::on_session_completed` | Upserts one `PatientEarnedEntry` per session, keyed on `(treatment_id, source_session_id)`. Replaced the legacy `treatment_plan.treatment_completed` subscription with the multi-session feature. |
+| `budget.rejected`, `budget.cancelled` | `payments/events.py::on_budget_rejected_or_cancelled` | GitHub #187. Transactional (`db=db`). Clears `reserved_for_budget_id` on any on-account allocation reserved for a budget that became terminal without being billed. |
+| `budget.expired` | `payments/events.py::on_budget_expired` | GitHub #187. Same release, own-session (the expiry sweep isn't published transactionally). |
 
 **Exactly-once booking.** A treatment's price lands in the earned
 ledger through exactly one of the two paths. Exclusivity is enforced by
