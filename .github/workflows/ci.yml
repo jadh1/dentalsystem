@@ -837,6 +837,54 @@ jobs:
         working-directory: frontend
         run: node scripts/check-npm-audit-exceptions.mjs
 
+  dependency-license-audit:
+    # GitHub #384 §2 "dependency license/provenance checks" — both scripts
+    # below already existed (SD-6/E8) but had never been wired into CI, so
+    # the audit only ever ran ad hoc, on whichever machine someone happened
+    # to run it on. Informational only, same as `semgrep` above: license
+    # classification is engineering input, not a merge gate — final
+    # sign-off on any flagged package stays a legal/product-owner decision,
+    # which is also why both scripts always exit 0 even when something is
+    # flagged. Baseline (2026-12-22): 8 flagged packages on each side,
+    # all weak-copyleft (MPL/LGPL) or dual-licensed, none requiring
+    # modification or static linking of the flagged code — see each
+    # script's own "Engineering read" line for the caveat that actually
+    # matters here.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install locked backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install uv==0.12.9
+          uv sync --locked --extra dev
+
+      - name: Audit backend dependency licenses
+        working-directory: backend
+        run: uv run python scripts/audit_licenses.py
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: Audit frontend dependency licenses
+        # license-checker inspects already-installed node_modules metadata
+        # only — the npm ci above is required for this step, unlike the
+        # lockfile-only vulnerability audit above it.
+        working-directory: frontend
+        run: npx --yes license-checker --production --json | node scripts/audit-licenses.mjs
+
   frontend-typecheck:
     # vue-tsc over the host app plus every module Nuxt layer. The backend
     # writes `modules.json` at runtime; here we list every layer through

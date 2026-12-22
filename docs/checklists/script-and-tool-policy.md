@@ -65,12 +65,59 @@ permission changes:
 - **Required PR review count / dismiss-stale-reviews / linear history** — not proposed or
   configured; would need its own explicit decision.
 
+## Secrets handling
+
+- **Detection — CI-enforced, informational.** The `semgrep` job (`.github/workflows/ci.yml`)
+  runs with `--config=p/secrets` as one of its four rulesets, on every PR. It never blocks a
+  merge (same informational design as the dependency-license job below) — findings are
+  surfaced in the uploaded `semgrep-sarif` artifact for a human to read, not auto-rejected.
+  Baseline (2026-12-18): 12 findings across all four rulesets combined, each individually
+  investigated and documented as a false positive — see the job's own comment in `ci.yml` and
+  `docs/technical/qa-semgrep-baseline-investigation.md`.
+- **Prevention — advisory only, by convention.** `.env.example` is the committed template; real
+  secrets live only in untracked `.env`/CI repository secrets (`${{ secrets.* }}` in workflow
+  files), never in source. Nothing currently scans **git history** for a secret that was
+  committed and later removed, and nothing blocks a commit at write-time — a human (or an
+  agent following CLAUDE.md's own "keep secrets out of logs, fixtures, prompts and commits"
+  line) is the only thing enforcing this today. Treat a secret appearing in a diff as a stop-ship
+  finding regardless of what semgrep reports; it is not tuned to catch every credential shape.
+
+## MCP / skill integration review
+
+- **Current inventory: zero.** Confirmed by direct inspection, not assumed — no `.mcp.json` at
+  any path in this repository, no `.claude/settings*` file, no `mcpServers` key in any tracked
+  JSON file. There is nothing to review because nothing is integrated.
+- **Process for the first one proposed**: before enabling any MCP server or skill in this
+  repository, record here (as an addition to this section) its provenance (publisher, source
+  repo), license, a pinned version (never a floating `latest`), the exact permissions/data it
+  can access, what data flows to/from it, a removal plan, and get independent review — same bar
+  as a new script under "CI-enforced" above, just not currently automatable in CI since there is
+  no integration yet to write a checker against.
+
+## Dependency license / provenance checks
+
+- **CI-enforced, informational.** The `dependency-license-audit` job (`.github/workflows/ci.yml`)
+  runs both halves of the SD-6/E8 audit — `backend/scripts/audit_licenses.py` (via `uv run`,
+  scanning the locked backend venv) and `frontend/scripts/audit-licenses.mjs` (fed from
+  `license-checker` over installed `node_modules`) — on every PR. Both scripts flag
+  copyleft/weak-copyleft licenses (GPL/LGPL/AGPL/MPL/EPL/CDDL/CPL/OSL/EUPL/SSPL families) and
+  always exit `0`: classification is engineering input, final sign-off on any flagged package is
+  a legal/product-owner decision, not something CI can approve on its own.
+- **Baseline (2026-12-22)**: 8 flagged packages on each side. Backend: `certifi`, `hypothesis`,
+  `psycopg`/`psycopg-binary`/`psycopg-pool` (LGPL-3.0), `py-vapid`, `pyphen`, `pywebpush`.
+  Frontend: `dompurify`, `lightningcss` (+ its platform binaries), `node-forge`. All are used as
+  unmodified libraries (no static linking, no source redistribution of a modified copy) — the
+  normal case this license family's obligations don't reach — but that reading is engineering's,
+  not legal's; re-review if any of these is ever vendored, forked, or statically linked instead of
+  used as an ordinary dependency.
+- Both scripts existed before this (SD-6/E8) but had never been wired into CI — they only ever
+  ran ad hoc, on whichever machine someone happened to invoke them on. This closes that gap: the
+  same audit now runs, and is visible in the CI log, on every PR.
+
 ## What this does not cover
 
-- Secrets handling, MCP/skill integration review, and license/provenance checks for new
-  dependencies are #384 §2's other asks and are **not** addressed by the mechanism above — they
-  need their own, separately scoped enforcement (most of them are process/human-review items, not
-  something a CI script can fully automate).
 - This policy only catches *additions* (new scripts, new executables, new workflows, new lifecycle
   commands). It does not currently flag *behavioral* changes to an already-approved script's
   contents — that's covered by ordinary code review, not this mechanism.
+- Git-history secret scanning (a secret committed and later removed) is not covered by anything
+  in this repository today — see "Secrets handling" above.
