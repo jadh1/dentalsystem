@@ -45,13 +45,19 @@ async def test_keyless_provider_with_no_clinic_key_is_configured(
 
 @pytest.mark.asyncio
 async def test_deployment_managed_openrouter_with_no_clinic_key_is_configured(
-    db_session, test_clinic, client, auth_headers
+    db_session, test_clinic, client, auth_headers, monkeypatch
 ):
-    """This environment's OPENROUTER_API_KEY is a real, deployment-wide
-    managed key (the centrally-funded architecture) — a clinic that
-    explicitly selected openrouter and never added its own key must
-    still report configured, never "add a key" when one already funds
-    every such clinic's requests."""
+    """A deployment-wide managed OPENROUTER_API_KEY (the centrally-funded
+    architecture) must make a clinic that explicitly selected openrouter
+    and never added its own key report configured, never "add a key"
+    when one already funds every such clinic's requests. Monkeypatched
+    rather than relying on the real environment actually having one set
+    (same per-test isolation convention as the sibling tests below) —
+    this must pass identically whether or not this deployment happens to
+    have a real key configured, including in CI, which has none."""
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "OPENROUTER_API_KEY", "test-stub-key-never-used-for-a-real-call")
     me = await client.get("/api/v1/auth/me", headers=auth_headers)
     user_id = UUID(me.json()["data"]["user"]["id"])
     await CopilotSettingsService.update(

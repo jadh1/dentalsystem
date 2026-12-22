@@ -1293,7 +1293,9 @@ class PaymentReportsService:
         # #158: Refund.amount converted via its own payment's ratio.
         dt_from, dt_to = await _clinic_local_range_utc(db, clinic_id, date_from, date_to)
         refunds_rows = await db.execute(
-            select(Refund.refunded_at, Refund.amount, Payment.amount, Payment.base_currency_equivalent)
+            select(
+                Refund.refunded_at, Refund.amount, Payment.amount, Payment.base_currency_equivalent
+            )
             .join(Payment, Payment.id == Refund.payment_id)
             .where(
                 Refund.clinic_id == clinic_id,
@@ -1319,7 +1321,12 @@ class PaymentReportsService:
         )
         for dt, amount in coll_rows.all():
             agg[bucket(dt)]["collected"] += amount
-        for refunded_at, refund_amount, payment_amount, payment_base_equivalent in refunds_rows.all():
+        for (
+            refunded_at,
+            refund_amount,
+            payment_amount,
+            payment_base_equivalent,
+        ) in refunds_rows.all():
             base_amount = (
                 refund_amount * (payment_base_equivalent / payment_amount)
                 if payment_amount > 0

@@ -187,6 +187,19 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/payments/schemas.py",
         "_check_allocation_sum",
     ): "self.currency — PaymentCreate's own CUR-04 request field, not a Clinic/Organization read",
+    # -- reports module billing summary (8 confirmed reporting/analytics
+    #    defects, #158-#164/#174): Invoice.currency, CUR-08's own
+    #    snapshot field, coalesced with the resolver's own
+    #    effective_clinic_currency() output as the fallback for any row
+    #    with no snapshot yet (same inline-COALESCE-mirrors-the-resolver
+    #    shape as core/email/service.py's render_templated above) --
+    #    never a second, independent Clinic/Organization read.
+    (
+        "modules/reports/services/billing.py",
+        "get_summary",
+    ): "currency_col = func.coalesce(Invoice.currency, default_currency) and the row.currency "
+    "that consumes it — default_currency is itself effective_clinic_currency()'s output, so "
+    "this mirrors the resolver for one query rather than bypassing it",
 }
 
 

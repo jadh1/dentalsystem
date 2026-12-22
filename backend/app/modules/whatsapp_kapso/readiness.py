@@ -51,8 +51,17 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.notifications.gateway import _DELIVERY_FAILED_STATUS
 from app.modules.notifications.models import CommunicationMessage
 from app.modules.notifications.service import NotificationService
+
+# record_delivery_status (gateway.py) remaps an incoming webhook's
+# status="failed" to the distinct terminal state _DELIVERY_FAILED_STATUS
+# ("delivery_failed", GitHub #85/DF-84) so a delivery-failed message is
+# never mistaken for one still eligible for resubmission. Every failure
+# signal this module reads must recognize both the pre-remap literal and
+# the remapped value, or a real failure silently reads as healthy.
+_FAILED_STATUSES = frozenset({"failed", _DELIVERY_FAILED_STATUS})
 
 from .models import WhatsappKapsoSettings, WhatsappKapsoTemplate
 from .service import KapsoService
@@ -412,7 +421,7 @@ def _outbound_and_payment_status(
 
     delivered_like = [m for m in rows if m.status in ("delivered", "read")]
     sent_only = [m for m in rows if m.status == "sent"]
-    failed = [m for m in rows if m.status == "failed"]
+    failed = [m for m in rows if m.status in _FAILED_STATUSES]
 
     latest_delivered = max(delivered_like, key=_ts, default=None)
     latest_sent_only = max(sent_only, key=_ts, default=None)
@@ -515,7 +524,7 @@ def _provider_availability_status(rows: list[CommunicationMessage]) -> Dimension
     transport_failures = [
         m
         for m in rows
-        if m.status == "failed"
+        if m.status in _FAILED_STATUSES
         and m.error_message
         and m.error_message.startswith(_TRANSPORT_ERROR_PREFIX)
     ]

@@ -302,19 +302,17 @@ jobs:
       MAILPIT_HOST: localhost
       MAILPIT_SMTP_PORT: "1025"
       MAILPIT_API_PORT: "8025"
-      # CopilotSettingsService.update() (service.py) eagerly rejects
-      # selecting a key-requiring provider when neither a deployment-wide
-      # key nor a request-supplied key exists — correct production
-      # behavior, confirmed by reading that method directly, not a test
-      # bug. test_integration_health.py's managed-OpenRouter tests
-      # deliberately select "openrouter" with no clinic key, relying on
-      # this deployment-wide key the same way real production does
-      # (module CLAUDE.md's "Architecture A"). This value is never used
-      # to make a real network call in these tests (copilot_integration_
-      # health only checks the string is non-empty) — same unreachable-
-      # stub convention as DATABASE_URL/SECRET_KEY above and the
-      # CrossHair step in static-analysis.yml.
-      OPENROUTER_API_KEY: ci-stub-key
+      # Deliberately NOT set here. An earlier attempt at this fix added a
+      # blanket OPENROUTER_API_KEY stub at the job level — that satisfied
+      # test_integration_health.py's managed-OpenRouter test (which only
+      # checks the string is non-empty) but also unmasked
+      # test_copilot_live_openrouter_e2e.py's own `skipif(not
+      # OPENROUTER_API_KEY)` guard, making it attempt a REAL network call
+      # against a fake key and fail with "event: error" — a real
+      # regression. The correct, surgical fix lives at the test level:
+      # test_integration_health.py's managed-OpenRouter test now
+      # monkeypatches OPENROUTER_API_KEY for just that one test, so the
+      # live e2e test's skip condition is never disturbed by it.
       # Unique per-shard coverage data file — two matrix jobs never share a
       # workspace, but both artifact names and the combine step in
       # backend-test need them distinguishable before download.
