@@ -51,7 +51,7 @@ test.describe('clinic switching', () => {
     await loggedIn.goto('/')
     await loggedIn.waitForLoadState('networkidle')
 
-    const switcher = loggedIn.getByRole('button', { name: /switch clinic/i })
+    const switcher = loggedIn.getByRole('combobox', { name: /switch clinic/i })
     await expect(switcher).toBeVisible({ timeout: 20_000 })
 
     // Confirm the *current* clinic label is NOT the second clinic yet,
@@ -87,7 +87,7 @@ test.describe('clinic switching', () => {
     await loggedIn.goto('/')
     await loggedIn.waitForLoadState('networkidle')
 
-    const switcher = loggedIn.getByRole('button', { name: /switch clinic/i })
+    const switcher = loggedIn.getByRole('combobox', { name: /switch clinic/i })
     await expect(switcher).toBeVisible({ timeout: 20_000 })
     await switcher.click()
     await loggedIn.getByRole('option', { name: SECOND_CLINIC_NAME }).click()
@@ -108,7 +108,7 @@ test.describe('clinic switching', () => {
     // single-clinic fallback label), and a follow-up /me call must
     // still succeed (never a stale-session 401/403).
     await expect(
-      loggedIn.getByRole('button', { name: /switch clinic/i })
+      loggedIn.getByRole('combobox', { name: /switch clinic/i })
     ).toBeVisible({ timeout: 20_000 })
     const me = await loggedIn.context().request.get(`${API_BASE}/api/v1/auth/me`)
     expect(me.ok()).toBeTruthy()
@@ -121,7 +121,7 @@ test.describe('clinic switching', () => {
     const tabB = await context.newPage()
     await tabB.goto('/')
     await tabB.waitForLoadState('networkidle')
-    const tabBSwitcher = tabB.getByRole('button', { name: /switch clinic/i })
+    const tabBSwitcher = tabB.getByRole('combobox', { name: /switch clinic/i })
     await expect(tabBSwitcher).toBeVisible({ timeout: 20_000 })
     const initialTabBClinicLabel = (await tabBSwitcher.textContent())!.trim()
     expect(initialTabBClinicLabel).not.toBe(SECOND_CLINIC_NAME)
@@ -129,7 +129,7 @@ test.describe('clinic switching', () => {
     // Switch in tab A.
     await loggedIn.goto('/')
     await loggedIn.waitForLoadState('networkidle')
-    const switcher = loggedIn.getByRole('button', { name: /switch clinic/i })
+    const switcher = loggedIn.getByRole('combobox', { name: /switch clinic/i })
     await expect(switcher).toBeVisible({ timeout: 20_000 })
     await switcher.click()
     await loggedIn.getByRole('option', { name: SECOND_CLINIC_NAME }).click()
@@ -157,7 +157,7 @@ test.describe('clinic switching', () => {
     await loggedIn.goto('/')
     await loggedIn.waitForLoadState('networkidle')
 
-    const switcher = loggedIn.getByRole('button', { name: /switch clinic/i })
+    const switcher = loggedIn.getByRole('combobox', { name: /switch clinic/i })
     await expect(switcher).toBeVisible({ timeout: 20_000 })
 
     const firstClinicLabel = (await switcher.textContent())!.trim()
@@ -173,7 +173,7 @@ test.describe('clinic switching', () => {
     await loggedIn.getByRole('option', { name: SECOND_CLINIC_NAME }).click()
     await loggedIn.waitForLoadState('domcontentloaded')
 
-    const switcherAgain = loggedIn.getByRole('button', { name: /switch clinic/i })
+    const switcherAgain = loggedIn.getByRole('combobox', { name: /switch clinic/i })
     await switcherAgain.click({ timeout: 20_000 })
     await loggedIn.getByRole('option', { name: firstClinicLabel }).click()
 
@@ -182,7 +182,7 @@ test.describe('clinic switching', () => {
     // half-loaded page.
     await loggedIn.waitForLoadState('networkidle', { timeout: 25_000 })
     await expect(
-      loggedIn.getByRole('button', { name: /switch clinic/i })
+      loggedIn.getByRole('combobox', { name: /switch clinic/i })
     ).toHaveText(firstClinicLabel, { timeout: 25_000 })
     const me = await loggedIn.context().request.get(`${API_BASE}/api/v1/auth/me`)
     expect(me.ok()).toBeTruthy()

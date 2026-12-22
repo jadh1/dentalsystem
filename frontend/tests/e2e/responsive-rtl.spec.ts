@@ -128,7 +128,7 @@ test.describe('RTL (Arabic locale)', () => {
     await loggedIn.reload()
     await loggedIn.waitForLoadState('networkidle')
 
-    const switcher = loggedIn.getByRole('button', { name: /تبديل العيادة/ }) // "Switch clinic"
+    const switcher = loggedIn.getByRole('combobox', { name: /تبديل العيادة/ }) // "Switch clinic"
     await expect(switcher).toBeVisible({ timeout: 10_000 })
   })
 })
