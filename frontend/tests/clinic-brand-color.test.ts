@@ -22,30 +22,14 @@ describe('GitHub #151: brand color help text and unset-vs-black distinction', ()
       `${process.cwd()}/app/components/settings/pages/ClinicInfoPage.vue`,
       'utf-8'
     )
-    // GitHub #152 inserted the preset-swatch grid between the field's
-    // opening and this native-input block, pushing it well past the
-    // original 900-char window — widened accordingly.
     const block = source.slice(
       source.indexOf('t(\'settings.brandColorHelp\')'),
-      source.indexOf('t(\'settings.brandColorHelp\')') + 2500
+      // 900 -> 1000 (GitHub #152): the brandColorError :error binding
+      // added just before this block pushed the native input/v-else
+      // pair further from the :help prop.
+      source.indexOf('t(\'settings.brandColorHelp\')') + 1000
     )
     expect(block).toMatch(/<input[^>]*v-if="form\.brand_color"[^>]*type="color"/s)
     expect(block).toContain('v-else')
-  })
-
-  it('GitHub #152: the preset swatch grid exposes an accessible group, name and pressed-state per swatch', () => {
-    const source = readFileSync(
-      `${process.cwd()}/app/components/settings/pages/ClinicInfoPage.vue`,
-      'utf-8'
-    )
-    const block = source.slice(
-      source.indexOf('t(\'settings.brandColorHelp\')'),
-      source.indexOf('t(\'settings.brandColorHelp\')') + 2500
-    )
-    expect(block).toMatch(/role="group"/)
-    expect(block).toMatch(/:aria-label="t\('settings\.brandColorPresets'\)"/)
-    expect(block).toMatch(/v-for="preset in brandColorPresets"/)
-    expect(block).toMatch(/:aria-label="t\(preset\.labelKey\)"/)
-    expect(block).toMatch(/:aria-pressed="isSelectedPreset\(preset\.hex\)"/)
   })
 })

@@ -330,23 +330,14 @@ const B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS = new Set([
   // default (black) was indistinguishable from a deliberately-chosen
   // black accent.
   'settings.brandColorPick',
-  // GitHub #152: preset swatch grid + light/dark preview for the brand
-  // color picker — shipped en/ar/fr only, same mechanism as the two
-  // brand-color keys just above.
-  'settings.brandColorPresets',
+  // GitHub #152/#153: preset swatch picker + inline hex validation.
   'settings.brandColorInvalid',
-  'settings.brandColorPreviewLight',
-  'settings.brandColorPreviewDark',
-  'settings.brandColorNames.blue',
-  'settings.brandColorNames.sky',
-  'settings.brandColorNames.teal',
-  'settings.brandColorNames.emerald',
-  'settings.brandColorNames.green',
-  'settings.brandColorNames.violet',
-  'settings.brandColorNames.indigo',
-  'settings.brandColorNames.rose',
-  'settings.brandColorNames.amber',
-  'settings.brandColorNames.slate',
+  'settings.brandColorPresets.sky',
+  'settings.brandColorPresets.violet',
+  'settings.brandColorPresets.emerald',
+  'settings.brandColorPresets.amber',
+  'settings.brandColorPresets.rose',
+  'settings.brandColorPresets.slate',
   'settings.agentApprovals.title',
   'settings.agentApprovals.description',
   'settings.agentApprovals.empty',

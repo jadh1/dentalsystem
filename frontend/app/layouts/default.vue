@@ -6,6 +6,9 @@ const auth = useAuth()
 const clinic = useClinic()
 const { navigationItems, ensureLoaded } = useModules()
 const { init: initDensity } = useDensity()
+// GitHub #153: live clinic accent. Only applied here, never in guest.vue,
+// so login/register always render the default theme.
+useClinicAccent()
 const { isTablet } = useBreakpoint()
 const route = useRoute()
 const { public: { productName } } = useRuntimeConfig()

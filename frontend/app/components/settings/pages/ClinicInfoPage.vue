@@ -8,8 +8,20 @@ import {
   timezoneOptions as buildTimezoneOptions,
   translateCountry as translateCountryName
 } from '~/utils/countries'
-import { BRAND_COLOR_PRESETS, isSelectedBrandPreset, isValidBrandColor } from '~/utils/brandColorPresets'
 import { checkPhoneValid, type PhoneInputHandle } from '~/utils/phoneInputGate'
+import { isValidHexColor } from '~/utils/colorAccent'
+
+// GitHub #152: reuse colors this app already themes/audits elsewhere
+// (main.css's own --color-*-accent tokens) rather than inventing new,
+// unaudited ones.
+const BRAND_COLOR_PRESETS = [
+  { hex: '#0EA5E9', labelKey: 'settings.brandColorPresets.sky' },
+  { hex: '#7C3AED', labelKey: 'settings.brandColorPresets.violet' },
+  { hex: '#0F9D58', labelKey: 'settings.brandColorPresets.emerald' },
+  { hex: '#D97706', labelKey: 'settings.brandColorPresets.amber' },
+  { hex: '#DC2626', labelKey: 'settings.brandColorPresets.rose' },
+  { hex: '#475569', labelKey: 'settings.brandColorPresets.slate' }
+] as const
 
 const { t } = useI18n()
 const clinic = useClinic()
@@ -19,22 +31,6 @@ const toast = useToast()
 const phoneRef = useTemplateRef<PhoneInputHandle>('phoneRef')
 
 const { currentLocale } = useLocale()
-
-// GitHub #152: a curated Dentisflow color palette, synchronized with the
-// same `form.brand_color` the native picker and hex input already write
-// to — picking a preset, typing a hex, or using the native swatch all
-// converge on one value, so only one can ever be "selected" at a time.
-const brandColorPresets = BRAND_COLOR_PRESETS
-
-function isSelectedPreset(hex: string): boolean {
-  return isSelectedBrandPreset(form.value.brand_color, hex)
-}
-
-const brandColorError = computed(() => {
-  const value = form.value.brand_color
-  if (!value) return undefined
-  return isValidBrandColor(value) ? undefined : t('settings.brandColorInvalid')
-})
 
 const countryOptions = computed(() => buildCountryOptions(currentLocale.value))
 const currencyOptions = computed(() => buildCurrencyOptions(currentLocale.value))
@@ -101,15 +97,19 @@ function cancelEdit() {
   editing.value = false
 }
 
+// GitHub #152: mirrors backend/app/core/auth/schemas.py's validate_brand_color
+// — surfaced inline instead of only after a round trip to the server.
+const brandColorError = computed(() => {
+  if (!form.value.brand_color) return ''
+  return isValidHexColor(form.value.brand_color) ? '' : t('settings.brandColorInvalid')
+})
+
 async function save() {
   if (!checkPhoneValid(phoneRef.value)) {
     toast.add({ title: t('validation.phone'), color: 'error' })
     return
   }
-  if (brandColorError.value) {
-    toast.add({ title: brandColorError.value, color: 'error' })
-    return
-  }
+  if (brandColorError.value) return
   isSaving.value = true
   const address: ClinicAddress = {
     street: form.value.street || undefined,
@@ -278,102 +278,68 @@ function formatAddress(address?: Record<string, string>): string {
       <UFormField
         :label="t('settings.brandColor')"
         :help="t('settings.brandColorHelp')"
-        :error="brandColorError"
+        :error="brandColorError || undefined"
       >
-        <div class="space-y-3">
-          <!-- GitHub #152: named presets, synced with the hex input and
-               native picker below through the same `form.brand_color`.
-               Native <button>s are Tab/Enter/Space-navigable by default;
-               `aria-pressed` + the visible checkmark expose the selected
-               state to assistive tech, not just sighted users. -->
-          <div
-            role="group"
-            :aria-label="t('settings.brandColorPresets')"
-            class="flex flex-wrap gap-2"
-          >
-            <button
-              v-for="preset in brandColorPresets"
-              :key="preset.hex"
-              type="button"
-              class="relative h-8 w-8 shrink-0 rounded-full border border-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-primary-text)]"
-              :style="{ backgroundColor: preset.hex }"
-              :aria-label="t(preset.labelKey)"
-              :aria-pressed="isSelectedPreset(preset.hex)"
-              @click="form.brand_color = preset.hex"
-            >
-              <UIcon
-                v-if="isSelectedPreset(preset.hex)"
-                name="i-lucide-check"
-                class="absolute inset-0 m-auto h-4 w-4 text-white"
-              />
-            </button>
-          </div>
-
+        <div class="flex items-center gap-2">
           <!-- GitHub #151: a native `<input type="color">` always holds a
                real color — binding it directly to an empty `brand_color`
                makes the browser coerce the swatch to black, indistinguishable
                from an admin who deliberately picked black. Unset state gets
                its own neutral, dashed affordance instead; the real color
                input only renders once a value exists (set by typing a hex
-               above, picking a preset, or this button seeding a default). -->
-          <div class="flex items-center gap-2">
-            <input
-              v-if="form.brand_color"
-              v-model="form.brand_color"
-              type="color"
-              class="h-9 w-9 rounded border border-default cursor-pointer bg-transparent p-0.5"
-            >
-            <button
-              v-else
-              type="button"
-              class="h-9 w-9 rounded border border-dashed border-default flex items-center justify-center text-muted hover:text-default"
-              :aria-label="t('settings.brandColorPick')"
-              @click="form.brand_color = '#2563eb'"
-            >
-              <UIcon
-                name="i-lucide-palette"
-                class="h-4 w-4"
-              />
-            </button>
-            <UInput
-              v-model="form.brand_color"
-              dir="ltr"
-              placeholder="#2563eb"
-              class="w-32"
-            />
-            <UButton
-              v-if="form.brand_color"
-              variant="ghost"
-              color="neutral"
-              size="xs"
-              icon="i-lucide-x"
-              @click="form.brand_color = ''"
-            >
-              {{ t('common.clear') }}
-            </UButton>
-          </div>
-
-          <!-- Light/dark preview — a static, local preview only; never
-               touches the admin's own color-mode preference. -->
-          <div
-            v-if="form.brand_color && !brandColorError"
-            class="flex gap-2"
+               above, or by this button seeding the placeholder example). -->
+          <input
+            v-if="form.brand_color"
+            v-model="form.brand_color"
+            type="color"
+            class="h-9 w-9 rounded border border-default cursor-pointer bg-transparent p-0.5"
           >
-            <div class="flex flex-1 items-center gap-2 rounded border border-neutral-200 bg-white p-2">
-              <span
-                class="h-4 w-4 shrink-0 rounded-full border border-neutral-300"
-                :style="{ backgroundColor: form.brand_color }"
-              />
-              <span class="text-xs text-neutral-600">{{ t('settings.brandColorPreviewLight') }}</span>
-            </div>
-            <div class="flex flex-1 items-center gap-2 rounded border border-neutral-700 bg-neutral-900 p-2">
-              <span
-                class="h-4 w-4 shrink-0 rounded-full border border-neutral-600"
-                :style="{ backgroundColor: form.brand_color }"
-              />
-              <span class="text-xs text-neutral-300">{{ t('settings.brandColorPreviewDark') }}</span>
-            </div>
-          </div>
+          <button
+            v-else
+            type="button"
+            class="h-9 w-9 rounded border border-dashed border-default flex items-center justify-center text-muted hover:text-default"
+            :aria-label="t('settings.brandColorPick')"
+            @click="form.brand_color = '#2563eb'"
+          >
+            <UIcon
+              name="i-lucide-palette"
+              class="h-4 w-4"
+            />
+          </button>
+          <UInput
+            v-model="form.brand_color"
+            dir="ltr"
+            placeholder="#2563eb"
+            class="w-32"
+          />
+          <UButton
+            v-if="form.brand_color"
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            icon="i-lucide-x"
+            @click="form.brand_color = ''"
+          >
+            {{ t('common.clear') }}
+          </UButton>
+        </div>
+
+        <div class="flex items-center gap-2 mt-2">
+          <button
+            v-for="preset in BRAND_COLOR_PRESETS"
+            :key="preset.hex"
+            type="button"
+            class="relative h-7 w-7 rounded-full border border-default shrink-0"
+            :style="{ backgroundColor: preset.hex }"
+            :aria-label="t(preset.labelKey)"
+            @click="form.brand_color = preset.hex"
+          >
+            <UIcon
+              v-if="form.brand_color.toLowerCase() === preset.hex.toLowerCase()"
+              name="i-lucide-check"
+              class="absolute inset-0 m-auto h-4 w-4 text-white"
+            />
+          </button>
         </div>
       </UFormField>
 
