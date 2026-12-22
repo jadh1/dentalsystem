@@ -55,6 +55,11 @@ from app.modules.notifications.gateway import _DELIVERY_FAILED_STATUS
 from app.modules.notifications.models import CommunicationMessage
 from app.modules.notifications.service import NotificationService
 
+from .models import WhatsappKapsoSettings, WhatsappKapsoTemplate
+from .service import KapsoService
+
+logger = logging.getLogger(__name__)
+
 # record_delivery_status (gateway.py) remaps an incoming webhook's
 # status="failed" to the distinct terminal state _DELIVERY_FAILED_STATUS
 # ("delivery_failed", GitHub #85/DF-84) so a delivery-failed message is
@@ -62,11 +67,6 @@ from app.modules.notifications.service import NotificationService
 # signal this module reads must recognize both the pre-remap literal and
 # the remapped value, or a real failure silently reads as healthy.
 _FAILED_STATUSES = frozenset({"failed", _DELIVERY_FAILED_STATUS})
-
-from .models import WhatsappKapsoSettings, WhatsappKapsoTemplate
-from .service import KapsoService
-
-logger = logging.getLogger(__name__)
 
 # Evidence-freshness policy — one authoritative, documented table, never a
 # single constant silently reused for every dimension regardless of how

@@ -57,7 +57,9 @@ async def test_deployment_managed_openrouter_with_no_clinic_key_is_configured(
     have a real key configured, including in CI, which has none."""
     from app.config import settings as app_settings
 
-    monkeypatch.setattr(app_settings, "OPENROUTER_API_KEY", "test-stub-key-never-used-for-a-real-call")
+    monkeypatch.setattr(
+        app_settings, "OPENROUTER_API_KEY", "test-stub-key-never-used-for-a-real-call"
+    )
     me = await client.get("/api/v1/auth/me", headers=auth_headers)
     user_id = UUID(me.json()["data"]["user"]["id"])
     await CopilotSettingsService.update(
