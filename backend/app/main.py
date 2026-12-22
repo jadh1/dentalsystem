@@ -445,3 +445,63 @@ async def api_root() -> dict:
         "version": "2.0.0",
         "docs": "/docs" if settings.ENVIRONMENT == "development" else None,
     }
+
+
+# GitHub #383/#384 (Schemathesis): the root CLAUDE.md's own "API conventions"
+# table fixes one small vocabulary of error status codes
+# (400/401/403/404/409/422) that every endpoint in this app can answer with -
+# raised uniformly by the same handful of shared dependencies
+# (require_permission/require_org_permission/require_platform_permission/
+# get_clinic_context for 401/403, service-layer lookups for 404/409, Pydantic
+# validation for 422, explicit business-rule checks for 400) rather than
+# varying per route. FastAPI's default OpenAPI generation only documents the
+# one status a route's own `status_code=`/`response_model` declares (plus 422
+# automatically, but only when the route has a request body) - every other
+# code a route can genuinely, correctly return stays invisible to the schema
+# unless hand-declared per route. 78 real endpoints across one Schemathesis
+# run were flagged as returning an "undocumented" status code that was, in
+# every one checked, the actual documented app convention firing correctly
+# (a permission denial, a not-found, a conflict) - not a behavioral bug, a
+# documentation gap in the generated contract. Fixed once, at the schema-
+# generation boundary that actually matches where these are raised, instead
+# of hand-annotating dozens of individual route decorators with the same
+# fixed vocabulary.
+_COMMON_ERROR_RESPONSES: dict[str, str] = {
+    "400": "Bad request",
+    "401": "Not authenticated",
+    "403": "Forbidden",
+    "404": "Not found",
+    "409": "Conflict",
+    "422": "Validation error",
+}
+
+
+def _custom_openapi() -> dict:
+    if app.openapi_schema:
+        return app.openapi_schema
+
+    from fastapi.openapi.utils import get_openapi
+
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    schema.setdefault("components", {}).setdefault("schemas", {})["ErrorResponse"] = (
+        ErrorResponse.model_json_schema(ref_template="#/components/schemas/{model}")
+    )
+    error_content = {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+    for path_item in schema.get("paths", {}).values():
+        for operation in path_item.values():
+            if not isinstance(operation, dict) or "responses" not in operation:
+                continue
+            responses = operation["responses"]
+            for code, description in _COMMON_ERROR_RESPONSES.items():
+                responses.setdefault(code, {"description": description, "content": error_content})
+
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _custom_openapi
