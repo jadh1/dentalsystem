@@ -89,24 +89,70 @@ def validate_expense_csv(content: bytes) -> tuple[list[ExpenseCreate], list[dict
     reader = _detect_reader(text)
     if reader.fieldnames is None:
         raise CsvImportError("CSV has no header row")
-    headers = [h.strip() for h in reader.fieldnames if h and h.strip()]
-    missing = [c for c in REQUIRED_COLUMNS if c not in headers]
+
+    # GitHub #191: pair each RAW fieldname (as DictReader actually produced
+    # it — unstripped, possibly repeated) with its stripped canonical name.
+    # Looking up a row's value by the *stripped* name against a dict keyed
+    # by the *raw* name (the original bug) silently misses any header with
+    # leading/trailing whitespace, even though that header passed the
+    # required-column check. Using this pairing for the row lookup instead
+    # of re-deriving the raw key fixes that regardless of padding.
+    raw_pairs = [(fn, fn.strip()) for fn in reader.fieldnames if fn and fn.strip()]
+    stripped_names = [s for _, s in raw_pairs]
+
+    # Reject duplicate canonical names outright — `csv.DictReader` itself
+    # collapses two identical raw header strings into one dict key holding
+    # only the LAST column's value, so `category,amount,amount,expense_date`
+    # with `rent,1200,12,...` would otherwise silently read `amount=12` and
+    # discard 1200 with no validation error at all.
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for name in stripped_names:
+        (duplicates if name in seen else seen).add(name)
+    if duplicates:
+        raise CsvImportError(f"CSV has duplicate column header(s): {', '.join(sorted(duplicates))}")
+
+    missing = [c for c in REQUIRED_COLUMNS if c not in stripped_names]
     if missing:
         raise CsvImportError(f"CSV missing required columns: {', '.join(missing)}")
+
+    raw_to_stripped = dict(raw_pairs)
 
     valid: list[ExpenseCreate] = []
     errors: list[dict] = []
     total = 0
     for line_number, raw_row in enumerate(reader, start=2):
-        if all((v or "").strip() == "" for v in raw_row.values()):
+        # `csv.DictReader`'s default restkey (`None`) collects any values
+        # beyond the header's own column count into a *list* under that
+        # key — included in `raw_row.values()`, so the blank-row check
+        # below must never iterate it directly: `.strip()` on a list
+        # raises `AttributeError`, uncaught by the router (only
+        # `CsvImportError` is handled there), turning one malformed row
+        # into a 500 instead of a reported row error.
+        overflow = raw_row.get(None)
+        canonical_row = {stripped: raw_row.get(raw) for raw, stripped in raw_to_stripped.items()}
+
+        if overflow:
+            total += 1
+            if total > MAX_CSV_ROWS:
+                raise CsvImportError(f"CSV exceeds {MAX_CSV_ROWS} rows")
+            errors.append(
+                {
+                    "row": line_number,
+                    "message": f"row has {len(overflow)} more value(s) than the header has columns",
+                }
+            )
+            continue
+
+        if all((v or "").strip() == "" for v in canonical_row.values()):
             continue  # skip blank lines
         total += 1
         if total > MAX_CSV_ROWS:
             raise CsvImportError(f"CSV exceeds {MAX_CSV_ROWS} rows")
         try:
             data = {
-                COLUMN_MAP[header]: (raw_row.get(header) or "").strip()
-                for header in headers
+                COLUMN_MAP[header]: (canonical_row.get(header) or "").strip()
+                for header in stripped_names
                 if header in COLUMN_MAP
             }
             data = {k: v for k, v in data.items() if v != ""}

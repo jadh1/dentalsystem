@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(GitHub #191): three CSV import defects. A repeated header name (e.g.
+  `category,amount,amount,expense_date`) silently kept only the last column's value —
+  `csv.DictReader` collapses identical header strings into one dict key — with no validation
+  error at all; now rejected outright as a whole-file error listing the duplicate name(s). A
+  header with leading/trailing whitespace (`" amount"`) passed the required-column check
+  (stripped for that comparison) but then failed the per-row value lookup (done against the
+  *unstripped* key), silently reading as missing; row values are now looked up via a raw→stripped
+  pairing built once from the real header row, so padding no longer matters. A row with more
+  values than the header has columns landed in `DictReader`'s overflow list under a `None`
+  restkey — the blank-row check iterated `raw_row.values()` directly, including that list, and
+  called `.strip()` on it, raising an uncaught `AttributeError` (`expenses/router.py` only catches
+  `CsvImportError`) that 500'd instead of reporting a row error; now detected and reported as a
+  normal per-row validation error. Tests: `tests/modules/expenses/test_expenses_csv.py` (4 new
+  cases: duplicate header, padded-header duplicate, padded-header value readable, overflow row).
+
 - fix(FIN-09, financial architecture program F1): `delete_expense` hard-deleted
   the row — rent, salaries and other fixed-cost history, exactly the data a
   clinic most needs for audit/accounting, was unrecoverable after one

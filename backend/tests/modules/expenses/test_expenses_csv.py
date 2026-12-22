@@ -53,6 +53,45 @@ def test_validate_sniffs_semicolon_and_spanish_dates() -> None:
     assert valid[0].amount == Decimal("1200.50")
 
 
+def test_validate_rejects_duplicate_header_instead_of_silently_picking_one() -> None:
+    """GitHub #191: a repeated 'amount' column must never silently keep
+    only the last one's value — reject the whole file instead."""
+    csv_text = b"category,amount,amount,expense_date\nrent,1200,12,2026-12-01\n"
+    with pytest.raises(CsvImportError, match="duplicate column header"):
+        validate_expense_csv(csv_text)
+
+
+def test_validate_rejects_padded_header_name_duplicate_too() -> None:
+    """A header and its own padded variant normalize to the same
+    canonical name — equally ambiguous, equally rejected."""
+    csv_text = b"category,amount, amount ,expense_date\nrent,1200,12,2026-12-01\n"
+    with pytest.raises(CsvImportError, match="duplicate column header"):
+        validate_expense_csv(csv_text)
+
+
+def test_validate_reads_padded_header_value_correctly() -> None:
+    """GitHub #191: a space-padded header (' amount') must still resolve
+    its row value, not silently read as missing."""
+    csv_text = b"category, amount ,expense_date\nrent,100.00,2026-08-01\n"
+    valid, errors, total = validate_expense_csv(csv_text)
+    assert total == 1
+    assert errors == []
+    assert len(valid) == 1
+    assert valid[0].amount == Decimal("100.00")
+
+
+def test_validate_reports_overflow_row_as_a_row_error_not_a_crash() -> None:
+    """GitHub #191: a row with more values than the header has columns
+    must report a row-level error, never raise AttributeError."""
+    csv_text = b"category,amount,expense_date\nrent,100.00,2026-08-01,extra,extra2\n"
+    valid, errors, total = validate_expense_csv(csv_text)
+    assert total == 1
+    assert valid == []
+    assert len(errors) == 1
+    assert errors[0]["row"] == 2
+    assert "more value" in errors[0]["message"]
+
+
 @pytest.mark.asyncio
 async def test_import_creates_expenses_in_clinic(
     test_clinic: Clinic, db_session: AsyncSession
