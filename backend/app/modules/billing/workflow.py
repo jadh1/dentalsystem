@@ -110,6 +110,78 @@ class InvoiceWorkflowService:
             )
 
     @staticmethod
+    async def assert_credit_note_quantities_within_line_caps(
+        db: AsyncSession, credit_note: Invoice
+    ) -> None:
+        """GitHub #180 follow-up: re-check the per-original-line quantity cap
+        at ISSUE time, not just at the moment the credit note is first
+        created.
+
+        `create_credit_note` enforces this cap once, at creation
+        (`already_credited_qty`), but nothing re-validated it afterward —
+        a draft's line quantity can be grown through the generic
+        item-update endpoint with no check at all. `assert_within_
+        creditable` (the invoice-wide monetary cap) doesn't help either on
+        a multi-line invoice: crediting too many units of one cheap line
+        can still sit comfortably under the whole invoice's total. Example:
+        a $10 line (qty 1) and a $90 line (qty 1) on a $100 invoice;
+        growing a credit-note line for the $10 item to quantity 2 is only
+        $20 credited, well under $100, even though no such second unit was
+        ever sold.
+
+        Checked at the same point `assert_within_creditable` already is —
+        issue time, not at every draft edit — so a draft can still be
+        edited freely in between; only issuing commits it, matching that
+        cap's own timing exactly.
+
+        Legacy pre-#180 lines with no ``credit_for_item_id`` are skipped,
+        same documented exemption the creation-time check already carries.
+        """
+        own_by_original: dict[UUID, int] = {}
+        for credit_item in credit_note.items:
+            if credit_item.credit_for_item_id is not None:
+                own_by_original[credit_item.credit_for_item_id] = (
+                    own_by_original.get(credit_item.credit_for_item_id, 0) + credit_item.quantity
+                )
+        if not own_by_original:
+            return
+
+        other_rows = (
+            await db.execute(
+                select(InvoiceItem.credit_for_item_id, func.sum(InvoiceItem.quantity))
+                .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+                .where(
+                    Invoice.credit_note_for_id == credit_note.credit_note_for_id,
+                    Invoice.id != credit_note.id,
+                    Invoice.status.notin_(("voided", "cancelled")),
+                    Invoice.deleted_at.is_(None),
+                    InvoiceItem.credit_for_item_id.in_(own_by_original.keys()),
+                )
+                .group_by(InvoiceItem.credit_for_item_id)
+            )
+        ).all()
+        already_by_others: dict[UUID, int] = {row[0]: int(row[1]) for row in other_rows}
+
+        original_rows = (
+            await db.execute(
+                select(InvoiceItem.id, InvoiceItem.quantity).where(
+                    InvoiceItem.id.in_(own_by_original.keys())
+                )
+            )
+        ).all()
+        original_quantity: dict[UUID, int] = {row[0]: row[1] for row in original_rows}
+
+        for original_id, own_qty in own_by_original.items():
+            already = already_by_others.get(original_id, 0)
+            cap = original_quantity[original_id]
+            if already + own_qty > cap:
+                raise InvoiceWorkflowError(
+                    f"This credit note credits {own_qty} unit(s) of item {original_id}; "
+                    f"combined with {already} already credited by other active credit "
+                    f"notes, that exceeds the original line's own quantity ({cap})"
+                )
+
+    @staticmethod
     async def issue_invoice(
         db: AsyncSession,
         invoice: Invoice,
@@ -206,6 +278,7 @@ class InvoiceWorkflowService:
 
         if invoice.credit_note_for_id is not None:
             await InvoiceWorkflowService.assert_within_creditable(db, invoice)
+            await InvoiceWorkflowService.assert_credit_note_quantities_within_line_caps(db, invoice)
 
         # Assign invoice number if not already assigned (drafts don't have numbers)
         if invoice.invoice_number is None:

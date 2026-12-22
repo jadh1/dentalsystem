@@ -901,9 +901,12 @@ class InvoiceItemService:
         # — see `InvoiceWorkflowService.create_credit_note`), never
         # freely editable through this generic path. Quantity edits stay
         # allowed — growing/shrinking a draft credit note's selected
-        # quantity within the original line's own cap is an existing,
-        # tested flow (`test_issue_refuses_a_draft_grown_past_the_
-        # remaining_amount`); only price/discount mutation is blocked.
+        # quantity is checked against its own original line's cap at
+        # ISSUE time (GitHub #180 follow-up,
+        # `assert_credit_note_quantities_within_line_caps`), the same
+        # timing `assert_within_creditable`'s aggregate monetary cap
+        # already uses — a draft may be edited freely in between; only
+        # issuing commits it.
         if invoice.credit_note_for_id is not None and (
             ("unit_price" in data and data["unit_price"] is not None)
             or "discount_type" in data

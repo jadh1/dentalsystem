@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- fix(GitHub #180 follow-up): the per-original-line credited-quantity cap was only ever enforced
+  at the moment a credit note is *created* (`InvoiceWorkflowService.create_credit_note`'s
+  `already_credited_qty`) — nothing re-validated it if an existing draft's line quantity was
+  grown afterward via the generic item-update endpoint. On a multi-line invoice, the invoice-wide
+  monetary cap (`assert_within_creditable`) couldn't catch this either: crediting too many units
+  of one cheap line can still fit comfortably under the whole invoice's total (e.g. a $10 line
+  bought at quantity 1 and a $90 line at quantity 1 on a $100 invoice — growing a credit note's
+  $10 line to quantity 2 is only $20 credited, well under $100, despite crediting a unit that was
+  never sold). New `InvoiceWorkflowService.assert_credit_note_quantities_within_line_caps`,
+  checked at issue time alongside `assert_within_creditable` (same timing — a draft can still be
+  edited freely; only issuing commits it). Found via an independent audit (not by this session) of
+  the existing #180 regression test, which only ever exercised a single-line invoice and so could
+  not distinguish "the per-line cap caught this" from "the aggregate cap happened to catch this
+  too." New regression test confirmed failing against the pre-fix code (real HTTP reproduction,
+  not inspection) before the fix, passing after. Full `tests/modules/billing/` suite: 130 passed.
+
 - test(QA-60 #383): the matrix's required-proof scenario for this module — "invoice totals
   after a partial refund, and the real notification outcome" — had no single test covering both
   halves. `test_credit_note_cap.py`/`test_credit_note_settlement.py` covered the settlement math
