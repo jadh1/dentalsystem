@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(GitHub #171): `record_mixed_currency_checkout` had no batch-level idempotency — only
+  the single-payment `idempotency_key` (#365) existed, so a lost-response retry of a whole
+  mixed-currency checkout (e.g. $50 cash + 4,000,000 LBP cash) could record the entire batch
+  twice. `MixedCurrencyCheckoutCreate.idempotency_key` now derives one deterministic key per
+  portion (`f"{key}:{i}"`), reusing `record_payment`'s existing per-payment dedup (including its
+  concurrent-retry savepoint arbitration) for the actual write-path safety, plus an explicit
+  upfront fingerprint check that rejects a reused key whose payload (patient/portions) changed
+  instead of silently replaying the wrong amounts. Tests:
+  `tests/modules/payments/test_currency_selection.py` (sequential retry, changed-payload
+  rejection, distinct-key independence, simulated concurrent race).
 - fix(CI tenant-scope guard): `reserve_payment_amount`'s self-lock query
   (`select(Payment.id).where(Payment.id == payment.id).with_for_update()`) had no `clinic_id`
   filter, tripping `test_tenant_scope_convention.py`'s structural guard. Added a required

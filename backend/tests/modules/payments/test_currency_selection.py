@@ -101,6 +101,7 @@ async def _setup(
     return {
         "headers": _headers(user),
         "clinic_id": str(clinic.id),
+        "user_id": str(user.id),
         "patient_id": str(patient.id),
     }
 
@@ -341,15 +342,20 @@ async def test_mixed_currency_checkout_worked_example(
     assert Decimal(lbp_leg["fx_rate_applied"]) == Decimal("100000.000000")
 
 
-async def _checkout(client: AsyncClient, ctx: dict, portions: list[dict]) -> dict:
+async def _checkout(
+    client: AsyncClient, ctx: dict, portions: list[dict], *, idempotency_key: str | None = None
+) -> dict:
+    body = {
+        "patient_id": ctx["patient_id"],
+        "payment_date": "2026-12-17",
+        "portions": portions,
+    }
+    if idempotency_key is not None:
+        body["idempotency_key"] = idempotency_key
     return await client.post(
         f"/api/v1/payments/checkout?clinic_id={ctx['clinic_id']}",
         headers=ctx["headers"],
-        json={
-            "patient_id": ctx["patient_id"],
-            "payment_date": "2026-12-17",
-            "portions": portions,
-        },
+        json=body,
     )
 
 
@@ -527,6 +533,167 @@ async def test_mixed_currency_checkout_rejects_a_remainder_beyond_tolerance(
         ],
     )
     assert resp.status_code == 422, resp.text
+
+
+# ------------------------------------------- checkout idempotency
+# ------------------------------------------- (GitHub #171, DF-170)
+#
+# A lost response on a mixed-currency checkout retry must never record the
+# batch twice — the per-payment `idempotency_key` (#365) only covers one
+# `record_payment` call, so this endpoint had no batch-level equivalent at
+# all. `record_mixed_currency_checkout` now derives one key per portion
+# from the caller's `idempotency_key` and reuses the existing per-payment
+# dedup machinery, plus an explicit upfront fingerprint check.
+
+_CHECKOUT_PORTIONS = [
+    {
+        "amount": "50.00",
+        "currency": "USD",
+        "method": "cash",
+        "allocations": [{"target_type": "on_account", "amount": "50.00"}],
+    },
+    {
+        "amount": "4000000",
+        "currency": "LBP",
+        "method": "cash",
+        "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+    },
+]
+
+
+async def test_checkout_idempotency_key_sequential_retry_returns_same_batch(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """A retried POST with the same key and the same payload must return
+    the original batch untouched — not a second one."""
+    ctx = await _setup(db_session)
+    first = await _checkout(client, ctx, _CHECKOUT_PORTIONS, idempotency_key="co-0001")
+    assert first.status_code == 201, first.text
+    first_data = first.json()["data"]
+
+    second = await _checkout(client, ctx, _CHECKOUT_PORTIONS, idempotency_key="co-0001")
+    assert second.status_code == 201, second.text
+    second_data = second.json()["data"]
+
+    assert second_data["collection_batch_id"] == first_data["collection_batch_id"]
+    assert {p["id"] for p in second_data["payments"]} == {p["id"] for p in first_data["payments"]}
+
+    from app.modules.payments.models import Payment
+
+    rows = (
+        (await db_session.execute(select(Payment).where(Payment.clinic_id == ctx["clinic_id"])))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2, "retry must not create a second batch of payments"
+
+
+async def test_checkout_idempotency_key_changed_payload_is_rejected(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Reusing a key with a different amount must be rejected, not
+    silently returned as if it matched the original checkout."""
+    ctx = await _setup(db_session)
+    first = await _checkout(client, ctx, _CHECKOUT_PORTIONS, idempotency_key="co-0002")
+    assert first.status_code == 201, first.text
+
+    changed_portions = [
+        {**_CHECKOUT_PORTIONS[0], "amount": "75.00", "allocations": [
+            {"target_type": "on_account", "amount": "75.00"}
+        ]},
+        _CHECKOUT_PORTIONS[1],
+    ]
+    second = await _checkout(client, ctx, changed_portions, idempotency_key="co-0002")
+    assert second.status_code == 422, second.text
+    assert "idempotency_key" in second.text
+
+    from app.modules.payments.models import Payment
+
+    rows = (
+        (await db_session.execute(select(Payment).where(Payment.clinic_id == ctx["clinic_id"])))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2, "the rejected retry must not mutate the original batch"
+    assert {r.amount for r in rows} == {Decimal("50.00"), Decimal("4000000")}
+
+
+async def test_checkout_distinct_keys_are_two_independent_batches(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Two genuinely distinct checkouts (different keys) for the same
+    patient/amounts must both be recorded — the key scopes retries, it
+    must never suppress an intentional second, identical purchase."""
+    ctx = await _setup(db_session)
+    first = await _checkout(client, ctx, _CHECKOUT_PORTIONS, idempotency_key="co-0003a")
+    second = await _checkout(client, ctx, _CHECKOUT_PORTIONS, idempotency_key="co-0003b")
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+    assert (
+        first.json()["data"]["collection_batch_id"]
+        != second.json()["data"]["collection_batch_id"]
+    )
+
+    from app.modules.payments.models import Payment
+
+    rows = (
+        (await db_session.execute(select(Payment).where(Payment.clinic_id == ctx["clinic_id"])))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 4
+
+
+async def test_checkout_idempotency_key_concurrent_race_converges_on_one_batch(
+    db_session: AsyncSession, client: AsyncClient, monkeypatch
+) -> None:
+    """Two simultaneous requests sharing a key (lost-response retry fired
+    before the first response came back) must converge on one batch, not
+    create two — mirrors test_idempotency_key_concurrent_race_adopts_
+    winner's single-payment proof, through the checkout wrapper."""
+    from sqlalchemy import text as sa_text
+
+    from app.modules.payments import workflow as wf
+
+    ctx = await _setup(db_session)
+    original = wf._validate_allocations_for_clinic
+    injected = {"done": False}
+
+    async def validate_then_race(db, clinic_id, allocations):
+        await original(db, clinic_id, allocations)
+        if not injected["done"]:
+            injected["done"] = True
+            # Simulate a concurrent duplicate checkout that already won the
+            # first portion's row by the time ours reaches the INSERT.
+            await db.execute(
+                sa_text(
+                    "INSERT INTO payments (id, clinic_id, patient_id, amount, currency, "
+                    " base_currency_equivalent, collection_batch_id, method, payment_date, "
+                    " recorded_by, idempotency_key, created_at, updated_at) "
+                    "VALUES (gen_random_uuid(), :clinic, :patient, 50.00, 'USD', 50.00, "
+                    " gen_random_uuid(), 'cash', CURRENT_DATE, :user, 'co-race:0', now(), now())"
+                ),
+                {
+                    "clinic": ctx["clinic_id"],
+                    "patient": ctx["patient_id"],
+                    "user": ctx["user_id"],
+                },
+            )
+
+    monkeypatch.setattr(wf, "_validate_allocations_for_clinic", validate_then_race)
+    resp = await _checkout(client, ctx, _CHECKOUT_PORTIONS, idempotency_key="co-race")
+    assert resp.status_code == 201, resp.text
+
+    from app.modules.payments.models import Payment
+
+    rows = (
+        (await db_session.execute(select(Payment).where(Payment.clinic_id == ctx["clinic_id"])))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2, "the race must converge on one batch, not create a duplicate"
+    usd_row = next(r for r in rows if r.currency == "USD")
+    assert usd_row.idempotency_key == "co-race:0"
 
 
 # ------------------------------------------- three-decimal currencies

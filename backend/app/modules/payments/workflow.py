@@ -691,6 +691,7 @@ async def record_mixed_currency_checkout(
     reference: str | None = None,
     notes: str | None = None,
     context: dict | None = None,
+    idempotency_key: str | None = None,
 ) -> list[Payment]:
     """§11 (financial architecture program F4): one Collect Payment action
     spanning more than one currency/method portion — e.g. $50 USD cash +
@@ -712,9 +713,63 @@ async def record_mixed_currency_checkout(
     equivalent actually collected — a portion can be currency-exact on
     its own while the sum still carries a small aggregate remainder from
     an exchange rate that doesn't divide evenly.
+
+    ``idempotency_key`` (GitHub #171): the per-payment key (#365) only
+    covers a single ``record_payment`` call — this endpoint previously had
+    no batch-level equivalent, so a lost-response retry of a whole checkout
+    (e.g. $50 cash + 4,000,000 LBP cash) could record the entire batch
+    twice. When set, each portion gets a deterministic derived key
+    (``f"{idempotency_key}:{i}"``) so the existing per-payment idempotency
+    machinery in ``record_payment`` (including its concurrent-retry
+    savepoint arbitration) does the actual dedup work — this function only
+    adds the batch-level replay/fingerprint check below. A full match on
+    every derived key short-circuits the whole function and returns the
+    original payments, in order, without writing anything; the retry must
+    describe the identical patient/portions or it's rejected as a changed
+    payload rather than silently returned.
     """
     if not portions:
         raise PaymentWorkflowError("At least one portion required")
+
+    derived_keys: list[str] | None = None
+    if idempotency_key:
+        derived_keys = [f"{idempotency_key}:{i}" for i in range(len(portions))]
+        existing_by_key = {
+            p.idempotency_key: p
+            for p in (
+                await db.execute(
+                    select(Payment).where(
+                        Payment.clinic_id == clinic_id,
+                        Payment.idempotency_key.in_(derived_keys),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        if existing_by_key:
+            if len(existing_by_key) != len(portions):
+                # A prior checkout under this key covered a different
+                # number of portions, or a concurrent request is still
+                # mid-flight in another transaction. Either way this is
+                # not a clean replay — never guess which rows to return.
+                raise PaymentWorkflowError(
+                    "idempotency_key already used for a different checkout payload"
+                )
+            replay: list[Payment] = []
+            for i, portion in enumerate(portions):
+                existing = existing_by_key[derived_keys[i]]
+                if (
+                    existing.patient_id != patient_id
+                    or existing.currency != portion["currency"]
+                    or existing.method != portion["method"]
+                    or Decimal(str(existing.amount)) != Decimal(str(portion["amount"]))
+                ):
+                    raise PaymentWorkflowError(
+                        "idempotency_key already used for a different checkout payload"
+                    )
+                replay.append(existing)
+            return replay
 
     base_currency = (
         (await organization_currency_pair(db, organization_id))[0]
@@ -766,7 +821,7 @@ async def record_mixed_currency_checkout(
 
     batch_id = uuid4()
     created: list[Payment] = []
-    for portion, base_equivalent, fx_rate_applied in resolved:
+    for i, (portion, base_equivalent, fx_rate_applied) in enumerate(resolved):
         payment = await record_payment(
             db,
             clinic_id=clinic_id,
@@ -783,6 +838,7 @@ async def record_mixed_currency_checkout(
             base_currency_equivalent=base_equivalent,
             fx_rate_applied=fx_rate_applied,
             collection_batch_id=batch_id,
+            idempotency_key=derived_keys[i] if derived_keys else None,
         )
         created.append(payment)
     return created

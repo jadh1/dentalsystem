@@ -199,6 +199,7 @@ async def create_mixed_currency_checkout(
             portions=[
                 {**p.model_dump(), "payment_date": payload.payment_date} for p in payload.portions
             ],
+            idempotency_key=payload.idempotency_key,
         )
     except PaymentWorkflowError as exc:
         raise _bad_request(exc)

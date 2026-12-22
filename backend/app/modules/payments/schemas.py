@@ -209,6 +209,11 @@ class MixedCurrencyCheckoutCreate(BaseModel):
     patient_id: UUID
     portions: list[CheckoutPortionCreate] = Field(min_length=2)
     payment_date: date = Field(default_factory=date.today)
+    # Retry-safe checkout (GitHub #171): same key => the original batch of
+    # payments is returned. Capped shorter than PaymentCreate.idempotency_key
+    # (100) to leave room for the per-portion ":{i}" suffix derived in
+    # workflow.record_mixed_currency_checkout.
+    idempotency_key: str | None = Field(default=None, max_length=90)
 
 
 class MixedCurrencyCheckoutResponse(BaseModel):
