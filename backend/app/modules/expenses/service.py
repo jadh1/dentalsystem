@@ -7,10 +7,16 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import Expense
 from .schemas import ExpenseCreate, ExpenseMonthlyTotal, ExpenseUpdate
+
+
+class ExpenseImportConflictError(ValueError):
+    """GitHub #192: the caller's idempotency_key was already used for an
+    import whose rows don't match this one. Maps to 409 in the router."""
 
 
 class ExpenseService:
@@ -40,6 +46,8 @@ class ExpenseService:
         clinic_id: UUID,
         rows: list[ExpenseCreate],
         created_by: UUID | None,
+        *,
+        idempotency_key: str | None = None,
     ) -> list[Expense]:
         """Create many expenses with a single flush (all-or-nothing).
 
@@ -47,7 +55,54 @@ class ExpenseService:
         single-create endpoint), this flushes only — the request
         transaction commits, so a mid-import failure rolls everything
         back instead of partially persisting.
+
+        GitHub #192: ``idempotency_key`` makes a lost-response retry of
+        the whole import safe. Each row gets a derived key
+        (``f"{idempotency_key}:{i}"``, same shape as the mixed-currency
+        checkout fix, #171) so a concurrent duplicate commit resolves
+        via the partial unique index rather than a plain race. A full
+        match on every derived key replays the original rows (verified
+        against this call's own content first); a *partial* match —
+        a different row count, e.g. a corrected resubmission reusing
+        the same key — is rejected rather than guessed at: the caller
+        must use a new key for a genuinely different file.
         """
+        derived_keys: list[str] | None = None
+        if idempotency_key:
+            derived_keys = [f"{idempotency_key}:{i}" for i in range(len(rows))]
+            existing_by_key = {
+                e.idempotency_key: e
+                for e in (
+                    await db.execute(
+                        select(Expense).where(
+                            Expense.clinic_id == clinic_id,
+                            Expense.idempotency_key.in_(derived_keys),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            }
+            if existing_by_key:
+                if len(existing_by_key) != len(rows):
+                    raise ExpenseImportConflictError(
+                        "idempotency_key already used for a different import"
+                    )
+                replay: list[Expense] = []
+                for i, row in enumerate(rows):
+                    existing = existing_by_key[derived_keys[i]]
+                    if (
+                        existing.category != row.category
+                        or existing.amount != row.amount
+                        or existing.expense_date != row.expense_date
+                        or (existing.description or None) != (row.description or None)
+                    ):
+                        raise ExpenseImportConflictError(
+                            "idempotency_key already used for a different import"
+                        )
+                    replay.append(existing)
+                return replay
+
         expenses = [
             Expense(
                 clinic_id=clinic_id,
@@ -56,11 +111,38 @@ class ExpenseService:
                 expense_date=row.expense_date,
                 description=row.description,
                 created_by=created_by,
+                idempotency_key=derived_keys[i] if derived_keys else None,
             )
-            for row in rows
+            for i, row in enumerate(rows)
         ]
-        db.add_all(expenses)
-        await db.flush()
+        if idempotency_key:
+            # Two concurrent identical commits both miss the pre-check
+            # above; the partial unique index arbitrates. Savepoint so
+            # the loser's failed bulk INSERT doesn't poison the caller's
+            # transaction, then adopt the winner's rows — same shape as
+            # payments.record_payment's own idempotency_key handling.
+            try:
+                async with db.begin_nested():
+                    db.add_all(expenses)
+                    await db.flush()
+            except IntegrityError:
+                winner_by_key = {
+                    e.idempotency_key: e
+                    for e in (
+                        await db.execute(
+                            select(Expense).where(
+                                Expense.clinic_id == clinic_id,
+                                Expense.idempotency_key.in_(derived_keys),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                }
+                return [winner_by_key[k] for k in derived_keys]
+        else:
+            db.add_all(expenses)
+            await db.flush()
         for expense in expenses:
             await db.refresh(expense)
         return expenses

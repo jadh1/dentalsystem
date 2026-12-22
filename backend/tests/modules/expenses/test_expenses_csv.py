@@ -156,3 +156,91 @@ async def test_oversize_upload_422s_not_500s(
         headers=auth_headers,
     )
     assert response.status_code == 422
+
+
+# --------------------------------------------------------------- GitHub #192
+# A lost-response retry of a commit must never duplicate the import — and
+# must not silently apply a changed file under the same key either.
+
+
+@pytest.mark.asyncio
+async def test_commit_sequential_retry_with_same_key_is_idempotent(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, db_session: AsyncSession
+) -> None:
+    first = await client.post(
+        "/api/v1/expenses/import.csv?dry_run=false&idempotency_key=imp-0001",
+        files={"file": ("expenses.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["data"]["created"] == 2
+
+    second = await client.post(
+        "/api/v1/expenses/import.csv?dry_run=false&idempotency_key=imp-0001",
+        files={"file": ("expenses.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["created"] == 2
+
+    rows = (
+        await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id))
+    ).scalars().all()
+    assert len(rows) == 2, "the retry must not create a second batch"
+
+
+@pytest.mark.asyncio
+async def test_commit_same_key_different_content_is_rejected(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, db_session: AsyncSession
+) -> None:
+    first = await client.post(
+        "/api/v1/expenses/import.csv?dry_run=false&idempotency_key=imp-0002",
+        files={"file": ("expenses.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert first.status_code == 200, first.text
+
+    changed_csv = (
+        "category,amount,expense_date,description\n"
+        "rent,1500.00,2026-08-01,August rent (corrected)\n"
+        "supplies,45.50,2026-08-03,\n"
+    )
+    second = await client.post(
+        "/api/v1/expenses/import.csv?dry_run=false&idempotency_key=imp-0002",
+        files={"file": ("expenses.csv", changed_csv.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert second.status_code == 409, second.text
+
+    rows = (
+        await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id))
+    ).scalars().all()
+    assert len(rows) == 2
+    assert {r.amount for r in rows} == {Decimal("1200.00"), Decimal("45.50")}, (
+        "the rejected retry must not have mutated the original batch"
+    )
+
+
+@pytest.mark.asyncio
+async def test_commit_distinct_keys_both_create_genuinely_separate_purchases(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, db_session: AsyncSession
+) -> None:
+    """Two intentional, identical purchases (different keys) must both
+    be recorded — the key scopes retries, never legitimate duplicates."""
+    first = await client.post(
+        "/api/v1/expenses/import.csv?dry_run=false&idempotency_key=imp-0003a",
+        files={"file": ("expenses.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    second = await client.post(
+        "/api/v1/expenses/import.csv?dry_run=false&idempotency_key=imp-0003b",
+        files={"file": ("expenses.csv", VALID_CSV.encode(), "text/csv")},
+        headers=auth_headers,
+    )
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+
+    rows = (
+        await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id))
+    ).scalars().all()
+    assert len(rows) == 4

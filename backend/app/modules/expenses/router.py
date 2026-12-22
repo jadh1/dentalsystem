@@ -19,7 +19,7 @@ from .schemas import (
     ExpenseResponse,
     ExpenseUpdate,
 )
-from .service import ExpenseService
+from .service import ExpenseImportConflictError, ExpenseService
 
 router = APIRouter()
 
@@ -79,9 +79,16 @@ async def import_expenses_csv(
     _: Annotated[None, Depends(require_permission("expenses.write"))],
     db: Annotated[AsyncSession, Depends(get_db)],
     dry_run: bool = Query(default=True),
+    idempotency_key: str | None = Query(default=None, max_length=90),
 ) -> ApiResponse[ExpenseImportReport]:
     """Import expenses from CSV. Dry-run (default) validates only; with
-    ``dry_run=false`` valid rows are created attributed to the caller."""
+    ``dry_run=false`` valid rows are created attributed to the caller.
+
+    ``idempotency_key`` (GitHub #192): a retried commit with the same key
+    and the same file returns the original rows unchanged; the same key
+    with different content is rejected (409) rather than silently
+    applied — a genuinely corrected resubmission needs a new key.
+    """
     try:
         content = await read_upload_limited(file)
         valid, errors, total = validate_expense_csv(content)
@@ -89,7 +96,12 @@ async def import_expenses_csv(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
     created = 0
     if not dry_run and valid:
-        expenses = await import_expenses(db, ctx.clinic_id, ctx.user_id, valid)
+        try:
+            expenses = await import_expenses(
+                db, ctx.clinic_id, ctx.user_id, valid, idempotency_key=idempotency_key
+            )
+        except ExpenseImportConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
         created = len(expenses)
     return ApiResponse(
         data=ExpenseImportReport(total=total, valid=len(valid), created=created, errors=errors)

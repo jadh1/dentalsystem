@@ -169,7 +169,14 @@ def validate_expense_csv(content: bytes) -> tuple[list[ExpenseCreate], list[dict
 
 
 async def import_expenses(
-    db: AsyncSession, clinic_id: UUID, user_id: UUID | None, rows: list[ExpenseCreate]
+    db: AsyncSession,
+    clinic_id: UUID,
+    user_id: UUID | None,
+    rows: list[ExpenseCreate],
+    *,
+    idempotency_key: str | None = None,
 ) -> list[Expense]:
     """Persist validated rows via bulk create (all-or-nothing)."""
-    return await ExpenseService.bulk_create(db, clinic_id, rows, user_id)
+    return await ExpenseService.bulk_create(
+        db, clinic_id, rows, user_id, idempotency_key=idempotency_key
+    )

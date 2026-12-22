@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(GitHub #192): `ExpenseService.bulk_create` had no idempotency at all — a lost-response
+  retry of a CSV commit (`POST /import.csv?dry_run=false`) could create a second, independent
+  batch of `Expense` rows. New optional `idempotency_key` query param on the commit call; each
+  row gets a derived key (`f"{key}:{i}"`, same shape as payments' mixed-currency checkout fix,
+  #171), migration `exp_0004` adds the column + per-clinic partial unique index. A full match on
+  every derived key replays the original rows after verifying the content still matches
+  (category/amount/date/description); a partial match — e.g. a corrected resubmission reusing
+  the same key — is rejected (409) rather than guessed at. A genuine concurrent duplicate commit
+  resolves via the same `begin_nested()`-savepoint-then-reread pattern `record_payment` already
+  uses, not independently re-tested here (identical mechanism, already proven). Tests:
+  `tests/modules/expenses/test_expenses_csv.py` (sequential retry, rejected mismatch, distinct
+  keys both creating).
 - fix(GitHub #175): `ExpenseUpdate` conflated "field omitted" with "field explicitly set to
   null" — an explicit `null` for `category`/`amount`/`expense_date` (all `NOT NULL` columns)
   reached `update_expense`'s `setattr` and hit a NOT NULL violation at commit, which fell

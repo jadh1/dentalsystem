@@ -37,3 +37,8 @@ class Expense(Base, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # GitHub #192: retry-safe CSV import. A derived per-row key
+    # (f"{caller_key}:{i}"), never a raw single-create idempotency key —
+    # see ExpenseService.bulk_create. Unique per clinic via a partial
+    # index (exp_0004); NULL (every non-import create) never collides.
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), default=None)
