@@ -36,6 +36,22 @@ logger = logging.getLogger(__name__)
 FAILURE_ALERT_THROTTLE = timedelta(minutes=30)
 
 
+class NotificationNotQueuedError(RuntimeError):
+    """Raised by a transactional handler (GitHub #382) when a caller
+    explicitly requested an electronic send and nothing was actually
+    queued for it — a consent/channel skip, or no contact at all.
+
+    Deliberately a plain exception, not anything notifications-specific:
+    the publishing module (e.g. ``budget``) cannot import this module's
+    types (one-directional ``manifest.depends``, ADR 0003), so it can
+    only catch ``Exception`` around its own ``event_bus.publish(...)``
+    call and re-raise as its own domain error. Propagating any exception
+    here — this one included — rolls back the whole publisher
+    transaction (ADR 0019), undoing a status flip to "sent" that would
+    otherwise misreport a skipped attempt as a real send.
+    """
+
+
 def _has_contact(patient) -> bool:
     """A patient is reachable when they have an email OR a phone.
 
@@ -551,6 +567,19 @@ class NotificationHandlers:
         session. Nothing is sent here — the outbox tick owns the network
         I/O — so a rolled-back request queues nothing, and the rows this
         reads are the publisher's own (issue #183).
+
+        **GitHub #382: this handler must never let a skipped electronic
+        send look like a success.** ``budget.workflow.send_budget``
+        already flipped ``Budget.status`` to ``"sent"`` and wrote the
+        history entries *before* publishing this event — those writes are
+        only flushed, not committed, so raising here (instead of the
+        previous blanket ``except Exception: logger.error(...)``, which
+        silently absorbed exactly this case) rolls the *entire* publisher
+        transaction back, undoing the false "sent" status along with it.
+        Deliberately **not** wrapped in a blanket try/except any more —
+        same ADR 0019 reasoning GitHub #381 already applied to
+        ``on_invoice_sent``: a transactional handler's failures are meant
+        to propagate to the publisher, not be swallowed.
         """
         from app.modules.budget.models import Budget
         from app.modules.notifications.gateway import NotificationGateway
@@ -564,78 +593,83 @@ class NotificationHandlers:
             )
             return
 
-        try:
-            clinic_id = UUID(data["clinic_id"])
-            budget_id = UUID(data["budget_id"])
+        clinic_id = UUID(data["clinic_id"])
+        budget_id = UUID(data["budget_id"])
 
-            async with db.begin_nested():
-                # Get budget with items
-                result = await db.execute(
-                    select(Budget).where(Budget.clinic_id == clinic_id, Budget.id == budget_id)
+        async with db.begin_nested():
+            # Get budget with items
+            result = await db.execute(
+                select(Budget).where(Budget.clinic_id == clinic_id, Budget.id == budget_id)
+            )
+            budget = result.scalar_one_or_none()
+            if not budget:
+                return
+
+            # Get patient
+            result = await db.execute(
+                select(Patient).where(
+                    Patient.clinic_id == clinic_id, Patient.id == budget.patient_id
                 )
-                budget = result.scalar_one_or_none()
-                if not budget:
-                    return
-
-                # Get patient
-                result = await db.execute(
-                    select(Patient).where(
-                        Patient.clinic_id == clinic_id, Patient.id == budget.patient_id
-                    )
-                )
-                patient = result.scalar_one_or_none()
-                if not _has_contact(patient):
-                    return
-
-                # Get clinic info
-                from app.core.auth.models import Clinic
-
-                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
-                clinic = result.scalar_one_or_none()
-
-                # Get budget items
-                treatments = await budget_treatments_context(db, budget_id)
-
-                # Build context
-                context = {
-                    "patient_name": f"{patient.first_name} {patient.last_name}",
-                    "budget_number": budget.budget_number,
-                    "budget_date": budget.valid_from.isoformat(),
-                    "treatments": treatments,
-                    "subtotal": float(budget.subtotal),
-                    "discount_amount": float(budget.total_discount)
-                    if budget.total_discount
-                    else None,
-                    "total": float(budget.total),
-                    "validity_days": (budget.valid_until - budget.valid_from).days
-                    if budget.valid_until
-                    else None,
-                    "notes": budget.patient_notes,
-                    "custom_message": data.get("custom_message"),
-                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
-                    "clinic_phone": clinic.phone if clinic else None,
-                    # Public quote link — the WhatsApp HSM carries this
-                    # instead of the HTML treatments table.
-                    "public_url": _public_budget_url(budget.public_token),
-                }
-
-                # Staff explicitly picked the channel on the send modal, so
-                # steer resolution to exactly that channel (no fallback) and
-                # bypass the auto_send gate — this is a manual send.
-                # ``do_not_contact`` still hard-blocks inside the gateway.
-                await NotificationGateway.enqueue(
-                    db=db,
-                    clinic_id=clinic_id,
-                    notification_type="budget_sent",
-                    context=context,
-                    patient_id=patient.id,
-                    channels=[send_method],
-                    force_send=True,
-                    triggered_by_event="budget.sent",
+            )
+            patient = result.scalar_one_or_none()
+            if not _has_contact(patient):
+                raise NotificationNotQueuedError(
+                    f"Cannot send budget by {send_method}: patient has no contact information"
                 )
 
-        except Exception as e:
-            logger.error(f"Error handling budget.sent: {e}", exc_info=True)
+            # Get clinic info
+            from app.core.auth.models import Clinic
+
+            result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+            clinic = result.scalar_one_or_none()
+
+            # Get budget items
+            treatments = await budget_treatments_context(db, budget_id)
+
+            # Build context
+            context = {
+                "patient_name": f"{patient.first_name} {patient.last_name}",
+                "budget_number": budget.budget_number,
+                "budget_date": budget.valid_from.isoformat(),
+                "treatments": treatments,
+                "subtotal": float(budget.subtotal),
+                "discount_amount": float(budget.total_discount) if budget.total_discount else None,
+                "total": float(budget.total),
+                "validity_days": (budget.valid_until - budget.valid_from).days
+                if budget.valid_until
+                else None,
+                "notes": budget.patient_notes,
+                "custom_message": data.get("custom_message"),
+                "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                "clinic_phone": clinic.phone if clinic else None,
+                # Public quote link — the WhatsApp HSM carries this
+                # instead of the HTML treatments table.
+                "public_url": _public_budget_url(budget.public_token),
+            }
+
+            # Staff explicitly picked the channel on the send modal, so
+            # steer resolution to exactly that channel (no fallback) and
+            # bypass the auto_send gate — this is a manual send.
+            # ``do_not_contact`` still hard-blocks inside the gateway.
+            queued = await NotificationGateway.enqueue(
+                db=db,
+                clinic_id=clinic_id,
+                notification_type="budget_sent",
+                context=context,
+                patient_id=patient.id,
+                channels=[send_method],
+                force_send=True,
+                triggered_by_event="budget.sent",
+            )
+            # GitHub #382: ``enqueue`` returning a "skipped" row (consent
+            # block, no viable channel, a rate limit, ...) or ``None``
+            # (an already-queued dedup no-op — can't happen here, this
+            # call passes no ``dedup_key``, but handled for completeness)
+            # both mean nothing will ever actually go out. Either must
+            # block the send, not silently report success.
+            if queued is None or queued.status == "skipped":
+                reason = queued.error_message if queued else "duplicate_suppressed"
+                raise NotificationNotQueuedError(f"Cannot send budget by {send_method}: {reason}")
 
     @staticmethod
     async def on_invoice_sent(data: dict[str, Any], *, db: AsyncSession) -> None:

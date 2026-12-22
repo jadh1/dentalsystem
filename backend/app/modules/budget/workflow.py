@@ -148,49 +148,76 @@ class BudgetWorkflowService:
             raise BudgetWorkflowError("Cannot send empty budget")
 
         previous_status = budget.status
-        budget.status = "sent"
 
-        # Add history
-        await BudgetHistoryService.add_entry(
-            db,
-            clinic_id=budget.clinic_id,
-            budget_id=budget.id,
-            action="status_changed",
-            changed_by=sent_by,
-            previous_state={"status": previous_status},
-            new_state={"status": "sent"},
-        )
+        # GitHub #382: the status flip, both history entries and the
+        # notification publish all live inside one SAVEPOINT so that a
+        # failed electronic send (notifications' transactional
+        # ``on_budget_sent`` raises when nothing was actually queued —
+        # consent block, no viable channel, a rate limit, missing
+        # contact) undoes all three together, not just the DB rows
+        # under them. Scoping this to our own SAVEPOINT — rather than
+        # relying on whatever the *caller's* session does with an
+        # uncaught exception (``get_db`` rolls back the whole session in
+        # production, but that is this function's caller's business,
+        # not something to depend on) — means a skipped attempt can
+        # never masquerade as a real send and a retry (even on a
+        # different channel) stays possible, regardless of how the
+        # surrounding request/session is wired.
+        try:
+            async with db.begin_nested():
+                budget.status = "sent"
 
-        await BudgetHistoryService.add_entry(
-            db,
-            clinic_id=budget.clinic_id,
-            budget_id=budget.id,
-            action="sent",
-            changed_by=sent_by,
-            new_state={
-                "sent_at": datetime.now(UTC).isoformat(),
-                "send_method": send_method,
-                "recipient_email": recipient_email,
-            },
-        )
+                await BudgetHistoryService.add_entry(
+                    db,
+                    clinic_id=budget.clinic_id,
+                    budget_id=budget.id,
+                    action="status_changed",
+                    changed_by=sent_by,
+                    previous_state={"status": previous_status},
+                    new_state={"status": "sent"},
+                )
 
-        await db.flush()
+                await BudgetHistoryService.add_entry(
+                    db,
+                    clinic_id=budget.clinic_id,
+                    budget_id=budget.id,
+                    action="sent",
+                    changed_by=sent_by,
+                    new_state={
+                        "sent_at": datetime.now(UTC).isoformat(),
+                        "send_method": send_method,
+                        "recipient_email": recipient_email,
+                    },
+                )
 
-        # Publish event for notifications + timeline modules
-        await event_bus.publish(
-            EventType.BUDGET_SENT,
-            {
-                "clinic_id": str(budget.clinic_id),
-                "budget_id": str(budget.id),
-                "patient_id": str(budget.patient_id),
-                "budget_number": budget.budget_number,
-                "total": str(budget.total) if budget.total is not None else None,
-                "send_method": send_method,
-                "recipient_email": recipient_email,
-                "custom_message": custom_message,
-            },
-            db=db,
-        )
+                await db.flush()
+
+                # Publish event for notifications + timeline modules.
+                # This module cannot import notifications' own exception
+                # type (one-directional ``manifest.depends`` —
+                # notifications depends on budget, never the reverse,
+                # per ADR 0003), so the only type-safe option is to catch
+                # broadly around this call and re-raise as this module's
+                # own domain error, which every existing caller (the
+                # HTTP router, the agent tool) already catches.
+                await event_bus.publish(
+                    EventType.BUDGET_SENT,
+                    {
+                        "clinic_id": str(budget.clinic_id),
+                        "budget_id": str(budget.id),
+                        "patient_id": str(budget.patient_id),
+                        "budget_number": budget.budget_number,
+                        "total": str(budget.total) if budget.total is not None else None,
+                        "send_method": send_method,
+                        "recipient_email": recipient_email,
+                        "custom_message": custom_message,
+                    },
+                    db=db,
+                )
+        except BudgetWorkflowError:
+            raise
+        except Exception as e:
+            raise BudgetWorkflowError(str(e)) from e
 
         return budget
 

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- fix(GitHub #382): `send_budget` no longer marks a budget `"sent"` when an explicit
+  email/WhatsApp attempt never actually queued anything. Before this fix, a skipped
+  electronic send (no viable channel, `do_not_contact`, a rate limit, missing contact) still
+  wrote `status="sent"` + both history entries, which also permanently blocked retrying —
+  `"sent"` has no transition back to itself, so a follow-up attempt on any channel 400'd with
+  "Cannot send budget from status 'sent'" even though nothing had ever reached the patient.
+  The status flip, both history entries and the `budget.sent` publish now share one
+  `db.begin_nested()` savepoint in `send_budget` itself (not relying on the *caller's* session
+  lifecycle — `get_db` rolls back on an uncaught exception in production, but a handler should
+  not depend on that): notifications' transactional `on_budget_sent` now raises instead of
+  silently absorbing a skip, which rolls the savepoint back, undoing the status mutation and
+  history along with it. `BudgetWorkflowError` surfaces an actionable reason (e.g.
+  `no_viable_channel`, `do_not_contact`) instead of a generic failure. See
+  `notifications/CHANGELOG.md` for the corresponding handler-side fix, including the
+  `_skip()` channel-mislabeling fix this same ticket reported ("It was labeled email, the
+  clinic preference, despite the explicit WhatsApp selection"). Tests:
+  `tests/test_budget.py::test_send_budget_accepts_whatsapp_method` (updated — the old
+  assertion that a skipped WhatsApp send legitimately returns 200/"sent" was the bug, not the
+  spec), `::test_send_budget_whatsapp_skip_leaves_budget_retryable_by_email` (proves the
+  ticket's required retry sequence: failing WhatsApp twice, then a successful email send),
+  `::test_send_budget_do_not_contact_blocks_send_and_stays_retryable`.
+
 - feat(GitHub #50, DF-49 · B10): treatment bundles can be added to a draft budget as one
   grouped unit — `POST /budgets/{id}/bundle-items` creates one ordinary `BudgetItem` per
   bundle member (reusing `BudgetItemService.create_item`'s existing snapshot logic

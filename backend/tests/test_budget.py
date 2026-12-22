@@ -660,9 +660,19 @@ async def test_send_budget_accepts_whatsapp_method(
     db_session: AsyncSession,
     budget_clinic_setup: dict,
 ):
-    """send_method=whatsapp follows the email path (issue #287 bug 5): the
-    quote is marked sent and the notifications module writes an outbox row
-    for the whatsapp send request."""
+    """send_method=whatsapp follows the email path (issue #287 bug 5) when
+    a message is actually queueable.
+
+    GitHub #382: this test environment registers no WhatsApp adapter, so
+    ``channels=["whatsapp"]`` always resolves to ``no_viable_channel`` —
+    the exact scenario the ticket reports. The budget must NOT be marked
+    sent, and no outbox row may survive the rolled-back request: this
+    used to assert 200/"sent" with a row that could legitimately be
+    "skipped" (see the ticket's own repro: "WhatsApp with no viable
+    channel returned 200, marked the budget sent... The only
+    communication was skipped"). That was the bug, not the spec — see
+    ``test_send_budget_whatsapp_skip_leaves_budget_retryable_by_email``
+    for the full retry story."""
     from sqlalchemy import select
 
     from app.modules.notifications.models import CommunicationMessage
@@ -674,8 +684,11 @@ async def test_send_budget_accepts_whatsapp_method(
         json={"send_method": "whatsapp"},
         headers=auth_headers,
     )
-    assert response.status_code == 200
-    assert response.json()["data"]["status"] == "sent"
+    assert response.status_code == 400, response.text
+    assert "no_viable_channel" in response.json()["message"]
+
+    budget = await client.get(f"/api/v1/budget/budgets/{budget_id}", headers=auth_headers)
+    assert budget.json()["data"]["status"] == "draft"
 
     rows = (
         (
@@ -689,10 +702,117 @@ async def test_send_budget_accepts_whatsapp_method(
         .scalars()
         .all()
     )
-    # Row exists: queued when a WhatsApp adapter/HSM is available, otherwise
-    # an explicit skip (no_viable_channel) — never silence.
+    # The whole request rolled back — no outbox row, skipped or
+    # otherwise, survives a failed send.
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_send_budget_whatsapp_skip_leaves_budget_retryable_by_email(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+    budget_clinic_setup: dict,
+):
+    """GitHub #382 acceptance: "Prove one successful email retry after
+    unavailable WhatsApp, no duplicates on repeat." Before the fix, the
+    first (skipped) WhatsApp attempt already flipped the budget to
+    "sent", so this exact retry sequence 400'd with "Cannot send budget
+    from status 'sent'" — staff could never actually reach the patient."""
+    from sqlalchemy import select
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    budget_id = await _create_sendable_budget(client, auth_headers, budget_clinic_setup)
+
+    # First attempt: WhatsApp has no viable channel in this test env.
+    whatsapp_attempt = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/send",
+        json={"send_method": "whatsapp"},
+        headers=auth_headers,
+    )
+    assert whatsapp_attempt.status_code == 400
+
+    # Repeating the same failing attempt must not accumulate anything.
+    whatsapp_retry = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/send",
+        json={"send_method": "whatsapp"},
+        headers=auth_headers,
+    )
+    assert whatsapp_retry.status_code == 400
+
+    # Switching to email — a genuinely viable channel — must now succeed.
+    email_attempt = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/send",
+        json={"send_method": "email"},
+        headers=auth_headers,
+    )
+    assert email_attempt.status_code == 200, email_attempt.text
+    assert email_attempt.json()["data"]["status"] == "sent"
+
+    rows = (
+        (
+            await db_session.execute(
+                select(CommunicationMessage).where(
+                    CommunicationMessage.clinic_id == UUID(budget_clinic_setup["clinic_id"]),
+                    CommunicationMessage.template_key == "budget_sent",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # Exactly the one successful email send — neither failed WhatsApp
+    # attempt left a trace behind.
     assert len(rows) == 1
-    assert rows[0].status in ("queued", "skipped")
+    assert rows[0].status == "queued"
+    assert rows[0].channel == "email"
+
+
+@pytest.mark.asyncio
+async def test_send_budget_do_not_contact_blocks_send_and_stays_retryable(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+    budget_clinic_setup: dict,
+):
+    """GitHub #382: "With do_not_contact set, both electronic methods
+    returned 200 and marked sent despite a skipped communication. No
+    outreach occurred." Consent blocking must keep working (never send),
+    but the budget must not be left falsely marked sent either — staff
+    need a clear, actionable signal, and a path to mark it sent manually
+    once they've handed it to the patient another way."""
+    from sqlalchemy import update
+
+    await db_session.execute(
+        update(Patient)
+        .where(Patient.id == UUID(budget_clinic_setup["patient_id"]))
+        .values(do_not_contact=True)
+    )
+    await db_session.commit()
+
+    budget_id = await _create_sendable_budget(client, auth_headers, budget_clinic_setup)
+
+    response = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/send",
+        json={"send_method": "email"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400, response.text
+    assert "do_not_contact" in response.json()["message"]
+
+    budget = await client.get(f"/api/v1/budget/budgets/{budget_id}", headers=auth_headers)
+    assert budget.json()["data"]["status"] == "draft"
+
+    # Staff can still hand the budget over manually — unaffected by consent,
+    # since manual delivery never queues an electronic message.
+    manual = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/send",
+        json={"send_method": "manual"},
+        headers=auth_headers,
+    )
+    assert manual.status_code == 200, manual.text
+    assert manual.json()["data"]["status"] == "sent"
 
 
 @pytest.mark.asyncio

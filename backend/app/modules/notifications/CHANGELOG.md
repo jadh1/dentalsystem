@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- fix(GitHub #382): two related defects in the budget-send path, both from the same root
+  cause — `on_budget_sent` ignored `NotificationGateway.enqueue`'s return value entirely, so
+  a skip (consent block, no viable channel, a rate limit) or a missing-contact case looked
+  identical to a real queue from the publisher's point of view. Fixed:
+  1. `on_budget_sent` now raises `NotificationNotQueuedError` (new, local to this module) when
+     `enqueue` returns `None` or a `"skipped"` row, or when the patient has no contact at all —
+     instead of the previous blanket `except Exception: logger.error(...)`, which silently
+     absorbed exactly this case. Transactional (ADR 0019): the raise propagates to
+     `budget.workflow.send_budget`, which now wraps its own status-flip + history + publish in
+     one savepoint — see `budget/CHANGELOG.md` for the full writeup of why the budget must not
+     end up `"sent"` after a skip. No longer wrapped in a blanket try/except, same ADR 0019
+     reasoning GitHub #381 already applied to `on_invoice_sent`.
+  2. `gateway._skip()` always labelled a skip with `ClinicNotificationSettings
+     .preferred_channel` ("email" by default) regardless of what the caller actually
+     requested — so an explicit `channels=["whatsapp"]` send that got skipped was logged as an
+     email attempt ("It was labeled email, the clinic preference, despite the explicit
+     WhatsApp selection"). `_skip()` now takes an optional `requested_channel`; `enqueue`
+     passes the caller's first explicitly-requested channel into every pre-resolution skip
+     call, and the specific attempted channel into the SMS/email rate-limit skips. A
+     caller-less, auto-routed send (no explicit `channels`) has no single "the" channel, so it
+     still falls back to the clinic-preference heuristic in that case only.
+  Tests: `tests/test_notifications_gateway.py::
+  test_skip_labels_the_explicitly_requested_channel_not_the_clinic_preference` (direct
+  gateway-level proof of fix 2); the budget-side end-to-end tests in `tests/test_budget.py`
+  (see `budget/CHANGELOG.md`) cover fix 1 integrated through the real event-bus path.
+
 - fix(GitHub #380): `on_credit_note_issued` now reads `data.get("currency")` (the issued
   document's own snapshot, newly added to the publisher's payload — see `billing/CHANGELOG.md`)
   and falls back to a direct `Invoice.currency` lookup by `credit_note_id` for any legacy event

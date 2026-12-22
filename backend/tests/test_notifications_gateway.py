@@ -245,6 +245,36 @@ async def test_skipped_send_is_recorded_not_retried(monkeypatch, db_session, tes
 
 
 @pytest.mark.asyncio
+async def test_skip_labels_the_explicitly_requested_channel_not_the_clinic_preference(
+    db_session, test_patient
+):
+    """GitHub #382: "It was labeled email, the clinic preference, despite
+    the explicit WhatsApp selection." ``_skip`` used to always fall back
+    to ``ClinicNotificationSettings.preferred_channel`` ("email" by
+    default) regardless of what the caller actually asked for — a caller
+    explicitly requesting WhatsApp (as a staff send does) got a skip row
+    that misreported the attempt as an email one."""
+    test_patient.do_not_contact = True
+    await db_session.commit()
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "budget_sent",
+        context={},
+        patient_id=test_patient.id,
+        channels=["whatsapp"],
+        force_send=True,
+    )
+    assert msg is not None
+    assert msg.status == "skipped"
+    assert msg.error_message == "do_not_contact"
+    # Not "email" — the clinic's default preferred_channel, and the old,
+    # wrong label.
+    assert msg.channel == "whatsapp"
+
+
+@pytest.mark.asyncio
 async def test_dedup_key_is_idempotent(db_session, test_patient):
     await _email_template(db_session, test_patient.clinic_id)
     key = f"appointment_reminder:{uuid4()}"

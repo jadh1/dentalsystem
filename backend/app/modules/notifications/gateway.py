@@ -210,6 +210,15 @@ class NotificationGateway:
 
         patient = await NotificationGateway._load_patient(db, clinic_id, patient_id)
 
+        # GitHub #382: when the caller explicitly named channel(s) (a staff
+        # send picking WhatsApp, say), every skip before resolution narrows
+        # to one channel should still be labelled with that explicit
+        # request — never silently relabelled to the clinic's unrelated
+        # preferred channel. A caller-less, auto-routed send (``channels``
+        # is ``None``) has no single "the" channel yet, so ``_skip`` falls
+        # back to its own clinic-preference heuristic in that case.
+        _requested_channel_hint = channels[0] if channels else None
+
         # Consent: do_not_contact is a hard block on every channel, even when
         # force_send is set (manual sends / agent tool never override it).
         if patient is not None and patient.do_not_contact:
@@ -222,6 +231,7 @@ class NotificationGateway:
                 "do_not_contact",
                 triggered_by_event,
                 triggered_by_user_id,
+                requested_channel=_requested_channel_hint,
             )
 
         # A per-type opt-out is the patient's own record, so like
@@ -243,6 +253,7 @@ class NotificationGateway:
                 f"patient_opted_out_of_{notification_type}",
                 triggered_by_event,
                 triggered_by_user_id,
+                requested_channel=_requested_channel_hint,
             )
 
         # Clinic-level enable / auto_send + per-patient per-type opt-in.
@@ -260,6 +271,7 @@ class NotificationGateway:
                     reason,
                     triggered_by_event,
                     triggered_by_user_id,
+                    requested_channel=_requested_channel_hint,
                 )
 
         # Locale: clinic default → patient preference override.
@@ -291,6 +303,7 @@ class NotificationGateway:
                 "no_viable_channel",
                 triggered_by_event,
                 triggered_by_user_id,
+                requested_channel=_requested_channel_hint,
             )
         channel, addr, resolved_kind, _provider_template = resolved
 
@@ -328,6 +341,7 @@ class NotificationGateway:
                     "sms_rate_limited",
                     triggered_by_event,
                     triggered_by_user_id,
+                    requested_channel=Channel.SMS.value,
                 )
             channel, addr, resolved_kind, _provider_template = resolved
 
@@ -367,6 +381,7 @@ class NotificationGateway:
                     "email_rate_limited",
                     triggered_by_event,
                     triggered_by_user_id,
+                    requested_channel=Channel.EMAIL.value,
                 )
             channel, addr, resolved_kind, _provider_template = resolved
 
@@ -1556,12 +1571,19 @@ class NotificationGateway:
         reason,
         triggered_by_event,
         triggered_by_user_id,
+        requested_channel: str | None = None,
     ) -> CommunicationMessage:
         logger.info("skip notification %s: %s", notification_type, reason)
-        # Label the skip with the clinic's preferred channel — never a
-        # hardcoded "email" when the attempt would have been WhatsApp.
-        settings = await NotificationService.get_clinic_settings(db, clinic_id)
-        channel = (settings.preferred_channel if settings else None) or "none"
+        # GitHub #382: when the caller explicitly named a channel (e.g. a
+        # staff send picking WhatsApp), the skip must be labelled with
+        # *that* channel — a caller-less, auto-routed send (no explicit
+        # ``channels``) has no single "the" channel, so only then do we
+        # fall back to the clinic's preferred one as a best-effort label.
+        if requested_channel:
+            channel = requested_channel
+        else:
+            settings = await NotificationService.get_clinic_settings(db, clinic_id)
+            channel = (settings.preferred_channel if settings else None) or "none"
         msg = CommunicationMessage(
             clinic_id=clinic_id,
             channel=channel,
