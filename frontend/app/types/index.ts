@@ -831,6 +831,78 @@ export interface TreatmentCatalogItemUpdate {
   sessions?: CatalogItemSessionInput[]
 }
 
+// Treatment bundles (GitHub #50, DF-49 · B10)
+
+export interface TreatmentBundleMember {
+  id: string
+  catalog_item_id: string
+  quantity: number
+  sequence: number
+  catalog_item: Pick<TreatmentCatalogItem, 'id' | 'internal_code' | 'names' | 'default_price' | 'default_duration_minutes' | 'is_active'>
+}
+
+export interface TreatmentBundle {
+  id: string
+  clinic_id: string
+  names: Record<string, string>
+  descriptions?: Record<string, string>
+  bundle_price: number
+  is_active: boolean
+  members: TreatmentBundleMember[]
+  created_at: string
+  updated_at: string
+}
+
+export interface TreatmentBundleMemberInput {
+  catalog_item_id: string
+  quantity: number
+  sequence?: number
+}
+
+export interface TreatmentBundleCreate {
+  names: Record<string, string>
+  descriptions?: Record<string, string>
+  bundle_price: number
+  members: TreatmentBundleMemberInput[]
+}
+
+export interface TreatmentBundleUpdate {
+  names?: Record<string, string>
+  descriptions?: Record<string, string>
+  bundle_price?: number
+  is_active?: boolean
+  members?: TreatmentBundleMemberInput[]
+}
+
+// Catalog CSV/XLSX import/export (GitHub #51, DF-50 · B11)
+
+export interface CatalogCsvRowError {
+  row: number
+  message: string
+}
+
+export interface CatalogImportReport {
+  total: number
+  to_create: number
+  to_update: number
+  created: number
+  updated: number
+  errors: CatalogCsvRowError[]
+}
+
+export interface CatalogImportLogEntry {
+  id: string
+  clinic_id: string
+  source: string
+  total_rows: number
+  created_count: number
+  updated_count: number
+  skipped_count: number
+  error_count: number
+  performed_by_user_id: string
+  created_at: string
+}
+
 /** Layered visualization rule. Each layer renders on top of the previous. */
 export interface VisualizationRuleLayer {
   layer: VisualizationLayer

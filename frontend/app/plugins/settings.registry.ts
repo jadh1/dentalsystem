@@ -195,6 +195,30 @@ export default defineNuxtPlugin(() => {
     searchKeywords: ['catalogo', 'catalog', 'tratamientos', 'treatments', 'precios', 'prices'],
     order: 10
   })
+  // GitHub #50, DF-49 · B10
+  registerSettingsPage({
+    path: 'catalog-bundles',
+    category: 'clinical',
+    labelKey: 'catalogBundles.title',
+    descriptionKey: 'catalogBundles.description',
+    icon: 'i-lucide-package',
+    permission: PERMISSIONS.admin.clinicRead,
+    to: '/settings/catalog/bundles',
+    searchKeywords: ['bundle', 'package', 'paquete', 'forfait', 'discount'],
+    order: 11
+  })
+  // GitHub #51, DF-50 · B11
+  registerSettingsPage({
+    path: 'catalog-import-export',
+    category: 'clinical',
+    labelKey: 'catalogImport.title',
+    descriptionKey: 'catalogImport.description',
+    icon: 'i-lucide-file-spreadsheet',
+    permission: PERMISSIONS.admin.clinicRead,
+    to: '/settings/catalog/import-export',
+    searchKeywords: ['import', 'export', 'csv', 'excel', 'xlsx', 'bulk'],
+    order: 12
+  })
 
   // ---- Billing (module-provided pages) ------------------------------
   registerSettingsPage({

@@ -9,6 +9,8 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from .models import (
     CatalogItemSession,
+    TreatmentBundle,
+    TreatmentBundleMember,
     TreatmentCatalogItem,
     TreatmentCategory,
     TreatmentOdontogramMapping,
@@ -421,6 +423,25 @@ class CatalogService:
         return list(items), total
 
     @staticmethod
+    async def list_items_for_export(
+        db: AsyncSession,
+        clinic_id: UUID,
+    ) -> list[TreatmentCatalogItem]:
+        """All active, non-deleted items for CSV/XLSX export (GitHub #51,
+        DF-50 · B11) — unbounded, unlike ``list_items``'s page-size-100
+        clamp."""
+        result = await db.execute(
+            select(TreatmentCatalogItem)
+            .where(
+                TreatmentCatalogItem.clinic_id == clinic_id,
+                TreatmentCatalogItem.deleted_at.is_(None),
+            )
+            .options(joinedload(TreatmentCatalogItem.category))
+            .order_by(TreatmentCatalogItem.internal_code, TreatmentCatalogItem.id)
+        )
+        return list(result.unique().scalars().all())
+
+    @staticmethod
     async def get_item(
         db: AsyncSession,
         clinic_id: UUID,
@@ -704,6 +725,221 @@ class CatalogService:
         items_by_id = {item.id: item for item in result.unique().scalars().all()}
         # Preserve the count-ordered ranking from the raw query.
         return [items_by_id[i] for i in ranked_ids if i in items_by_id]
+
+
+class BundlePriceError(ValueError):
+    """Raised when a bundle's price exceeds the live sum of its members (GitHub #50, DF-49)."""
+
+
+class BundleMemberError(ValueError):
+    """Raised when a bundle member references a missing/cross-clinic catalog item."""
+
+
+async def _resolve_bundle_members_subtotal(
+    db: AsyncSession,
+    clinic_id: UUID,
+    members_data: list[dict],
+) -> Decimal:
+    """Resolve every member's catalog item (same-clinic, not soft-deleted) and
+    return the live sum of ``default_price * quantity``.
+
+    A catalog item with no ``default_price`` contributes 0 — it never makes
+    a bundle_price validation impossible, it just can't itself be discounted
+    away from.
+    """
+    if not members_data:
+        raise BundleMemberError("A bundle must have at least one member")
+
+    item_ids = {member["catalog_item_id"] for member in members_data}
+    result = await db.execute(
+        select(TreatmentCatalogItem).where(
+            TreatmentCatalogItem.id.in_(item_ids),
+            TreatmentCatalogItem.clinic_id == clinic_id,
+            TreatmentCatalogItem.deleted_at.is_(None),
+        )
+    )
+    items_by_id = {item.id: item for item in result.scalars().all()}
+
+    subtotal = Decimal("0")
+    for member in members_data:
+        item = items_by_id.get(member["catalog_item_id"])
+        if item is None:
+            raise BundleMemberError(
+                f"Catalog item {member['catalog_item_id']} not found in this clinic"
+            )
+        if item.default_price is not None:
+            subtotal += Decimal(str(item.default_price)) * member.get("quantity", 1)
+    return subtotal
+
+
+class TreatmentBundleService:
+    """Service for treatment-bundle operations (GitHub #50, DF-49 · B10).
+
+    A bundle stores only ``bundle_price`` — never a discount. The price is
+    validated against the *live* sum of its members' current
+    ``default_price * quantity`` on every create/update, so it can never be
+    set (or silently left) above what the members themselves are worth.
+    """
+
+    @staticmethod
+    async def list_bundles(
+        db: AsyncSession,
+        clinic_id: UUID,
+        include_inactive: bool = False,
+    ) -> list[TreatmentBundle]:
+        """List bundles for a clinic."""
+        query = select(TreatmentBundle).where(
+            TreatmentBundle.clinic_id == clinic_id,
+            TreatmentBundle.deleted_at.is_(None),
+        )
+        if not include_inactive:
+            query = query.where(TreatmentBundle.is_active.is_(True))
+        query = query.options(
+            selectinload(TreatmentBundle.members).joinedload(TreatmentBundleMember.catalog_item)
+        ).order_by(TreatmentBundle.created_at)
+        result = await db.execute(query)
+        return list(result.unique().scalars().all())
+
+    @staticmethod
+    async def get_bundle(
+        db: AsyncSession,
+        clinic_id: UUID,
+        bundle_id: UUID,
+    ) -> TreatmentBundle | None:
+        """Get a bundle by ID with its members eager-loaded."""
+        result = await db.execute(
+            select(TreatmentBundle)
+            .where(
+                TreatmentBundle.id == bundle_id,
+                TreatmentBundle.clinic_id == clinic_id,
+                TreatmentBundle.deleted_at.is_(None),
+            )
+            .options(
+                selectinload(TreatmentBundle.members).joinedload(TreatmentBundleMember.catalog_item)
+            )
+        )
+        return result.unique().scalar_one_or_none()
+
+    @staticmethod
+    async def create_bundle(
+        db: AsyncSession,
+        clinic_id: UUID,
+        data: dict,
+    ) -> TreatmentBundle:
+        """Create a bundle. Raises ``BundlePriceError``/``BundleMemberError``."""
+        members_data = data.pop("members")
+        subtotal = await _resolve_bundle_members_subtotal(db, clinic_id, members_data)
+        if data["bundle_price"] > subtotal:
+            raise BundlePriceError(
+                f"Bundle price ({data['bundle_price']}) cannot exceed the sum of its "
+                f"members' prices ({subtotal})"
+            )
+
+        bundle = TreatmentBundle(clinic_id=clinic_id, **data)
+        db.add(bundle)
+        await db.flush()
+
+        for idx, member in enumerate(members_data):
+            db.add(
+                TreatmentBundleMember(
+                    bundle_id=bundle.id,
+                    catalog_item_id=member["catalog_item_id"],
+                    quantity=member.get("quantity", 1),
+                    sequence=member.get("sequence", idx),
+                )
+            )
+        await db.flush()
+        return bundle
+
+    @staticmethod
+    async def update_bundle(
+        db: AsyncSession,
+        clinic_id: UUID,
+        bundle: TreatmentBundle,
+        data: dict,
+    ) -> TreatmentBundle:
+        """Update a bundle. ``members`` semantics mirror catalog items'
+        ``sessions``: omitted key = leave membership untouched; present key
+        (list, even empty — though an empty list fails member validation) =
+        replace membership atomically. The price is re-validated against
+        whichever member set is effective after this call, using each
+        member's *current* catalog price, not a stale snapshot.
+        """
+        members_data = data.pop("members", "__not_provided__")
+        effective_members = (
+            members_data
+            if members_data != "__not_provided__"
+            else [
+                {"catalog_item_id": m.catalog_item_id, "quantity": m.quantity}
+                for m in bundle.members
+            ]
+        )
+        effective_price = data.get("bundle_price", bundle.bundle_price)
+
+        subtotal = await _resolve_bundle_members_subtotal(db, clinic_id, effective_members)
+        if effective_price > subtotal:
+            raise BundlePriceError(
+                f"Bundle price ({effective_price}) cannot exceed the sum of its "
+                f"members' prices ({subtotal})"
+            )
+
+        for key, value in data.items():
+            if value is not None:
+                setattr(bundle, key, value)
+
+        if members_data != "__not_provided__":
+            bundle.members.clear()
+            await db.flush()
+            for idx, member in enumerate(members_data):
+                bundle.members.append(
+                    TreatmentBundleMember(
+                        catalog_item_id=member["catalog_item_id"],
+                        quantity=member.get("quantity", 1),
+                        sequence=member.get("sequence", idx),
+                    )
+                )
+
+        await db.flush()
+        return bundle
+
+    @staticmethod
+    async def delete_bundle(db: AsyncSession, bundle: TreatmentBundle) -> None:
+        """Soft-delete a bundle."""
+        from datetime import UTC, datetime
+
+        bundle.deleted_at = datetime.now(UTC)
+        bundle.is_active = False
+        await db.flush()
+
+    @staticmethod
+    async def catalog_item_is_in_active_bundle(
+        db: AsyncSession,
+        clinic_id: UUID,
+        catalog_item_id: UUID,
+    ) -> bool:
+        """True if ``catalog_item_id`` is a member of any non-deleted bundle.
+
+        The first FK-style delete guard this module has had (GitHub #50,
+        DF-49): soft-deleting a catalog item has never previously needed to
+        check for references, since the row simply stays and ``deleted_at``
+        is a marker nothing else depended on breaking cleanly around. A
+        bundle does depend on it — its price validation reads the member's
+        *live* price, so a deleted member would silently drop out of that
+        sum. Called from the item-delete endpoint, not from
+        ``CatalogService.delete_item`` itself (that method is reused by
+        other, bundle-unaware callers).
+        """
+        result = await db.execute(
+            select(TreatmentBundleMember.id)
+            .join(TreatmentBundle, TreatmentBundleMember.bundle_id == TreatmentBundle.id)
+            .where(
+                TreatmentBundleMember.catalog_item_id == catalog_item_id,
+                TreatmentBundle.clinic_id == clinic_id,
+                TreatmentBundle.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
 
 
 class OdontogramCatalogService:

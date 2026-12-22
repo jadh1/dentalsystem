@@ -273,6 +273,12 @@ class InvoiceItemResponse(BaseModel):
     # Display
     display_order: int
 
+    # Treatment bundle provenance (GitHub #50, DF-49). Display-grouping
+    # only — never affects discount/proration/partial-invoicing logic.
+    bundle_instance_id: UUID | None = None
+    bundle_id: UUID | None = None
+    bundle_name_snapshot: dict[str, str] | None = None
+
     # Timestamps
     created_at: datetime
     updated_at: datetime

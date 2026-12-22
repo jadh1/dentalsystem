@@ -1040,6 +1040,7 @@
       },
       "removeItemConfirm": "Retirer {name} de ce plan ? Cette action est irréversible.",
       "addFromCatalog": "Ajouter depuis le catalogue",
+      "addBundle": "Ajouter un forfait",
       "addSelected": "Ajouter {count} sélectionné(s)"
     },
     "tooth": "Dent"
@@ -1993,7 +1994,8 @@
     "download": "Télécharger",
     "remove": "Retirer",
     "default": "Par défaut",
-    "discardChanges": "Abandonner ce brouillon de facture ?"
+    "discardChanges": "Abandonner ce brouillon de facture ?",
+    "export": "Exporter"
   },
   "cabinet": {
     "toast": {
@@ -2617,6 +2619,7 @@
     "items": {
       "title": "Traitements",
       "add": "Ajouter un traitement",
+      "addBundle": "Ajouter un forfait",
       "remove": "Retirer le traitement",
       "edit": "Modifier le traitement",
       "empty": "Aucun traitement dans ce devis",
@@ -3911,5 +3914,57 @@
     "donut": {
       "ariaLabel": "Diagramme circulaire, {count} segments"
     }
+  },
+  "catalogBundles": {
+    "title": "Forfaits de traitement",
+    "description": "Regroupez plusieurs articles du catalogue à un seul prix.",
+    "new": "Nouveau forfait",
+    "edit": "Modifier le forfait",
+    "delete": "Supprimer le forfait",
+    "deleteConfirm": "Supprimer le forfait",
+    "noItems": "Aucun forfait de traitement pour le moment.",
+    "noMembers": "Ajoutez au moins un article du catalogue à ce forfait.",
+    "name": "Nom du forfait",
+    "namePlaceholder": "ex. Forfait sourire complet",
+    "price": "Prix du forfait",
+    "members": "Articles inclus",
+    "addMemberPlaceholder": "Rechercher des articles du catalogue…",
+    "each": "l'unité",
+    "quantity": "Qté",
+    "membersTotal": "Total des articles",
+    "savings": "Économisez {amount}",
+    "priceExceedsMembers": "Le prix du forfait ne peut pas dépasser le total des articles",
+    "memberCount": "{count} articles",
+    "created": "Forfait créé",
+    "updated": "Forfait mis à jour",
+    "deleted": "Forfait supprimé",
+    "createError": "Impossible de créer le forfait",
+    "updateError": "Impossible de mettre à jour le forfait",
+    "deleteError": "Impossible de supprimer le forfait",
+    "loadError": "Impossible de charger les forfaits",
+    "deleteConflict": "Impossible de supprimer ce forfait pour le moment"
+  },
+  "catalogImport": {
+    "title": "Import / export",
+    "description": "Exportez le catalogue, modifiez les prix dans un tableur, puis réimportez-le.",
+    "exportCsv": "Exporter en CSV",
+    "exportXlsx": "Exporter en Excel",
+    "uploadTitle": "Réimporter",
+    "uploadHelp": "Importez le fichier CSV ou Excel modifié pour mettre à jour votre catalogue en masse.",
+    "chooseFile": "Choisir un fichier",
+    "check": "Vérifier le fichier",
+    "commit": "Appliquer les modifications",
+    "total": "Lignes",
+    "toCreate": "Nouveaux articles",
+    "toUpdate": "Articles à mettre à jour",
+    "created": "Créés",
+    "updated": "Mis à jour",
+    "errorsFound": "Erreurs de ligne",
+    "noErrors": "Aucune erreur trouvée — prêt à appliquer.",
+    "importSuccess": "Import du catalogue terminé",
+    "importFailed": "Impossible d'importer le fichier",
+    "historyTitle": "Historique des imports",
+    "noHistory": "Aucun import pour le moment.",
+    "row": "Ligne"
   }
 }

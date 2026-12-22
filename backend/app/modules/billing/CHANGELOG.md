@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- feat(GitHub #50, DF-49 · B10): `InvoiceItem` gains `bundle_instance_id`/`bundle_id`/
+  `bundle_name_snapshot` (migration `bil_0015_bundle_tags.py`), copied straight through from the
+  source `BudgetItem` in `create_from_budget` — display-grouping/provenance only, zero change to
+  that method's existing discount/proration/partial-invoicing math. A bundle member line is
+  invoiced identically to an ordinary line. 3 new tests
+  (`tests/modules/billing/test_invoice_bundle_tags.py`): tags copy through, a tagged line's
+  discount prorates identically to the existing non-bundle regression case, and
+  `resync_invoiced_quantities` stays bundle-oblivious. **Coordination note, resolved**: this
+  migration was originally drafted as `bil_0014`, with an explicit flag that another in-progress
+  branch had an uncommitted `bil_0014` of its own (`credit_for_item_id`, GitHub #180). That
+  branch's migration landed on `main` first — renumbered this one to `bil_0015` (`down_revision`
+  repointed to `bil_0014_credit_for_item_link`) before merging, per that note's own instruction.
+
 - fix(CI tenant-scope guard): `_budget_linked_discount_for_quantity`'s `Budget` lookup
   (`select(Budget).where(Budget.id == budget_item.budget_id)`) had no `clinic_id` filter,
   tripping `test_tenant_scope_convention.py`'s structural guard. Added a required

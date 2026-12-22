@@ -207,6 +207,26 @@ export function useBudgets() {
     return response.data
   }
 
+  /**
+   * Add every member of a treatment bundle as grouped line items
+   * (GitHub #50, DF-49 · B10). Thin client over
+   * ``POST /budgets/{id}/bundle-items`` — discount distribution and
+   * pricing stay server-side (``BudgetService.add_bundle``).
+   */
+  async function addBundle(budgetId: string, bundleId: string): Promise<BudgetItem[]> {
+    const response = await api.post<ApiResponse<BudgetItem[]>>(
+      `/api/v1/budget/budgets/${budgetId}/bundle-items`,
+      { bundle_id: bundleId },
+      { errorToast: false }
+    )
+
+    if (currentBudget.value?.id === budgetId) {
+      await fetchBudget(budgetId)
+    }
+
+    return response.data
+  }
+
   async function updateItem(
     budgetId: string,
     itemId: string,
@@ -472,6 +492,7 @@ export function useBudgets() {
 
     // Items
     addItem,
+    addBundle,
     updateItem,
     removeItem,
 

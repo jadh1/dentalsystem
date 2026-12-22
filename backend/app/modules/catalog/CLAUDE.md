@@ -45,6 +45,43 @@ None.
 
 ## Gotchas
 
+- **Treatment bundles** (``TreatmentBundle``/``TreatmentBundleMember``, GitHub #50 · DF-49 · B10)
+  store only ``bundle_price`` — never a discount field. The discount a bundle implies is always
+  *derived* at consumption time (by `budget`/`treatment_plan`, see their own CLAUDE.md gotchas) as
+  ``max(0, members_subtotal_now - bundle_price)``, computed fresh from each member's current
+  ``default_price``. ``bundle_price`` is validated on every create/update against that live
+  subtotal and can never exceed it (422 `BundlePriceError` otherwise) — a no-op update still
+  re-validates, so raising a member's price *after* the bundle was created doesn't leave a stale,
+  now-invalid bundle behind. A bundle member referencing another clinic's catalog item is a 400
+  (`BundleMemberError`). **Soft-deleting a catalog item that's still a member of a non-deleted
+  bundle is blocked (409)** — the first FK-style delete guard this module has had; every other
+  soft-delete in this module has never needed to check for references, since the row simply stays
+  and `deleted_at` is a marker nothing else depended on breaking cleanly around. Permission is
+  `catalog.write` for bundle mutations (a bundle is a sellable composite product, same tier as a
+  treatment), not `catalog.admin` (reserved for categories/VAT types — taxonomy/tax policy, a
+  different tier).
+- **Catalog CSV/XLSX round trip** (GitHub #51, DF-50 · B11): `csv_export.py`/`csv_import.py` are
+  the catalog-only export/edit/reimport pair — one shared `POST /items/import.csv` endpoint
+  dispatches by filename extension to CSV or `.xlsx` (same convention as `patients`' identical
+  importer), and the size/zip-bomb-defense constants are copied, not imported, from
+  `patients.csv_import` (catalog has `manifest.depends = []`; cross-module imports are
+  forbidden). An **update** row (`id` present) only ever applies commercial fields
+  (`default_price`, `cost_price`, `names` merged into the existing dict, `vat_type_id`,
+  `is_active`) — `category_key`/`internal_code`/`code_system`/`code_system_version` are read
+  from the file but never applied on an update, which is what lets this bypass the router's
+  system-item structural-field lock entirely rather than re-implementing it a second time here.
+  A **create** row (`id` blank) that collides on `(code_system, internal_code)` with a live item
+  silently resolves to an update instead of hitting the DB's unique constraint — reimporting the
+  same exported file twice is idempotent. `CatalogImportLog` (migration
+  `cat_0010_catalog_import_log.py`) is written only on a real commit, in the same transaction as
+  the rows it describes. **Frontend**: `/settings/catalog/import-export` (export/upload/check/
+  commit/history, `useCatalogCsvImport`) and `/settings/catalog/bundles` (bundle CRUD,
+  `useCatalogBundles`) — both wired with "Add bundle" entry points mirrored into the budget and
+  treatment-plan editors (see those modules' own CLAUDE.md/CHANGELOG). Both have live e2e
+  coverage (`tests/e2e/catalog-bundles.spec.ts`, `catalog-csv-import-export.spec.ts`,
+  `budget-treatment-plan-add-bundle.spec.ts`) — see those specs' own comments for a documented
+  dev-server cold-compile race and its `toPass()` retry fix, applicable to any new first-visit
+  route interaction in this codebase's e2e suite, not just these two screens.
 - **Session template** (``CatalogItemSession``) is optional per item;
   when present, the sum of ``default_price`` across sessions must
   equal the item's ``default_price`` (tolerance ±0.01). PUT

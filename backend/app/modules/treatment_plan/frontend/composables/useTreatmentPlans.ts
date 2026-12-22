@@ -276,6 +276,32 @@ export function useTreatmentPlans() {
     }
   }
 
+  // Add every member of a treatment bundle, expanding quantities into
+  // independent treatments (GitHub #50, DF-49 · B10).
+  async function addBundle(planId: string, bundleId: string) {
+    loading.value = true
+    try {
+      const response = await api.post<ApiResponse<PlannedTreatmentItem[]>>(
+        `/api/v1/treatment_plan/treatment-plans/${planId}/items/bundle`,
+        { bundle_id: bundleId },
+        { errorToast: false }
+      )
+      if (currentPlan.value?.id === planId) {
+        currentPlan.value.items.push(...response.data)
+      }
+      return response.data
+    } catch (error) {
+      console.error('Error adding treatment bundle:', error)
+      toast.add({
+        title: t('errors.createFailed'),
+        color: 'error'
+      })
+      return null
+    } finally {
+      loading.value = false
+    }
+  }
+
   // Update item
   async function updateItem(
     planId: string,
@@ -757,6 +783,7 @@ export function useTreatmentPlans() {
     // Item operations
     addItem,
     addItemsBulk,
+    addBundle,
     updateItem,
     removeItem,
     reorderItems,

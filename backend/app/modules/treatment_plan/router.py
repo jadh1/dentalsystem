@@ -19,6 +19,7 @@ from .schemas import (
     GenerateBudgetResponse,
     LinkBudgetRequest,
     PipelineRow,
+    PlannedTreatmentBundleCreate,
     PlannedTreatmentItemCreate,
     PlannedTreatmentItemResponse,
     PlannedTreatmentItemsBulkCreate,
@@ -423,6 +424,31 @@ async def add_plan_items_bulk(
     try:
         items = await TreatmentPlanService.add_items_bulk(
             db, ctx.clinic_id, plan_id, ctx.user_id, data.catalog_item_ids
+        )
+        return ApiResponse(data=[PlannedTreatmentItemResponse.model_validate(i) for i in items])
+    except PlanLockedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post(
+    "/treatment-plans/{plan_id}/items/bundle",
+    response_model=ApiResponse[list[PlannedTreatmentItemResponse]],
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_plan_bundle(
+    plan_id: UUID,
+    data: PlannedTreatmentBundleCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treatment_plan.plans.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[PlannedTreatmentItemResponse]]:
+    """Add every member of a treatment bundle to the plan, expanding
+    quantities into independent treatments (GitHub #50, DF-49 · B10)."""
+    try:
+        items = await TreatmentPlanService.add_bundle(
+            db, ctx.clinic_id, plan_id, ctx.user_id, data.bundle_id
         )
         return ApiResponse(data=[PlannedTreatmentItemResponse.model_validate(i) for i in items])
     except PlanLockedError as e:

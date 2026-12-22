@@ -83,6 +83,15 @@ that event was never published.
   NIF/CIF); `phone` is not held here. Adding a patient contact column to
   the snapshot means updating that declaration.
 
+- **Treatment bundle tags** (GitHub #50, DF-49 · B10): `InvoiceItem.bundle_instance_id`/
+  `bundle_id`/`bundle_name_snapshot` are copied verbatim from the source `BudgetItem` in
+  `create_from_budget` — display-grouping/provenance only. **Never read by any discount,
+  proration or partial-invoicing logic in this module** — a bundle member line is
+  indistinguishable from an ordinary line to `calculate_item_totals`, `resync_invoiced_
+  quantities`, credit notes, or anything else here. The actual discount a bundle implies is
+  already baked into the source `BudgetItem.discount_value` by `budget`'s own
+  `_distribute_bundle_discount` before `create_from_budget` ever runs — nothing bundle-specific
+  needed on this side beyond the 3-column copy.
 - **`BudgetItem.invoiced_quantity` is a derived cache, never a
   counter.** `service.resync_invoiced_quantities` recomputes it from the
   live `invoice_items` (credit-note lines subtract, deleted/voided

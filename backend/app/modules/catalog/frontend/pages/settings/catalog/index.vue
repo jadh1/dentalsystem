@@ -259,6 +259,20 @@ const categoryOptions = computed(() => [
           {{ t('catalog.categories') }}
         </UButton>
         <UButton
+          variant="outline"
+          icon="i-lucide-package"
+          to="/settings/catalog/bundles"
+        >
+          {{ t('catalogBundles.title') }}
+        </UButton>
+        <UButton
+          variant="outline"
+          icon="i-lucide-file-spreadsheet"
+          to="/settings/catalog/import-export"
+        >
+          {{ t('catalogImport.title') }}
+        </UButton>
+        <UButton
           v-if="isAdmin"
           icon="i-lucide-plus"
           @click="openCreateModal"

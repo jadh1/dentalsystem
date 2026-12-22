@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- feat(GitHub #50, DF-49 · B10): treatment bundles can be added to a draft budget as one
+  grouped unit — `POST /budgets/{id}/bundle-items` creates one ordinary `BudgetItem` per
+  bundle member (reusing `BudgetItemService.create_item`'s existing snapshot logic
+  unmodified, inside a `db.begin_nested()` savepoint mirroring `treatment_plan`'s
+  `add_items_bulk`), tagged with a shared `bundle_instance_id` plus informational
+  `bundle_id`/`bundle_name_snapshot` (migration `bud_0009_bundle_tags.py`; new columns are
+  display-grouping/provenance only — never read by discount or invoicing math). The bundle's
+  implied discount (`members_subtotal_now - bundle_price`, from each member's *current*
+  catalog price) is distributed across the new sibling lines via `pricing
+  .allocate_bundle_discount` (net/ex-tax, deliberately not the same formula as
+  `allocate_global_discount`'s gross absolute branch — see that function's own docstring),
+  factored into `BudgetService._distribute_bundle_discount` so the same math also backs the
+  `treatment_plan.bundle_added` event handler. `duplicate_budget` copies the 3 tag columns
+  verbatim. New tests: `test_budget_bundles.py` (5) + `test_budget_bundle_pricing.py` (6, pure
+  discount-math unit tests including the hand-computed "1.00 discount across three can lose a
+  cent" conservation case).
+- feat(GitHub #50, DF-49 · B10, frontend): "Add bundle" entry point in the budget editor
+  (`budgets/[id].vue`, next to the existing "Add treatment" button, gated identically on
+  `canEdit`/`budget.write`/no linked plan) — `BudgetAddBundleModal.vue` lists the clinic's
+  active bundles (`useCatalogBundles`, already auto-imported cross-layer), previews members +
+  live savings, and calls a new `useBudgets().addBundle()` against the existing
+  `POST /budgets/{id}/bundle-items` endpoint. E2E coverage:
+  `tests/e2e/budget-treatment-plan-add-bundle.spec.ts`.
+
+- feat(GitHub #50, DF-49 · B10, continued): new `_on_bundle_added_to_plan` handler for
+  `treatment_plan.bundle_added` distributes a plan-added bundle's discount across the budget
+  lines the existing `treatment_added` mirror already created, matching them by `treatment_id`
+  rather than threading bundle tags through that generic per-item event/handler. No-ops under
+  the same guard as `_on_treatment_added_to_plan` (no linked budget yet). 3 new end-to-end
+  tests (`test_treatment_plan_bundle_budget_sync.py`): the worked discount example mirrored
+  across modules, the no-linked-budget no-op, and an ADR-0019 transactional-rollback proof
+  (a forced handler failure leaves zero items on either side of the plan↔budget boundary).
+
 - fix(GitHub #177): `BudgetItemService.update_item` unconditionally recalculated a line's
   tax under today's taxation flag on *any* field change, including `display_order` alone —
   reordering a line after an organization tax switch silently changed its stored total with no

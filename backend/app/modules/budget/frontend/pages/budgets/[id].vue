@@ -108,6 +108,7 @@ onMounted(() => {
 
 // Modal states
 const isAddItemModalOpen = ref(false)
+const isAddBundleModalOpen = ref(false)
 const isSignatureModalOpen = ref(false)
 const isSendModalOpen = ref(false)
 const isShareLinkModalOpen = ref(false)
@@ -218,6 +219,11 @@ async function saveEdits() {
 // Item management
 function handleItemAdded() {
   isAddItemModalOpen.value = false
+  loadBudget()
+}
+
+function handleBundleAdded() {
+  isAddBundleModalOpen.value = false
   loadBudget()
 }
 
@@ -822,14 +828,27 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
                 <h2 class="text-h1 text-default">
                   {{ t('budget.items.title') }}
                 </h2>
-                <UButton
+                <div
                   v-if="canEdit(currentBudget) && can(PERMISSIONS.budget.write) && !currentBudget.treatment_plan"
-                  icon="i-lucide-plus"
-                  size="sm"
-                  @click="isAddItemModalOpen = true"
+                  class="flex items-center gap-2"
                 >
-                  {{ t('budget.items.add') }}
-                </UButton>
+                  <UButton
+                    icon="i-lucide-package"
+                    variant="outline"
+                    size="sm"
+                    data-testid="add-bundle-button"
+                    @click="isAddBundleModalOpen = true"
+                  >
+                    {{ t('budget.items.addBundle') }}
+                  </UButton>
+                  <UButton
+                    icon="i-lucide-plus"
+                    size="sm"
+                    @click="isAddItemModalOpen = true"
+                  >
+                    {{ t('budget.items.add') }}
+                  </UButton>
+                </div>
               </div>
               <!-- Plan-linked quote: lines live on the plan (issue #176). -->
               <UAlert
@@ -948,6 +967,13 @@ function getItemName(item: DeepReadonly<BudgetItem>): string {
       v-model:open="isAddItemModalOpen"
       :budget-id="budgetId"
       @added="handleItemAdded"
+    />
+
+    <!-- Add Bundle Modal -->
+    <BudgetAddBundleModal
+      v-model:open="isAddBundleModalOpen"
+      :budget-id="budgetId"
+      @added="handleBundleAdded"
     />
 
     <!-- Send Modal -->

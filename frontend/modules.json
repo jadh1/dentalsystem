@@ -108,6 +108,8 @@
       "name": "catalog",
       "path": "/module_layers/catalog/frontend",
       "routes": [
+        "/settings/catalog/bundles",
+        "/settings/catalog/import-export",
         "/settings/catalog",
         "/settings/vat-types"
       ]

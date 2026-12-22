@@ -36,6 +36,7 @@ request instead of quietly dropping a line (issue #183).
 |-------|---------|--------|
 | `treatment_plan.budget_sync_requested` | `__init__.py::_on_sync_requested` | Rebuild draft-budget lines from the snapshot payload. |
 | `treatment_plan.treatment_added` | `__init__.py::_on_treatment_added_to_plan` | Add matching line to the linked draft budget (no-op on non-draft). |
+| `treatment_plan.bundle_added` | `__init__.py::_on_bundle_added_to_plan` | GitHub #50, DF-49 · B10. Distributes the bundle's implied discount across the sibling `BudgetItem` rows the `treatment_added` handler above already mirrored in (matched by `treatment_id`), and tags them with the bundle's provenance. Same no-op guard as `_on_treatment_added_to_plan`. |
 | `treatment_plan.treatment_removed` | `__init__.py::_on_treatment_removed_from_plan` | Remove matching line from the linked draft budget. |
 
 `odontogram.treatment.performed` used to appear here; the handler was a

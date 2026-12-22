@@ -13,6 +13,8 @@ Landing page for the `catalog` module in the end-user manual.
 
 - `/settings/catalog` — _Documentation pending._
 - `/settings/vat-types` — _Documentation pending._
+- [`/settings/catalog/bundles`](./screens/bundles.md) — treatment bundles.
+- [`/settings/catalog/import-export`](./screens/import-export.md) — CSV/XLSX round trip.
 
 ## Permissions
 

@@ -275,6 +275,100 @@ class CatalogItemSession(Base, TimestampMixin):
     )
 
 
+class TreatmentBundle(Base, TimestampMixin):
+    """A priced package of catalog items (GitHub #50, DF-49 · B10).
+
+    Stores only ``bundle_price`` — never a discount field. The discount
+    a bundle implies is always *derived* at consumption time as
+    ``max(0, members_subtotal_now - bundle_price)``, computed fresh from
+    each member's *current* ``default_price``. This is what makes a
+    catalog price change retroactively visible on the bundle's own
+    display (no second, possibly-stale copy of the discount to keep in
+    sync) — see ``budget.pricing.allocate_bundle_discount``, the
+    consumer of that derived value.
+    """
+
+    __tablename__ = "treatment_bundles"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+
+    names: Mapped[dict] = mapped_column(JSONB, default=dict)  # {"en": "Smile Package"}
+    descriptions: Mapped[dict | None] = mapped_column(JSONB, default=dict)
+
+    # The flat price the clinic charges for the whole package. Validated
+    # at create/update time against the live sum of member prices (see
+    # TreatmentBundleService) — never allowed to exceed it.
+    bundle_price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    clinic: Mapped["Clinic"] = relationship()
+    members: Mapped[list["TreatmentBundleMember"]] = relationship(
+        back_populates="bundle",
+        cascade="all, delete-orphan",
+        order_by="TreatmentBundleMember.sequence",
+    )
+
+    __table_args__ = (
+        Index("idx_treatment_bundles_clinic", "clinic_id"),
+        Index("idx_treatment_bundles_active", "clinic_id", "is_active"),
+    )
+
+
+class TreatmentBundleMember(Base, TimestampMixin):
+    """One catalog item inside a :class:`TreatmentBundle`, with a quantity."""
+
+    __tablename__ = "treatment_bundle_members"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    bundle_id: Mapped[UUID] = mapped_column(
+        ForeignKey("treatment_bundles.id", ondelete="CASCADE"), index=True
+    )
+    catalog_item_id: Mapped[UUID] = mapped_column(
+        ForeignKey("treatment_catalog_items.id"), index=True
+    )
+
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    sequence: Mapped[int] = mapped_column(Integer, default=0)
+
+    bundle: Mapped["TreatmentBundle"] = relationship(back_populates="members")
+    catalog_item: Mapped["TreatmentCatalogItem"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("bundle_id", "catalog_item_id", name="uq_bundle_member_bundle_item"),
+        Index("idx_bundle_members_bundle", "bundle_id"),
+        Index("idx_bundle_members_catalog_item", "catalog_item_id"),
+    )
+
+
+class CatalogImportLog(Base, TimestampMixin):
+    """Audit trail for a committed catalog CSV/XLSX import (GitHub #51, DF-50 · B11).
+
+    One row per non-dry-run commit, written in the same transaction as
+    the created/updated items (mirrors ``patients.PatientImportLog``).
+    Never written on a dry run.
+    """
+
+    __tablename__ = "catalog_import_logs"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+
+    source: Mapped[str] = mapped_column(String(10))  # "csv" | "xlsx"
+    total_rows: Mapped[int] = mapped_column(Integer, default=0)
+    created_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    performed_by_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+
+    clinic: Mapped["Clinic"] = relationship()
+
+    __table_args__ = (Index("idx_catalog_import_logs_clinic", "clinic_id", "created_at"),)
+
+
 class TreatmentOdontogramMapping(Base, TimestampMixin):
     """Bridge between catalog items and odontogram visualization.
 

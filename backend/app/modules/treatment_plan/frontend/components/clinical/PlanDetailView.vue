@@ -18,6 +18,7 @@ import ReopenPlanModal from './modals/ReopenPlanModal.vue'
 import ClosePlanModal from './modals/ClosePlanModal.vue'
 import ReactivatePlanModal from './modals/ReactivatePlanModal.vue'
 import ContactLogModal from './modals/ContactLogModal.vue'
+import AddBundleModal from './modals/AddBundleModal.vue'
 import { itemEffectivePrice } from '../../composables/useTreatmentPlans'
 
 const props = withDefaults(defineProps<{
@@ -46,6 +47,7 @@ const {
   cancelSession,
   removeItem,
   addItemsBulk,
+  addBundle,
   reorderItems,
   changeItemDoctor,
   fetchPlan,
@@ -396,6 +398,25 @@ async function confirmBulkAdd() {
     }
   } finally {
     bulkAdding.value = false
+  }
+}
+
+// Add a treatment bundle, expanding quantities into independent
+// treatments (GitHub #50, DF-49 · B10).
+const showAddBundle = ref(false)
+const addingBundle = ref(false)
+
+async function confirmAddBundle(bundleId: string) {
+  if (addingBundle.value) return
+  addingBundle.value = true
+  try {
+    const created = await addBundle(props.plan.id, bundleId)
+    if (created) {
+      showAddBundle.value = false
+      emit('updated')
+    }
+  } finally {
+    addingBundle.value = false
   }
 }
 
@@ -751,7 +772,7 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
           <!-- Bulk-add global (non-tooth) catalog treatments — SA-6. -->
           <div
             v-if="!effectiveReadonly"
-            class="mt-3"
+            class="mt-3 flex flex-wrap gap-2"
           >
             <UButton
               v-if="!showBulkAdd"
@@ -762,6 +783,17 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
               @click="showBulkAdd = true"
             >
               {{ t('clinical.plans.addFromCatalog') }}
+            </UButton>
+            <UButton
+              v-if="!showBulkAdd"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-package"
+              size="sm"
+              data-testid="plan-add-bundle-button"
+              @click="showAddBundle = true"
+            >
+              {{ t('clinical.plans.addBundle') }}
             </UButton>
             <div
               v-else
@@ -899,6 +931,12 @@ const moreMenuItems = computed<DropdownMenuItem[]>(() => {
       @update:open="(v) => (showContactLogModal = v)"
       @confirm="onLogContact"
       @cancel="showContactLogModal = false"
+    />
+    <AddBundleModal
+      :open="showAddBundle"
+      :loading="addingBundle"
+      @update:open="(v) => (showAddBundle = v)"
+      @confirm="confirmAddBundle"
     />
 
     <!-- Remove-item confirmation (destructive, no undo endpoint) -->

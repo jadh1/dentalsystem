@@ -415,3 +415,114 @@ class CatalogSearchParams(BaseModel):
     is_active: bool | None = True
     treatment_scope: Literal["tooth", "multi_tooth", "global_mouth", "global_arch"] | None = None
     has_odontogram_mapping: bool | None = None
+
+
+# ============================================================================
+# Treatment Bundle Schemas (GitHub #50, DF-49 · B10)
+# ============================================================================
+
+
+class TreatmentBundleMemberInput(BaseModel):
+    """One member inside a bundle create/update payload."""
+
+    catalog_item_id: UUID
+    quantity: int = Field(default=1, ge=1)
+    sequence: int | None = Field(default=None, ge=0)
+
+
+class TreatmentBundleMemberResponse(BaseModel):
+    """One member as returned by the API, with its catalog item embedded."""
+
+    id: UUID
+    catalog_item_id: UUID
+    quantity: int
+    sequence: int
+    catalog_item: CatalogItemBrief
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TreatmentBundleCreate(BaseModel):
+    """Schema for creating a treatment bundle."""
+
+    names: dict[str, str] = Field(default_factory=dict)
+    descriptions: dict[str, str] | None = Field(default=None)
+    bundle_price: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    members: list[TreatmentBundleMemberInput] = Field(min_length=1)
+
+
+class TreatmentBundleUpdate(BaseModel):
+    """Schema for updating a treatment bundle.
+
+    ``members`` mirrors catalog items' ``sessions``: omit the key to leave
+    membership untouched; send the key (even as an empty list, though that
+    will fail member validation) to replace it atomically.
+    """
+
+    names: dict[str, str] | None = None
+    descriptions: dict[str, str] | None = None
+    bundle_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    is_active: bool | None = None
+    members: list[TreatmentBundleMemberInput] | None = None
+
+
+class TreatmentBundleResponse(BaseModel):
+    """Schema for treatment bundle response."""
+
+    id: UUID
+    clinic_id: UUID
+    names: dict[str, str]
+    descriptions: dict[str, str] | None = None
+    bundle_price: Decimal
+    is_active: bool
+    members: list[TreatmentBundleMemberResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CsvRowError(BaseModel):
+    """One row-level problem from a CSV/XLSX import (GitHub #51, DF-50)."""
+
+    row: int
+    message: str
+
+
+class CatalogImportReport(BaseModel):
+    """Dry-run validation or commit result for a catalog CSV/XLSX upload."""
+
+    total: int
+    to_create: int
+    to_update: int
+    created: int = 0
+    updated: int = 0
+    errors: list[CsvRowError]
+
+
+class CatalogImportLogResponse(BaseModel):
+    """One row of CSV/XLSX import history — see ``CatalogImportLog``."""
+
+    id: UUID
+    clinic_id: UUID
+    source: str
+    total_rows: int
+    created_count: int
+    updated_count: int
+    skipped_count: int
+    error_count: int
+    performed_by_user_id: UUID
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TreatmentBundleBrief(BaseModel):
+    """Brief bundle info for lists."""
+
+    id: UUID
+    names: dict[str, str]
+    bundle_price: Decimal
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)

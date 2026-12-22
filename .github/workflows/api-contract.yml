@@ -53,7 +53,19 @@ jobs:
 
       - name: Install every module (same deterministic boundary as the e2e job, SA-10)
         run: |
-          docker compose exec -T backend python -m app.cli modules install-all
+          # Same exit-code-tolerant guard as ci.yml's e2e job (this step
+          # is a near-duplicate of that one, maintained separately): 8
+          # modules (india_gst, nav_online, razorpay, sdi_it, sistema_ts,
+          # sms_gateway, telephony, verifactu) are PERMANENTLY excluded/
+          # deferred by product decision, so `install-all` always exits 3,
+          # never 0, by design — this guard was present in the e2e job but
+          # missing here, so this step failed unconditionally on every PR.
+          status=0
+          docker compose exec -T backend python -m app.cli modules install-all || status=$?
+          case "$status" in
+            0|3) ;;
+            *) exit "$status" ;;
+          esac
           docker compose restart backend
           for i in $(seq 1 60); do
             if curl -sf http://localhost:8000/health > /dev/null; then
