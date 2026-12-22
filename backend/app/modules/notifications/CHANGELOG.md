@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #380): `on_credit_note_issued` now reads `data.get("currency")` (the issued
+  document's own snapshot, newly added to the publisher's payload — see `billing/CHANGELOG.md`)
+  and falls back to a direct `Invoice.currency` lookup by `credit_note_id` for any legacy event
+  payload that predates the new field, instead of implicitly letting the email template fall
+  back to whatever `money()`'s own default resolves to. `core/email/service.py` had a stale
+  comment claiming "Neither Invoice nor Budget has its own currency column," which was already
+  false as of CUR-08 — corrected to explain the real state: `Invoice.currency` exists and this
+  event now uses it; `invoice_sent`/`budget_sent` remain out of scope for this fix (not an
+  oversight — those are tracked separately). Tests:
+  `tests/modules/notifications/test_b34_handlers.py::
+  test_credit_note_issued_uses_the_events_own_currency_not_the_clinics_current_one` and
+  `::test_credit_note_issued_falls_back_to_the_live_invoice_currency_when_payload_omits_it`.
+
 - fix(GitHub #381): `on_invoice_sent` read `invoice.balance_due` directly off the ORM
   object — removed as a stored column (it's computed via `billing.compute_paid_summary` now,
   only present on the response schema) — and wrapped its whole body in a blanket

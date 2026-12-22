@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(GitHub #380): `CREDIT_NOTE_ISSUED`'s event payload now carries `currency` — the credit
+  note's own snapshot (CUR-08), frozen at the *original* invoice's issue time, never the
+  clinic's current currency. Before this, a clinic that changed its base currency between
+  issuing the original invoice and issuing a later credit note against it would relabel the
+  credit note's email with the wrong currency symbol/code (the amount itself was always
+  correct — only the displayed unit was wrong, the same class of bug as DF-10/CUR-LABEL).
+  Test: `tests/modules/billing/test_credit_note_issued_event.py::
+  test_credit_note_issued_event_carries_the_original_documents_currency` (issues the original
+  invoice on EUR, flips the clinic to USD, then issues the credit note — asserts the event's
+  `currency` still reads EUR). See `notifications/CHANGELOG.md` for the consuming-handler half
+  of this fix.
+
 - feat(GitHub #199, accounting_export): `InvoiceService.list_for_export` gains
   `period_basis: Literal["invoice", "transaction"]` (default `"invoice"`, unchanged). In
   `"transaction"` mode the invoice candidate set widens to "has a payment or refund whose own

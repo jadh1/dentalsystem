@@ -1189,6 +1189,30 @@ class NotificationHandlers:
                 result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
                 clinic = result.scalar_one_or_none()
 
+                # GitHub #380: the event carries the issued document's own
+                # currency (CUR-08) since billing/workflow.py's own fix —
+                # a missing value here means an older, pre-fix event (or a
+                # pre-CUR-08 invoice with no snapshot at all); fall back to
+                # the live credit note's own `currency` column rather than
+                # silently letting core/email/service.py's clinic-current
+                # fallback run, which is exactly the relabeling bug this
+                # closes. Only true "never had one" cases reach that
+                # fallback, same as before.
+                currency = data.get("currency")
+                if not currency:
+                    credit_note_id = data.get("credit_note_id")
+                    if credit_note_id:
+                        from app.modules.billing.models import Invoice as _Invoice
+
+                        currency = (
+                            await db.execute(
+                                select(_Invoice.currency).where(
+                                    _Invoice.id == UUID(credit_note_id),
+                                    _Invoice.clinic_id == clinic_id,
+                                )
+                            )
+                        ).scalar_one_or_none()
+
                 context = {
                     "patient_name": f"{patient.first_name} {patient.last_name}",
                     "credit_note_number": data.get("credit_note_number"),
@@ -1197,6 +1221,8 @@ class NotificationHandlers:
                     "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
                     "clinic_phone": clinic.phone if clinic else None,
                 }
+                if currency:
+                    context["currency"] = currency
 
                 await NotificationGateway.enqueue(
                     db=db,

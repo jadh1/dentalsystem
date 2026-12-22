@@ -364,6 +364,14 @@ class InvoiceWorkflowService:
                     else None,
                     "patient_id": str(invoice.patient_id),
                     "total": str(invoice.total) if invoice.total is not None else None,
+                    # GitHub #380: the issued document's own currency
+                    # (CUR-08 snapshot), not the clinic's *current*
+                    # setting — without it, the notifications handler
+                    # fell back to whatever currency the clinic happens
+                    # to be on *right now*, which can silently relabel
+                    # an unchanged amount (e.g. a real EUR total shown
+                    # as USD) if the clinic's currency changed since.
+                    "currency": invoice.currency,
                     "issued_by": str(issued_by),
                     "occurred_at": datetime.now(UTC).isoformat(),
                 },

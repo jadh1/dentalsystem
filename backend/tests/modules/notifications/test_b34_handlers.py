@@ -174,6 +174,83 @@ async def test_credit_note_issued_enqueues(
 
 
 @pytest.mark.asyncio
+async def test_credit_note_issued_uses_the_events_own_currency_not_the_clinics_current_one(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub #380: the event now carries the issued document's own
+    currency (CUR-08 snapshot, set by billing/workflow.py). The handler
+    must put that value straight into the email context rather than
+    letting core/email/service.py's clinic-current fallback run — that
+    fallback is exactly what silently relabeled a real EUR amount as the
+    clinic's current currency in the original bug."""
+    patient = await _patient(db_session, test_clinic)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_credit_note_issued(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "credit_note_number": "RECT-0002",
+            "original_invoice_number": "FAC-0002",
+            "total": "-25.00",
+            "currency": "EUR",
+        },
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["context"]["currency"] == "EUR"
+
+
+@pytest.mark.asyncio
+async def test_credit_note_issued_falls_back_to_the_live_invoice_currency_when_payload_omits_it(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-#380 event (already queued before this fix shipped, or
+    replayed from an old outbox row) carries no `currency` key at all —
+    the handler must resolve it from the live credit note's own
+    `currency` column rather than silently falling through to whatever
+    the clinic's current setting happens to be."""
+    from decimal import Decimal
+
+    from app.modules.billing.models import Invoice
+
+    patient = await _patient(db_session, test_clinic)
+    credit_note = Invoice(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        status="issued",
+        billing_name="Cliente Test",
+        billing_tax_id="B12345678",
+        subtotal=Decimal("-25.00"),
+        total=Decimal("-25.00"),
+        currency="EUR",
+        created_by=await _member_user_id(db_session, test_clinic),
+    )
+    db_session.add(credit_note)
+    await db_session.commit()
+    calls = _record_enqueues(monkeypatch)
+
+    await NotificationHandlers.on_credit_note_issued(
+        {
+            "clinic_id": str(test_clinic.id),
+            "patient_id": str(patient.id),
+            "credit_note_id": str(credit_note.id),
+            "credit_note_number": "RECT-0003",
+            "original_invoice_number": "FAC-0003",
+            "total": "-25.00",
+            # "currency" deliberately omitted.
+        },
+        db=db_session,
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["context"]["currency"] == "EUR"
+
+
+@pytest.mark.asyncio
 async def test_treatment_plan_treatment_completed_enqueues(
     db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
 ) -> None:

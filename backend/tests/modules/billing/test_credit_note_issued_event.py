@@ -134,3 +134,44 @@ async def test_issuing_a_credit_note_publishes_credit_note_issued(
     assert payload["original_invoice_id"] == str(original.id)
     assert payload["original_invoice_number"] == original.invoice_number
     assert payload["patient_id"] == str(test_patient.id)
+
+
+@pytest.mark.asyncio
+async def test_credit_note_issued_event_carries_the_original_documents_currency(
+    test_clinic: Clinic, test_patient: Patient, db_session: AsyncSession, monkeypatch
+) -> None:
+    """GitHub #380: the event must carry the *issued document's own*
+    currency (CUR-08's snapshot, frozen at the original invoice's own
+    issue time) — never the clinic's currency *at credit-note time*,
+    which can differ if the clinic's currency changed in between. The
+    original invoice is issued while the clinic is on EUR; the clinic
+    is then switched to USD before the credit note is created and
+    issued. The event's own `currency` must still read EUR."""
+    user_id = await _user_id(db_session)
+    test_clinic.currency = "EUR"
+    await db_session.commit()
+
+    original = await _draft_invoice(db_session, test_clinic, test_patient, user_id)
+    original = await _reloaded(db_session, test_clinic, original.id)
+    original = await InvoiceWorkflowService.issue_invoice(db_session, original, user_id)
+    assert original.currency == "EUR"
+
+    test_clinic.currency = "USD"
+    await db_session.commit()
+
+    credit_note = await InvoiceWorkflowService.create_credit_note(
+        db_session, original, user_id, reason="Patient refund"
+    )
+    await db_session.commit()
+    credit_note = await _reloaded(db_session, test_clinic, credit_note.id)
+    assert credit_note.currency == "EUR", "the credit note must inherit the original's currency"
+    calls = _record_published(monkeypatch)
+
+    await InvoiceWorkflowService.issue_invoice(db_session, credit_note, user_id)
+
+    credit_note_events = [data for etype, data in calls if etype == EventType.CREDIT_NOTE_ISSUED]
+    assert len(credit_note_events) == 1
+    assert credit_note_events[0]["currency"] == "EUR", (
+        "the event must report the document's own currency, not the clinic's "
+        "current one (USD) which changed after the original invoice was issued"
+    )

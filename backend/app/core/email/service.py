@@ -857,19 +857,31 @@ class EmailService:
         # Stage 1 acceptance review, 2026-12-14: currency used to be a
         # bare hardcoded "EUR" here, regardless of what the clinic
         # actually has configured (``Clinic.currency``, e.g. a Lebanese
-        # clinic billing in LBP) -- confirmed live: invoice_sent/
-        # budget_sent/credit_note_issued never pass their own `currency`
-        # (only payment_recorded does, snapshotting Payment.currency),
-        # so every one of those three financial emails was silently
-        # mislabeling real money amounts in the wrong currency for any
-        # clinic that isn't on EUR. Neither Invoice nor Budget has its
-        # own currency column (confirmed, grepped both models) -- the
-        # clinic's own setting is the only real source of truth available
-        # for them, so it's fetched here exactly like the other branding
-        # fields, not reconstructed per call site. "USD" is only reached
-        # when no clinic context exists at all (e.g. a transactional/
-        # own-session call with no db/clinic_id), not a silent default
-        # that overrides a clinic's real setting.
+        # clinic billing in LBP) -- confirmed live at the time:
+        # invoice_sent/budget_sent/credit_note_issued never passed their
+        # own `currency` (only payment_recorded did, snapshotting
+        # Payment.currency), so those three financial emails were
+        # silently mislabeling real money amounts in the wrong currency
+        # for any clinic that isn't on EUR. This fallback (the clinic's
+        # *current* setting) is correct only when the document genuinely
+        # has no currency of its own to snapshot -- it is NOT, by itself,
+        # correct for every financial email forever: a document's own
+        # issued currency can differ from the clinic's current one if
+        # the clinic's base currency changes later (CUR-08). **Correction
+        # (GitHub #380, closed): Invoice gained its own `currency` column
+        # (CUR-08, `billing/models.py`) after this comment was written --
+        # the claim "Neither Invoice nor Budget has its own currency
+        # column" is now false for Invoice specifically (still true for
+        # Budget, which has none).** `credit_note_issued` now passes its
+        # own `currency` (the issued document's CUR-08 snapshot) from
+        # `billing/workflow.py`, so this fallback is only reached for
+        # that event on a genuinely legacy/missing value. `invoice_sent`/
+        # `budget_sent` were not in #380's scope and still rely on this
+        # fallback unconditionally -- fixing those the same way is a
+        # separate, not-yet-authorized item, not an oversight here.
+        # "USD" is only reached when no clinic context exists at all
+        # (e.g. a transactional/own-session call with no db/clinic_id),
+        # not a silent default that overrides a clinic's real setting.
         _branding_keys = (
             "clinic_logo",
             "brand_color",
