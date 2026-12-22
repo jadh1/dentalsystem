@@ -27,13 +27,17 @@ def upgrade() -> None:
     op.create_table(
         "treatment_bundles",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("clinic_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("clinics.id"), nullable=False),
+        sa.Column(
+            "clinic_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("clinics.id"), nullable=False
+        ),
         sa.Column("names", postgresql.JSONB, nullable=False, server_default="{}"),
         sa.Column("descriptions", postgresql.JSONB, nullable=True, server_default="{}"),
         sa.Column("bundle_price", sa.Numeric(10, 2), nullable=False),
         sa.Column("is_active", sa.Boolean, nullable=False, server_default=sa.true()),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),
@@ -43,9 +47,7 @@ def upgrade() -> None:
         ),
     )
     op.create_index("idx_treatment_bundles_clinic", "treatment_bundles", ["clinic_id"])
-    op.create_index(
-        "idx_treatment_bundles_active", "treatment_bundles", ["clinic_id", "is_active"]
-    )
+    op.create_index("idx_treatment_bundles_active", "treatment_bundles", ["clinic_id", "is_active"])
 
     op.create_table(
         "treatment_bundle_members",
@@ -64,7 +66,9 @@ def upgrade() -> None:
         ),
         sa.Column("quantity", sa.Integer, nullable=False, server_default="1"),
         sa.Column("sequence", sa.Integer, nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),

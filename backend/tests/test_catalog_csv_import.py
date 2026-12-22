@@ -33,7 +33,12 @@ def _csv_bytes(header: list[str], rows: list[list[str]]) -> bytes:
 
 
 async def _upload(
-    client: AsyncClient, auth_headers: dict, content: bytes, *, dry_run: bool, filename: str = "items.csv"
+    client: AsyncClient,
+    auth_headers: dict,
+    content: bytes,
+    *,
+    dry_run: bool,
+    filename: str = "items.csv",
 ):
     return await client.post(
         f"{BASE}/items/import.csv",

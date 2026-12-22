@@ -33,10 +33,10 @@ def upgrade() -> None:
         sa.Column("updated_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("skipped_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("error_count", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("performed_by_user_id", sa.UUID(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column(
-            "performed_by_user_id", sa.UUID(), sa.ForeignKey("users.id"), nullable=False
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),

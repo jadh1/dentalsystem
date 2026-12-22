@@ -39,7 +39,9 @@ async def _create_bundle(
     from app.modules.catalog.models import TreatmentBundle, TreatmentBundleMember
 
     bundle = TreatmentBundle(
-        clinic_id=clinic_id, names={"en": "Plan test bundle"}, bundle_price=Decimal(str(bundle_price))
+        clinic_id=clinic_id,
+        names={"en": "Plan test bundle"},
+        bundle_price=Decimal(str(bundle_price)),
     )
     db_session.add(bundle)
     await db_session.flush()

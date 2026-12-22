@@ -88,7 +88,9 @@ async def test_resync_invoiced_quantities_ignores_bundle_grouping(
     """invoiced_quantity tracks this one BudgetItem's own
     quantity/invoiced_quantity -- never anything about which bundle, if
     any, it's tagged with."""
-    budget_id, item_id = await accepted_budget(client, auth_headers, budget_clinic_setup, quantity=2)
+    budget_id, item_id = await accepted_budget(
+        client, auth_headers, budget_clinic_setup, quantity=2
+    )
     await _tag_budget_item_as_bundle_member(db_session, item_id, budget_clinic_setup["clinic_id"])
 
     await invoice_from_budget(client, auth_headers, budget_id, item_id, quantity=1)

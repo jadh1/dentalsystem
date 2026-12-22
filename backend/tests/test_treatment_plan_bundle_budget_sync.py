@@ -119,7 +119,9 @@ async def test_plan_add_bundle_discount_mirrors_into_budget_lines_atomically(
 
     bundle_lines = [i for i in items if i["bundle_id"] == bundle_id]
     assert len(bundle_lines) == 2
-    assert {i["bundle_instance_id"] for i in bundle_lines} == {bundle_lines[0]["bundle_instance_id"]}
+    assert {i["bundle_instance_id"] for i in bundle_lines} == {
+        bundle_lines[0]["bundle_instance_id"]
+    }
 
     by_price = {float(i["unit_price"]): i for i in bundle_lines}
     assert float(by_price[60.00]["discount_value"]) == 8.57
@@ -157,10 +159,14 @@ async def test_plan_add_bundle_no_op_when_plan_has_no_linked_budget(
     from app.modules.budget.models import BudgetItem
 
     rows = (
-        await db_session.execute(
-            select(BudgetItem).where(BudgetItem.clinic_id == setup["clinic_id"])
+        (
+            await db_session.execute(
+                select(BudgetItem).where(BudgetItem.clinic_id == setup["clinic_id"])
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert list(rows) == []
 
 

@@ -741,9 +741,7 @@ async def create_bundle(
 ) -> ApiResponse[TreatmentBundleResponse]:
     """Create a treatment bundle."""
     try:
-        bundle = await TreatmentBundleService.create_bundle(
-            db, ctx.clinic_id, data.model_dump()
-        )
+        bundle = await TreatmentBundleService.create_bundle(db, ctx.clinic_id, data.model_dump())
     except BundlePriceError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)

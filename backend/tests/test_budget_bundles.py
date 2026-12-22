@@ -56,9 +56,7 @@ async def _create_bundle(
         json={
             "names": {"en": "Test bundle"},
             "bundle_price": bundle_price,
-            "members": [
-                {"catalog_item_id": item_id, "quantity": qty} for item_id, qty in members
-            ],
+            "members": [{"catalog_item_id": item_id, "quantity": qty} for item_id, qty in members],
         },
         headers=auth_headers,
     )
@@ -86,9 +84,7 @@ async def test_add_bundle_creates_one_line_per_member_tagged_with_shared_instanc
     bundle_id = await _create_bundle(
         client, auth_headers, [(item_a, 1), (item_b, 1)], bundle_price=135.00
     )
-    budget_id = await _create_draft_budget(
-        client, auth_headers, budget_clinic_setup["patient_id"]
-    )
+    budget_id = await _create_draft_budget(client, auth_headers, budget_clinic_setup["patient_id"])
 
     response = await client.post(
         f"{BASE}/budgets/{budget_id}/bundle-items",
@@ -122,9 +118,7 @@ async def test_add_bundle_rejects_non_draft_budget(
     category_id = await _create_category(client, auth_headers, "bundle_add_nondraft")
     item_id = await _create_item(client, auth_headers, category_id, 100.00)
     bundle_id = await _create_bundle(client, auth_headers, [(item_id, 1)], bundle_price=100.00)
-    budget_id = await _create_draft_budget(
-        client, auth_headers, budget_clinic_setup["patient_id"]
-    )
+    budget_id = await _create_draft_budget(client, auth_headers, budget_clinic_setup["patient_id"])
 
     from app.modules.budget.models import Budget
 
@@ -147,9 +141,7 @@ async def test_add_bundle_blocked_on_plan_linked_budget(
     category_id = await _create_category(client, auth_headers, "bundle_add_planlinked")
     item_id = await _create_item(client, auth_headers, category_id, 100.00)
     bundle_id = await _create_bundle(client, auth_headers, [(item_id, 1)], bundle_price=100.00)
-    budget_id = await _create_draft_budget(
-        client, auth_headers, budget_clinic_setup["patient_id"]
-    )
+    budget_id = await _create_draft_budget(client, auth_headers, budget_clinic_setup["patient_id"])
 
     from app.modules.treatment_plan.models import TreatmentPlan
 
@@ -189,9 +181,7 @@ async def test_add_bundle_cross_clinic_bundle_id_rejected(
     db_session.add(other_bundle)
     await db_session.commit()
 
-    budget_id = await _create_draft_budget(
-        client, auth_headers, budget_clinic_setup["patient_id"]
-    )
+    budget_id = await _create_draft_budget(client, auth_headers, budget_clinic_setup["patient_id"])
 
     response = await client.post(
         f"{BASE}/budgets/{budget_id}/bundle-items",
@@ -208,9 +198,7 @@ async def test_duplicate_budget_copies_bundle_tags_verbatim(
     category_id = await _create_category(client, auth_headers, "bundle_duplicate")
     item_id = await _create_item(client, auth_headers, category_id, 100.00)
     bundle_id = await _create_bundle(client, auth_headers, [(item_id, 1)], bundle_price=90.00)
-    budget_id = await _create_draft_budget(
-        client, auth_headers, budget_clinic_setup["patient_id"]
-    )
+    budget_id = await _create_draft_budget(client, auth_headers, budget_clinic_setup["patient_id"])
 
     added = await client.post(
         f"{BASE}/budgets/{budget_id}/bundle-items",

@@ -7,15 +7,12 @@ tp_0007_bundle_tags.py. Never read by discount/proration/partial-
 invoicing logic; a bundle member line is indistinguishable from an
 ordinary line to every other code path here.
 
-NOTE: at the time this was written, another concurrent branch had an
-uncommitted, not-yet-merged invoice_items migration also numbered
-bil_0014 (adding credit_for_item_id). If that lands on main first,
-this migration must be renumbered (and its down_revision updated)
-before merging — see the ship-phase coordination note in the PR
-description.
+Originally drafted as bil_0014; renumbered to bil_0015 because
+bil_0014_credit_for_item_link.py (GitHub #180, a concurrent branch)
+landed on main first — see that migration's own revision chain.
 
-Revision ID: bil_0014
-Revises: bil_0013
+Revision ID: bil_0015
+Revises: bil_0014
 Create Date: 2026-12-22
 """
 
@@ -26,8 +23,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "bil_0014"
-down_revision: str | None = "bil_0013"
+revision: str = "bil_0015"
+down_revision: str | None = "bil_0014"
 branch_labels: str | Sequence[str] | None = None
 # treatment_bundles is created by catalog's cat_0009 — same shape as
 # bil_0009's own depends_on=("pay_0001",) for a cross-module FK.

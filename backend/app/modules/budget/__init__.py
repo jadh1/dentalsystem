@@ -250,9 +250,7 @@ class BudgetModule(BaseModule):
             item.bundle_id = bundle_id
             item.bundle_name_snapshot = bundle_name_snapshot
 
-        await BudgetService._distribute_bundle_discount(
-            db, member_items, Decimal(bundle_price_raw)
-        )
+        await BudgetService._distribute_bundle_discount(db, member_items, Decimal(bundle_price_raw))
         await BudgetService._recalculate_totals(db, budget)
         logger.info("Distributed bundle discount for plan budget %s", budget_id_raw)
 

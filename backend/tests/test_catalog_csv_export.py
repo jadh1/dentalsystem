@@ -33,7 +33,7 @@ async def test_export_csv_escapes_formula_leading_cells(
         json={
             "category_id": category_id,
             "internal_code": "EXP-FORMULA",
-            "names": {"en": "=HYPERLINK(\"https://evil\")"},
+            "names": {"en": '=HYPERLINK("https://evil")'},
             "default_price": 10.00,
         },
         headers=auth_headers,

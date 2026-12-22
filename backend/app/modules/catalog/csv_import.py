@@ -358,9 +358,7 @@ async def _validate_rows(
                     raise CsvImportError("category_key is required to create a new item")
                 category = await CategoryService.get_category_by_key(db, clinic_id, category_key)
                 if category is None:
-                    raise CsvImportError(
-                        f"category_key '{category_key}' not found in this clinic"
-                    )
+                    raise CsvImportError(f"category_key '{category_key}' not found in this clinic")
 
                 data = {
                     "category_id": category.id,
