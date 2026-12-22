@@ -438,16 +438,33 @@ async def refund_payment(
     *,
     clinic_id: UUID,
     payment: Payment,
-    amount: Decimal,
+    amount: Decimal | None,
     method: str,
     reason_code: str,
     reason_note: str | None,
     refunded_by: UUID,
 ) -> Refund:
-    """Create a Refund row, enforcing the per-payment cap."""
-    if amount <= 0:
-        raise PaymentWorkflowError("Refund amount must be > 0")
+    """Create a Refund row, enforcing the per-payment cap.
 
+    ``amount=None`` means "refund exactly whatever remains" (GitHub
+    #168): a caller that already knows it intends to drain this
+    payment's entire remaining native-currency headroom — e.g.
+    ``settlement.build_reversal_settlement_portions``'s automatic
+    FIFO allocation, when a payment's base-currency-converted headroom
+    is the binding constraint — must not instead pass a base-currency
+    amount independently re-converted back to this payment's own
+    currency via its frozen ``fx_rate_applied``. That round-trip
+    (native → base, rounded to 2 decimals, → native again) is lossy:
+    a 100,000 LBP headroom at 89,500 LBP/USD converts to 1.12 USD
+    (rounds up from 1.1173...) and back to 100,240 LBP — 240 LBP
+    *more* than the payment ever held, rejected by the cap check below;
+    a 1,000,000 LBP headroom converts to 11.17 USD (rounds down) and
+    back to 999,715 LBP — 285 LBP *less* than the patient is actually
+    owed on a true final reversal, with no error raised at all to flag
+    the shortfall. Resolving ``None`` to the exact headroom here, under
+    the same lock the cap check already takes, is exact by construction
+    (no conversion involved) and can never itself violate the cap.
+    """
     # Serialize concurrent refunds on the same payment (audit S3/C1, #97):
     # lock the payment row so the sum-and-cap check below can't race with
     # another refund and let Σrefund exceed payment.amount.
@@ -459,6 +476,13 @@ async def refund_payment(
         )
     )
     already_refunded: Decimal = result.scalar_one()
+
+    if amount is None:
+        amount = payment.amount - already_refunded
+
+    if amount <= 0:
+        raise PaymentWorkflowError("Refund amount must be > 0")
+
     if already_refunded + amount > payment.amount:
         raise PaymentWorkflowError(
             f"Refund {amount} exceeds remaining cap "
