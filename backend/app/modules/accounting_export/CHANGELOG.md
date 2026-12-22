@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(GitHub #198): repeated partial refunds on the same payment could drift a cent onto the
+  wrong link — `_allocate_minor_units` allocated each refund's own amount *independently*, so a
+  string of small refunds on equal-weight links kept handing the single residual cent to the
+  same link every time (same weight ratios → same largest-remainder ranking), while its sibling
+  link never got its cent back. The ticket's own worked example (a 0.02 payment split 0.01/0.01,
+  refunded in two 0.01 steps) left net receipts of −0.01 and +0.01 instead of exactly zero on
+  each link. New `_allocate_cumulative_refund_shares` processes a payment's refunds in
+  `(refunded_at, id)` order, allocating the *running cumulative* refunded total each time and
+  taking the new refund's share as the delta against the previous cumulative allocation — this
+  telescopes to the exact original weights once every cent is refunded (a full reversal always
+  zeros every link exactly), and an already-exported refund's own row never changes
+  retroactively when a later refund arrives, since it's the earlier delta that was written, not
+  the running total. Tests: `tests/modules/accounting_export/test_export.py` (the exact 0.02
+  worked example, row stability across a later refund, and a property sweep across several
+  link-count/refund-schedule combinations proving full reversal always zeros every link).
 - fix(GitHub #200): `pages/accounting-export.vue` stored a preview response with no record of the
   filters that produced it, rebuilt filters fresh at download time instead of submitting the
   previewed snapshot, and enabled download whenever any preview existed — previewing one period

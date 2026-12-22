@@ -98,6 +98,61 @@ def _allocate_minor_units(
     return {key: (Decimal(floor_cents[key]) * _CENT) for key, _ in weights}
 
 
+def _allocate_cumulative_refund_shares(
+    weights: list[tuple[UUID, Decimal]],
+    total_weight: Decimal,
+    payment_amount: Decimal,
+    refunds: list,
+) -> dict[UUID, dict[UUID, Decimal]]:
+    """GitHub #198 (DF-197): allocate every refund on one payment against
+    the *running cumulative* attributable total, not each refund's own
+    amount independently.
+
+    ``_allocate_minor_units`` is exact for a single allocation — called
+    fresh for each refund's own (small) amount, repeated partial refunds
+    of the same payment can still drift: two equal-weight links splitting
+    a string of 1-cent refunds have no way to split a single cent, so the
+    largest-remainder tie-break hands it to the same link every time
+    (same weight ratios -> same ranking), and that link keeps absorbing
+    whole cents the other link never gets back — detectable only across
+    *multiple* refunds, which is exactly what independent per-refund
+    allocation can't see. Allocating the cumulative total after each
+    refund, then taking this refund's share as the *delta* against the
+    previous cumulative allocation, telescopes to the exact original
+    weights once every cent has been refunded (target == total_weight
+    makes ``_allocate_minor_units`` return the weights back unchanged,
+    with zero remainder) — a full reversal always zeros every link
+    exactly, and an already-exported refund's own row never changes
+    retroactively when a later refund arrives, since it's the earlier
+    delta, not the running total, that was written.
+
+    Refunds are processed in ``(refunded_at, id)`` order so the
+    cumulative walk — and therefore every delta — is deterministic
+    regardless of what order the caller's own collection happens to be
+    in.
+    """
+    ordered = sorted(refunds, key=lambda r: (r.refunded_at, r.id))
+    cumulative_refunded = Decimal("0")
+    cumulative_allocation: dict[UUID, Decimal] = {key: Decimal("0.00") for key, _ in weights}
+    deltas: dict[UUID, dict[UUID, Decimal]] = {}
+    for refund in ordered:
+        cumulative_refunded += refund.amount
+        target = (
+            (cumulative_refunded * total_weight / payment_amount).quantize(
+                _CENT, rounding=ROUND_HALF_UP
+            )
+            if payment_amount > 0
+            else Decimal("0.00")
+        )
+        new_allocation = _allocate_minor_units(weights, target)
+        deltas[refund.id] = {
+            key: new_allocation[key] - cumulative_allocation.get(key, Decimal("0.00"))
+            for key, _ in weights
+        }
+        cumulative_allocation = new_allocation
+    return deltas
+
+
 # Non-draft statuses are the export universe. Drafts are not fiscal
 # documents and never leave the clinic.
 EXPORTABLE_STATUSES = ["issued", "partial", "paid", "cancelled", "voided"]
@@ -210,8 +265,10 @@ class AccountingExportService:
         for payment_id, invoice_payment_id, amount in all_links:
             weights_by_payment.setdefault(payment_id, []).append((invoice_payment_id, amount))
 
-        # (payment_id, refund_id) -> {invoice_payment_id: allocated share}
-        allocations: dict[tuple[UUID, UUID], dict[UUID, Decimal]] = {}
+        # payment_id -> {refund_id: {invoice_payment_id: allocated share}}
+        # — one cumulative walk per payment (GitHub #198), not one
+        # independent allocation per refund.
+        allocations: dict[UUID, dict[UUID, dict[UUID, Decimal]]] = {}
 
         for inv in invoices:
             for ip in inv.invoice_payments:
@@ -231,21 +288,20 @@ class AccountingExportService:
                 weights = weights_by_payment.get(ip.payment_id) or [(ip.id, ip.amount)]
                 total_weight = sum((w for _, w in weights), Decimal("0"))
 
+                if ip.payment_id not in allocations:
+                    # Only the share of the payment actually linked to an
+                    # invoice (total_weight) is ever attributable — the
+                    # rest (on-account, never invoice-linked) is the
+                    # "genuinely unallocated" share and must never be
+                    # distributed onto these links.
+                    allocations[ip.payment_id] = _allocate_cumulative_refund_shares(
+                        weights, total_weight, p.amount, list(p.refunds)
+                    )
+
                 for refund in p.refunds:
-                    key = (ip.payment_id, refund.id)
-                    if key not in allocations:
-                        # Only the share of the payment actually linked to
-                        # an invoice (total_weight) is ever attributable —
-                        # the rest (on-account, never invoice-linked) is
-                        # the "genuinely unallocated" share and must never
-                        # be distributed onto these links.
-                        exact_target = (
-                            (refund.amount * total_weight / p.amount)
-                            if p.amount > 0
-                            else Decimal("0")
-                        ).quantize(_CENT, rounding=ROUND_HALF_UP)
-                        allocations[key] = _allocate_minor_units(weights, exact_target)
-                    share = allocations[key].get(ip.id, Decimal("0.00"))
+                    share = allocations[ip.payment_id].get(refund.id, {}).get(
+                        ip.id, Decimal("0.00")
+                    )
                     if share <= 0:
                         continue
                     rows.append(

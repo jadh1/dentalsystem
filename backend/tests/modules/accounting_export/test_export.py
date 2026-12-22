@@ -19,7 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth.models import Clinic, ClinicMembership, User
 from app.core.auth.permissions import has_permission
 from app.core.auth.service import create_access_token, hash_password
-from app.modules.accounting_export.service import AccountingExportService, _allocate_minor_units
+from app.modules.accounting_export.service import (
+    AccountingExportService,
+    _allocate_cumulative_refund_shares,
+    _allocate_minor_units,
+)
 from app.modules.billing.models import Invoice, InvoiceItem, InvoicePayment
 from app.modules.billing.service import InvoiceService
 from app.modules.patients.models import Patient
@@ -407,6 +411,163 @@ async def test_equal_thirds_refund_correction_never_rounds_away_to_zero(
     corrections = [r["importe"] for r in pay_rows if r["importe"] < 0]
     assert sum(corrections) == Decimal("-0.01")
     assert len(corrections) == 1, "only one of the three equal links may receive the surviving cent"
+
+
+# --------------------------------------------------------------- GitHub #198
+# Repeated partial refunds on the same payment must never drift — each
+# refund's share used to be allocated independently of the others, so a
+# string of small refunds on equal-weight links could keep handing the
+# residual cent to the same link every time.
+
+
+@pytest.mark.asyncio
+async def test_two_equal_one_cent_refunds_fully_reverse_to_zero_each_link(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """The ticket's own worked example: a 0.02 payment split 0.01/0.01
+    across two invoices, refunded in two 0.01 steps. Independent
+    per-refund allocation handed the single residual cent to the same
+    link both times (-0.02 total on one link, 0 on the other), leaving
+    net receipts of -0.01 and +0.01 instead of exactly zero each.
+    Computed independently here (not by calling the function under
+    test): a full reversal must leave both links' original allocation
+    exactly cancelled by their corrections, net zero, full stop.
+    """
+    user_id = await _me(client, auth_headers)
+    inv_a = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-2C-A")
+    inv_b = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-2C-B")
+    payment = await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("0.02"),
+        [(inv_a.id, Decimal("0.01")), (inv_b.id, Decimal("0.01"))],
+    )
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("0.01"), date(2026, 5, 20))
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("0.01"), date(2026, 5, 21))
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+
+    net_by_invoice: dict[str, Decimal] = {}
+    for row in pay_rows:
+        net_by_invoice[row["factura"]] = net_by_invoice.get(row["factura"], Decimal("0")) + row[
+            "importe"
+        ]
+
+    assert net_by_invoice == {"FAC-2C-A": Decimal("0.00"), "FAC-2C-B": Decimal("0.00")}, (
+        "a fully-refunded payment must leave exactly zero net on every link it funded, "
+        "never a drifted +/-0.01 on either side"
+    )
+    assert sum(r["importe"] for r in pay_rows if r["importe"] < 0) == Decimal("-0.02")
+
+
+@pytest.mark.asyncio
+async def test_earlier_refund_row_is_stable_when_a_later_refund_arrives(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """A refund already exported must keep the exact same correction
+    amount once a later refund on the same payment is recorded — the
+    cumulative walk must only ever affect the *new* refund's own delta,
+    never retroactively rewrite an earlier one."""
+    user_id = await _me(client, auth_headers)
+    inv_a = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-ST-A")
+    inv_b = await _invoice(db_session, test_clinic.id, test_patient.id, user_id, number="FAC-ST-B")
+    payment = await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("10.00"),
+        [(inv_a.id, Decimal("5.00")), (inv_b.id, Decimal("5.00"))],
+    )
+    first_refund = await _refund(
+        db_session, test_clinic.id, payment.id, user_id, Decimal("1.00"), date(2026, 5, 20)
+    )
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    before_rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+    first_refund_corrections_before = {
+        r["factura"]: r["importe"]
+        for r in before_rows
+        if r["importe"] < 0 and r["referencia"] == f"Reembolso {str(first_refund.id)[:8]}"
+    }
+
+    await _refund(
+        db_session, test_clinic.id, payment.id, user_id, Decimal("3.00"), date(2026, 5, 21)
+    )
+    await db_session.commit()
+
+    invoices_after = await AccountingExportService.fetch(
+        db_session, test_clinic.id, None, None, None
+    )
+    after_rows = await AccountingExportService.payment_rows(
+        db_session, test_clinic.id, invoices_after
+    )
+    first_refund_corrections_after = {
+        r["factura"]: r["importe"]
+        for r in after_rows
+        if r["importe"] < 0 and r["referencia"] == f"Reembolso {str(first_refund.id)[:8]}"
+    }
+
+    assert first_refund_corrections_after == first_refund_corrections_before, (
+        "the first refund's own exported correction must not change once a second, "
+        "later refund on the same payment is recorded"
+    )
+
+
+def test_allocate_cumulative_refund_shares_sums_to_exact_weights_at_full_reversal():
+    """Property check across several link counts and refund schedules
+    (mirrors the ticket's own synthetic sweep): whatever the sequence of
+    partial refunds, once their amounts sum to the full payment, the
+    cumulative allocation must equal the original weights exactly —
+    zero drift, zero residual left on any link."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    def _refund_obj(amount: Decimal, offset_minutes: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=uuid4(),
+            amount=amount,
+            refunded_at=datetime(2026, 5, 1, tzinfo=UTC) + timedelta(minutes=offset_minutes),
+        )
+
+    scenarios = [
+        # (weights, refund_amounts) — refund_amounts sum to the payment total.
+        ([Decimal("0.01"), Decimal("0.01")], [Decimal("0.01"), Decimal("0.01")]),
+        ([Decimal("1.00"), Decimal("1.00"), Decimal("1.00")], [Decimal("0.01")] * 300),
+        ([Decimal("7.00"), Decimal("7.00"), Decimal("1.00")], [Decimal("0.05")] * 300),
+        ([Decimal("3.33"), Decimal("3.33"), Decimal("3.34")], [Decimal("1.00")] * 10),
+    ]
+    for weight_amounts, refund_amounts in scenarios:
+        keys = [uuid4() for _ in weight_amounts]
+        weights = list(zip(keys, weight_amounts))
+        total_weight = sum(weight_amounts, Decimal("0"))
+        refunds = [_refund_obj(amt, i + 1) for i, amt in enumerate(refund_amounts)]
+
+        deltas = _allocate_cumulative_refund_shares(weights, total_weight, total_weight, refunds)
+
+        final_by_key = {key: Decimal("0.00") for key in keys}
+        for refund in refunds:
+            for key, share in deltas[refund.id].items():
+                final_by_key[key] += share
+
+        for key, original_weight in weights:
+            assert final_by_key[key] == original_weight.quantize(Decimal("0.01")), (
+                weight_amounts,
+                refund_amounts,
+            )
 
 
 def test_allocate_minor_units_1_7_7_matches_exact_rational_tie_break():
