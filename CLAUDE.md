@@ -1457,13 +1457,18 @@ above:
 
 ## Code style
 
-- Code in English. **Default UI language is English, not Spanish.** The product's primary/default
-  locales are **English, Arabic, and French** — add/update all three whenever you touch UI copy.
-  `frontend/i18n/locales/` carries many more locales (es, de, it, pt, pt-BR, pl, hu, ta, te, hi) —
-  keep those in sync too when editing an existing key that already has them, but English/Arabic/
-  French are the three that must never be skipped. (Corrected 2026-12-17 — a prior pass on this
+- Code in English. **Default UI language is English, not Spanish.** The product's active,
+  maintained locales are **English, Arabic, and French only** — add/update all three (and only
+  these three) whenever you touch UI copy. `frontend/i18n/locales/` carries many more locale files
+  (es, de, it, pt, pt-BR, pl, hu, ta, te, hi) for historical reasons, but they are legacy/
+  unmaintained: **do not add or sync keys into them.** A key missing from one of those files falls
+  back to English (`fallbackLocale: 'en'` in `nuxt.config.ts`), so leaving them behind a new key is
+  expected, not a bug to fix. (Corrected 2026-12-22, direct user instruction — superseding the
+  2026-12-17 correction below, which still had other locales "kept in sync" as a should-do. That
+  is no longer the policy: translation work is en/ar/fr only, full stop.)
+- *(Superseded by the line above — kept for history.)* 2026-12-17 correction: a prior pass on this
   file wrongly said "UI strings in Spanish"; that line reflected neither this project's actual
-  default nor the user's explicit instruction.)
+  default nor the user's explicit instruction at the time.
 - Python: type hints required, ruff for lint/format.
 - TypeScript: strict mode, ESLint.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`).
