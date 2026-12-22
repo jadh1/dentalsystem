@@ -206,12 +206,28 @@ async def process_appointment_reminders() -> None:
                 if not reminder_config.get("auto_send", True):
                     continue
 
-                hours_before = reminder_config.get("hours_before", 24)
+                # GitHub #53 (DF-52 · B32): a clinic may configure more than
+                # one reminder offset for the same appointment (e.g. 48h and
+                # 2h). ``offsets_hours_before`` is the new, optional list
+                # form; a clinic that never touches it keeps the single
+                # scalar ``hours_before`` exactly as before — both the
+                # config shape and (critically, see below) the dedup_key
+                # format stay unchanged for that majority case.
+                raw_offsets = reminder_config.get("offsets_hours_before")
+                offsets_hours = (
+                    [int(h) for h in raw_offsets]
+                    if raw_offsets
+                    else [reminder_config.get("hours_before", 24)]
+                )
                 clinic_id = clinic_settings.clinic_id
 
-                # Calculate the reminder window
+                # Calculate the reminder window across every configured
+                # offset -- the widest one determines which appointments are
+                # even candidates; which SPECIFIC offset(s) a given
+                # appointment currently qualifies for is re-checked per
+                # appointment below.
                 now = datetime.now(UTC)
-                window_end = now + timedelta(hours=hours_before)
+                window_end = now + timedelta(hours=max(offsets_hours))
 
                 # Find appointments in the window that are still scheduled
                 result = await db.execute(
@@ -346,21 +362,45 @@ async def process_appointment_reminders() -> None:
                     # prefix on ``appointment_id``, which this key shape (id as a
                     # fixed-length prefix, revision as the suffix) makes
                     # unambiguous.
-                    msg = await NotificationGateway.enqueue(
-                        db=db,
-                        clinic_id=clinic_id,
-                        notification_type="appointment_reminder",
-                        context=context,
-                        patient_id=patient.id,
-                        triggered_by_event="scheduler.appointment_reminder",
-                        force_send=True,  # Skip preference check (already checked auto_send)
-                        dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}",
-                    )
+                    #
+                    # GitHub #53: with multiple configured offsets, each one
+                    # is its own reminder and needs its own dedup_key, or a
+                    # second offset for the same appointment+revision would
+                    # collide with the first's key and silently no-op as a
+                    # "duplicate" it never was. The offset is appended only
+                    # when there's more than one configured -- a clinic that
+                    # never touches ``offsets_hours_before`` (the default,
+                    # backward-compatible case) gets the *exact* legacy key
+                    # format, unchanged, so a row already queued under the
+                    # old format by a pre-#53 sweep is still correctly
+                    # recognized as "already queued" rather than duplicated
+                    # the first time this code runs against it.
+                    single_offset = len(offsets_hours) == 1
+                    qualifying_offsets = [
+                        h
+                        for h in offsets_hours
+                        if now < appointment.start_time <= now + timedelta(hours=h)
+                    ]
+                    for hours_before in qualifying_offsets:
+                        dedup_key = f"appointment_reminder:{appointment.id}:{appointment.revision}"
+                        if not single_offset:
+                            dedup_key += f":{hours_before}"
 
-                    if msg is None or msg.status == "skipped":
-                        reminders_skipped += 1
-                    else:
-                        reminders_queued += 1
+                        msg = await NotificationGateway.enqueue(
+                            db=db,
+                            clinic_id=clinic_id,
+                            notification_type="appointment_reminder",
+                            context=context,
+                            patient_id=patient.id,
+                            triggered_by_event="scheduler.appointment_reminder",
+                            force_send=True,  # Skip preference check (already checked auto_send)
+                            dedup_key=dedup_key,
+                        )
+
+                        if msg is None or msg.status == "skipped":
+                            reminders_skipped += 1
+                        else:
+                            reminders_queued += 1
                         # GitHub #129: never the raw recipient (email/phone) —
                         # same convention as core/email/providers/smtp.py's
                         # own logging, an opaque message id + channel only.

@@ -296,6 +296,41 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   all of which now pass `sequence=appointment.revision` instead of a
   hardcoded `0`/`1`.
 
+- **Explicit scheduled sends (GitHub #52, DF-51 · B25): `enqueue`'s `scheduled_at` composes with
+  quiet hours, it doesn't bypass them.** The quiet-hours check (`_quiet_hours_resume_at`) is
+  evaluated against the *scheduled* instant, not against "now" at enqueue time — a message
+  scheduled for 2am during a clinic's quiet-hours window still defers to the window's end, not to
+  2am sharp. A naive `scheduled_at` is treated as UTC; a past/present value clamps to "now" rather
+  than looking like an overdue backlog item. `NotificationGateway.cancel_scheduled` deliberately
+  uses a plain (blocking) row lock, not `dispatch_outbox`'s own `skip_locked` — see that method's
+  own docstring for why that specific asymmetry is what makes the two race-safe against each
+  other, not a copy-paste inconsistency.
+
+- **Multiple reminder offsets (GitHub #53, DF-52 · B32): the dedup_key only gains an `:{offset}`
+  suffix when more than one offset is configured.** `settings.appointment_reminder
+  .offsets_hours_before` (list) takes priority over the scalar `hours_before` when present;
+  `tasks.process_appointment_reminders` falls back to `[hours_before]` otherwise. A clinic that
+  never sets the list field — the overwhelming majority — keeps the *exact* legacy
+  `appointment_reminder:{id}:{revision}` key forever, specifically so a row already queued by a
+  pre-#53 sweep still reads as "already queued" rather than getting duplicated. Only once a
+  clinic configures 2+ offsets does the key become `appointment_reminder:{id}:{revision}:{hours}`
+  for every one of its offsets. `retract_appointment_reminders`'s `LIKE 'appointment_reminder:
+  {id}%'` match needed no change — the id-only prefix already retracts every offset's pending row
+  on a genuine reschedule/cancellation.
+
+- **Per-type channel routing (GitHub #54, DF-53 · B33): `_clinic_channels` takes an optional
+  `notification_type` and checks `settings[type].channel_order` before the clinic-wide
+  `preferred_channel`/`fallback_enabled` pair.** Restricted to `email`/`whatsapp` — SMS is
+  deliberately excluded from this override (validated at the `PUT /settings` write, 422 on `sms`;
+  also filtered defensively at read time). An explicit `channels=` param on `enqueue` always
+  short-circuits `_clinic_channels` entirely (`channels or _clinic_channels(...)`), so a caller's
+  own manual channel choice is never silently replaced by a per-type auto-routing rule. `POST
+  /notifications/send`'s own upfront recipient check had to be generalized alongside this: it used
+  to assume "no explicit `channels` field ⇒ email is the only possible wire," which stopped being
+  true once the resolved routing (per-type or clinic-wide) can pick WhatsApp first with no
+  `channels` param at all — it now checks against `effective_channels = data.channels or
+  NotificationGateway._clinic_channels(db, ctx.clinic_id, data.notification_type)`.
+
 ## Related ADRs
 
 - `docs/adr/0001-modular-plugin-architecture.md`

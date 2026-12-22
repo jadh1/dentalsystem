@@ -1,5 +1,6 @@
 """Notifications module API router."""
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -645,6 +646,35 @@ async def update_clinic_settings(
                 ),
             )
 
+    # GitHub #54 (DF-53 · B33): a per-type channel_order is restricted to
+    # email/whatsapp (never sms — a paid, rate-limited channel deliberately
+    # excluded from this override) and, like manual_channels above, must
+    # actually be available to this clinic.
+    for notification_type, type_settings in (payload.get("settings") or {}).items():
+        if not isinstance(type_settings, dict):
+            continue
+        channel_order = type_settings.get("channel_order")
+        if channel_order is None:
+            continue
+        invalid = [c for c in channel_order if c not in ("email", "whatsapp")]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"settings.{notification_type}.channel_order {invalid} must be "
+                    f"'email' or 'whatsapp' only"
+                ),
+            )
+        unavailable = [c for c in channel_order if c not in available]
+        if unavailable:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"settings.{notification_type}.channel_order {unavailable} are not "
+                    f"available for this clinic (available: {available})"
+                ),
+            )
+
     # Invariant: the preferred channel is always a manual channel too, so
     # staff can resend on the same wire. Insert it if the client omitted it.
     preferred = payload.get("preferred_channel") or current.preferred_channel
@@ -896,15 +926,14 @@ async def send_notification(
         patient = result.scalar_one_or_none()
         if not patient:
             raise HTTPException(status_code=404, detail="Patient not found")
-        # Legacy (no channels requested): email is the only wire, so a
-        # missing email is a hard 400. With explicit channels the recipient
-        # is validated per channel below — a phone-only patient can receive
-        # a WhatsApp send.
-        if not data.channels and not patient.email:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Patient has no email address",
-            )
+        # No early "channels or bust" guard here — GitHub #54 made that
+        # check (further down, against ``effective_channels``) general
+        # enough to cover both the explicit-channels and the automatic
+        # per-type/clinic-wide-routing cases correctly; a second, narrower
+        # copy of the same validation right here would only reintroduce
+        # the "no channels ⇒ email required, full stop" assumption #54
+        # removed, even though the clinic's actual routing might resolve
+        # to WhatsApp first.
         patient_email = patient.email
 
     # Build context based on notification type
@@ -1011,26 +1040,29 @@ async def send_notification(
                 context["patient_name"] = f"{patient.first_name} {patient.last_name}"
                 patient_email = patient.email
 
-    if data.channels:
-        # Recipient per requested channel: phone for WhatsApp/SMS, email
-        # for email, the patient itself for push (the gateway checks the
-        # subscriptions). A phone-only patient must not 400 on a
-        # WhatsApp/SMS send (issue #392 review).
-        has_recipient = any(
-            (channel in ("whatsapp", "sms") and patient is not None and patient.phone)
-            or (channel == "email" and patient_email)
-            or (channel == "push" and patient is not None)
-            for channel in data.channels
-        )
-        if not has_recipient:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Patient has no contact address for the requested channels",
-            )
-    elif not patient_email:
+    # GitHub #54: without an explicit `channels`, the gateway may still
+    # auto-route this type to WhatsApp via a per-type `channel_order`
+    # override (or the clinic-wide preferred channel) -- the upfront
+    # recipient check below must reflect whichever channels will *actually*
+    # be tried, not assume email is the only possibility just because the
+    # caller didn't name one.
+    effective_channels = data.channels or await NotificationGateway._clinic_channels(
+        db, ctx.clinic_id, data.notification_type
+    )
+    # Recipient per effective channel: phone for WhatsApp/SMS, email for
+    # email, the patient itself for push (the gateway checks the
+    # subscriptions). A phone-only patient must not 400 on a WhatsApp/SMS
+    # send (issue #392 review).
+    has_recipient = any(
+        (channel in ("whatsapp", "sms") and patient is not None and patient.phone)
+        or (channel == "email" and patient_email)
+        or (channel == "push" and patient is not None)
+        for channel in effective_channels
+    )
+    if not has_recipient:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Could not determine recipient email address",
+            detail="Patient has no contact address for the requested channels",
         )
 
     # Enqueue the notification (force_send=True to bypass auto_send check).
@@ -1045,14 +1077,17 @@ async def send_notification(
         channels=data.channels,
         triggered_by_user_id=ctx.user.id,
         force_send=True,
+        scheduled_at=data.scheduled_at,
     )
 
     if msg is not None and msg.status == "queued":
+        is_future = msg.next_attempt_at is not None and msg.next_attempt_at > datetime.now(UTC)
         return ApiResponse(
             data=ManualSendResponse(
                 success=True,
-                message="Notificación encolada para envío",
+                message="Notificación programada para envío" if is_future else "Notificación encolada para envío",
                 log_id=msg.id,
+                scheduled_at=msg.next_attempt_at if is_future else None,
             )
         )
 
@@ -1064,6 +1099,30 @@ async def send_notification(
             log_id=msg.id if msg else None,
         )
     )
+
+
+@router.post("/logs/{message_id}/cancel-scheduled", response_model=ApiResponse[EmailLogResponse])
+async def cancel_scheduled_message(
+    message_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.send"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailLogResponse]:
+    """Cancel a not-yet-dispatched scheduled message (GitHub #52).
+
+    Clinic-scoped (404 for another clinic's message — never leaks
+    existence across tenants) and race-safe against a concurrent
+    dispatch tick — see `NotificationGateway.cancel_scheduled`'s own
+    docstring for why a plain row lock (not `skip_locked`) is correct
+    here specifically.
+    """
+    try:
+        msg = await NotificationGateway.cancel_scheduled(db, ctx.clinic_id, message_id)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    return ApiResponse(data=EmailLogResponse.model_validate(msg))
 
 
 # ============================================================================

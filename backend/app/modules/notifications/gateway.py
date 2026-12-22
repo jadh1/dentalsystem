@@ -184,6 +184,7 @@ class NotificationGateway:
         triggered_by_user_id: UUID | None = None,
         dedup_key: str | None = None,
         recipient_user_id: UUID | None = None,
+        scheduled_at: datetime | None = None,
     ) -> CommunicationMessage | None:
         """Queue a notification for delivery.
 
@@ -192,6 +193,17 @@ class NotificationGateway:
         template can't express (e.g. the copilot digest's per-locale,
         per-clinic-name subject). Every existing caller leaves this
         ``None`` and is unaffected.
+
+        ``scheduled_at`` (GitHub #52) is an explicit future delivery time
+        — naive input is treated as UTC (same normalization as
+        ``_session_window_open`` above), and a past/present value is
+        clamped to "now" rather than looking like an overdue send. It
+        composes with quiet hours rather than replacing them: the window
+        is evaluated against the *scheduled* instant, not against "now"
+        at enqueue time, so a message scheduled for 2am during a clinic's
+        quiet hours still defers to the window's end, not to 2am sharp.
+        Reuses the existing outbox/``next_attempt_at``/dispatch
+        machinery unchanged — no new polling path.
 
         Returns the queued ``CommunicationMessage`` (status ``queued`` or
         ``skipped``), or ``None`` when a row with the same ``dedup_key``
@@ -268,7 +280,9 @@ class NotificationGateway:
             locale = prefs.preferred_locale
 
         # Channel resolution: first viable channel from the ordered list.
-        requested = channels or await NotificationGateway._clinic_channels(db, clinic_id)
+        requested = channels or await NotificationGateway._clinic_channels(
+            db, clinic_id, notification_type
+        )
         resolved = await NotificationGateway._resolve_channel(
             db,
             clinic_id,
@@ -402,12 +416,22 @@ class NotificationGateway:
         # window across every channel, admin-configured, disabled by
         # default. `_clinic_channels` above loads the same settings row
         # but only returns the channel list, so this needs its own fetch.
+        #
+        # GitHub #52: an explicit `scheduled_at` moves the baseline this
+        # whole block reasons about from "now" to the intended dispatch
+        # time — quiet hours are then evaluated against *that* instant,
+        # so a message scheduled for inside the window still defers to
+        # the window's end rather than firing exactly on schedule.
         now = datetime.now(UTC)
         next_attempt_at = now
+        if scheduled_at is not None:
+            if scheduled_at.tzinfo is None:
+                scheduled_at = scheduled_at.replace(tzinfo=UTC)
+            next_attempt_at = max(scheduled_at, now)
         clinic_settings = await NotificationService.get_clinic_settings(db, clinic_id)
         if clinic_settings is not None and clinic_settings.quiet_hours.get("enabled"):
             tz = await clinic_zone_for(db, clinic_id)
-            resume_at = _quiet_hours_resume_at(clinic_settings.quiet_hours, tz, now)
+            resume_at = _quiet_hours_resume_at(clinic_settings.quiet_hours, tz, next_attempt_at)
             if resume_at is not None:
                 next_attempt_at = resume_at
 
@@ -557,6 +581,49 @@ class NotificationGateway:
         if rows:
             await db.flush()
         return len(rows)
+
+    @staticmethod
+    async def cancel_scheduled(
+        db: AsyncSession,
+        clinic_id: UUID,
+        message_id: UUID,
+    ) -> CommunicationMessage:
+        """Cancel a not-yet-dispatched message before it sends (GitHub #52).
+
+        A plain (blocking) ``FOR UPDATE`` — deliberately *not*
+        ``skip_locked`` like ``dispatch_outbox``'s own batch query: that
+        difference is what makes the two sides race-safe against each
+        other. If a dispatch tick already grabbed this row first, this
+        call waits for that short transaction to commit, then correctly
+        sees the post-dispatch status and raises ``ValueError`` instead
+        of cancelling a message that already went out. If this call
+        grabs the row first, `dispatch_outbox`'s own ``skip_locked``
+        means that tick simply skips it rather than blocking — it will
+        see the cancelled status on its next poll.
+
+        Raises ``LookupError`` if no such message exists for this clinic
+        (tenant-scoped — never leaks another clinic's message id), or
+        ``ValueError`` if it's no longer in a cancellable state (already
+        dispatched, or already cancelled/skipped).
+        """
+        result = await db.execute(
+            select(CommunicationMessage)
+            .where(
+                CommunicationMessage.id == message_id,
+                CommunicationMessage.clinic_id == clinic_id,
+            )
+            .with_for_update()
+        )
+        msg = result.scalar_one_or_none()
+        if msg is None:
+            raise LookupError("Message not found")
+        if msg.status != "queued":
+            raise ValueError(f"Cannot cancel a message with status '{msg.status}'")
+        msg.status = "skipped"
+        msg.error_message = "cancelled_before_send"
+        msg.next_attempt_at = None
+        await db.flush()
+        return msg
 
     # ------------------------------------------------------------------ dispatch
     @staticmethod
@@ -1389,12 +1456,28 @@ class NotificationGateway:
         ).scalar_one_or_none()
 
     @staticmethod
-    async def _clinic_channels(db: AsyncSession, clinic_id: UUID) -> list[str]:
-        """Clinic-wide auto-send channel order (never per-type).
+    async def _clinic_channels(
+        db: AsyncSession, clinic_id: UUID, notification_type: str | None = None
+    ) -> list[str]:
+        """Per-type channel order when configured (GitHub #54); otherwise
+        the clinic-wide ``preferred_channel``/``fallback_enabled`` pair,
+        unchanged.
 
         ``preferred_channel`` first; when ``fallback_enabled``, the other
         installed-and-connected channel follows. Never fan-out — the resolver
         picks the first viable entry.
+
+        GitHub #54 (DF-53 · B33): ``settings[notification_type]
+        .channel_order`` lets a clinic express e.g. "invoices via email,
+        reminders via WhatsApp" instead of one order for everything.
+        Restricted to ``email``/``whatsapp`` — SMS is a paid, rate-limited
+        channel (``_sms_within_limit`` above) the acceptance criteria
+        deliberately keeps out of this per-type override; an admin wanting
+        SMS for a specific send still reaches it via the explicit
+        ``channels=`` param on a manual send, which this function is never
+        consulted for at all. An override with no valid entries (bad config,
+        or every entry filtered out) falls through to the clinic-wide pair
+        below rather than resolving to nothing.
 
         Bug A5: this used to read via the non-creating ``get_clinic_settings``
         and silently treat a missing row as permanent email-only. Reading via
@@ -1407,6 +1490,15 @@ class NotificationGateway:
         ones — no backfill migration needed, idempotent by construction.
         """
         settings = await NotificationService.get_or_create_clinic_settings(db, clinic_id)
+
+        if notification_type is not None:
+            type_settings = (settings.settings or {}).get(notification_type) or {}
+            override = type_settings.get("channel_order")
+            if override:
+                valid = [c for c in override if c in ("email", "whatsapp")]
+                if valid:
+                    return valid
+
         preferred = settings.preferred_channel or "email"
         order = [preferred]
         if settings.fallback_enabled:

@@ -362,6 +362,16 @@ class ManualSendRequest(BaseModel):
             "email behaviour (clinic channel order, email recipient required)."
         ),
     )
+    scheduled_at: datetime | None = Field(
+        default=None,
+        description=(
+            "GitHub #52: explicit future delivery time (ISO 8601, with the "
+            "sender's own UTC offset — same convention as every other "
+            "datetime field in this app, e.g. appointment start_time). "
+            "Omitted = send now (existing behaviour). A past/present value "
+            "is treated as 'send now', not rejected."
+        ),
+    )
 
     _check_channels = field_validator("channels")(_validate_manual_channels)
 
@@ -372,6 +382,9 @@ class ManualSendResponse(BaseModel):
     success: bool
     message: str
     log_id: UUID | None = None
+    scheduled_at: datetime | None = Field(
+        default=None, description="Echoes the resolved next_attempt_at when this was scheduled, not sent immediately."
+    )
 
 
 # ============================================================================

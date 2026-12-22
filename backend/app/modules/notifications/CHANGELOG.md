@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+- feat(GitHub #54, DF-53 · B33): a clinic can now set a per-notification-type channel order
+  (e.g. invoices via email, reminders via WhatsApp) instead of one `preferred_channel`/
+  `fallback_enabled` pair for everything. `NotificationGateway._clinic_channels` checks
+  `settings[notification_type].channel_order` — the same existing, generic `settings` JSONB
+  #53 also extends, no new table — before falling back to the clinic-wide pair; `_resolve_channel`
+  itself needed no change, since it already accepts an arbitrary ordered channel list. Restricted
+  to `email`/`whatsapp` (SMS stays out of this override — a paid, rate-limited channel, filtered
+  both at the `PUT /notifications/settings` write (422 on `sms`/an unavailable channel) and
+  defensively at read time). An explicit manual `channels=` param (an existing caller's own
+  channel choice) always short-circuits this entirely, unchanged — never silently overridden.
+  Incidental fix found while testing end-to-end through the real `POST /notifications/send`
+  endpoint, not the gateway directly: that endpoint's own upfront recipient validation assumed
+  "no explicit `channels` ⇒ email is the only possible wire, require an email" — true before this
+  feature, but wrong once a clinic's resolved routing (per-type override or clinic-wide
+  preference) can automatically pick WhatsApp first. Generalized to check against whichever
+  channels will *actually* be tried (`effective_channels = data.channels or
+  NotificationGateway._clinic_channels(...)`), removing a now-redundant, narrower duplicate of
+  the same check that ran earlier in the function. Tests: `tests/test_notifications_gateway.py`
+  (7 new — override priority, per-type isolation, SMS filtering both at read time and when it's
+  the only entry, end-to-end `enqueue` routing, and explicit `channels` never silently overridden),
+  `tests/test_notifications.py` (4 new — settings validation + the full HTTP contract through a
+  real phone-only patient with no email, which only succeeds because of the recipient-check fix
+  above).
+
+- feat(GitHub #53, DF-52 · B32): a clinic can now configure more than one appointment-reminder
+  offset (e.g. 48h and 2h before) via a new `offsets_hours_before: list[int]` key inside the
+  existing `settings.appointment_reminder` JSONB — no migration, no schema change, since that
+  dict was already generic and deep-merged per type. `process_appointment_reminders` (`tasks.py`)
+  now checks every configured offset per appointment per sweep and appends the offset itself to
+  the dedup_key (`appointment_reminder:{id}:{revision}:{hours}`) only when more than one offset
+  is configured — **a clinic that never touches the new field keeps the exact legacy dedup_key
+  (no suffix)**, so a row already queued by a pre-#53 sweep still reads as "already queued"
+  instead of getting duplicated the first time this code runs against it. `NotificationGateway
+  .retract_appointment_reminders`'s existing `LIKE 'appointment_reminder:{id}%'` match needed no
+  change — the id-only prefix already retracts every offset's pending row on a genuine
+  reschedule/cancellation, confirmed by test, not assumed. Tests (6 new, in
+  `test_appointment_reminder_reschedule_cancel.py`): two offsets each produce their own reminder,
+  the legacy single-offset format is preserved exactly (both via the old scalar and a
+  single-element new list), re-running the sweep fires each offset exactly once, and both
+  reschedule and cancellation retract every pending offset for the appointment.
+
+- feat(GitHub #52, DF-51 · B25): `NotificationGateway.enqueue` now accepts an optional
+  `scheduled_at` — an explicit future delivery time, instead of only quiet-hours deferral.
+  Reuses the existing outbox/`next_attempt_at`/dispatch machinery unchanged: a naive input is
+  treated as UTC, a past/present value clamps to "now" rather than looking overdue, and quiet
+  hours are evaluated against the *scheduled* instant (not enqueue-time "now"), so a message
+  scheduled for inside a future quiet-hours window still defers to that window's end. Wired
+  into `POST /notifications/send` (`ManualSendRequest.scheduled_at`); the response echoes the
+  resolved time when it's actually in the future. New `NotificationGateway.cancel_scheduled`
+  (`POST /notifications/logs/{message_id}/cancel-scheduled`) cancels a not-yet-dispatched
+  message — a plain row lock (not `skip_locked`, deliberately, see that method's own
+  docstring) makes it race-safe against a concurrent dispatch tick. No early/duplicate
+  delivery, no new polling path, and consent/eligibility revalidation at dispatch time already
+  covers every scheduled message for free — it goes through the exact same
+  `_dispatch_one`/`_revalidate_before_dispatch` path as an unscheduled one. Tests:
+  `tests/test_quiet_hours.py` (5 new — future/past/naive `scheduled_at`, inside/outside quiet
+  hours), `tests/test_notifications_gateway.py` (5 new — `cancel_scheduled` lifecycle +
+  tenant isolation), `tests/test_notifications.py` (5 new — the full HTTP contract).
+
 - fix(GitHub #38, DF-37): `EmailUsageSummary.provider_reported` (feeding `GET /email-usage`)
   was unconditionally hardcoded to `None` in `usage.get_local_email_usage` — the design
   described in `usage.py`'s own docstring (Resend response headers captured on
