@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { PERMISSIONS } from '~~/app/config/permissions'
+import { errorDetail } from '~~/app/utils/error'
 import { toISODate } from '~~/app/utils/wallClock'
-import { useAccountingExport, type ExportPreview } from '../composables/useAccountingExport'
+import { useAccountingExport, type ExportFilters, type ExportPreview } from '../composables/useAccountingExport'
 
 definePageMeta({ middleware: ['auth'] })
 
@@ -26,7 +27,10 @@ const presets: Preset[] = [
   { key: 'currentQuarter', range: () => ({ from: toISODate(new Date(y, q * 3, 1)), to: toISODate(new Date(y, q * 3 + 3, 0)) }) },
   { key: 'previousQuarter', range: () => ({ from: toISODate(new Date(y, q * 3 - 3, 1)), to: toISODate(new Date(y, q * 3, 0)) }) },
   { key: 'yearToDate', range: () => ({ from: toISODate(new Date(y, 0, 1)), to: toISODate(now) }) },
-  { key: 'custom', range: () => ({ from: dateFrom.value, to: dateTo.value }) }
+  { key: 'custom', range: () => ({ from: dateFrom.value, to: dateTo.value }) },
+  // GitHub #200: unbounded output must be an explicit, deliberate choice —
+  // clearing a custom date used to silently drop that bound instead.
+  { key: 'allTime', range: () => ({ from: '', to: '' }) }
 ]
 const presetOptions = computed(() =>
   presets.map(p => ({ value: p.key, label: t(`accountingExport.presets.${p.key}`) }))
@@ -54,26 +58,81 @@ const range = computed(() => {
 const isCustom = computed(() => selectedPreset.value === 'custom')
 
 const preview = ref<ExportPreview | null>(null)
+// GitHub #200: the exact filters the currently-shown `preview` was run
+// with — never re-derived from live state. `download()` submits this
+// snapshot, never a freshly-rebuilt `currentFilters` that may have
+// changed since the preview was reviewed.
+const previewFilters = ref<ExportFilters | null>(null)
+const previewError = ref<string | null>(null)
 const loadingPreview = ref(false)
 const downloading = ref(false)
+// Monotonic guard: a slower, superseded preview response must never
+// overwrite a newer one (or newer filters) once it finally resolves.
+let previewRequestId = 0
 
-function filters() {
-  return { date_from: range.value.from || undefined, date_to: range.value.to || undefined }
-}
+// `null` means "no valid selection to preview/download yet" — a custom
+// range with either bound still empty, never silently treated as
+// unbounded (that's `allTime`'s own, explicit, job).
+const currentFilters = computed<ExportFilters | null>(() => {
+  const r = range.value
+  if (isCustom.value && (!r.from || !r.to)) return null
+  return { date_from: r.from || undefined, date_to: r.to || undefined }
+})
+
+const canRunPreview = computed(() => currentFilters.value !== null)
+
+// Download stays disabled until a preview actually succeeded AND its own
+// snapshot still matches the live selection — any filter change, a
+// request still in flight, or a failed refresh all fall through to false.
+const canDownload = computed(() => {
+  if (!preview.value || !previewFilters.value || !currentFilters.value) return false
+  return (
+    previewFilters.value.date_from === currentFilters.value.date_from
+    && previewFilters.value.date_to === currentFilters.value.date_to
+  )
+})
+
+// GitHub #200: any change to the selection invalidates the previous
+// preview outright — it must never go on "matching" a different range.
+// Bumping `previewRequestId` here too (not just inside `runPreview` itself)
+// is required, not optional: without it, a request already in flight when
+// the selection changes would still pass its own `requestId` check on
+// arrival (no *new* request had started yet to bump the counter) and
+// silently repopulate `preview`/`previewFilters` with data for a range the
+// user already moved away from.
+watch([selectedPreset, dateFrom, dateTo], () => {
+  previewRequestId++
+  preview.value = null
+  previewFilters.value = null
+  previewError.value = null
+})
 
 async function runPreview() {
+  const requestFilters = currentFilters.value
+  if (!requestFilters) return
+  const requestId = ++previewRequestId
   loadingPreview.value = true
+  preview.value = null
+  previewFilters.value = null
+  previewError.value = null
   try {
-    preview.value = (await exportApi.preview(filters())).data
+    const result = (await exportApi.preview(requestFilters)).data
+    if (requestId !== previewRequestId) return // superseded by a newer request
+    preview.value = result
+    previewFilters.value = requestFilters
+  } catch (e: unknown) {
+    if (requestId !== previewRequestId) return
+    previewError.value = errorDetail(e) ?? String(e)
   } finally {
-    loadingPreview.value = false
+    if (requestId === previewRequestId) loadingPreview.value = false
   }
 }
 
 async function download() {
+  if (!canDownload.value || !previewFilters.value) return
   downloading.value = true
   try {
-    await exportApi.download(filters())
+    await exportApi.download(previewFilters.value)
   } finally {
     downloading.value = false
   }
@@ -124,6 +183,7 @@ const invoiceCols = ['numero', 'fecha_emision', 'cliente', 'nif', 'base', 'cuota
             block
             class="sm:w-auto"
             :loading="loadingPreview"
+            :disabled="!canRunPreview"
             @click="runPreview"
           >
             {{ t('accountingExport.actions.preview') }}
@@ -133,14 +193,32 @@ const invoiceCols = ['numero', 'fecha_emision', 'cliente', 'nif', 'base', 'cuota
             block
             class="sm:w-auto"
             :loading="downloading"
-            :disabled="!preview"
+            :disabled="!canDownload"
             @click="download"
           >
             {{ t('accountingExport.actions.download') }}
           </UButton>
         </div>
       </div>
+      <p class="text-caption text-subtle">
+        <template v-if="currentFilters && (currentFilters.date_from || currentFilters.date_to)">
+          {{ currentFilters.date_from }} — {{ currentFilters.date_to }}
+        </template>
+        <template v-else-if="currentFilters">
+          {{ t('accountingExport.allTimeSelected') }}
+        </template>
+        <template v-else>
+          {{ t('accountingExport.incompleteCustomRange') }}
+        </template>
+      </p>
     </UCard>
+
+    <p
+      v-if="previewError"
+      class="text-sm text-[var(--color-danger-text)]"
+    >
+      {{ previewError }}
+    </p>
 
     <section
       v-if="preview"

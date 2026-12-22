@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- fix(GitHub #200): `pages/accounting-export.vue` stored a preview response with no record of the
+  filters that produced it, rebuilt filters fresh at download time instead of submitting the
+  previewed snapshot, and enabled download whenever any preview existed — previewing one period
+  then switching to another without re-previewing could download the new period's data while the
+  UI still showed the old period's totals, and a cleared custom date silently produced an
+  unbounded export. Added `previewFilters` (the exact snapshot a shown preview was run with) and
+  a `canDownload` computed requiring it to still match the live selection; any filter change (or
+  one still in flight when the selection changes) invalidates the preview outright via a
+  monotonic request-generation counter, and `download()` now submits the preview's own snapshot,
+  never freshly-rebuilt filters. Added an explicit `allTime` preset so an unbounded export is a
+  deliberate choice, not a side effect of clearing a custom date; a `custom` range with either
+  bound still empty now disables Preview instead of silently exporting unbounded. New
+  `frontend/tests/accounting_export/accountingExportPreview.test.ts` (6 cases) — no frontend test
+  existed for this page before.
+
 - fix(GitHub #164): `payment_rows`' refund correction row dated itself from
   `refund.refunded_at.date()` — the raw UTC calendar date — instead of the clinic's own local
   day, so a refund made near local midnight could post to the wrong accounting day for any

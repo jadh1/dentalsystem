@@ -14,8 +14,11 @@
       "currentQuarter": "Current quarter",
       "previousQuarter": "Previous quarter",
       "yearToDate": "Year to date",
-      "custom": "Custom"
+      "custom": "Custom",
+      "allTime": "All time"
     },
+    "allTimeSelected": "All time selected — the export will not be limited to any period.",
+    "incompleteCustomRange": "Select both a start and end date before previewing.",
     "actions": {
       "preview": "Preview",
       "download": "Download (.zip)"

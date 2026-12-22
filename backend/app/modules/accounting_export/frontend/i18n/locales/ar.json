@@ -14,8 +14,11 @@
       "currentQuarter": "الربع الحالي",
       "previousQuarter": "الربع الماضي",
       "yearToDate": "من بداية العام حتى اليوم",
-      "custom": "مخصص"
+      "custom": "مخصص",
+      "allTime": "كل الفترات"
     },
+    "allTimeSelected": "تم اختيار كل الفترات — لن يقتصر التصدير على فترة محددة.",
+    "incompleteCustomRange": "اختر تاريخ البداية والنهاية قبل المعاينة.",
     "actions": {
       "preview": "معاينة",
       "download": "تنزيل (.zip)"

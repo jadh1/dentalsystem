@@ -14,8 +14,11 @@
       "currentQuarter": "Trimestre en cours",
       "previousQuarter": "Trimestre précédent",
       "yearToDate": "Année en cours",
-      "custom": "Personnalisé"
+      "custom": "Personnalisé",
+      "allTime": "Toute la période"
     },
+    "allTimeSelected": "Toute la période sélectionnée — l'export ne sera limité à aucune période.",
+    "incompleteCustomRange": "Sélectionnez une date de début et de fin avant l'aperçu.",
     "actions": {
       "preview": "Aperçu",
       "download": "Télécharger (.zip)"
