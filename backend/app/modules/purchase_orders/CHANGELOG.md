@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #64): `PurchaseOrderPDFService._html_to_pdf` silently returned raw HTML bytes on a
+  WeasyPrint `ImportError` while `GET /purchase_orders/{id}/pdf` still served
+  `media_type="application/pdf"`. Now delegates to the shared `app.core.pdf_render.render_pdf`,
+  which raises instead — see `documents/CHANGELOG.md`'s entry for the full write-up (same fix,
+  six services).
+
 - feat: the new-order form (`procurement/orders/index.vue`) now auto-fills a
   line's `unit_price` from `supplier_items`' per-vendor price when a supplier
   and item are both selected, via the existing (previously unused)

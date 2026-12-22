@@ -2488,6 +2488,93 @@ class RealOrganizationQuotaProvider:
         )
 
 
+class KapsoProviderUsageService:
+    """GitHub #38 (DF-37): reconcile this deployment's own locally-
+    incremented WhatsApp counters against Kapso's real, Meta-billed
+    usage for a clinic's own WABA.
+
+    **Centrally-managed clinics only.** Confirmed against Kapso's own
+    current API reference (2026-12-22) that
+    ``GET /platform/v1/whatsapp/accounts/{waba_id}/usage`` exists and
+    reports real billed usage per WABA — correcting this module's own
+    earlier claim (``CLAUDE.md``'s "Known gaps" section, written during
+    Phase 2/3) that "Kapso's managed billing doesn't expose per-customer
+    spend." That claim is now stale; left in place with a dated
+    correction rather than silently rewritten, per this module's own
+    documentation conventions. Every ``KAPSO_PLATFORM_BASE`` call is
+    authenticated with the central ``KAPSO_API_KEY`` (see ``client.py``'s
+    own module docstring) — a self-managed clinic owns its own separate
+    Kapso project, which that key has no visibility into at all, so
+    reconciliation is reported as unavailable for that credential mode
+    rather than attempted.
+    """
+
+    @staticmethod
+    async def refresh(db: AsyncSession, clinic_id: UUID) -> WhatsappKapsoSettings:
+        """Live-check Kapso's own usage endpoint for this clinic's WABA
+        over the current calendar month so far, and cache the result.
+
+        Never fabricates a number: on any failure (not centrally
+        managed, no WABA on record yet, auth rejected, network/shape
+        error) only ``provider_usage_sync_error`` changes — the numeric
+        fields and ``provider_usage_synced_at`` (last *successful* sync)
+        are left exactly as they were, same convention as
+        ``copilot.service.ClinicBudgetGuard``'s sibling
+        ``refresh_provider_usage``.
+        """
+        row = await KapsoService.get_settings(db, clinic_id)
+        if row is None:
+            raise ValueError(f"No whatsapp_kapso settings row for clinic {clinic_id}")
+
+        if row.credential_mode != "centrally_managed":
+            row.provider_usage_sync_error = (
+                "Provider-reported usage reconciliation is only available for a "
+                "centrally-managed (Dentisflow-hosted) WhatsApp connection — a "
+                "self-managed clinic's own Kapso project is not visible to this "
+                "deployment's platform key."
+            )
+            await db.flush()
+            return row
+
+        if not row.business_account_id:
+            row.provider_usage_sync_error = (
+                "No WhatsApp Business Account on record yet for this clinic — "
+                "connect a number before usage can be reconciled."
+            )
+            await db.flush()
+            return row
+
+        period_start = datetime.combine(usage_period_start_utc(), datetime.min.time(), tzinfo=UTC)
+        now = datetime.now(UTC)
+
+        try:
+            data = await client.get_waba_usage(
+                settings.KAPSO_API_KEY,
+                row.business_account_id,
+                start_time=period_start.isoformat(),
+                end_time=now.isoformat(),
+            )
+        except client.KapsoError as exc:
+            row.provider_usage_sync_error = f"Kapso usage check failed: {exc}"
+            await db.flush()
+            return row
+
+        messaging = next(
+            (b for b in (data.get("breakdown") or []) if b.get("usage_kind") == "messaging"),
+            {},
+        )
+        row.provider_usage_billable_messages = messaging.get("billable_messages") or 0
+        row.provider_usage_charge_micro_usd = (data.get("totals") or {}).get(
+            "customer_charge_micro_usd"
+        ) or 0
+        row.provider_usage_period_start = period_start
+        row.provider_usage_period_end = now
+        row.provider_usage_synced_at = now
+        row.provider_usage_sync_error = None
+        await db.flush()
+        return row
+
+
 _PLATFORM_EVENT_HANDLERS = {
     "whatsapp.phone_number.created": KapsoService._on_phone_number_created,
     "whatsapp.phone_number.disconnected": KapsoService._on_phone_number_disconnected,

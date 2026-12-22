@@ -301,6 +301,31 @@ async def list_phone_numbers(api_key: str, *, customer_id: str) -> list[dict]:
     return data.get("data") or []
 
 
+async def get_waba_usage(api_key: str, waba_id: str, *, start_time: str, end_time: str) -> dict:
+    """GET Kapso's own Meta-billed usage for one WhatsApp Business
+    Account over ``[start_time, end_time)`` (both ISO 8601; the window
+    may span at most 31 days per Kapso's own documented limit).
+
+    Confirmed against Kapso's published API reference (2026-12-22,
+    GitHub #38): ``GET /platform/v1/whatsapp/accounts/{waba_id}/usage``,
+    authenticated the same way as every other ``KAPSO_PLATFORM_BASE``
+    call (central ``KAPSO_API_KEY`` — see this module's own docstring).
+    Returns the response's ``data`` object as-is: ``currency`` (``"USD"``),
+    ``totals.customer_charge_micro_usd``, and a ``breakdown`` list with one
+    entry per ``usage_kind`` (``"messaging"`` carries ``billable_messages``;
+    ``"calling"`` does not) plus a ``sync`` block (``status``,
+    ``last_synced_at``, ``usage_through``) — Kapso's own freshness marker
+    for how current this figure is on their side, independent of our own
+    ``provider_usage_synced_at`` (when *we* last asked).
+    """
+    data = await _get(
+        api_key,
+        f"{KAPSO_PLATFORM_BASE}/whatsapp/accounts/{waba_id}/usage",
+        params={"start_time": start_time, "end_time": end_time},
+    )
+    return data.get("data") or data
+
+
 async def list_setup_links(api_key: str, customer_id: str) -> list[dict]:
     """GET a customer's setup links — the reconciliation primitive Kapso's
     own docs recommend: "read the link when you need to reconcile state or

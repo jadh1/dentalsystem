@@ -21,6 +21,44 @@
   `Refund` — a coarse, one-day-widened UTC prefilter; `accounting_export`'s own `payment_rows`
   does the precise clinic-local-day row filtering. See that module's own CHANGELOG for the full
   rationale (the invoice-cohort-vs-cash-period distinction this exists to serve).
+- fix(GitHub #180 follow-up): the per-original-line credited-quantity cap was only ever enforced
+  at the moment a credit note is *created* (`InvoiceWorkflowService.create_credit_note`'s
+  `already_credited_qty`) — nothing re-validated it if an existing draft's line quantity was
+  grown afterward via the generic item-update endpoint. On a multi-line invoice, the invoice-wide
+  monetary cap (`assert_within_creditable`) couldn't catch this either: crediting too many units
+  of one cheap line can still fit comfortably under the whole invoice's total (e.g. a $10 line
+  bought at quantity 1 and a $90 line at quantity 1 on a $100 invoice — growing a credit note's
+  $10 line to quantity 2 is only $20 credited, well under $100, despite crediting a unit that was
+  never sold). New `InvoiceWorkflowService.assert_credit_note_quantities_within_line_caps`,
+  checked at issue time alongside `assert_within_creditable` (same timing — a draft can still be
+  edited freely; only issuing commits it). Found via an independent audit (not by this session) of
+  the existing #180 regression test, which only ever exercised a single-line invoice and so could
+  not distinguish "the per-line cap caught this" from "the aggregate cap happened to catch this
+  too." New regression test confirmed failing against the pre-fix code (real HTTP reproduction,
+  not inspection) before the fix, passing after. Full `tests/modules/billing/` suite: 130 passed.
+
+- test(QA-60 #383): the matrix's required-proof scenario for this module — "invoice totals
+  after a partial refund, and the real notification outcome" — had no single test covering both
+  halves. `test_credit_note_cap.py`/`test_credit_note_settlement.py` covered the settlement math
+  in isolation, and the only existing notification-side coverage
+  (`test_b34_handlers.py::test_credit_note_issued_enqueues`) mocked `NotificationGateway.enqueue`
+  against a synthetic payload rather than exercising the real end-to-end path. Added
+  `test_credit_note_settlement.py::test_partial_refund_updates_invoice_totals_and_sends_a_real_notification`
+  — drives a full issue → pay(50) → credit-note → settle(refund 50 + reduction 50) flow through
+  the real HTTP endpoints, re-reads the invoice's `balance_due`/`total_paid` and independently
+  hand-computes the expected `balance_due = total(100) − reduction(50) − net_paid(50 paid − 50
+  refunded = 0) = 50.00` from `compute_paid_summary`'s own documented formula (not by calling
+  that helper), then reads the real `CommunicationMessage` outbox row (`notifications` module,
+  `template_key="credit_note_issued"`) to confirm the notification itself actually queued with
+  the right patient/amount/currency — not a mock. No application defect found; this closes a
+  coverage gap only. 129/129 `tests/modules/billing/` pass.
+
+- fix(GitHub #64): `InvoicePDFService._html_to_pdf` silently returned raw HTML bytes on a
+  WeasyPrint `ImportError` while the invoice/credit-note PDF routes still served
+  `media_type="application/pdf"`. Now delegates to the shared `app.core.pdf_render.render_pdf`,
+  which raises instead — see `documents/CHANGELOG.md`'s entry for the full write-up (same fix,
+  six services).
+
 - feat(GitHub #50, DF-49 · B10): `InvoiceItem` gains `bundle_instance_id`/`bundle_id`/
   `bundle_name_snapshot` (migration `bil_0015_bundle_tags.py`), copied straight through from the
   source `BudgetItem` in `create_from_budget` — display-grouping/provenance only, zero change to

@@ -38,6 +38,29 @@ _TIMEOUT = 30.0
 _RATE_LIMIT_STATUS_CODE = 429
 _AUTH_FAILURE_STATUS_CODES = frozenset({401, 403})
 
+# GitHub #38 (DF-37): Resend documents these on every API response
+# (confirmed against Resend's own current API reference, 2026-12-22) —
+# `x-resend-daily-quota`/`x-resend-monthly-quota` are the account's real
+# sending allowance, the `ratelimit-*` trio is the request-rate limit.
+# Both are account-wide (this deployment has one shared RESEND_API_KEY,
+# see `app/config.py`), never a per-clinic figure — callers must report
+# them as platform-wide, same rule as copilot's shared-OpenRouter-key fix.
+_QUOTA_HEADER_NAMES = (
+    "x-resend-daily-quota",
+    "x-resend-monthly-quota",
+    "ratelimit-limit",
+    "ratelimit-remaining",
+    "ratelimit-reset",
+)
+
+
+def _quota_headers(response: httpx.Response) -> dict[str, str]:
+    """Extract whichever of Resend's documented quota/rate-limit headers
+    are present on this response, keyed by their own header name."""
+    return {
+        name: response.headers[name] for name in _QUOTA_HEADER_NAMES if name in response.headers
+    }
+
 
 class ResendProvider(EmailProvider):
     """Email provider using Resend's HTTP API.
@@ -221,6 +244,12 @@ class ResendProvider(EmailProvider):
                 failure_classification="ambiguous",
             )
 
+        # GitHub #38: captured once, merged into every branch's own
+        # provider_metadata below (including the success path) — never
+        # dropped just because a particular status code already had its
+        # own metadata shape before this fix.
+        quota_meta = _quota_headers(response)
+
         if response.status_code == _RATE_LIMIT_STATUS_CODE:
             retry_after = response.headers.get("retry-after")
             logger.warning(f"Resend rate limit exceeded (429); retry-after={retry_after}")
@@ -230,6 +259,7 @@ class ResendProvider(EmailProvider):
                 message_id=message_id,
                 error_message="Resend rate limit exceeded (429)",
                 provider_metadata={
+                    **quota_meta,
                     "retryable": True,
                     "status_code": response.status_code,
                     "retry_after": retry_after,
@@ -264,6 +294,7 @@ class ResendProvider(EmailProvider):
                     message_id=message_id,
                     error_message=message,
                     provider_metadata={
+                        **quota_meta,
                         "retryable": False,
                         "status_code": response.status_code,
                         "resend_error_name": error_name,
@@ -281,7 +312,11 @@ class ResendProvider(EmailProvider):
                 provider=self.name,
                 message_id=message_id,
                 error_message=f"Resend authentication failed (status {response.status_code})",
-                provider_metadata={"retryable": False, "status_code": response.status_code},
+                provider_metadata={
+                    **quota_meta,
+                    "retryable": False,
+                    "status_code": response.status_code,
+                },
                 # 401/403: the exact same request will never succeed by
                 # retrying — a misconfigured/revoked key, not a transient
                 # condition. Stops the outbox from burning retry budget
@@ -296,7 +331,11 @@ class ResendProvider(EmailProvider):
                 provider=self.name,
                 message_id=message_id,
                 error_message=f"Resend returned an error (status {response.status_code})",
-                provider_metadata={"retryable": True, "status_code": response.status_code},
+                provider_metadata={
+                    **quota_meta,
+                    "retryable": True,
+                    "status_code": response.status_code,
+                },
                 failure_classification="transient",
             )
 
@@ -316,6 +355,7 @@ class ResendProvider(EmailProvider):
             provider=self.name,
             message_id=resend_message_id or message_id,
             sent_at=datetime.now(UTC),
+            provider_metadata=quota_meta or None,
         )
 
     async def health_check(self) -> bool:

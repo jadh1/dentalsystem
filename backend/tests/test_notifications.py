@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -1132,3 +1133,216 @@ async def test_manual_send_without_channels_keeps_email_behaviour(
         headers=auth_headers,
     )
     assert response.status_code == 400
+
+
+# ============================================================================
+# GitHub #52 (DF-51 · B25): explicit scheduled_at + cancellation
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_manual_send_with_scheduled_at_queues_for_the_future_not_now(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession, test_patient
+):
+    response = await client.post(
+        "/api/v1/notifications/send",
+        json={
+            "notification_type": "welcome",
+            "patient_id": str(test_patient.id),
+            "scheduled_at": "2030-06-15T10:00:00Z",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["success"] is True
+    assert data["scheduled_at"] is not None
+    assert data["scheduled_at"].startswith("2030-06-15T10:00:00")
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    row = (
+        await db_session.execute(
+            select(CommunicationMessage).where(CommunicationMessage.id == data["log_id"])
+        )
+    ).scalar_one()
+    assert row.status == "queued"
+    assert row.next_attempt_at == datetime(2030, 6, 15, 10, 0, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_manual_send_without_scheduled_at_reports_no_schedule(
+    client: AsyncClient, auth_headers: dict, test_patient
+):
+    """The existing "send now" contract is unaffected -- scheduled_at is
+    None in the response, matching every caller before this change."""
+    response = await client.post(
+        "/api/v1/notifications/send",
+        json={"notification_type": "welcome", "patient_id": str(test_patient.id)},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["success"] is True
+    assert data["scheduled_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_endpoint_cancels_a_queued_message(
+    client: AsyncClient, auth_headers: dict, test_patient
+):
+    send = await client.post(
+        "/api/v1/notifications/send",
+        json={
+            "notification_type": "welcome",
+            "patient_id": str(test_patient.id),
+            "scheduled_at": "2030-06-15T10:00:00Z",
+        },
+        headers=auth_headers,
+    )
+    log_id = send.json()["data"]["log_id"]
+
+    response = await client.post(
+        f"/api/v1/notifications/logs/{log_id}/cancel-scheduled",
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["status"] == "skipped"
+    assert data["error_message"] == "cancelled_before_send"
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_endpoint_404s_for_unknown_message(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    response = await client.post(
+        f"/api/v1/notifications/logs/{uuid4()}/cancel-scheduled",
+        headers=auth_headers,
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_endpoint_409s_for_an_already_sent_message(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession, test_patient
+):
+    send = await client.post(
+        "/api/v1/notifications/send",
+        json={"notification_type": "welcome", "patient_id": str(test_patient.id)},
+        headers=auth_headers,
+    )
+    log_id = send.json()["data"]["log_id"]
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    row = (
+        await db_session.execute(select(CommunicationMessage).where(CommunicationMessage.id == log_id))
+    ).scalar_one()
+    row.status = "sent"
+    await db_session.commit()
+
+    response = await client.post(
+        f"/api/v1/notifications/logs/{log_id}/cancel-scheduled",
+        headers=auth_headers,
+    )
+    assert response.status_code == 409
+
+
+# ============================================================================
+# GitHub #54 (DF-53 · B33): per-notification-type channel routing
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_settings_put_channel_order_rejects_sms(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    response = await client.put(
+        "/api/v1/notifications/settings",
+        json={"settings": {"invoice_sent": {"channel_order": ["sms", "email"]}}},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_settings_put_channel_order_rejects_an_unavailable_channel(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """whatsapp isn't connected for this clinic -- same 422 convention as
+    preferred_channel/manual_channels above."""
+    response = await client.put(
+        "/api/v1/notifications/settings",
+        json={"settings": {"invoice_sent": {"channel_order": ["whatsapp"]}}},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_settings_put_channel_order_accepts_email_and_preserves_other_keys(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """Setting channel_order for one type must not clobber that type's
+    other settings (auto_send/enabled) -- the existing per-type merge."""
+    response = await client.put(
+        "/api/v1/notifications/settings",
+        json={"settings": {"invoice_sent": {"channel_order": ["email"]}}},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["settings"]["invoice_sent"]["channel_order"] == ["email"]
+    assert "auto_send" in data["settings"]["invoice_sent"]
+
+
+@pytest.mark.asyncio
+async def test_manual_send_routes_through_the_per_type_channel_override(
+    client: AsyncClient, auth_headers: dict, db_session: AsyncSession, test_clinic, whatsapp_channel
+):
+    """End-to-end via the real HTTP settings + send endpoints: the
+    clinic's own default is email, but invoice_sent is overridden to
+    whatsapp -- confirms #54 is reachable from the actual API surface,
+    not just the gateway function directly."""
+    patient = await _phone_only_patient(db_session, test_clinic.id)
+
+    from app.modules.notifications.models import NotificationTemplate
+
+    db_session.add(
+        NotificationTemplate(
+            clinic_id=test_clinic.id,
+            channel="whatsapp",
+            template_key="invoice_sent",
+            locale="en",
+            provider_template_name="hsm_invoice",
+            provider_template_status="approved",
+            is_system=False,
+        )
+    )
+    await db_session.commit()
+
+    settings_put = await client.put(
+        "/api/v1/notifications/settings",
+        json={"settings": {"invoice_sent": {"channel_order": ["whatsapp"]}}},
+        headers=auth_headers,
+    )
+    assert settings_put.status_code == 200
+
+    response = await client.post(
+        "/api/v1/notifications/send",
+        json={"notification_type": "invoice_sent", "patient_id": str(patient.id)},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["success"] is True
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    row = (
+        await db_session.execute(
+            select(CommunicationMessage).where(CommunicationMessage.id == data["log_id"])
+        )
+    ).scalar_one()
+    assert row.channel == "whatsapp"

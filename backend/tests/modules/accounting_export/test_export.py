@@ -420,13 +420,6 @@ async def test_equal_thirds_refund_correction_never_rounds_away_to_zero(
     assert len(corrections) == 1, "only one of the three equal links may receive the surviving cent"
 
 
-# --------------------------------------------------------------- GitHub #198
-# Repeated partial refunds on the same payment must never drift — each
-# refund's share used to be allocated independently of the others, so a
-# string of small refunds on equal-weight links could keep handing the
-# residual cent to the same link every time.
-
-
 @pytest.mark.asyncio
 async def test_two_equal_one_cent_refunds_fully_reverse_to_zero_each_link(
     db_session: AsyncSession,
@@ -473,6 +466,59 @@ async def test_two_equal_one_cent_refunds_fully_reverse_to_zero_each_link(
         "never a drifted +/-0.01 on either side"
     )
     assert sum(r["importe"] for r in pay_rows if r["importe"] < 0) == Decimal("-0.02")
+
+
+@pytest.mark.asyncio
+async def test_repeated_small_refunds_on_a_half_linked_payment_never_exceed_the_linked_ceiling(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """GitHub #198: a 1.00 payment with only 0.50 ever linked to an
+    invoice, refunded via two separate 0.01 steps (0.02 total, partial
+    reversal). The correctly-attributable cumulative share is
+    0.02 * 0.50/1.00 = 0.01 exactly. The OLD code rounded each
+    independent step's 0.005-cent fractional share up to a full cent,
+    cumulatively attributing 0.02 — double the real linked share, and
+    in the worst case (many small refunds) drifting the link's
+    correction past its own original linked amount entirely."""
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(
+        db_session, test_clinic.id, test_patient.id, user_id, number="FAC-HALFLINK"
+    )
+    payment = await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("1.00"),
+        [(inv.id, Decimal("0.50"))],
+    )
+    await _refund(
+        db_session,
+        test_clinic.id,
+        payment.id,
+        user_id,
+        Decimal("0.01"),
+        refunded_at=date(2026, 5, 20),
+    )
+    await _refund(
+        db_session,
+        test_clinic.id,
+        payment.id,
+        user_id,
+        Decimal("0.01"),
+        refunded_at=date(2026, 5, 21),
+    )
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
+    pay_rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+
+    correction = sum((r["importe"] for r in pay_rows if r["importe"] < 0), Decimal("0.00"))
+    assert correction == Decimal("-0.01")
 
 
 @pytest.mark.asyncio

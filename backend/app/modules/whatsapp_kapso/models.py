@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -135,6 +136,31 @@ class WhatsappKapsoSettings(Base, TimestampMixin):
     # connected before this column existed, and for every self-managed
     # row (which never calls ``create_number_webhook`` at all).
     webhook_id: Mapped[str | None] = mapped_column(String(128), default=None)
+
+    # GitHub #38 (DF-37) — Kapso-reported WABA usage reconciliation cache.
+    # Populated only by ``service.KapsoProviderUsageService.refresh``, a
+    # live call to Kapso's own ``GET .../whatsapp/accounts/{waba_id}/usage``
+    # (platform API, central KAPSO_API_KEY — see that method's own
+    # docstring for why this is centrally-managed-only). Distinct from
+    # ``WhatsappOrganizationQuota.centrally_managed_messages_used``, which
+    # is this deployment's own locally-incremented count and never touched
+    # by this reconciliation — the two are reported side by side, never
+    # conflated, same convention as copilot's ``provider_usage_*`` columns.
+    # On a failed refresh only ``provider_usage_sync_error`` changes; the
+    # numeric fields and ``provider_usage_synced_at`` (last *successful*
+    # sync) are left exactly as they were.
+    provider_usage_billable_messages: Mapped[int | None] = mapped_column(Integer, default=None)
+    provider_usage_charge_micro_usd: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    provider_usage_period_start: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    provider_usage_period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    provider_usage_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    provider_usage_sync_error: Mapped[str | None] = mapped_column(Text, default=None)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)

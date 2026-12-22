@@ -262,6 +262,16 @@ class AccountingExportService:
         once, together, in whole cents (``_allocate_minor_units``), so
         they always sum to exactly the refund's own attributable total.
 
+        GitHub #198: that per-refund conservation isn't enough when a
+        payment is refunded across *several* refunds — each one still
+        rounded its own independent share, so the *cumulative* per-link
+        total could drift even though each refund's own total never did
+        (see ``_allocate_refund_series``'s own docstring for the exact
+        worked example). Refunds for a given payment are now allocated
+        together, in deterministic ``refunded_at``-then-id order, via
+        cumulative deltas — a full reversal now zeros every link exactly,
+        not just on average.
+
         That allocation runs across *every* ``InvoicePayment`` link the
         payment has — fetched fresh here, not limited to ``invoices`` —
         so a given invoice's own share never shifts depending on which

@@ -839,3 +839,145 @@ async def test_anthropic_stream_maps_events_to_neutral_types() -> None:
     assert out[1] == Usage(input_tokens=12, output_tokens=7)
     assert out[2] == ToolUse(id="toolu_1", name="patients.search_patients", input={"q": "ana"})
     assert out[3] == Done(stop_reason="tool_use")
+
+
+# --- GitHub #37 (DF-36): real dollar cost threading --------------------
+
+
+class _RecordingBudget:
+    """Fake BudgetGuard capturing every record() call's arguments."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int, float | None]] = []
+
+    async def check(self) -> bool:
+        return True
+
+    def record(self, input_tokens: int, output_tokens: int, cost_usd: float | None = None) -> None:
+        self.calls.append((input_tokens, output_tokens, cost_usd))
+
+
+@pytest.mark.asyncio
+async def test_turn_usage_carries_the_providers_real_cost() -> None:
+    """The provider's own reported cost (never a locally-estimated
+    figure) must reach the TurnUsage event the surface persists from."""
+    reg = _FakeRegistry({})
+    provider = _FakeProvider(
+        [[TextDelta("hola"), Usage(10, 5, cost_usd=0.00037), Done("stop")]]
+    )
+    history = [ProviderMessage(Role.USER, [TextBlock("hi")])]
+
+    events = await _collect(
+        run_turn(
+            ctx=_ctx(reg),
+            provider=provider,
+            system="s",
+            history=history,
+            tool_names=[],
+            redactor=Redactor(enabled=False),
+            model="gpt-4.1",
+        )
+    )
+
+    usage_events = [e for e in events if isinstance(e, TurnUsage)]
+    assert len(usage_events) == 1
+    assert usage_events[0].cost_usd == 0.00037
+
+
+@pytest.mark.asyncio
+async def test_turn_usage_cost_is_none_when_the_provider_does_not_report_one() -> None:
+    """A provider that doesn't report cost (e.g. Anthropic's native API)
+    must never have a cost fabricated on its behalf."""
+    reg = _FakeRegistry({})
+    provider = _FakeProvider([[TextDelta("hola"), Usage(10, 5), Done("stop")]])
+    history = [ProviderMessage(Role.USER, [TextBlock("hi")])]
+
+    events = await _collect(
+        run_turn(
+            ctx=_ctx(reg),
+            provider=provider,
+            system="s",
+            history=history,
+            tool_names=[],
+            redactor=Redactor(enabled=False),
+            model="gpt-4.1",
+        )
+    )
+
+    usage_events = [e for e in events if isinstance(e, TurnUsage)]
+    assert usage_events[0].cost_usd is None
+
+
+@pytest.mark.asyncio
+async def test_budget_record_receives_the_real_cost_exactly_once_per_round_trip() -> None:
+    """Streaming/retries protection: cost must be recorded exactly once
+    per *completed* provider round-trip — never per token-delta (the
+    orchestrator only emits one Usage event at stream completion), and
+    never skipped."""
+    reg = _FakeRegistry({"m.echo": _tool("echo", ToolCategory.READ)})
+    provider = _FakeProvider(
+        [
+            [ToolUse("t1", "m.echo", {}), Usage(10, 5, cost_usd=0.001), Done("tool_calls")],
+            [TextDelta("done"), Usage(20, 8, cost_usd=0.002), Done("stop")],
+        ]
+    )
+    history = [ProviderMessage(Role.USER, [TextBlock("hi")])]
+    budget = _RecordingBudget()
+
+    await _collect(
+        run_turn(
+            ctx=_ctx(reg),
+            provider=provider,
+            system="s",
+            history=history,
+            tool_names=["m.echo"],
+            redactor=Redactor(enabled=False),
+            model="gpt-4.1",
+            budget=budget,
+        )
+    )
+
+    # Exactly one record() call per round-trip — two round-trips here
+    # (one tool-using, one final) — never double-counted, never merged.
+    assert budget.calls == [(10, 5, 0.001), (20, 8, 0.002)]
+
+
+@pytest.mark.asyncio
+async def test_multiple_models_each_report_their_own_real_cost_no_static_table() -> None:
+    """Protection across multiple models: since cost comes from the
+    provider's own per-request report rather than a locally-maintained
+    per-model price table, switching models mid-turn/mid-period is
+    automatically correct — there is no model-keyed lookup to miss."""
+    reg = _FakeRegistry({})
+    budget = _RecordingBudget()
+
+    provider_a = _FakeProvider([[Usage(100, 50, cost_usd=0.01), Done("stop")]])
+    await _collect(
+        run_turn(
+            ctx=_ctx(reg),
+            provider=provider_a,
+            system="s",
+            history=[ProviderMessage(Role.USER, [TextBlock("hi")])],
+            tool_names=[],
+            redactor=Redactor(enabled=False),
+            model="gpt-4.1",
+            budget=budget,
+        )
+    )
+    provider_b = _FakeProvider([[Usage(100, 50, cost_usd=0.25), Done("stop")]])
+    await _collect(
+        run_turn(
+            ctx=_ctx(reg),
+            provider=provider_b,
+            system="s",
+            history=[ProviderMessage(Role.USER, [TextBlock("hi")])],
+            tool_names=[],
+            redactor=Redactor(enabled=False),
+            model="claude-opus-5",
+            budget=budget,
+        )
+    )
+
+    # Same token counts, wildly different real costs — proves cost
+    # tracking doesn't collapse to a token-based proxy for dollars.
+    assert [c[2] for c in budget.calls] == [0.01, 0.25]

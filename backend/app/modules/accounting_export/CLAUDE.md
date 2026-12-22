@@ -59,6 +59,15 @@ payment not tied to any invoice does not appear. Drafts are excluded
   share `billing.service.compute_paid_summary` uses). `InvoiceService.list_for_export` eager-
   loads `Payment.refunds` for exactly this — if that eager-load ever gets dropped, refund rows
   silently disappear again (no error, just a quiet regression back to overstated net receipts).
+  **Repeated partial refunds on the same payment are allocated via a cumulative walk, not
+  independently per refund (GitHub #198, reconciled with the above at merge time 2026-12-23 —
+  #19/FIN-04 and #198 turned out to be the same defect, found independently).**
+  `_allocate_cumulative_refund_shares` processes a payment's refunds in `(refunded_at, id)`
+  order, allocating the *running cumulative* refunded total at each step and taking the new
+  refund's own share as the delta against the previous cumulative allocation — this telescopes
+  to the exact original weights once every cent is refunded, and an already-exported refund's
+  row never changes retroactively when a later refund arrives. See `CHANGELOG.md` for the full
+  worked example and why independent per-refund allocation drifted.
 - **No new dependencies.** CSV via stdlib `csv`, bundle via stdlib
   `zipfile`. XLSX/ContaPlus/A3 are deliberate follow-ups.
 - **Verifactu data is out.** Verifactu is optional and can't go in

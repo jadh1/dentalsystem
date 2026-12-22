@@ -42,6 +42,7 @@ from .schemas import (
     KapsoConnectionResponse,
     KapsoOnboardRequest,
     KapsoOnboardResponse,
+    KapsoProviderUsageResponse,
     KapsoQuotaResponse,
     KapsoReadinessDimension,
     KapsoReadinessResponse,
@@ -58,6 +59,7 @@ from .schemas import (
 )
 from .service import (
     KapsoNotConfiguredError,
+    KapsoProviderUsageService,
     KapsoService,
     OrganizationWhatsappQuotaAdmin,
     _parse_ts,
@@ -361,6 +363,50 @@ async def get_organization_quota(
         )
     view = await OrganizationWhatsappQuotaAdmin.clinic_view(db, ctx.organization_id)
     return ApiResponse(data=ClinicWhatsappQuotaResponse(**view))
+
+
+def _provider_usage_response(row) -> KapsoProviderUsageResponse:
+    applicable = row.credential_mode == "centrally_managed" and bool(row.business_account_id)
+    return KapsoProviderUsageResponse(
+        applicable=applicable,
+        billable_messages=row.provider_usage_billable_messages if applicable else None,
+        charge_micro_usd=row.provider_usage_charge_micro_usd if applicable else None,
+        period_start=row.provider_usage_period_start if applicable else None,
+        period_end=row.provider_usage_period_end if applicable else None,
+        synced_at=row.provider_usage_synced_at if applicable else None,
+        sync_error=row.provider_usage_sync_error,
+    )
+
+
+@router.get("/provider-usage", response_model=ApiResponse[KapsoProviderUsageResponse])
+async def get_provider_usage(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoProviderUsageResponse]:
+    """GitHub #38 — cached Kapso-reported WABA usage (no network call);
+    mirrors copilot's ``GET /provider-usage``."""
+    row = await KapsoService.get_settings(db, ctx.clinic_id)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not configured")
+    return ApiResponse(data=_provider_usage_response(row))
+
+
+@router.post("/provider-usage/refresh", response_model=ApiResponse[KapsoProviderUsageResponse])
+async def refresh_provider_usage(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[KapsoProviderUsageResponse]:
+    """GitHub #38 — live-checks Kapso's own usage endpoint and caches
+    the result; never fabricates a number on failure — see
+    ``KapsoProviderUsageService.refresh``'s own docstring."""
+    try:
+        row = await KapsoProviderUsageService.refresh(db, ctx.clinic_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    await db.commit()
+    return ApiResponse(data=_provider_usage_response(row))
 
 
 @router.get(

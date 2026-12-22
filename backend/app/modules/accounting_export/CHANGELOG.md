@@ -33,6 +33,17 @@
   the running total. Tests: `tests/modules/accounting_export/test_export.py` (the exact 0.02
   worked example, row stability across a later refund, and a property sweep across several
   link-count/refund-schedule combinations proving full reversal always zeros every link).
+- **Merge note (2026-12-23):** the independently-filed `main`-branch ticket GitHub #19/DF-18 ·
+  FIN-04 turned out to be the exact same defect as #198 above, found and fixed by a concurrent
+  session with a nearly identical algorithm (`_allocate_refund_series`, a cumulative-allocation
+  walk) — reconciled during this merge in favor of #198's `_allocate_cumulative_refund_shares`
+  (the superset: it also threads through `period_basis`, #199). `_allocate_refund_series` /
+  `allocations_by_payment` no longer exist; `accounting_export/CLAUDE.md`'s "closed 2026-12-18"
+  gotcha entry for #19/FIN-04 now points at `_allocate_cumulative_refund_shares` instead. One of
+  main's two regression tests duplicated #198's own worked example exactly and was dropped;
+  `test_repeated_small_refunds_on_a_half_linked_payment_never_exceed_the_linked_ceiling` covered
+  a genuinely distinct half-linked-payment scenario and was kept.
+
 - fix(GitHub #200): `pages/accounting-export.vue` stored a preview response with no record of the
   filters that produced it, rebuilt filters fresh at download time instead of submitting the
   previewed snapshot, and enabled download whenever any preview existed — previewing one period

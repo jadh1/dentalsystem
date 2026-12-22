@@ -569,3 +569,184 @@ async def test_reassignment_mid_sweep_skips_the_stale_pre_reschedule_slot(
     # No row carrying the stale (pre-reschedule) revision's dedup_key.
     stale_key = f"appointment_reminder:{appointment.id}:{original_revision}"
     assert all(r.dedup_key != stale_key for r in rows)
+
+
+# ============================================================================
+# GitHub #53 (DF-52 · B32): multiple reminder offsets per appointment
+# ============================================================================
+
+
+async def _clinic_settings_with_offsets(db: AsyncSession, clinic: Clinic, offsets: list[int]) -> None:
+    db.add(
+        ClinicNotificationSettings(
+            clinic_id=clinic.id,
+            settings={
+                "appointment_reminder": {
+                    "auto_send": True,
+                    "enabled": True,
+                    "offsets_hours_before": offsets,
+                }
+            },
+        )
+    )
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_multiple_offsets_each_produce_their_own_reminder(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """An appointment 1 hour away qualifies for both a configured 48h
+    offset and a configured 2h offset -- it must get two distinct
+    reminders, not one, and not a silent "duplicate" drop."""
+    await _clinic_settings_with_offsets(db_session, test_clinic, [48, 2])
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=1)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    await process_appointment_reminders()
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    keys = {r.dedup_key for r in rows}
+    assert keys == {
+        f"appointment_reminder:{appointment.id}:{appointment.revision}:48",
+        f"appointment_reminder:{appointment.id}:{appointment.revision}:2",
+    }
+
+
+@pytest.mark.asyncio
+async def test_single_default_offset_keeps_the_legacy_dedup_key_format(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """A clinic that never touches offsets_hours_before must get the
+    *exact* pre-#53 dedup_key (no offset suffix) -- this is what makes a
+    row already queued by a pre-#53 sweep still read as "already queued"
+    instead of getting duplicated the first time this code runs."""
+    await _clinic_settings(db_session, test_clinic)  # hours_before: 24 default, no offsets list
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    await process_appointment_reminders()
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    assert len(rows) == 1
+    assert rows[0].dedup_key == f"appointment_reminder:{appointment.id}:{appointment.revision}"
+
+
+@pytest.mark.asyncio
+async def test_a_single_element_offsets_list_also_keeps_the_legacy_key_format(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """The new field with exactly one value is equivalent to the old
+    scalar -- same legacy-format guarantee, regardless of which field
+    the one offset came from."""
+    await _clinic_settings_with_offsets(db_session, test_clinic, [24])
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=12)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    await process_appointment_reminders()
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    assert len(rows) == 1
+    assert rows[0].dedup_key == f"appointment_reminder:{appointment.id}:{appointment.revision}"
+
+
+@pytest.mark.asyncio
+async def test_rerunning_the_sweep_fires_each_offset_exactly_once(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    await _clinic_settings_with_offsets(db_session, test_clinic, [48, 2])
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=1)
+    await _appointment(db_session, test_clinic, patient, start)
+
+    await process_appointment_reminders()
+    await process_appointment_reminders()  # the normal 5-minute re-run
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    assert len(rows) == 2, "each offset must fire exactly once across repeated sweeps"
+
+
+@pytest.mark.asyncio
+async def test_rescheduling_retracts_every_offsets_pending_reminder(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """Rescheduling must cancel ALL obsolete offsets for the appointment,
+    not just the first one found."""
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=5)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    rows = [
+        CommunicationMessage(
+            clinic_id=test_clinic.id,
+            channel="email",
+            to_address=patient.email,
+            patient_id=patient.id,
+            template_key="appointment_reminder",
+            status="queued",
+            dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}:{offset}",
+        )
+        for offset in (48, 2)
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+
+    new_start = datetime.now(UTC) + timedelta(hours=20)
+    appointment.start_time = new_start
+    appointment.end_time = new_start + timedelta(hours=1)
+    await db_session.commit()
+
+    await NotificationHandlers.on_appointment_updated(
+        {
+            "clinic_id": str(test_clinic.id),
+            "appointment_id": str(appointment.id),
+            "patient_id": str(patient.id),
+            "rescheduled": True,
+        },
+        db=db_session,
+    )
+
+    for row in rows:
+        await db_session.refresh(row)
+        assert row.status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_cancellation_retracts_every_offsets_pending_reminder(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    patient = await _patient(db_session, test_clinic)
+    start = datetime.now(UTC) + timedelta(hours=5)
+    appointment = await _appointment(db_session, test_clinic, patient, start)
+
+    rows = [
+        CommunicationMessage(
+            clinic_id=test_clinic.id,
+            channel="email",
+            to_address=patient.email,
+            patient_id=patient.id,
+            template_key="appointment_reminder",
+            status="queued",
+            dedup_key=f"appointment_reminder:{appointment.id}:{appointment.revision}:{offset}",
+        )
+        for offset in (48, 2)
+    ]
+    db_session.add_all(rows)
+    await db_session.commit()
+
+    await NotificationHandlers.on_appointment_cancelled(
+        {
+            "clinic_id": str(test_clinic.id),
+            "appointment_id": str(appointment.id),
+            "reason": "patient request",
+        },
+        db=db_session,
+    )
+    await db_session.commit()
+
+    for row in rows:
+        await db_session.refresh(row)
+        assert row.status == "skipped"

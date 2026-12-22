@@ -1,5 +1,6 @@
 """Notifications module API router."""
 
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -25,7 +26,7 @@ from app.database import get_db
 
 from .domain_reconciliation import get_platform_max_total_domains, set_platform_max_total_domains
 from .gateway import NotificationGateway
-from .models import OrganizationEmailQuota
+from .models import NotificationTemplate, NotificationTemplateVersion, OrganizationEmailQuota
 from .schemas import (
     AssignUnassignedMessageRequest,
     ChannelAvailabilityResponse,
@@ -35,13 +36,16 @@ from .schemas import (
     ConversationPageResponse,
     ConversationReplyRequest,
     EmailLogResponse,
+    EmailTemplateArchiveRequest,
     EmailTemplateCreate,
+    EmailTemplateDuplicateRequest,
     EmailTemplatePreviewRequest,
     EmailTemplatePreviewResponse,
     EmailTemplateResponse,
     EmailTemplateTestSendRequest,
     EmailTemplateTestSendResponse,
     EmailTemplateUpdate,
+    EmailTemplateVersionResponse,
     EmailUsageResponse,
     ManualSendRequest,
     ManualSendResponse,
@@ -60,6 +64,7 @@ from .schemas import (
     SmtpSettingsUpdate,
     SmtpTestRequest,
     StaffPushSubscriptionCreate,
+    TemplateSendToPatientRequest,
     TestEmailRequest,
     TestEmailResponse,
     UnassignedCandidateResponse,
@@ -272,7 +277,9 @@ async def create_template(
         )
 
     try:
-        template = await NotificationService.create_template(db, ctx.clinic_id, data.model_dump())
+        template = await NotificationService.create_template(
+            db, ctx.clinic_id, data.model_dump(), created_by_user_id=ctx.user_id
+        )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except IntegrityError:
@@ -311,7 +318,7 @@ async def update_template(
 
     try:
         updated = await NotificationService.update_template(
-            db, template, data.model_dump(exclude_unset=True)
+            db, template, data.model_dump(exclude_unset=True), created_by_user_id=ctx.user_id
         )
         return ApiResponse(data=EmailTemplateResponse.model_validate(updated))
     except ValueError as e:
@@ -349,6 +356,217 @@ async def delete_template(
         await NotificationService.delete_template(db, template)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+async def _owned_template(
+    db: AsyncSession, clinic_id: UUID, template_id: UUID
+) -> NotificationTemplate:
+    """Shared by every GitHub #155 lifecycle endpoint below — same shape
+    ``update_template``/``delete_template`` above already use. 404 for an
+    unknown id; also 404, not 403, for another clinic's row —
+    ``get_template_by_id``'s own query (``clinic_id == clinic_id`` OR
+    ``clinic_id IS NULL``) structurally excludes another tenant's
+    non-null row, so it never resolves at all (confirmed by test, not
+    assumed) — never leaking that the template exists under another
+    tenant. 403 is reserved for a system template, the one case that
+    genuinely does resolve but is never modifiable."""
+    template = await NotificationService.get_template_by_id(db, clinic_id, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if template.is_system:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Cannot modify system templates"
+        )
+    return template
+
+
+@router.post(
+    "/templates/{template_id}/duplicate",
+    response_model=ApiResponse[EmailTemplateResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def duplicate_template(
+    template_id: UUID,
+    data: EmailTemplateDuplicateRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailTemplateResponse]:
+    """Copy a template's content into a new draft (GitHub #155)."""
+    source = await NotificationService.get_template_by_id(db, ctx.clinic_id, template_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Template not found")
+    try:
+        duplicate = await NotificationService.duplicate_template(
+            db,
+            ctx.clinic_id,
+            source,
+            new_template_key=data.new_template_key,
+            new_locale=data.new_locale,
+            created_by_user_id=ctx.user_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Duplicate already exists")
+    return ApiResponse(data=EmailTemplateResponse.model_validate(duplicate))
+
+
+@router.post("/templates/{template_id}/publish", response_model=ApiResponse[EmailTemplateResponse])
+async def publish_template(
+    template_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailTemplateResponse]:
+    """Move a draft to published — the one place activation is actually
+    enforced for content authored as a draft (GitHub #155)."""
+    template = await _owned_template(db, ctx.clinic_id, template_id)
+    try:
+        published = await NotificationService.publish_template(db, ctx.clinic_id, template)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return ApiResponse(data=EmailTemplateResponse.model_validate(published))
+
+
+@router.post("/templates/{template_id}/archive", response_model=ApiResponse[EmailTemplateResponse])
+async def archive_template(
+    template_id: UUID,
+    data: EmailTemplateArchiveRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailTemplateResponse]:
+    """Retire a template without deleting its version history (GitHub
+    #155). Warns (422) if this is the last published row for a custom
+    key with no file-based fallback, unless ``force`` is set."""
+    template = await _owned_template(db, ctx.clinic_id, template_id)
+    try:
+        archived = await NotificationService.archive_template(
+            db, ctx.clinic_id, template, force=data.force
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
+    return ApiResponse(data=EmailTemplateResponse.model_validate(archived))
+
+
+@router.get(
+    "/templates/{template_id}/versions",
+    response_model=ApiResponse[list[EmailTemplateVersionResponse]],
+)
+async def list_template_versions(
+    template_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[EmailTemplateVersionResponse]]:
+    """Recoverable version history (GitHub #155)."""
+    template = await NotificationService.get_template_by_id(db, ctx.clinic_id, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    try:
+        versions = await NotificationService.list_versions(db, ctx.clinic_id, template)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    return ApiResponse(data=[EmailTemplateVersionResponse.model_validate(v) for v in versions])
+
+
+@router.post(
+    "/templates/{template_id}/versions/{version_id}/restore",
+    response_model=ApiResponse[EmailTemplateResponse],
+)
+async def restore_template_version(
+    template_id: UUID,
+    version_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.templates.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailTemplateResponse]:
+    """Restore a past version's content onto the live row (GitHub #155)."""
+    template = await _owned_template(db, ctx.clinic_id, template_id)
+    version = await db.get(NotificationTemplateVersion, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found")
+    try:
+        restored = await NotificationService.restore_version(
+            db, ctx.clinic_id, template, version, created_by_user_id=ctx.user_id
+        )
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    return ApiResponse(data=EmailTemplateResponse.model_validate(restored))
+
+
+@router.post(
+    "/templates/{template_id}/send-to-patient",
+    response_model=ApiResponse[ManualSendResponse],
+)
+async def send_template_to_patient(
+    template_id: UUID,
+    data: TemplateSendToPatientRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.send"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[ManualSendResponse]:
+    """Explicit manual-use send path for a template by id (GitHub #155) —
+    the only way to reach a *custom* template at all, since
+    ``POST /notifications/send``'s ``notification_type`` is a closed
+    enum a custom key can never belong to. Never auto-triggered by
+    anything.
+
+    Clinic-scoped, must be published (a draft is not sendable — same
+    "no automatic send on save" guarantee as the preview/test-send
+    endpoints, just enforced here by requiring an explicit publish
+    first), and the patient must belong to this clinic.
+    """
+    from app.modules.patients.models import Patient
+
+    template = await NotificationService.get_template_by_id(db, ctx.clinic_id, template_id)
+    if not template:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if template.clinic_id is not None and template.clinic_id != ctx.clinic_id:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if template.status != "published":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Template must be published before it can be sent",
+        )
+
+    result = await db.execute(
+        select(Patient).where(Patient.id == data.patient_id, Patient.clinic_id == ctx.clinic_id)
+    )
+    patient = result.scalar_one_or_none()
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient not found")
+    if not patient.email:
+        raise HTTPException(status_code=400, detail="Patient has no email address")
+
+    context = dict(data.context) if data.context else {}
+    context.setdefault("patient_name", f"{patient.first_name} {patient.last_name}")
+
+    msg = await NotificationGateway.enqueue(
+        db=db,
+        clinic_id=ctx.clinic_id,
+        notification_type=template.template_key,
+        context=context,
+        patient_id=patient.id,
+        to_address=patient.email,
+        channels=["email"],
+        triggered_by_user_id=ctx.user_id,
+        force_send=True,
+    )
+    if msg is not None and msg.status == "queued":
+        return ApiResponse(
+            data=ManualSendResponse(
+                success=True, message="Notificación encolada para envío", log_id=msg.id
+            )
+        )
+    reason = msg.error_message if msg else "no se pudo encolar"
+    return ApiResponse(
+        data=ManualSendResponse(
+            success=False, message=f"No se pudo enviar: {reason}", log_id=msg.id if msg else None
+        )
+    )
 
 
 @router.post(
@@ -645,6 +863,35 @@ async def update_clinic_settings(
                 ),
             )
 
+    # GitHub #54 (DF-53 · B33): a per-type channel_order is restricted to
+    # email/whatsapp (never sms — a paid, rate-limited channel deliberately
+    # excluded from this override) and, like manual_channels above, must
+    # actually be available to this clinic.
+    for notification_type, type_settings in (payload.get("settings") or {}).items():
+        if not isinstance(type_settings, dict):
+            continue
+        channel_order = type_settings.get("channel_order")
+        if channel_order is None:
+            continue
+        invalid = [c for c in channel_order if c not in ("email", "whatsapp")]
+        if invalid:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"settings.{notification_type}.channel_order {invalid} must be "
+                    f"'email' or 'whatsapp' only"
+                ),
+            )
+        unavailable = [c for c in channel_order if c not in available]
+        if unavailable:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=(
+                    f"settings.{notification_type}.channel_order {unavailable} are not "
+                    f"available for this clinic (available: {available})"
+                ),
+            )
+
     # Invariant: the preferred channel is always a manual channel too, so
     # staff can resend on the same wire. Insert it if the client omitted it.
     preferred = payload.get("preferred_channel") or current.preferred_channel
@@ -702,8 +949,9 @@ async def get_email_usage(
 ) -> ApiResponse[EmailUsageResponse]:
     """Local email usage for the clinic over the last ``days`` days
     (default 30), distinguished from provider-reported quota (SUB-A task
-    8) — see ``EmailUsageSummary``'s own docstring for why
-    ``provider_reported`` is explicitly best-effort/process-local.
+    8; persistence fixed GitHub #38, DF-37) — ``provider_reported`` is
+    the email provider's own real, platform-wide snapshot, never this
+    clinic's own number. See ``EmailUsageSummary``'s own docstring.
     """
     from datetime import UTC, datetime, timedelta
 
@@ -895,15 +1143,14 @@ async def send_notification(
         patient = result.scalar_one_or_none()
         if not patient:
             raise HTTPException(status_code=404, detail="Patient not found")
-        # Legacy (no channels requested): email is the only wire, so a
-        # missing email is a hard 400. With explicit channels the recipient
-        # is validated per channel below — a phone-only patient can receive
-        # a WhatsApp send.
-        if not data.channels and not patient.email:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Patient has no email address",
-            )
+        # No early "channels or bust" guard here — GitHub #54 made that
+        # check (further down, against ``effective_channels``) general
+        # enough to cover both the explicit-channels and the automatic
+        # per-type/clinic-wide-routing cases correctly; a second, narrower
+        # copy of the same validation right here would only reintroduce
+        # the "no channels ⇒ email required, full stop" assumption #54
+        # removed, even though the clinic's actual routing might resolve
+        # to WhatsApp first.
         patient_email = patient.email
 
     # Build context based on notification type
@@ -1010,26 +1257,29 @@ async def send_notification(
                 context["patient_name"] = f"{patient.first_name} {patient.last_name}"
                 patient_email = patient.email
 
-    if data.channels:
-        # Recipient per requested channel: phone for WhatsApp/SMS, email
-        # for email, the patient itself for push (the gateway checks the
-        # subscriptions). A phone-only patient must not 400 on a
-        # WhatsApp/SMS send (issue #392 review).
-        has_recipient = any(
-            (channel in ("whatsapp", "sms") and patient is not None and patient.phone)
-            or (channel == "email" and patient_email)
-            or (channel == "push" and patient is not None)
-            for channel in data.channels
-        )
-        if not has_recipient:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Patient has no contact address for the requested channels",
-            )
-    elif not patient_email:
+    # GitHub #54: without an explicit `channels`, the gateway may still
+    # auto-route this type to WhatsApp via a per-type `channel_order`
+    # override (or the clinic-wide preferred channel) -- the upfront
+    # recipient check below must reflect whichever channels will *actually*
+    # be tried, not assume email is the only possibility just because the
+    # caller didn't name one.
+    effective_channels = data.channels or await NotificationGateway._clinic_channels(
+        db, ctx.clinic_id, data.notification_type
+    )
+    # Recipient per effective channel: phone for WhatsApp/SMS, email for
+    # email, the patient itself for push (the gateway checks the
+    # subscriptions). A phone-only patient must not 400 on a WhatsApp/SMS
+    # send (issue #392 review).
+    has_recipient = any(
+        (channel in ("whatsapp", "sms") and patient is not None and patient.phone)
+        or (channel == "email" and patient_email)
+        or (channel == "push" and patient is not None)
+        for channel in effective_channels
+    )
+    if not has_recipient:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Could not determine recipient email address",
+            detail="Patient has no contact address for the requested channels",
         )
 
     # Enqueue the notification (force_send=True to bypass auto_send check).
@@ -1044,14 +1294,19 @@ async def send_notification(
         channels=data.channels,
         triggered_by_user_id=ctx.user.id,
         force_send=True,
+        scheduled_at=data.scheduled_at,
     )
 
     if msg is not None and msg.status == "queued":
+        is_future = msg.next_attempt_at is not None and msg.next_attempt_at > datetime.now(UTC)
         return ApiResponse(
             data=ManualSendResponse(
                 success=True,
-                message="Notificación encolada para envío",
+                message="Notificación programada para envío"
+                if is_future
+                else "Notificación encolada para envío",
                 log_id=msg.id,
+                scheduled_at=msg.next_attempt_at if is_future else None,
             )
         )
 
@@ -1063,6 +1318,30 @@ async def send_notification(
             log_id=msg.id if msg else None,
         )
     )
+
+
+@router.post("/logs/{message_id}/cancel-scheduled", response_model=ApiResponse[EmailLogResponse])
+async def cancel_scheduled_message(
+    message_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("notifications.send"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[EmailLogResponse]:
+    """Cancel a not-yet-dispatched scheduled message (GitHub #52).
+
+    Clinic-scoped (404 for another clinic's message — never leaks
+    existence across tenants) and race-safe against a concurrent
+    dispatch tick — see `NotificationGateway.cancel_scheduled`'s own
+    docstring for why a plain row lock (not `skip_locked`) is correct
+    here specifically.
+    """
+    try:
+        msg = await NotificationGateway.cancel_scheduled(db, ctx.clinic_id, message_id)
+    except LookupError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
+    return ApiResponse(data=EmailLogResponse.model_validate(msg))
 
 
 # ============================================================================

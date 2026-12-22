@@ -327,6 +327,12 @@ body {
   --odontogram-detail: rgba(15, 17, 22, 0.20);
   --odontogram-bg: var(--color-surface-muted);
   --odontogram-gum: #FDA4AF;
+  /* GitHub #153: intentionally inherits the clinic accent — this is the
+     decorative tooth-selection ring/preview outline only, never a
+     clinical condition/status color (those live in getTreatmentColor(),
+     untouched here). `useClinicAccent` overrides this with a contrast-
+     tinted value (WCAG 1.4.11, 3:1) rather than the raw accent when a
+     clinic color is active — see colorAccent.ts's `selectionRing`. */
   --odontogram-selected: var(--color-primary);
 
   /* Periodontogram — SEPA profile strip palette */
@@ -354,6 +360,12 @@ body {
   --odontogram-detail: rgba(255, 250, 240, 0.20);
   --odontogram-bg: var(--color-surface-muted);
   --odontogram-gum: #BE6B78;
+  /* GitHub #153: intentionally inherits the clinic accent — this is the
+     decorative tooth-selection ring/preview outline only, never a
+     clinical condition/status color (those live in getTreatmentColor(),
+     untouched here). `useClinicAccent` overrides this with a contrast-
+     tinted value (WCAG 1.4.11, 3:1) rather than the raw accent when a
+     clinic color is active — see colorAccent.ts's `selectionRing`. */
   --odontogram-selected: var(--color-primary);
 
   /* Periodontogram — dark variants for SEPA profile strip */

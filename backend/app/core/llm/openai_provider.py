@@ -76,9 +76,18 @@ class OpenAIProvider:
         async for chunk in stream:
             # The usage-only final chunk carries no choices.
             if chunk.usage is not None:
+                # GitHub #37 (DF-36): OpenRouter extends the standard
+                # OpenAI usage object with a `cost` field (confirmed
+                # against OpenRouter's own current docs) that the
+                # `openai` SDK's pydantic model doesn't declare but
+                # still retains as an extra attribute — `getattr` never
+                # raises for a provider (plain OpenAI, Gemini, Groq,
+                # Ollama) that doesn't send it, correctly leaving
+                # `cost_usd=None` rather than fabricating a number.
                 yield Usage(
                     input_tokens=chunk.usage.prompt_tokens,
                     output_tokens=chunk.usage.completion_tokens,
+                    cost_usd=getattr(chunk.usage, "cost", None),
                 )
             if not chunk.choices:
                 continue

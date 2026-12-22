@@ -442,7 +442,23 @@ function isActive(to: string): boolean {
               name="i-lucide-building-2"
               class="w-4 h-4 text-subtle shrink-0"
             />
-            <USelectMenu
+            <!-- `USelect`, not `USelectMenu`: reka-ui's underlying
+                 `ComboboxTrigger` (which `USelectMenu` wraps) sets its own
+                 `aria-label` to the selected item's display label, which
+                 wins over this component's consumer-supplied `aria-label`
+                 prop regardless of what's passed — confirmed live (the
+                 rendered button's `aria-label` was literally the clinic's
+                 own name, e.g. "Clínica Dental Demo", never "Switch
+                 clinic"), the root cause of the e2e clinic-switching
+                 suite's `getByRole('button', { name: /switch clinic/i })`
+                 never matching. `USelect`'s simpler `SelectTrigger`
+                 primitive binds `$attrs` directly on the trigger with no
+                 such override — confirmed working via the existing
+                 `catalog.selectCategory` consumer
+                 (`catalog/settings/catalog/index.vue`). No search needed
+                 here (a handful of clinics), so the plainer component is
+                 also the right fit, not just the accessible one. -->
+            <USelect
               v-if="clinic.hasMultipleClinics.value"
               :model-value="clinic.currentClinic.value?.id"
               :items="clinic.clinics.value"

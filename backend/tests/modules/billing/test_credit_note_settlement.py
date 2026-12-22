@@ -347,6 +347,94 @@ async def test_reduction_settlement_lowers_unpaid_invoice_balance(
 
 
 @pytest.mark.asyncio
+async def test_partial_refund_updates_invoice_totals_and_sends_a_real_notification(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """QA-60 (billing): the matrix's own required proof for this module —
+    "Invoice totals after partial refund and actual notification
+    outcome" — had no single test covering both halves together.
+    `test_reduction_settlement_lowers_unpaid_invoice_balance` above
+    covers the first half; the only existing coverage of the second
+    (`test_b34_handlers.py::test_credit_note_issued_enqueues`) replaces
+    `NotificationGateway.enqueue` with a call recorder against a
+    synthetic payload, never a real credit note — exactly the "replace
+    the behavior being verified with a mock" pattern CLAUDE.md's
+    Engineering Standard says not to rely on alone. This test drives a
+    real paid invoice through a real partial-refund settlement over the
+    actual HTTP endpoints and checks both the resulting invoice balance
+    and the real, persisted `CommunicationMessage` row — no mock
+    anywhere in this test.
+    """
+    inv = await _draft_invoice(db_session, test_clinic, test_patient, "100.00", None)
+    await _issue(client, auth_headers, inv.id)
+    payment = await _pay_invoice(client, auth_headers, inv.id, "50.00")  # only half paid
+
+    credit_note = await _credit_note(client, auth_headers, inv.id)
+
+    r = await client.post(
+        f"{B}/{credit_note['id']}/settlement",
+        json={
+            "portions": [
+                {
+                    "settlement_type": "refund",
+                    "amount": "50.00",
+                    "payment_id": payment["payment_id"],
+                },
+                {"settlement_type": "reduction", "amount": "50.00"},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+
+    # Half 1: the original invoice's own totals reflect the partial
+    # refund. Computed independently from compute_paid_summary's own
+    # documented formula (balance_due = total - reduction - net_paid),
+    # not by calling that same helper: total 100.00, reduction 50.00
+    # (the never-collected remainder written off), net_paid 50.00 paid
+    # - 50.00 refunded = 0.00 (the refund gives back exactly what was
+    # collected) -> balance_due = 100.00 - 50.00 - 0.00 = 50.00. The
+    # patient originally owed 100, the credit note forgives half of
+    # that (now owes 50), and the 50 they already paid came back to
+    # them in full -- they still owe the other 50, not nothing.
+    original = (await client.get(f"{B}/{inv.id}", headers=auth_headers)).json()["data"]
+    assert Decimal(str(original["balance_due"])) == Decimal("50.00")
+    assert Decimal(str(original["total_paid"])) == Decimal("0.00")
+
+    # Half 2: a real notification row exists — fetched directly from the
+    # table `NotificationGateway.enqueue` actually writes to, not a
+    # monkeypatched recorder standing in for it.
+    from app.modules.notifications.models import CommunicationMessage
+
+    rows = (
+        (
+            await db_session.execute(
+                select(CommunicationMessage).where(
+                    CommunicationMessage.clinic_id == test_clinic.id,
+                    CommunicationMessage.template_key == "credit_note_issued",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1, "exactly one real notification row for this credit note"
+    message = rows[0]
+    assert message.patient_id == test_patient.id
+    assert message.status in {"queued", "sent", "skipped"}
+    assert message.to_address == test_patient.email
+    assert message.context_data["credit_note_number"] == credit_note["invoice_number"]
+    # The notification's own context carries the credit note's real
+    # total, not a placeholder — proves the handler read the actual
+    # issued document, not a synthetic/cached value.
+    assert Decimal(message.context_data["total"]) == Decimal(credit_note["total"])
+
+
+@pytest.mark.asyncio
 async def test_refund_settlement_cannot_exceed_what_was_collected(
     client: AsyncClient,
     auth_headers: dict,

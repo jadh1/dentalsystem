@@ -26,20 +26,24 @@ async def _update(db, clinic, **body):
 @pytest.mark.asyncio
 async def test_null_removes_a_limit_and_unsent_keeps_it(db_session, test_clinic):
     row = await _update(
-        db_session, test_clinic, monthly_token_limit=1000, monthly_cost_limit_cents=500
+        db_session, test_clinic, monthly_token_limit=1000, monthly_cost_limit_micro_usd=500
     )
-    assert (row.monthly_token_limit, row.monthly_cost_limit_cents) == (1000, 500)
+    assert (row.monthly_token_limit, row.monthly_cost_limit_micro_usd) == (1000, 500)
 
     row = await _update(db_session, test_clinic, digest_hour=8)
-    assert (row.monthly_token_limit, row.monthly_cost_limit_cents) == (1000, 500)
+    assert (row.monthly_token_limit, row.monthly_cost_limit_micro_usd) == (1000, 500)
 
     row = await _update(
-        db_session, test_clinic, monthly_token_limit=None, monthly_cost_limit_cents=None
+        db_session, test_clinic, monthly_token_limit=None, monthly_cost_limit_micro_usd=None
     )
-    assert (row.monthly_token_limit, row.monthly_cost_limit_cents) == (None, None)
-    # No limit set: check() returns early (True) without touching the DB,
-    # so a bare SimpleNamespace stand-in for db is fine here.
-    assert await ClinicBudgetGuard(SimpleNamespace(), row, SimpleNamespace()).check() is True
+    assert (row.monthly_token_limit, row.monthly_cost_limit_micro_usd) == (None, None)
+    # GitHub #37 (DF-36): check() now always consults the (off-by-
+    # default) platform-wide cap too, even with no per-clinic limit
+    # configured — a real session is required here now, unlike before
+    # this fix, when "no limit set" meant check() never touched the DB
+    # at all. `has_api_key` is False for this row, so the platform-wide
+    # check proceeds to a real (here, empty) PlatformSetting lookup.
+    assert await ClinicBudgetGuard(db_session, row, SimpleNamespace()).check() is True
 
 
 @pytest.mark.asyncio
@@ -126,7 +130,7 @@ async def test_get_or_create_survives_a_concurrent_first_create(test_clinic) -> 
     assert row_a.provider == row_b.provider
 
 
-@pytest.mark.parametrize("field", ["monthly_token_limit", "monthly_cost_limit_cents"])
+@pytest.mark.parametrize("field", ["monthly_token_limit", "monthly_cost_limit_micro_usd"])
 def test_negative_limit_is_refused(field):
     with pytest.raises(ValidationError):
         SettingsUpdate(**{field: -1})

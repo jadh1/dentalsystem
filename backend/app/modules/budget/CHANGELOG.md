@@ -23,6 +23,11 @@
   spec), `::test_send_budget_whatsapp_skip_leaves_budget_retryable_by_email` (proves the
   ticket's required retry sequence: failing WhatsApp twice, then a successful email send),
   `::test_send_budget_do_not_contact_blocks_send_and_stays_retryable`.
+- fix(GitHub #64): `BudgetPDFService._html_to_pdf` silently returned raw HTML bytes on a
+  WeasyPrint `ImportError` while `GET /budgets/{id}/pdf` (and `/pdf/signed`) still served
+  `media_type="application/pdf"`. Now delegates to the shared `app.core.pdf_render.render_pdf`,
+  which raises instead — see `documents/CHANGELOG.md`'s entry for the full write-up (same fix,
+  six services).
 
 - feat(GitHub #50, DF-49 · B10): treatment bundles can be added to a draft budget as one
   grouped unit — `POST /budgets/{id}/bundle-items` creates one ordinary `BudgetItem` per

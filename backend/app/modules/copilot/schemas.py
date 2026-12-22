@@ -54,7 +54,7 @@ class SettingsResponse(BaseModel):
     has_api_key: bool
     redaction_enabled: bool
     monthly_token_limit: int | None
-    monthly_cost_limit_cents: int | None
+    monthly_cost_limit_micro_usd: int | None
     digest_enabled: bool
     digest_hour: int
     digest_recipient_user_ids: list[UUID]
@@ -163,7 +163,7 @@ class SettingsUpdate(BaseModel):
     redaction_enabled: bool | None = None
     # ``null`` removes a limit. Zero stops the copilot; a negative value would too.
     monthly_token_limit: int | None = Field(default=None, ge=0)
-    monthly_cost_limit_cents: int | None = Field(default=None, ge=0)
+    monthly_cost_limit_micro_usd: int | None = Field(default=None, ge=0)
     digest_enabled: bool | None = None
     digest_hour: int | None = Field(default=None, ge=0, le=23)
     # v2: full replacement of the recipient list. None = leave unchanged;

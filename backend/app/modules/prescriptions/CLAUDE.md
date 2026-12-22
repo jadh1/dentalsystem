@@ -14,7 +14,7 @@ Routes mounted at `/api/v1/prescriptions/`.
 - `PATCH  /prescriptions/{id}` — edit draft (all-optional + `exclude_unset`); `prescriptions.write`
 - `POST   /prescriptions/{id}/issue` — validate hook, freeze, emit; `prescriptions.issue`
 - `POST   /prescriptions/{id}/cancel` — cancel (409 if already); `prescriptions.issue`
-- `GET    /prescriptions/{id}/pdf` — PDF download (WeasyPrint, HTML fallback); `prescriptions.read`
+- `GET    /prescriptions/{id}/pdf` — PDF download (WeasyPrint; GitHub #64: raises a clean 500 on render failure, never a mislabeled HTML fallback); `prescriptions.read`
 - `GET    /patients/{id}/prescribe-warnings` — allergy/interaction banner (never blocking); `prescriptions.read`
 - Templates CRUD under `/templates`; prescriber profile GET/PUT. No DELETE
   on prescriptions themselves (templates are config, not clinical

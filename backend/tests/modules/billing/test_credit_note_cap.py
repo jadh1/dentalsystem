@@ -157,3 +157,133 @@ async def test_editing_a_credit_note_lines_price_is_rejected(
     assert Decimal(unchanged["items"][0]["unit_price"]) == Decimal("-100.00"), (
         "a rejected price edit must leave the credit-note line exactly as it was"
     )
+
+
+async def _issued_two_line_invoice(client: AsyncClient, h: dict, setup: dict) -> dict:
+    """An issued invoice with two distinct lines: $10 (qty 1) + $90 (qty 1).
+
+    Every other fixture in this file is single-line, so the aggregate
+    monetary cap (`assert_within_creditable`) and the per-line quantity cap
+    (`InvoiceWorkflowService.create_credit_note`'s `already_credited_qty`)
+    can never be told apart by a test built on it — crediting too many
+    units of the one line always also exceeds the invoice's whole total.
+    This fixture exists specifically so a test can credit 2 units of the
+    $10 line (well within the $100 total) while still exceeding that
+    line's own original quantity of 1 — the case the aggregate cap alone
+    cannot catch.
+    """
+    r = await client.post(
+        "/api/v1/budget/budgets",
+        json={"patient_id": setup["patient_id"], "valid_from": "2024-01-01"},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    budget_id = r.json()["data"]["id"]
+
+    item_ids = []
+    for price in ("10.00", "90.00"):
+        r = await client.post(
+            f"/api/v1/budget/budgets/{budget_id}/items",
+            json={"catalog_item_id": setup["catalog_item_id"], "quantity": 1, "unit_price": price},
+            headers=h,
+        )
+        assert r.status_code == 201, r.text
+        item_ids.append(r.json()["data"]["id"])
+
+    r = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/accept",
+        headers=h,
+        json={"signature": {"signed_by_name": "Test", "relationship_to_patient": "patient"}},
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.put(
+        f"/api/v1/patients/{setup['patient_id']}", json={"billing_tax_id": "12345678Z"}, headers=h
+    )
+    assert r.status_code == 200, r.text
+    for prefix, series_type in (("FAC", "invoice"), ("RECT", "credit_note")):
+        r = await client.post(
+            "/api/v1/billing/series",
+            json={"prefix": prefix, "series_type": series_type, "is_default": True},
+            headers=h,
+        )
+        assert r.status_code == 201, r.text
+
+    r = await client.post(
+        "/api/v1/billing/invoices/from-budget/" + budget_id,
+        json={"items": [{"budget_item_id": i} for i in item_ids]},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    invoice_id = r.json()["data"]["id"]
+    r = await client.post(f"{B}/{invoice_id}/issue", json={}, headers=h)
+    assert r.status_code == 200, r.text
+    return (await client.get(f"{B}/{invoice_id}", headers=h)).json()["data"]
+
+
+@pytest.mark.asyncio
+async def test_growing_a_partial_credit_notes_quantity_past_its_own_line_is_rejected(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    """GitHub #180 follow-up: the per-line quantity cap is enforced when a
+    credit note is *created* (`already_credited_qty` in
+    `InvoiceWorkflowService.create_credit_note`) but was never re-checked
+    when an existing draft's line quantity is *grown afterward*.
+    `test_issue_refuses_a_draft_grown_past_the_remaining_amount` above
+    exercises that same "grow a draft, then issue" shape, but on a
+    single-line invoice — there, the aggregate monetary cap and the
+    per-line quantity cap trip at the same point, so that test cannot
+    distinguish "the per-line cap caught this" from "only the aggregate
+    cap happened to catch this too."
+
+    Independently computed expected values: the $10 line was bought in
+    quantity 1. A credit note crediting 2 units of it is credit for a unit
+    that was never sold, regardless of the invoice's $100 total — the
+    monetary comparison (2 * $10 = $20 <= $100 remaining) has no way to
+    see that. The per-line cap is the only check that can.
+
+    The edit itself (growing the draft to 2) must still succeed — same
+    "a draft may be edited freely, issuing is the real gate" timing
+    `test_issue_refuses_a_draft_grown_past_the_remaining_amount` already
+    establishes for the aggregate cap. Only the *issue* is rejected.
+    """
+    h = auth_headers
+    inv = await _issued_two_line_invoice(client, h, budget_clinic_setup)
+    ten_dollar_item = next(i for i in inv["items"] if Decimal(i["unit_price"]) == Decimal("10.00"))
+
+    r = await client.post(
+        f"{B}/{inv['id']}/credit-note",
+        json={
+            "reason": "test",
+            "items": [{"invoice_item_id": ten_dollar_item["id"], "quantity": 1}],
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    credit_note_id = r.json()["data"]["id"]
+    credit_note = (await client.get(f"{B}/{credit_note_id}", headers=h)).json()["data"]
+    credit_item_id = credit_note["items"][0]["id"]
+
+    # Grow the draft credit note's line to 2 units — double what the
+    # original $10 line ever had. Still only $20 against a $100 invoice,
+    # so the aggregate cap alone would wave this through. The edit itself
+    # is allowed (drafts can be freely edited); the gate is at issue.
+    r = await client.put(
+        f"{B}/{credit_note_id}/items/{credit_item_id}", json={"quantity": 2}, headers=h
+    )
+    assert r.status_code == 200, r.text
+
+    r = await client.post(f"{B}/{credit_note_id}/issue", json={}, headers=h)
+    assert r.status_code == 400, (
+        "issuing a credit note that credits more units of one line than that line ever "
+        f"had must be rejected, even though the invoice-wide total is still within cap; "
+        f"got {r.status_code}: {r.text}"
+    )
+
+    # Back within the original line's own quantity, it issues cleanly.
+    r = await client.put(
+        f"{B}/{credit_note_id}/items/{credit_item_id}", json={"quantity": 1}, headers=h
+    )
+    assert r.status_code == 200, r.text
+    r = await client.post(f"{B}/{credit_note_id}/issue", json={}, headers=h)
+    assert r.status_code == 200, r.text

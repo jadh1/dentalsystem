@@ -131,6 +131,16 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
   `docs/technical/copilot-agentic-architecture.md` §15.
 - **SSE owns its DB session.** Streaming endpoints open their own
   `async_session_maker` session for the stream, not `Depends(get_db)`.
+- **Automatic provider-usage refresh (GitHub #37, DF-36).**
+  `tasks.py::refresh_all_provider_usage` runs every 6h — registered via
+  `get_scheduled_jobs()`, same shape as the digest job — and live-checks
+  OpenRouter's own `/key` endpoint for every clinic with its own
+  configured key. Deliberately queries only
+  `api_key_encrypted IS NOT NULL` rows: a managed clinic has no own key
+  to check, and refreshing the deployment-wide shared key's balance
+  would report a platform-aggregate number, not that clinic's own — the
+  identical leak the existing `_provider_usage_response` read-path fix
+  already guards against.
 - **Morning digest (proactivity v1).** `tasks.py::send_morning_digests`
   runs hourly — registered via `get_scheduled_jobs()` (the module owns
   the `ScheduledJob` spec; the scheduler imports nothing) — and emails a deterministic
@@ -178,15 +188,25 @@ Subscription only — copilot never imports the publisher (ADR 0003), so
   drawer open doesn't insert rows each time. Read-only: items deep-link to
   the owning module; the agent writes nothing here.
 
-## Standing deferral (2026-12-07)
+## Standing deferral (2026-12-07) — partially superseded, 2026-12-22 (GitHub #37, DF-36)
 
 The AI budget-governance program — organization-level enable/disable, the $10/month allowance,
 dollar-based usage accounting and enforcement, managed-AI vs. own-key mode as an explicit concept,
-a platform-wide spending cap, and automatic usage monitoring (B30) — is confirmed mandatory core
-scope (Stage C) but **not yet authorized to build**. See
-`docs/technical/DENTISFLOW_MASTER_SYSTEM_RECONCILIATION_REPORT.md` §Q.38/§Q.45 before starting any
-of it. The existing provider config, live chat path, key resolution/storage, and token-level
-concurrency guard are solid and unaffected by this deferral — nothing about them needs revisiting.
+a platform-wide spending cap, and automatic usage monitoring (B30) — was confirmed mandatory core
+scope (Stage C) but not yet authorized to build. Root CLAUDE.md's 2026-12-13 SC-1 authorization
+superseded that deferral for this program specifically, and GitHub #37 (closed 2026-12-22)
+implemented the pieces the ticket actually described: real dollar accounting (provider-reported
+`Usage.cost_usd`, never a static price table), concurrency-safe dollar+token enforcement, the
+$10/month managed default, an optional off-by-default platform-wide cap, and automatic
+provider-usage monitoring every 6h for own-key clinics — see this module's own CHANGELOG entry
+for the full write-up and honest scoping notes (implemented **per-clinic**, not the
+per-organization pool the authorization's wording literally names; no new platform-admin
+RBAC-gated management UI was built — mirroring `whatsapp_kapso`'s own full multi-stage quota
+build was explicitly out of scope for this one ticket). "Organization-level enable/disable" as
+its own distinct admin toggle, and the full per-organization aggregated pool, remain not built —
+genuine remaining gaps, not silently closed. The existing provider config, live chat path, key
+resolution/storage, and token-level concurrency guard remain solid and were extended, not
+replaced, by this work.
 
 ## Related ADRs / docs
 

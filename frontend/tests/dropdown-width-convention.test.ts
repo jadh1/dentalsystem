@@ -87,7 +87,11 @@ const GUARDED: Guarded[] = [
   { file: 'frontend/app/components/settings/pages/UsersPage.vue', anchor: 'editSelectedRole', label: 'users settings edit — role' },
   { file: 'frontend/app/components/settings/pages/UsersPage.vue', anchor: 'editDepartmentId', label: 'users settings edit — department' },
   { file: 'backend/app/modules/catalog/frontend/pages/settings/catalog/index.vue', anchor: 'selectedCategoryId', label: 'catalog settings — category filter' },
-  { file: 'backend/app/modules/media/frontend/components/media/DocumentGallery.vue', anchor: 'editDocumentType', label: 'document gallery edit modal — document type' }
+  { file: 'backend/app/modules/media/frontend/components/media/DocumentGallery.vue', anchor: 'editDocumentType', label: 'document gallery edit modal — document type' },
+
+  // GitHub #155 — new email-template lifecycle modals.
+  { file: 'backend/app/modules/notifications/frontend/components/settings/EmailTemplatesPage.vue', anchor: 'newForm.locale', label: 'new email template modal — locale' },
+  { file: 'backend/app/modules/notifications/frontend/components/settings/EmailTemplatesPage.vue', anchor: 'duplicateNewLocale', label: 'duplicate email template modal — new locale' }
 ]
 
 /**

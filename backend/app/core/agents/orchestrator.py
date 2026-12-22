@@ -81,6 +81,11 @@ class ConfirmationRequired:
 class TurnUsage:
     input_tokens: int
     output_tokens: int
+    #: GitHub #37 (DF-36) — the provider's own reported real cost for
+    #: this one completed round-trip, when it reports one. ``None`` when
+    #: the provider doesn't report cost — never a guessed/estimated
+    #: value standing in for it.
+    cost_usd: float | None = None
 
 
 @dataclass
@@ -116,8 +121,10 @@ class BudgetGuard(Protocol):
         """
         ...
 
-    def record(self, input_tokens: int, output_tokens: int) -> None:
-        """Account the usage of one completed provider call."""
+    def record(self, input_tokens: int, output_tokens: int, cost_usd: float | None = None) -> None:
+        """Account the usage of one completed provider call.
+        ``cost_usd`` is the provider's own reported real cost for this
+        call, when available (GitHub #37, DF-36) — ``None`` otherwise."""
         ...
 
 
@@ -203,8 +210,8 @@ async def run_turn(
 
         if acc.usage is not None:
             if budget is not None:
-                budget.record(acc.usage.input_tokens, acc.usage.output_tokens)
-            yield TurnUsage(acc.usage.input_tokens, acc.usage.output_tokens)
+                budget.record(acc.usage.input_tokens, acc.usage.output_tokens, acc.usage.cost_usd)
+            yield TurnUsage(acc.usage.input_tokens, acc.usage.output_tokens, acc.usage.cost_usd)
 
         # Persist the assistant turn in real space (rehydrated text +
         # resolved tool args), so history never carries tokens.

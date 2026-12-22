@@ -27,6 +27,29 @@ class EmailTemplateBase(BaseModel):
     variables: dict | None = None
     description: str | None = Field(default=None, max_length=500)
     is_active: bool = True
+    # GitHub #155. ``status`` is deliberately omitted from the base
+    # schema's own default: a client that never mentions it (the
+    # existing "override a system template" flow) must keep getting the
+    # model column's own "published" default, not a schema-level
+    # override that could silently diverge from it.
+    status: Literal["draft", "published", "archived"] | None = None
+    required_variables: list[str] | None = Field(
+        default=None,
+        description=(
+            "Declared variable schema for a custom (non-catalog) template — "
+            "a catalog key derives this from its own file instead and should "
+            "leave this unset."
+        ),
+    )
+    trigger_event: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Informational only: the NotificationType this custom template is "
+            "intended for via the manual-send-by-id path, or null for "
+            "manual-only. Never auto-wires a new automatic trigger."
+        ),
+    )
 
 
 class EmailTemplateCreate(EmailTemplateBase):
@@ -44,6 +67,8 @@ class EmailTemplateUpdate(BaseModel):
     variables: dict | None = None
     description: str | None = Field(default=None, max_length=500)
     is_active: bool | None = None
+    required_variables: list[str] | None = None
+    trigger_event: str | None = Field(default=None, max_length=100)
 
 
 class EmailTemplateResponse(EmailTemplateBase):
@@ -61,11 +86,51 @@ class EmailTemplateResponse(EmailTemplateBase):
     id: UUID | None = None
     clinic_id: UUID | None
     is_system: bool
+    status: Literal["draft", "published", "archived"] = "published"
     source: Literal["file", "db_system", "override"] = "db_system"
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+# ============================================================================
+# Email Template Lifecycle Schemas (GitHub #155)
+# ============================================================================
+
+
+class EmailTemplateDuplicateRequest(BaseModel):
+    new_template_key: str | None = Field(default=None, max_length=100)
+    new_locale: str | None = Field(default=None, max_length=5)
+
+
+class EmailTemplateArchiveRequest(BaseModel):
+    force: bool = False
+
+
+class EmailTemplateVersionResponse(BaseModel):
+    id: UUID
+    subject: str | None
+    body_html: str | None
+    body_text: str | None
+    description: str | None
+    required_variables: list[str] | None
+    created_at: datetime
+    created_by_user_id: UUID | None
+
+    model_config = {"from_attributes": True}
+
+
+class TemplateSendToPatientRequest(BaseModel):
+    """Explicit manual-use send path for a template by id (GitHub #155) —
+    the existing `POST /notifications/send` endpoint's
+    `notification_type` is a closed enum (`PatientNotificationType`) that
+    a custom template's own key can never belong to, so it has no way to
+    reach a custom template at all. Never auto-triggered by anything —
+    only ever called by an explicit, authenticated staff action."""
+
+    patient_id: UUID
+    context: dict | None = None
 
 
 # ============================================================================
@@ -264,9 +329,14 @@ class EmailLogResponse(BaseModel):
 
 
 class EmailUsageResponse(BaseModel):
-    """SUB-A task 8: local email usage, distinguished from
-    provider-reported quota. See ``EmailUsageSummary``'s own docstring
-    (usage.py) for why ``provider_reported`` is explicitly best-effort."""
+    """SUB-A task 8 + GitHub #38 (DF-37): local email usage,
+    distinguished from provider-reported quota. ``local_counts`` is this
+    clinic's own send counts; ``provider_reported`` (when not ``None``)
+    is the sending provider's real, **platform-wide** usage/rate-limit
+    snapshot — every clinic on this deployment shares one email-provider
+    credential, so this is never this clinic's own number. See
+    ``EmailUsageSummary``'s own docstring (usage.py) for the full
+    distinction."""
 
     local_counts: dict[str, int]
     provider_reported: dict | None = None
@@ -357,6 +427,16 @@ class ManualSendRequest(BaseModel):
             "email behaviour (clinic channel order, email recipient required)."
         ),
     )
+    scheduled_at: datetime | None = Field(
+        default=None,
+        description=(
+            "GitHub #52: explicit future delivery time (ISO 8601, with the "
+            "sender's own UTC offset — same convention as every other "
+            "datetime field in this app, e.g. appointment start_time). "
+            "Omitted = send now (existing behaviour). A past/present value "
+            "is treated as 'send now', not rejected."
+        ),
+    )
 
     _check_channels = field_validator("channels")(_validate_manual_channels)
 
@@ -367,6 +447,10 @@ class ManualSendResponse(BaseModel):
     success: bool
     message: str
     log_id: UUID | None = None
+    scheduled_at: datetime | None = Field(
+        default=None,
+        description="Echoes the resolved next_attempt_at when this was scheduled, not sent immediately.",
+    )
 
 
 # ============================================================================

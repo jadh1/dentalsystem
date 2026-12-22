@@ -5,7 +5,6 @@ import hashlib
 from datetime import datetime
 from decimal import Decimal
 from html import escape
-from io import BytesIO
 from typing import TYPE_CHECKING
 
 from babel.numbers import format_decimal as _babel_format_decimal
@@ -14,6 +13,7 @@ from app.config import settings
 from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.pdf_render import render_pdf as _render_pdf
 from app.core.utils.currency import effective_currency
 from app.core.utils.currency import format_currency as _fmt_currency
 from app.core.utils.dates import clinic_zone, effective_timezone
@@ -795,20 +795,10 @@ class InvoicePDFService:
 
     @staticmethod
     def _html_to_pdf(html_content: str) -> bytes:
-        """Convert HTML to PDF.
-
-        Uses WeasyPrint if available, otherwise returns HTML as fallback.
-        """
-        try:
-            from weasyprint import HTML
-
-            pdf_buffer = BytesIO()
-            HTML(string=html_content).write_pdf(pdf_buffer)
-            return pdf_buffer.getvalue()
-        except ImportError:
-            # WeasyPrint not installed, return HTML content
-            # In production, WeasyPrint should be installed
-            return html_content.encode("utf-8")
+        """Convert HTML to PDF via WeasyPrint. Raises on failure — see
+        ``app.core.pdf_render``'s own docstring for why there is no
+        HTML fallback here."""
+        return _render_pdf(html_content)
 
     @staticmethod
     def _get_labels(locale: str) -> dict:

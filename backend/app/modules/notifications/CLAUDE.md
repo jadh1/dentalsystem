@@ -296,6 +296,84 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   all of which now pass `sequence=appointment.revision` instead of a
   hardcoded `0`/`1`.
 
+- **Explicit scheduled sends (GitHub #52, DF-51 · B25): `enqueue`'s `scheduled_at` composes with
+  quiet hours, it doesn't bypass them.** The quiet-hours check (`_quiet_hours_resume_at`) is
+  evaluated against the *scheduled* instant, not against "now" at enqueue time — a message
+  scheduled for 2am during a clinic's quiet-hours window still defers to the window's end, not to
+  2am sharp. A naive `scheduled_at` is treated as UTC; a past/present value clamps to "now" rather
+  than looking like an overdue backlog item. `NotificationGateway.cancel_scheduled` deliberately
+  uses a plain (blocking) row lock, not `dispatch_outbox`'s own `skip_locked` — see that method's
+  own docstring for why that specific asymmetry is what makes the two race-safe against each
+  other, not a copy-paste inconsistency.
+
+- **Multiple reminder offsets (GitHub #53, DF-52 · B32): the dedup_key only gains an `:{offset}`
+  suffix when more than one offset is configured.** `settings.appointment_reminder
+  .offsets_hours_before` (list) takes priority over the scalar `hours_before` when present;
+  `tasks.process_appointment_reminders` falls back to `[hours_before]` otherwise. A clinic that
+  never sets the list field — the overwhelming majority — keeps the *exact* legacy
+  `appointment_reminder:{id}:{revision}` key forever, specifically so a row already queued by a
+  pre-#53 sweep still reads as "already queued" rather than getting duplicated. Only once a
+  clinic configures 2+ offsets does the key become `appointment_reminder:{id}:{revision}:{hours}`
+  for every one of its offsets. `retract_appointment_reminders`'s `LIKE 'appointment_reminder:
+  {id}%'` match needed no change — the id-only prefix already retracts every offset's pending row
+  on a genuine reschedule/cancellation.
+
+- **Per-type channel routing (GitHub #54, DF-53 · B33): `_clinic_channels` takes an optional
+  `notification_type` and checks `settings[type].channel_order` before the clinic-wide
+  `preferred_channel`/`fallback_enabled` pair.** Restricted to `email`/`whatsapp` — SMS is
+  deliberately excluded from this override (validated at the `PUT /settings` write, 422 on `sms`;
+  also filtered defensively at read time). An explicit `channels=` param on `enqueue` always
+  short-circuits `_clinic_channels` entirely (`channels or _clinic_channels(...)`), so a caller's
+  own manual channel choice is never silently replaced by a per-type auto-routing rule. `POST
+  /notifications/send`'s own upfront recipient check had to be generalized alongside this: it used
+  to assume "no explicit `channels` field ⇒ email is the only possible wire," which stopped being
+  true once the resolved routing (per-type or clinic-wide) can pick WhatsApp first with no
+  `channels` param at all — it now checks against `effective_channels = data.channels or
+  NotificationGateway._clinic_channels(db, ctx.clinic_id, data.notification_type)`.
+
+- **Email template rendering is sandboxed (`jinja2.sandbox.SandboxedEnvironment`, found and
+  fixed while implementing GitHub #155) — never revert this to a plain `Environment`.**
+  `EmailService._jinja_env` renders both the trusted file-based system templates AND clinic-
+  authored overrides/custom templates via `from_string()` on the exact same instance — any
+  account holding `notifications.templates.write` can supply `body_html`/`body_text`/`subject`
+  directly. A plain `Environment` only autoescapes *interpolated data*; it has no defense at all
+  against a malicious *template author*, and a classic Jinja2 SSTI payload
+  (`''.__class__.__mro__[1].__subclasses__()`) executes arbitrary Python the next time that
+  template renders. Confirmed exploitable under a plain `Environment` directly (not assumed)
+  before applying the fix. See `tests/test_email_template_sandboxing.py`.
+
+- **Draft/published/archived lifecycle (GitHub #155): `get_template` (the send-time lookup)
+  requires `status == "published"`, not just `is_active`.** The two flags are independent and
+  both pre-date and post-date this change on purpose: `is_active` is the older, simple per-row
+  on/off toggle (unchanged, still exposed in the edit form); `status` is the new 3-state
+  lifecycle (`create_template`/`update_template` default it to `"published"` — every pre-#155
+  caller and row keeps behaving exactly as before). A draft or archived row can still be read/
+  edited/previewed by an admin (`get_template_by_id` has no status filter — it's for the admin
+  CRUD surface, not the send path) but never resolves for a real send. `publish_template` is the
+  one place a draft's content is actually validated against activation rules — authoring a draft
+  deliberately skips that check, so an admin can save incomplete work-in-progress.
+
+- **Custom (non-catalog) template variable validation is a *different* function from the
+  catalog-key one, not an extended branch of it (GitHub #155).**
+  `validate_required_variables` (existing, catalog keys only) introspects the real Jinja *file*
+  on disk and does a substring check — there is no file for a custom key, so it silently
+  validates nothing for one, by design (pre-#155 behavior, confirmed before touching anything).
+  `validate_custom_variable_schema` (new) is the custom-key counterpart: a typed, AST-based check
+  (`EmailService.required_variables_from_source`, parsing the template's own un-saved source
+  directly) against the template's own declared `required_variables` column — the two never run
+  on the same template (`_validate_for_activation` picks one or the other by
+  `template_key in EMAIL_TEMPLATE_KEYS`).
+
+- **`NotificationTemplateVersion` snapshots the *pre-change* content, not the post-change
+  content (GitHub #155) — don't "simplify" this to snapshot after `setattr`.**
+  `update_template` calls `_snapshot_version` *before* applying `data` onto the live row, so the
+  version row captures what the template used to say. `create_template`/`duplicate_template`
+  snapshot immediately after construction instead — there, the "pre-change" state and the
+  initial content are the same thing (version 1). An update with no real content change (e.g.
+  only toggling `is_active`) does not snapshot at all — `content_changed` compares each of
+  `subject`/`body_html`/`body_text`/`description`/`required_variables` against the live row's
+  current value first.
+
 ## Related ADRs
 
 - `docs/adr/0001-modular-plugin-architecture.md`

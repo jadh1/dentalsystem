@@ -40,6 +40,157 @@
   `tests/modules/notifications/test_b34_handlers.py::
   test_credit_note_issued_uses_the_events_own_currency_not_the_clinics_current_one` and
   `::test_credit_note_issued_falls_back_to_the_live_invoice_currency_when_payload_omits_it`.
+- **security fix, found while implementing GitHub #155**: `EmailService`'s one shared Jinja2
+  `Environment` — used for both trusted file-based system templates AND clinic-authored
+  overrides/custom templates via `from_string()` — had no sandboxing against a malicious
+  *template author*, only `autoescape` against malicious interpolated *data* (a completely
+  different concern). Any account already holding `notifications.templates.write` could plant a
+  classic Jinja2 SSTI payload (confirmed live: `''.__class__.__mro__[1].__subclasses__()` under
+  a plain `Environment` returns the real, full list of loaded Python subclasses) that executes
+  arbitrary code the next time that template renders, server-side. Switched to
+  `jinja2.sandbox.SandboxedEnvironment` — confirmed the same payload now raises `SecurityError`,
+  and that ordinary template usage (variable interpolation, loops, every registered filter) is
+  unaffected: full module regression (`test_email_template_parity.py`,
+  `test_email_template_preview.py`, `test_email_template_test_send.py`,
+  `test_email_smtp_mailpit_integration.py`, `test_email_provider_production.py`) 64/64 passed.
+  New `tests/test_email_template_sandboxing.py` (5 tests) locks this in directly against
+  `EmailService._jinja_env`, not just indirectly through one exploit string.
+
+- feat(GitHub #155): custom email templates — new/duplicate/publish/archive, draft/published/
+  archived lifecycle with recoverable version history, a declared+validated variable schema for
+  custom (non-catalog) keys, and an explicit manual-use send path.
+  - `NotificationTemplate` gains `status` (migration `notif_0026`, default `"published"` —
+    every pre-#155 row and caller keeps behaving exactly as before: overriding a system template
+    stays live immediately), `required_variables` (JSONB), and `trigger_event` (informational
+    only — a custom key can never be a real `NotificationType`, so this never auto-wires a new
+    trigger by itself). New `NotificationTemplateVersion` table: one append-only snapshot per
+    content-changing save, written with the *pre-change* content so a past version is actually
+    recoverable, not a re-recording of what the row is about to become.
+  - `NotificationService.get_template` (the send-time lookup) now also requires
+    `status == "published"` — a draft is never resolved for a real send, even a brand-new custom
+    key with zero file-based fallback.
+  - New `validate_custom_variable_schema` — the typed, AST-based check the issue's own
+    acceptance criteria asked for ("not substring checks alone"), via a new
+    `EmailService.required_variables_from_source` (parses arbitrary, not-yet-saved Jinja source
+    using the same `Assign`/`AssignBlock`/`Import` false-positive correction
+    `required_variables` already uses for a real file). Catalog keys keep the existing
+    file-derived substring check unchanged — the two are mutually exclusive by construction.
+  - New service methods: `duplicate_template` (always starts as a draft, regardless of the
+    source's own status; requires a different key and/or locale, since the unique constraint
+    forbids an exact in-place copy), `publish_template` (the one place a draft's content is
+    actually validated — authoring a draft deliberately skips that check), `archive_template`
+    (warns — raises unless `force=True` — when archiving would leave a custom key with no
+    other published row and no file fallback), `list_versions`/`restore_version`.
+  - New endpoints: `POST /templates/{id}/duplicate`, `.../publish`, `.../archive`,
+    `GET .../versions`, `POST .../versions/{version_id}/restore`.
+  - New `POST /templates/{id}/send-to-patient` — the only way to reach a *custom* template at
+    all: the existing `POST /notifications/send`'s `notification_type` is a closed
+    `PatientNotificationType` enum a custom key can never belong to. Clinic-scoped, requires
+    `status == "published"` (never auto-sends a draft), goes through the real
+    `NotificationGateway.enqueue` (same consent/suppression/quota/dedup path as every other
+    send — never a parallel, unaudited wire).
+  - Frontend (`EmailTemplatesPage.vue` + `useEmailTemplates.ts`): New/Duplicate/Publish/
+    Archive/Versions/Send-to-patient actions, a declared-variables + intended-use field pair
+    shown only for a custom (non-catalog) key, status badges. Strings shipped en/ar/fr only
+    (root CLAUDE.md "Code style"); `tests/i18n/locale-parity.test.ts`'s existing named-exception
+    mechanism (`EMAIL_TEMPLATE_LIFECYCLE_155_KEYS`) widened for the 9 secondary host locales,
+    same shape as every prior entry in that map.
+  - Tests: `tests/test_email_template_lifecycle.py` (new, 24 tests) — draft lifecycle,
+    activation validation (both catalog-file and custom-schema paths), duplicate, publish,
+    archive (with/without `force`), version snapshot/restore semantics (snapshots the
+    *pre-change* state, a no-op edit snapshots nothing), tenant isolation on every new
+    endpoint, and the send-to-patient path end-to-end through the real gateway.
+  - **Real regression caught by the full module suite, fixed before closing out**:
+    `create_template`'s own activation-validation gate (`data.get("status", "published") ==
+    "published"`) silently evaluated false — skipping validation entirely — for the ordinary
+    "override a system template" HTTP flow that never mentions `status` at all.
+    `EmailTemplateCreate.model_dump()` includes every field, so an unspecified `status` arrives
+    as an explicit `None`, not an absent key — `.get(key, default)`'s fallback only fires on a
+    genuinely missing key, never on a present `None`. Confirmed broken by the pre-existing
+    `test_activating_an_override_missing_a_required_variable_is_rejected` (expected 400, got
+    201) before fixing; fixed by normalizing `data["status"]` to `"published"` immediately when
+    `None`, before either the validation check or the ORM constructor call (which would
+    otherwise have received an explicit `status=None`, itself overriding the column's own
+    default the same way). Re-ran the exact failing test plus the full notifications +
+    email-template suite (614 tests total across both full passes) clean afterward.
+
+- feat(GitHub #54, DF-53 · B33): a clinic can now set a per-notification-type channel order
+  (e.g. invoices via email, reminders via WhatsApp) instead of one `preferred_channel`/
+  `fallback_enabled` pair for everything. `NotificationGateway._clinic_channels` checks
+  `settings[notification_type].channel_order` — the same existing, generic `settings` JSONB
+  #53 also extends, no new table — before falling back to the clinic-wide pair; `_resolve_channel`
+  itself needed no change, since it already accepts an arbitrary ordered channel list. Restricted
+  to `email`/`whatsapp` (SMS stays out of this override — a paid, rate-limited channel, filtered
+  both at the `PUT /notifications/settings` write (422 on `sms`/an unavailable channel) and
+  defensively at read time). An explicit manual `channels=` param (an existing caller's own
+  channel choice) always short-circuits this entirely, unchanged — never silently overridden.
+  Incidental fix found while testing end-to-end through the real `POST /notifications/send`
+  endpoint, not the gateway directly: that endpoint's own upfront recipient validation assumed
+  "no explicit `channels` ⇒ email is the only possible wire, require an email" — true before this
+  feature, but wrong once a clinic's resolved routing (per-type override or clinic-wide
+  preference) can automatically pick WhatsApp first. Generalized to check against whichever
+  channels will *actually* be tried (`effective_channels = data.channels or
+  NotificationGateway._clinic_channels(...)`), removing a now-redundant, narrower duplicate of
+  the same check that ran earlier in the function. Tests: `tests/test_notifications_gateway.py`
+  (7 new — override priority, per-type isolation, SMS filtering both at read time and when it's
+  the only entry, end-to-end `enqueue` routing, and explicit `channels` never silently overridden),
+  `tests/test_notifications.py` (4 new — settings validation + the full HTTP contract through a
+  real phone-only patient with no email, which only succeeds because of the recipient-check fix
+  above).
+
+- feat(GitHub #53, DF-52 · B32): a clinic can now configure more than one appointment-reminder
+  offset (e.g. 48h and 2h before) via a new `offsets_hours_before: list[int]` key inside the
+  existing `settings.appointment_reminder` JSONB — no migration, no schema change, since that
+  dict was already generic and deep-merged per type. `process_appointment_reminders` (`tasks.py`)
+  now checks every configured offset per appointment per sweep and appends the offset itself to
+  the dedup_key (`appointment_reminder:{id}:{revision}:{hours}`) only when more than one offset
+  is configured — **a clinic that never touches the new field keeps the exact legacy dedup_key
+  (no suffix)**, so a row already queued by a pre-#53 sweep still reads as "already queued"
+  instead of getting duplicated the first time this code runs against it. `NotificationGateway
+  .retract_appointment_reminders`'s existing `LIKE 'appointment_reminder:{id}%'` match needed no
+  change — the id-only prefix already retracts every offset's pending row on a genuine
+  reschedule/cancellation, confirmed by test, not assumed. Tests (6 new, in
+  `test_appointment_reminder_reschedule_cancel.py`): two offsets each produce their own reminder,
+  the legacy single-offset format is preserved exactly (both via the old scalar and a
+  single-element new list), re-running the sweep fires each offset exactly once, and both
+  reschedule and cancellation retract every pending offset for the appointment.
+
+- feat(GitHub #52, DF-51 · B25): `NotificationGateway.enqueue` now accepts an optional
+  `scheduled_at` — an explicit future delivery time, instead of only quiet-hours deferral.
+  Reuses the existing outbox/`next_attempt_at`/dispatch machinery unchanged: a naive input is
+  treated as UTC, a past/present value clamps to "now" rather than looking overdue, and quiet
+  hours are evaluated against the *scheduled* instant (not enqueue-time "now"), so a message
+  scheduled for inside a future quiet-hours window still defers to that window's end. Wired
+  into `POST /notifications/send` (`ManualSendRequest.scheduled_at`); the response echoes the
+  resolved time when it's actually in the future. New `NotificationGateway.cancel_scheduled`
+  (`POST /notifications/logs/{message_id}/cancel-scheduled`) cancels a not-yet-dispatched
+  message — a plain row lock (not `skip_locked`, deliberately, see that method's own
+  docstring) makes it race-safe against a concurrent dispatch tick. No early/duplicate
+  delivery, no new polling path, and consent/eligibility revalidation at dispatch time already
+  covers every scheduled message for free — it goes through the exact same
+  `_dispatch_one`/`_revalidate_before_dispatch` path as an unscheduled one. Tests:
+  `tests/test_quiet_hours.py` (5 new — future/past/naive `scheduled_at`, inside/outside quiet
+  hours), `tests/test_notifications_gateway.py` (5 new — `cancel_scheduled` lifecycle +
+  tenant isolation), `tests/test_notifications.py` (5 new — the full HTTP contract).
+
+- fix(GitHub #38, DF-37): `EmailUsageSummary.provider_reported` (feeding `GET /email-usage`)
+  was unconditionally hardcoded to `None` in `usage.get_local_email_usage` — the design
+  described in `usage.py`'s own docstring (Resend response headers captured on
+  `EmailResult.provider_metadata`) was never actually wired up; nothing in the codebase wrote
+  to it. New `PlatformEmailProviderUsage` (migration `notif_0025`) is a persistent,
+  multi-worker-safe **singleton** row (fixed `id=1`) — this deployment shares exactly one
+  `RESEND_API_KEY` across every clinic, so the figure is deliberately platform-wide, never
+  per-clinic (same leak class CLAUDE.md already documents being fixed for copilot's shared
+  OpenRouter key). `ResendProvider.send()` (`core/email/providers/resend.py`) now captures
+  Resend's documented `x-resend-daily-quota`/`x-resend-monthly-quota`/`ratelimit-*` headers on
+  every response — success included, previously captured nowhere — and `EmailService.send()`
+  persists them via the new `PlatformEmailProviderUsageService.record` (best-effort, never
+  fails the send it's piggybacking on). `GET /email-usage`'s `provider_reported` is real and
+  `synced_at`-stamped now instead of always `None`. Tests: `tests/test_resend_provider.py`
+  (header capture on success/429), `tests/modules/notifications/
+  test_platform_email_provider_usage.py` (including a genuine two-independent-session proof
+  that a write survives past the session that made it — the exact property the old
+  process-local design lacked).
 
 - fix(GitHub #381): `on_invoice_sent` read `invoice.balance_due` directly off the ORM
   object — removed as a stored column (it's computed via `billing.compute_paid_summary` now,

@@ -2368,3 +2368,245 @@ async def test_assign_unassigned_message_rejects_cross_clinic_patient(db_session
         await NotificationService.assign_unassigned_message(
             db_session, test_clinic.id, msg.id, stranger.id, admin.id
         )
+
+
+# ============================================================================
+# GitHub #52 (DF-51 · B25): cancel_scheduled
+# ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_marks_a_queued_message_skipped(db_session, test_patient):
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_confirmation",
+        context={},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+        scheduled_at=datetime(2030, 6, 15, 10, 0, tzinfo=UTC),
+    )
+    assert msg is not None
+    await db_session.commit()
+
+    cancelled = await NotificationGateway.cancel_scheduled(db_session, test_patient.clinic_id, msg.id)
+    await db_session.commit()
+
+    assert cancelled.status == "skipped"
+    assert cancelled.error_message == "cancelled_before_send"
+    assert cancelled.next_attempt_at is None
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_rejects_an_already_dispatched_message(db_session, test_patient):
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_confirmation",
+        context={},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+    )
+    assert msg is not None
+    msg.status = "sent"
+    await db_session.commit()
+
+    with pytest.raises(ValueError):
+        await NotificationGateway.cancel_scheduled(db_session, test_patient.clinic_id, msg.id)
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_rejects_an_already_cancelled_message(db_session, test_patient):
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_confirmation",
+        context={},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+        scheduled_at=datetime(2030, 6, 15, 10, 0, tzinfo=UTC),
+    )
+    assert msg is not None
+    await db_session.commit()
+    await NotificationGateway.cancel_scheduled(db_session, test_patient.clinic_id, msg.id)
+    await db_session.commit()
+
+    with pytest.raises(ValueError):
+        await NotificationGateway.cancel_scheduled(db_session, test_patient.clinic_id, msg.id)
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_raises_lookup_error_for_unknown_message(db_session, test_patient):
+    with pytest.raises(LookupError):
+        await NotificationGateway.cancel_scheduled(db_session, test_patient.clinic_id, uuid4())
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_enforces_tenant_isolation(db_session, test_patient):
+    from app.core.auth.models import Clinic
+
+    other_clinic = Clinic(
+        id=uuid4(),
+        name="Other Clinic DF51 Cancel",
+        tax_id="B88888883",
+        address={"street": "Otra", "city": "Madrid"},
+        settings={},
+    )
+    db_session.add(other_clinic)
+    await db_session.commit()
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_confirmation",
+        context={},
+        patient_id=test_patient.id,
+        to_address=test_patient.email,
+        scheduled_at=datetime(2030, 6, 15, 10, 0, tzinfo=UTC),
+    )
+    assert msg is not None
+    await db_session.commit()
+
+    # Same message id, wrong clinic -- must 404-equivalent, never leak
+    # that the message exists under another tenant.
+    with pytest.raises(LookupError):
+        await NotificationGateway.cancel_scheduled(db_session, other_clinic.id, msg.id)
+
+
+# ============================================================================
+# GitHub #54 (DF-53 · B33): per-notification-type channel routing
+# ============================================================================
+
+
+async def _set_channel_order(db, clinic_id, notification_type: str, channel_order: list[str]):
+    settings = await NotificationService.get_or_create_clinic_settings(db, clinic_id)
+    current = dict(settings.settings) if settings.settings else {}
+    current[notification_type] = {**current.get(notification_type, {}), "channel_order": channel_order}
+    settings.settings = current
+    await db.commit()
+    return settings
+
+
+@pytest.mark.asyncio
+async def test_clinic_channels_per_type_override_takes_priority(db_session, test_clinic):
+    """A per-type override wins over the clinic-wide preferred_channel."""
+    await _channel_settings(db_session, test_clinic.id, preferred="email", fallback=False)
+    await _set_channel_order(db_session, test_clinic.id, "invoice_sent", ["whatsapp", "email"])
+
+    order = await NotificationGateway._clinic_channels(db_session, test_clinic.id, "invoice_sent")
+    assert order == ["whatsapp", "email"]
+
+
+@pytest.mark.asyncio
+async def test_clinic_channels_falls_back_to_clinic_wide_when_no_override_for_this_type(
+    db_session, test_clinic
+):
+    """Overriding one type must not affect a different, unconfigured type."""
+    await _channel_settings(db_session, test_clinic.id, preferred="email", fallback=False)
+    await _set_channel_order(db_session, test_clinic.id, "invoice_sent", ["whatsapp"])
+
+    order = await NotificationGateway._clinic_channels(
+        db_session, test_clinic.id, "appointment_reminder"
+    )
+    assert order == ["email"]
+
+
+@pytest.mark.asyncio
+async def test_clinic_channels_no_override_at_all_uses_clinic_wide(db_session, test_clinic):
+    await _channel_settings(db_session, test_clinic.id, preferred="email", fallback=False)
+    order = await NotificationGateway._clinic_channels(db_session, test_clinic.id, "invoice_sent")
+    assert order == ["email"]
+
+
+@pytest.mark.asyncio
+async def test_clinic_channels_per_type_override_filters_out_sms_defensively(
+    db_session, test_clinic
+):
+    """SMS is deliberately excluded from this per-type override (it's a
+    paid, rate-limited channel, not part of #54's scope) — filtered at
+    read time too, not just at the settings-write endpoint, in case a
+    row was ever written some other way."""
+    await _channel_settings(db_session, test_clinic.id, preferred="email", fallback=False)
+    await _set_channel_order(db_session, test_clinic.id, "invoice_sent", ["sms", "email"])
+
+    order = await NotificationGateway._clinic_channels(db_session, test_clinic.id, "invoice_sent")
+    assert order == ["email"]
+
+
+@pytest.mark.asyncio
+async def test_clinic_channels_override_with_no_valid_entries_falls_back(db_session, test_clinic):
+    await _channel_settings(db_session, test_clinic.id, preferred="email", fallback=False)
+    await _set_channel_order(db_session, test_clinic.id, "invoice_sent", ["sms"])
+
+    order = await NotificationGateway._clinic_channels(db_session, test_clinic.id, "invoice_sent")
+    assert order == ["email"]
+
+
+@pytest.mark.asyncio
+async def test_enqueue_honors_the_per_type_override_over_the_clinic_wide_default(
+    db_session, test_patient, whatsapp_adapter
+):
+    """End-to-end proof: the clinic's own default is email, but a
+    per-type override for invoice_sent sends it via WhatsApp instead."""
+    await _channel_settings(db_session, test_patient.clinic_id, preferred="email", fallback=False)
+    await _approved_hsm(db_session, test_patient.clinic_id, key="invoice_sent")
+    await _set_channel_order(db_session, test_patient.clinic_id, "invoice_sent", ["whatsapp"])
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "invoice_sent",
+        context={},
+        patient_id=test_patient.id,
+        force_send=True,
+    )
+    assert msg is not None
+    assert msg.channel == "whatsapp"
+    assert msg.to_address == test_patient.phone
+
+
+@pytest.mark.asyncio
+async def test_enqueue_without_an_override_still_uses_the_clinic_wide_default(
+    db_session, test_patient, whatsapp_adapter
+):
+    """Same clinic as above, a *different* type with no override --
+    confirms the clinic-wide default wasn't silently replaced globally."""
+    await _channel_settings(db_session, test_patient.clinic_id, preferred="email", fallback=False)
+    await _set_channel_order(db_session, test_patient.clinic_id, "invoice_sent", ["whatsapp"])
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "appointment_confirmation",
+        context={},
+        patient_id=test_patient.id,
+        force_send=True,
+    )
+    assert msg is not None
+    assert msg.channel == "email"
+
+
+@pytest.mark.asyncio
+async def test_enqueue_with_explicit_channels_param_ignores_any_per_type_override(
+    db_session, test_patient, whatsapp_adapter
+):
+    """Explicit manual channel selection must never be silently overridden
+    by a per-type auto-routing preference -- enqueue's own `channels or
+    _clinic_channels(...)` short-circuit already guarantees this; this
+    test pins it down as a behavioral contract, not an implementation
+    detail someone could accidentally invert later."""
+    await _channel_settings(db_session, test_patient.clinic_id, preferred="whatsapp", fallback=False)
+    await _approved_hsm(db_session, test_patient.clinic_id, key="invoice_sent")
+    await _set_channel_order(db_session, test_patient.clinic_id, "invoice_sent", ["whatsapp"])
+
+    msg = await NotificationGateway.enqueue(
+        db_session,
+        test_patient.clinic_id,
+        "invoice_sent",
+        context={},
+        patient_id=test_patient.id,
+        force_send=True,
+        channels=["email"],  # explicit manual selection
+    )
+    assert msg is not None
+    assert msg.channel == "email"

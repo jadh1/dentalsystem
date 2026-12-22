@@ -277,6 +277,75 @@ async def test_negative_duration_rejected_via_api_with_422(
     assert resp.status_code == 422, resp.text
 
 
+@pytest.mark.asyncio
+async def test_failed_reschedule_preserves_the_original_slot(
+    client,
+    auth_headers: dict[str, str],
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """QA-60 (agenda): rescheduling into a slot the EXCLUDE constraint
+    rejects must leave the appointment exactly where it was — both in
+    the database and in what a follow-up read reports — not a
+    partially-applied update. ``get_db``'s dependency rolls the session
+    back on any exception the route raises (confirmed in
+    ``app/database.py``), but that safety net had never actually been
+    exercised by a test for this specific path before."""
+    dentist = await _dentist(db_session)
+    await _member(db_session, dentist.id, test_clinic.id)
+    await db_session.commit()
+
+    occupied_start = datetime(2027, 1, 11, 9, 0, tzinfo=UTC)
+    create_a = await client.post(
+        "/api/v1/agenda/appointments",
+        json={
+            "patient_id": str(test_patient.id),
+            "professional_id": str(dentist.id),
+            "start_time": occupied_start.isoformat(),
+            "end_time": (occupied_start + timedelta(minutes=30)).isoformat(),
+        },
+        headers=auth_headers,
+    )
+    assert create_a.status_code == 201, create_a.text
+
+    original_start = datetime(2027, 1, 11, 11, 0, tzinfo=UTC)
+    original_end = original_start + timedelta(minutes=30)
+    create_b = await client.post(
+        "/api/v1/agenda/appointments",
+        json={
+            "patient_id": str(test_patient.id),
+            "professional_id": str(dentist.id),
+            "start_time": original_start.isoformat(),
+            "end_time": original_end.isoformat(),
+        },
+        headers=auth_headers,
+    )
+    assert create_b.status_code == 201, create_b.text
+    apt_b_id = create_b.json()["data"]["id"]
+
+    # Reschedule B directly onto A's occupied slot — must be rejected.
+    reschedule = await client.put(
+        f"/api/v1/agenda/appointments/{apt_b_id}",
+        json={
+            "start_time": occupied_start.isoformat(),
+            "end_time": (occupied_start + timedelta(minutes=30)).isoformat(),
+        },
+        headers=auth_headers,
+    )
+    assert reschedule.status_code == 409, reschedule.text
+
+    # A follow-up read (fresh request, fresh session) must still show B
+    # at its original slot — the failed PUT left no trace. The response
+    # serializes with the clinic's own UTC offset (router._localize), not
+    # necessarily "Z" — compare the actual instants, not the literal string.
+    reread = await client.get(f"/api/v1/agenda/appointments/{apt_b_id}", headers=auth_headers)
+    assert reread.status_code == 200, reread.text
+    body = reread.json()["data"]
+    assert datetime.fromisoformat(body["start_time"]) == original_start
+    assert datetime.fromisoformat(body["end_time"]) == original_end
+
+
 # --- Legitimate scenarios must keep working ------------------------------
 
 

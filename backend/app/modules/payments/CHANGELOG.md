@@ -79,6 +79,12 @@
   instead of silently replaying the wrong amounts. Tests:
   `tests/modules/payments/test_currency_selection.py` (sequential retry, changed-payload
   rejection, distinct-key independence, simulated concurrent race).
+- fix(GitHub #64): `PaymentReceiptService._html_to_pdf` silently returned raw HTML bytes on a
+  WeasyPrint `ImportError` (previously marked "dev fallback, same as billing's pdf.py") while
+  `GET /{id}/receipt` still served `media_type="application/pdf"`. Now delegates to the shared
+  `app.core.pdf_render.render_pdf`, which raises instead — see `documents/CHANGELOG.md`'s entry
+  for the full write-up (same fix, six services).
+
 - fix(CI tenant-scope guard): `reserve_payment_amount`'s self-lock query
   (`select(Payment.id).where(Payment.id == payment.id).with_for_update()`) had no `clinic_id`
   filter, tripping `test_tenant_scope_convention.py`'s structural guard. Added a required
