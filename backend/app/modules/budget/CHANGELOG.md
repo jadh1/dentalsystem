@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #64): `BudgetPDFService._html_to_pdf` silently returned raw HTML bytes on a
+  WeasyPrint `ImportError` while `GET /budgets/{id}/pdf` (and `/pdf/signed`) still served
+  `media_type="application/pdf"`. Now delegates to the shared `app.core.pdf_render.render_pdf`,
+  which raises instead — see `documents/CHANGELOG.md`'s entry for the full write-up (same fix,
+  six services).
+
 - feat(GitHub #50, DF-49 · B10): treatment bundles can be added to a draft budget as one
   grouped unit — `POST /budgets/{id}/bundle-items` creates one ordinary `BudgetItem` per
   bundle member (reusing `BudgetItemService.create_item`'s existing snapshot logic

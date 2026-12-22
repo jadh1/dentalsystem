@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import asyncio
 from html import escape
-from io import BytesIO
 from typing import TYPE_CHECKING
 
 from app.core.pdf_branding import assert_real_clinic_or_none as _assert_real_clinic_or_none
 from app.core.pdf_branding import logo_html as _shared_logo_html
 from app.core.pdf_locales import LOCALE_BY_LANG as _LOCALE_BY_LANG
+from app.core.pdf_render import render_pdf as _render_pdf
 from app.core.utils.currency import format_currency as _fmt_currency
 
 if TYPE_CHECKING:
@@ -195,14 +195,10 @@ class PaymentReceiptService:
 
     @staticmethod
     def _html_to_pdf(html_content: str) -> bytes:
-        try:
-            from weasyprint import HTML
-
-            buf = BytesIO()
-            HTML(string=html_content).write_pdf(buf)
-            return buf.getvalue()
-        except ImportError:  # pragma: no cover - dev fallback, same as billing's pdf.py
-            return html_content.encode("utf-8")
+        """Convert HTML to PDF via WeasyPrint. Raises on failure — see
+        ``app.core.pdf_render``'s own docstring for why there is no
+        HTML fallback here."""
+        return _render_pdf(html_content)
 
 
 def receipt_attachment(pdf_bytes: bytes, filename: str = "receipt.pdf") -> dict:

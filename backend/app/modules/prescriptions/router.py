@@ -17,7 +17,7 @@ from app.core.schemas import ApiResponse
 from app.core.utils.dates import effective_timezone
 from app.database import get_db
 
-from .pdf import build_pdf_data, render_html, render_pdf_bytes
+from .pdf import build_pdf_data, render_pdf_bytes
 from .schemas import (
     PrescriberProfileResponse,
     PrescriberProfileUpsert,
@@ -227,10 +227,7 @@ async def download_prescription_pdf(
     )
     if hook is not None:
         data = hook.enhance_pdf_data(data, row) or data
-    try:
-        pdf = await asyncio.to_thread(render_pdf_bytes, data)
-    except ImportError:
-        return Response(content=render_html(data), media_type="text/html")
+    pdf = await asyncio.to_thread(render_pdf_bytes, data)
     return Response(content=pdf, media_type="application/pdf")
 
 

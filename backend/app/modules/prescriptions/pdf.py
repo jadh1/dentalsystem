@@ -15,6 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.core.pdf_branding import logo_html as _shared_logo_html
+from app.core.pdf_render import render_pdf as _render_pdf
 
 
 def _e(value: Any) -> str:
@@ -388,7 +389,7 @@ td, th {{ border: 1px solid #999; padding: 6px; font-size: 12px; text-align: sta
 
 def render_pdf_bytes(data: dict[str, Any]) -> bytes:
     """HTML → PDF via WeasyPrint (same thread-offload posture as billing:
-    callers run this in a worker thread; here the route does)."""
-    from weasyprint import HTML
-
-    return HTML(string=render_html(data)).write_pdf()
+    callers run this in a worker thread; here the route does). Raises
+    on failure — see ``app.core.pdf_render``'s own docstring for why
+    there is no HTML fallback here."""
+    return _render_pdf(render_html(data))

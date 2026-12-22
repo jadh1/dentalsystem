@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(GitHub #64): `InvoicePDFService._html_to_pdf` silently returned raw HTML bytes on a
+  WeasyPrint `ImportError` while the invoice/credit-note PDF routes still served
+  `media_type="application/pdf"`. Now delegates to the shared `app.core.pdf_render.render_pdf`,
+  which raises instead — see `documents/CHANGELOG.md`'s entry for the full write-up (same fix,
+  six services).
+
 - feat(GitHub #50, DF-49 · B10): `InvoiceItem` gains `bundle_instance_id`/`bundle_id`/
   `bundle_name_snapshot` (migration `bil_0015_bundle_tags.py`), copied straight through from the
   source `BudgetItem` in `create_from_budget` — display-grouping/provenance only, zero change to

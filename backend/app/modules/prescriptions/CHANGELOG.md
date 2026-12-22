@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix(GitHub #64): this module's PDF path was the one already-correct case — on a WeasyPrint
+  `ImportError`, `router.py`'s `GET /prescriptions/{id}/pdf` fell back to serving the raw HTML
+  honestly labeled `media_type="text/html"` (never mislabeled as a PDF), unlike the other five
+  PDF services. Standardized anyway: `render_pdf_bytes` now delegates to the shared
+  `app.core.pdf_render.render_pdf`, which raises on failure, and the router's HTML fallback was
+  removed so every PDF-serving endpoint in the codebase now fails the same way (a clean 500) on
+  a render failure instead of five different behaviors. See `documents/CHANGELOG.md`'s entry
+  for the full write-up.
+
 - fix(GitHub #67, DF-66): `update_draft` read its parent row without locking, evaluated draft
   status once, then could replace medication rows — unlike `issue()`/`cancel()`, which already
   lock-and-refresh for exactly this race (#774). A concurrent `issue()` that committed between

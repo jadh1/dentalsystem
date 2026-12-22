@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- fix(GitHub #64): `DocumentPDFService._html_to_pdf` caught WeasyPrint's `ImportError` and
+  silently returned the raw HTML bytes while `router.py`'s `/documents/generate` still served
+  them as `media_type="application/pdf"` — a caller could receive a 200 labeled as a PDF whose
+  body was actually HTML. Now delegates to the shared `app.core.pdf_render.render_pdf`, which
+  raises `PDFGenerationError` on any failure instead (surfaces as a normal 500). See that
+  module's own docstring and `tests/test_pdf_render.py` for the full write-up — the same fix
+  landed identically across `purchase_orders`/`budget`/`billing`/`payments`/`prescriptions`.
+
 - refactor: logo-rendering extracted to the new shared
   `app.core.pdf_branding.logo_html` (Phase 7 "Logo-in-PDF") — now also
   used by prescriptions/budget/billing/purchase_orders. No behavior
