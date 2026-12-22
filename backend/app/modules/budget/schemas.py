@@ -121,6 +121,13 @@ class BudgetItemCreate(BaseModel):
     notes: str | None = None
 
 
+class BudgetBundleItemCreate(BaseModel):
+    """Schema for adding every member of a treatment bundle to a budget
+    (GitHub #50, DF-49 · B10)."""
+
+    bundle_id: UUID
+
+
 class BudgetItemUpdate(BaseModel):
     """Schema for updating a budget item."""
 
@@ -189,6 +196,12 @@ class BudgetItemResponse(BaseModel):
     # Display
     display_order: int
     notes: str | None
+
+    # Treatment bundle provenance (GitHub #50, DF-49). Display-grouping
+    # only — never affects discount/invoicing math.
+    bundle_instance_id: UUID | None = None
+    bundle_id: UUID | None = None
+    bundle_name_snapshot: dict[str, str] | None = None
 
     # Timestamps
     created_at: datetime

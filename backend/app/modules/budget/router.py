@@ -21,6 +21,7 @@ from app.database import get_db
 from .pdf import BudgetPDFService
 from .schemas import (
     BudgetAcceptRequest,
+    BudgetBundleItemCreate,
     BudgetCancelRequest,
     BudgetCreate,
     BudgetDetailResponse,
@@ -237,6 +238,34 @@ async def add_budget_item(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     return ApiResponse(data=BudgetItemResponse.model_validate(item))
+
+
+@router.post(
+    "/budgets/{budget_id}/bundle-items",
+    response_model=ApiResponse[list[BudgetItemResponse]],
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_budget_bundle(
+    budget_id: UUID,
+    data: BudgetBundleItemCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("budget.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[BudgetItemResponse]]:
+    """Add every member of a treatment bundle as grouped line items
+    (GitHub #50, DF-49 · B10)."""
+    budget = await BudgetService.get_budget(db, ctx.clinic_id, budget_id, include_items=True)
+    if not budget:
+        raise HTTPException(status_code=404, detail="Budget not found")
+
+    try:
+        items = await BudgetService.add_bundle(db, budget, data.bundle_id, ctx.user_id)
+    except PlanOwnsLinesError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    return ApiResponse(data=[BudgetItemResponse.model_validate(i) for i in items])
 
 
 @router.put(

@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- feat(GitHub #50, DF-49 · B10): treatment bundles can be added to a draft budget as one
+  grouped unit — `POST /budgets/{id}/bundle-items` creates one ordinary `BudgetItem` per
+  bundle member (reusing `BudgetItemService.create_item`'s existing snapshot logic
+  unmodified, inside a `db.begin_nested()` savepoint mirroring `treatment_plan`'s
+  `add_items_bulk`), tagged with a shared `bundle_instance_id` plus informational
+  `bundle_id`/`bundle_name_snapshot` (migration `bud_0009_bundle_tags.py`; new columns are
+  display-grouping/provenance only — never read by discount or invoicing math). The bundle's
+  implied discount (`members_subtotal_now - bundle_price`, from each member's *current*
+  catalog price) is distributed across the new sibling lines via `pricing
+  .allocate_bundle_discount` (net/ex-tax, deliberately not the same formula as
+  `allocate_global_discount`'s gross absolute branch — see that function's own docstring),
+  factored into `BudgetService._distribute_bundle_discount` so the same math also backs the
+  `treatment_plan.bundle_added` event handler. `duplicate_budget` copies the 3 tag columns
+  verbatim. New tests: `test_budget_bundles.py` (5) + `test_budget_bundle_pricing.py` (6, pure
+  discount-math unit tests including the hand-computed "1.00 discount across three can lose a
+  cent" conservation case).
+
 - fix(GitHub #26, DF-25/AUD-090): `send_budget_reminders`' automated 7d/14d cron gated
   eligibility on a rolling 5-day cooldown against a single `last_reminder_sent_at` timestamp,
   with no record of which milestone had actually been delivered. A budget reminded on day 7

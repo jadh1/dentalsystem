@@ -7,6 +7,8 @@ Dental treatment quotes, versioning, signatures, PDF.
 Routes mounted at `/api/v1/budget/`. Authenticated subset:
 
 - CRUD + version + signature workflow (legacy).
+- `POST /budgets/{id}/bundle-items` — add every member of a
+  `catalog.TreatmentBundle` as grouped line items (GitHub #50, DF-49).
 - `POST /budgets/{id}/{renegotiate,accept-in-clinic,resend,
   send-reminder,set-public-code,unlock-public}` (workflow rework).
   `/resend` only accepts terminal budgets (rejected/expired/cancelled)
@@ -186,6 +188,26 @@ contract.
   flag flipped, while that line's own `line_tax` stayed correctly
   frozen. `schemas.py`/`pdf.py`/`workflow.py` already wrap with
   `EffectiveRateView`; any new consumer must too.
+- **Treatment bundles** (GitHub #50, DF-49 · B10): `POST /budgets/{id}/bundle-items`
+  (`BudgetService.add_bundle`) expands a `catalog.TreatmentBundle` into one ordinary
+  `BudgetItem` per member — never a new line-item shape. `bundle_instance_id` (fresh `uuid4`
+  per call, not a FK) tags the sibling lines one such call produced; `bundle_id`
+  (`ON DELETE SET NULL`) and `bundle_name_snapshot` are informational provenance only. **None
+  of the three columns are ever read by discount/invoicing/partial-invoicing logic** — a
+  bundle member is indistinguishable from an ordinary item to every other code path in this
+  module and in `billing`. The bundle's implied discount
+  (`max(0, members_subtotal_now - bundle_price)`, computed from each member's *current*
+  catalog price, never a stored field) is distributed via
+  `pricing.allocate_bundle_discount` — **net/ex-tax-based, a deliberately different formula
+  from `allocate_global_discount`'s gross/VAT-inclusive absolute branch**, since a bundle's
+  implied discount is already net (catalog `default_price` has no VAT baked in) and dividing
+  it back out of VAT would be spurious. `BudgetService._distribute_bundle_discount` is the one
+  place this math runs, called both from `add_bundle` directly and from the
+  `treatment_plan.bundle_added` event handler (`__init__.py`) — same "one shared formula"
+  discipline as `allocate_global_discount` itself. If live member prices have dropped below
+  what was valid when the bundle was created, the implied discount clamps to 0 — members bill
+  at their now-lower full price, not at a `bundle_price` floor; this is documented behavior
+  (see `catalog.TreatmentBundle`'s own docstring), not a silent gap.
 - **Reminder eligibility is per-milestone, not a rolling cooldown
   (GitHub #26, DF-25/AUD-090, closed 2026-12-19).**
   `Budget.reminder_7d_sent_at` / `reminder_14d_sent_at` are set exactly

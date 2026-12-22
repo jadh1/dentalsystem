@@ -2,20 +2,25 @@
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.core.auth.models import ClinicMembership
 from app.core.list_query import parse_sort
 from app.core.utils.dates import clinic_today_for
 from app.core.utils.taxation import taxation_enabled_for_clinic
-from app.modules.catalog.models import TreatmentCatalogItem, VatType
+from app.modules.catalog.models import TreatmentBundle, TreatmentCatalogItem, VatType
 
 from .models import Budget, BudgetHistory, BudgetItem
-from .pricing import EffectiveRateView, allocate_global_discount, net_line_total
+from .pricing import (
+    EffectiveRateView,
+    allocate_bundle_discount,
+    allocate_global_discount,
+    net_line_total,
+)
 from .schemas import TreatmentPlanBrief
 
 
@@ -863,6 +868,113 @@ class BudgetService:
         )
 
     @staticmethod
+    async def add_bundle(
+        db: AsyncSession,
+        budget: Budget,
+        bundle_id: UUID,
+        added_by: UUID,
+    ) -> list[BudgetItem]:
+        """Add every member of a treatment bundle as its own ordinary
+        ``BudgetItem`` (GitHub #50, DF-49 · B10), tagged with a shared
+        ``bundle_instance_id``, then distribute the bundle's implied
+        discount across them via :meth:`_distribute_bundle_discount`.
+
+        Each member goes through the exact same
+        ``BudgetItemService.create_item`` snapshot logic as an ordinary
+        item add — nothing about per-line invoicing/discount/VAT changes
+        for a bundle member, only the three provenance tags do.
+        """
+        if budget.status != "draft":
+            raise ValueError("Items can only be added to draft budgets")
+        await BudgetService._ensure_lines_not_owned_by_plan(db, budget)
+
+        bundle = await db.get(
+            TreatmentBundle, bundle_id, options=[selectinload(TreatmentBundle.members)]
+        )
+        if not bundle or bundle.clinic_id != budget.clinic_id or bundle.deleted_at is not None:
+            raise ValueError("Invalid treatment bundle")
+        if not bundle.members:
+            raise ValueError("Treatment bundle has no members")
+
+        bundle_instance_id = uuid4()
+        items: list[BudgetItem] = []
+        async with db.begin_nested():
+            for member in bundle.members:
+                item = await BudgetItemService.create_item(
+                    db,
+                    budget.clinic_id,
+                    budget.id,
+                    {
+                        "catalog_item_id": member.catalog_item_id,
+                        "quantity": member.quantity,
+                    },
+                )
+                item.bundle_instance_id = bundle_instance_id
+                item.bundle_id = bundle.id
+                item.bundle_name_snapshot = bundle.names
+                items.append(item)
+
+            await BudgetService._distribute_bundle_discount(db, items, bundle.bundle_price)
+
+        await BudgetService._recalculate_totals(db, budget)
+
+        await BudgetHistoryService.add_entry(
+            db,
+            clinic_id=budget.clinic_id,
+            budget_id=budget.id,
+            action="item_added",
+            changed_by=added_by,
+            new_state={
+                "bundle_id": str(bundle.id),
+                "bundle_instance_id": str(bundle_instance_id),
+                "member_count": len(items),
+            },
+        )
+
+        return items
+
+    @staticmethod
+    async def _distribute_bundle_discount(
+        db: AsyncSession,
+        member_items: list[BudgetItem],
+        bundle_price: Decimal,
+    ) -> None:
+        """Compute a bundle's implied discount from the *live* member
+        totals and distribute it across ``member_items`` (GitHub #50,
+        DF-49). Shared by :meth:`add_bundle` and the
+        ``treatment_plan.bundle_added`` event handler
+        (``budget/__init__.py``) so the math exists in exactly one place.
+
+        ``member_items`` must already be freshly priced with no discount
+        of their own (fresh from ``BudgetItemService.create_item``) —
+        this always treats the bundle discount as each member's *only*
+        discount, matching how bundle members are created on both call
+        paths.
+        """
+        if not member_items:
+            return
+
+        members_subtotal = sum((item.line_subtotal for item in member_items), Decimal("0.00"))
+        implied_discount = max(Decimal("0.00"), members_subtotal - bundle_price)
+
+        # EffectiveRateView per the house convention (GitHub #20, DF-19):
+        # any call into a pricing.py helper from outside BudgetItemService's
+        # own first-time pricing wraps items first. allocate_bundle_discount
+        # itself never reads vat_rate, so this has no effect on the output
+        # today — kept for consistency with every other such call site.
+        shares = allocate_bundle_discount(
+            implied_discount, [EffectiveRateView(item) for item in member_items]
+        )
+
+        taxation_enabled = await taxation_enabled_for_clinic(db, member_items[0].clinic_id)
+        for item, share in zip(member_items, shares, strict=True):
+            if share > 0:
+                item.discount_type = "absolute"
+                item.discount_value = share
+            BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
+        await db.flush()
+
+    @staticmethod
     async def next_version(db: AsyncSession, clinic_id: UUID, budget_number: str) -> int:
         """Next free version for a budget number inside a clinic.
 
@@ -936,6 +1048,9 @@ class BudgetService:
                 surfaces=source_item.surfaces,
                 display_order=source_item.display_order,
                 notes=source_item.notes,
+                bundle_instance_id=source_item.bundle_instance_id,
+                bundle_id=source_item.bundle_id,
+                bundle_name_snapshot=source_item.bundle_name_snapshot,
             )
             db.add(new_item)
 

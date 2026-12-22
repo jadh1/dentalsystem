@@ -273,6 +273,23 @@ class BudgetItem(Base, TimestampMixin):
     display_order: Mapped[int] = mapped_column(Integer, default=0)
     notes: Mapped[str | None] = mapped_column(Text, default=None)
 
+    # Treatment bundle provenance (GitHub #50, DF-49 · B10). Purely a
+    # display-grouping/provenance tag — never read by discount/invoicing
+    # math, which operates on this row's own discount_value exactly like
+    # any ordinary line. bundle_instance_id is a fresh uuid4 per "add
+    # bundle" call (NOT a FK) grouping the sibling lines one such call
+    # produced; bundle_id is informational-only (SET NULL if the bundle
+    # definition is later deleted); bundle_name_snapshot is frozen at
+    # add-time so a later bundle rename/delete never changes historical
+    # display.
+    bundle_instance_id: Mapped[UUID | None] = mapped_column(
+        UUID(as_uuid=True), index=True, default=None
+    )
+    bundle_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("treatment_bundles.id", ondelete="SET NULL"), default=None
+    )
+    bundle_name_snapshot: Mapped[dict | None] = mapped_column(JSONB, default=None)
+
     # Relationships
     clinic: Mapped["Clinic"] = relationship()
     budget: Mapped["Budget"] = relationship(back_populates="items")
@@ -285,6 +302,7 @@ class BudgetItem(Base, TimestampMixin):
         Index("idx_budget_items_catalog", "catalog_item_id"),
         Index("idx_budget_items_tooth", "budget_id", "tooth_number"),
         Index("idx_budget_items_treatment", "treatment_id"),
+        Index("idx_budget_items_bundle_instance", "bundle_instance_id"),
     )
 
 
