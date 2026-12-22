@@ -288,6 +288,7 @@ async def record_payment(
     created_allocations: list[PaymentAllocation] = []
     for spec in allocations:
         alloc = PaymentAllocation(
+            id=uuid4(),
             clinic_id=clinic_id,
             payment_id=payment.id,
             target_type=spec["target_type"],
@@ -310,13 +311,21 @@ async def record_payment(
             new_state={
                 "amount": str(amount),
                 "method": method,
+                # GitHub #188: id + reserved_for_budget_id, same shape as
+                # every other allocation snapshot in this module — a
+                # reservation created here must be visible from its own
+                # creation, not just from a later reassignment/release.
                 "allocations": [
                     {
-                        "target_type": spec["target_type"],
-                        "target_id": str(spec["target_id"]) if spec.get("target_id") else None,
-                        "amount": str(spec["amount"]),
+                        "id": str(alloc.id),
+                        "target_type": alloc.target_type,
+                        "target_id": str(alloc.budget_id) if alloc.budget_id else None,
+                        "amount": str(alloc.amount),
+                        "reserved_for_budget_id": str(alloc.reserved_for_budget_id)
+                        if alloc.reserved_for_budget_id
+                        else None,
                     }
-                    for spec in allocations
+                    for alloc in created_allocations
                 ],
             },
         )
@@ -382,12 +391,20 @@ async def reallocate_payment(
 
     await _validate_allocations_for_clinic(db, clinic_id, new_allocations, payment.patient_id)
 
+    # GitHub #188: every history snapshot below carries allocation id,
+    # amount, target and `reserved_for_budget_id` — the prior shape
+    # omitted the reserved budget on both sides, so a reservation moved
+    # from quote A to B (or unreserved outright) was indistinguishable
+    # in the audit trail from a plain on_account->on_account move.
     previous_state = [
         {
             "id": str(a.id),
             "target_type": a.target_type,
             "target_id": str(a.budget_id) if a.budget_id else None,
             "amount": str(a.amount),
+            "reserved_for_budget_id": str(a.reserved_for_budget_id)
+            if a.reserved_for_budget_id
+            else None,
         }
         for a in payment.allocations
     ]
@@ -400,6 +417,7 @@ async def reallocate_payment(
     created_allocations: list[PaymentAllocation] = []
     for spec in new_allocations:
         alloc = PaymentAllocation(
+            id=uuid4(),
             clinic_id=clinic_id,
             payment_id=payment.id,
             target_type=spec["target_type"],
@@ -422,11 +440,15 @@ async def reallocate_payment(
             new_state={
                 "allocations": [
                     {
-                        "target_type": spec["target_type"],
-                        "target_id": str(spec["target_id"]) if spec.get("target_id") else None,
-                        "amount": str(spec["amount"]),
+                        "id": str(alloc.id),
+                        "target_type": alloc.target_type,
+                        "target_id": str(alloc.budget_id) if alloc.budget_id else None,
+                        "amount": str(alloc.amount),
+                        "reserved_for_budget_id": str(alloc.reserved_for_budget_id)
+                        if alloc.reserved_for_budget_id
+                        else None,
                     }
-                    for spec in new_allocations
+                    for alloc in created_allocations
                 ]
             },
         )
@@ -670,9 +692,15 @@ async def release_reserved_advances_for_budget(
     allocations = list(result.scalars().all())
     now = _now()
     for alloc in allocations:
+        # GitHub #188: id + amount, so the audit trail can identify
+        # exactly which allocation (and how much) moved — the prior
+        # shape recorded only the target change, indistinguishable from
+        # any other allocation on the same budget.
         previous_state = {
+            "id": str(alloc.id),
             "target_type": alloc.target_type,
             "target_id": None,
+            "amount": str(alloc.amount),
             "reserved_for_budget_id": str(budget_id),
         }
         alloc.target_type = "budget"
@@ -686,7 +714,12 @@ async def release_reserved_advances_for_budget(
                 changed_by=actor_id,
                 changed_at=now,
                 previous_state=previous_state,
-                new_state={"target_type": "budget", "target_id": str(budget_id)},
+                new_state={
+                    "id": str(alloc.id),
+                    "target_type": "budget",
+                    "target_id": str(budget_id),
+                    "amount": str(alloc.amount),
+                },
             )
         )
     if allocations:
@@ -727,8 +760,12 @@ async def release_reservation_on_terminal_budget(
     allocations = list(result.scalars().all())
     now = _now()
     for alloc in allocations:
+        # GitHub #188: id + amount alongside the budget, matching the
+        # other release path's audit shape.
         previous_state = {
+            "id": str(alloc.id),
             "target_type": alloc.target_type,
+            "amount": str(alloc.amount),
             "reserved_for_budget_id": str(budget_id),
         }
         alloc.reserved_for_budget_id = None
@@ -740,7 +777,12 @@ async def release_reservation_on_terminal_budget(
                 changed_by=actor_id,
                 changed_at=now,
                 previous_state=previous_state,
-                new_state={"target_type": "on_account", "reserved_for_budget_id": None},
+                new_state={
+                    "id": str(alloc.id),
+                    "target_type": "on_account",
+                    "amount": str(alloc.amount),
+                    "reserved_for_budget_id": None,
+                },
             )
         )
     if allocations:

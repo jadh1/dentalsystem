@@ -458,3 +458,229 @@ async def test_partially_refunded_advance_fully_funds_a_smaller_invoice_in_one_p
         "a repeat reconciliation with no new cash must not add another, further-wrong link"
     )
     assert Decimal(str(invj_after["balance_due"])) == Decimal("0.00")
+
+
+# --------------------------------------------------------------- GitHub #188
+# PaymentHistory must record enough to reconstruct which quote held a
+# reservation, at every transition (creation, reassignment, release) — not
+# just "on_account -> budget" with no distinguishing detail.
+
+
+async def _history(db: AsyncSession, payment_id) -> list:
+    from app.modules.payments.models import PaymentHistory
+
+    rows = (
+        await db.execute(
+            select(PaymentHistory)
+            .where(PaymentHistory.payment_id == payment_id)
+            .order_by(PaymentHistory.changed_at)
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+@pytest.mark.asyncio
+async def test_history_records_reserved_for_budget_id_on_creation(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    budget = await _budget(db_session, test_clinic, test_patient, "200.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "on_account", "amount": "150.00", "reserved_for_budget_id": str(budget.id)}],
+    )
+
+    rows = await _history(db_session, payment["id"])
+    assert len(rows) == 1
+    created = rows[0]
+    assert created.action == "created"
+    [alloc_snapshot] = created.new_state["allocations"]
+    assert alloc_snapshot["reserved_for_budget_id"] == str(budget.id)
+    assert alloc_snapshot["id"] == payment["allocations"][0]["id"]
+    assert alloc_snapshot["amount"] == "150.00"
+
+
+@pytest.mark.asyncio
+async def test_history_records_reservation_reassignment_a_to_b(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    budget_a = await _budget(db_session, test_clinic, test_patient, "200.00")
+    budget_b = await _budget(db_session, test_clinic, test_patient, "300.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [
+            {
+                "target_type": "on_account",
+                "amount": "100.00",
+                "reserved_for_budget_id": str(budget_a.id),
+            }
+        ],
+    )
+
+    resp = await client.post(
+        f"/api/v1/payments/{payment['id']}/reallocate",
+        json={
+            "allocations": [
+                {
+                    "target_type": "on_account",
+                    "amount": "100.00",
+                    "reserved_for_budget_id": str(budget_b.id),
+                }
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    rows = await _history(db_session, payment["id"])
+    assert [r.action for r in rows] == ["created", "reallocated"]
+    reallocated = rows[1]
+    [before] = reallocated.previous_state["allocations"]
+    [after] = reallocated.new_state["allocations"]
+    assert before["reserved_for_budget_id"] == str(budget_a.id)
+    assert after["reserved_for_budget_id"] == str(budget_b.id)
+    assert after["amount"] == "100.00"
+    assert after["id"], "the new allocation's own id must be captured, not just its target"
+
+
+@pytest.mark.asyncio
+async def test_history_records_unreserve_to_plain_on_account(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    budget = await _budget(db_session, test_clinic, test_patient, "200.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "on_account", "amount": "100.00", "reserved_for_budget_id": str(budget.id)}],
+    )
+
+    resp = await client.post(
+        f"/api/v1/payments/{payment['id']}/reallocate",
+        json={"allocations": [{"target_type": "on_account", "amount": "100.00"}]},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    rows = await _history(db_session, payment["id"])
+    [after] = rows[1].new_state["allocations"]
+    assert after["reserved_for_budget_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_history_records_split_across_two_targets(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    budget_a = await _budget(db_session, test_clinic, test_patient, "200.00")
+    budget_b = await _budget(db_session, test_clinic, test_patient, "300.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "on_account", "amount": "100.00", "reserved_for_budget_id": str(budget_a.id)}],
+    )
+
+    resp = await client.post(
+        f"/api/v1/payments/{payment['id']}/reallocate",
+        json={
+            "allocations": [
+                {
+                    "target_type": "on_account",
+                    "amount": "60.00",
+                    "reserved_for_budget_id": str(budget_a.id),
+                },
+                {
+                    "target_type": "on_account",
+                    "amount": "40.00",
+                    "reserved_for_budget_id": str(budget_b.id),
+                },
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200, resp.text
+
+    rows = await _history(db_session, payment["id"])
+    after = rows[1].new_state["allocations"]
+    assert len(after) == 2
+    by_budget = {a["reserved_for_budget_id"]: a["amount"] for a in after}
+    assert by_budget == {str(budget_a.id): "60.00", str(budget_b.id): "40.00"}
+    assert len({a["id"] for a in after}) == 2, "each split row needs its own distinct id"
+
+
+@pytest.mark.asyncio
+async def test_history_records_automatic_release_with_allocation_id_and_amount(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    budget = await _budget(db_session, test_clinic, test_patient, "200.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "on_account", "amount": "150.00", "reserved_for_budget_id": str(budget.id)}],
+    )
+    allocation_id = payment["allocations"][0]["id"]
+
+    inv = await _draft_invoice(db_session, test_clinic, test_patient, "200.00", budget)
+    await _issue(client, auth_headers, inv.id)
+
+    rows = await _history(db_session, payment["id"])
+    released = next(r for r in rows if r.action == "reserved_advance_released")
+    assert released.previous_state["id"] == allocation_id
+    assert Decimal(released.previous_state["amount"]) == Decimal("150.00")
+    assert released.new_state["id"] == allocation_id
+    assert Decimal(released.new_state["amount"]) == Decimal("150.00")
+
+
+@pytest.mark.asyncio
+async def test_rolled_back_reallocation_creates_no_history_entry(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """A reallocation rejected for summing to the wrong total must leave
+    no trace in the audit log — the transaction never committed."""
+    budget = await _budget(db_session, test_clinic, test_patient, "200.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [{"target_type": "on_account", "amount": "100.00", "reserved_for_budget_id": str(budget.id)}],
+    )
+
+    resp = await client.post(
+        f"/api/v1/payments/{payment['id']}/reallocate",
+        json={"allocations": [{"target_type": "on_account", "amount": "999.00"}]},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 422, resp.text
+
+    rows = await _history(db_session, payment["id"])
+    assert [r.action for r in rows] == ["created"], (
+        "a rejected reallocation must not leave a partial or phantom history row"
+    )

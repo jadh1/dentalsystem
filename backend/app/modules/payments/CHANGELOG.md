@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #188): `PaymentHistory` snapshots at creation, reassignment, and automatic release
+  all omitted `reserved_for_budget_id` (and, for the pre-flush "created"/"reallocated" cases,
+  the allocation's own `id`) — a reservation moved from quote A to B could appear in the audit
+  log as a plain `on_account`/`null`/amount row on both sides, with no way to reconstruct which
+  quote previously held the funds. Every snapshot (`record_payment`'s "created",
+  `reallocate_payment`'s "reallocated", both release paths) now records `id`, `amount`,
+  `target_type`/`target_id`, and `reserved_for_budget_id` consistently; new allocations get an
+  explicit `id=uuid4()` at construction so the pre-flush history entry can reference the real id
+  rather than `None`. Tests: `tests/modules/billing/test_reserved_advance.py` (creation, A→B
+  reassignment, unreserve, split, automatic release, and a rejected reallocation leaving no
+  partial history row).
 - fix(GitHub #187): the only existing reserved-advance release path
   (`release_reserved_advances_for_budget`) fires solely when its named budget's first invoice is
   issued — a reservation against a budget that instead becomes terminal without ever being
