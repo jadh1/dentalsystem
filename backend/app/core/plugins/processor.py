@@ -13,6 +13,7 @@ the rest from being processed. The admin resolves failures via CLI
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import subprocess
@@ -335,10 +336,22 @@ class PendingProcessor:
         """
         if not _has_branch(module):
             return None
-        return _alembic_cmd(["upgrade", f"{module.name}@head"])
+        # _alembic_cmd shells out via a BLOCKING subprocess.run (up to a
+        # 300s timeout per call) - run it off the event loop thread.
+        # Found live: calling it directly here stalls the whole asyncio
+        # event loop for the full duration of every module's migration,
+        # so nothing else - not even /health - can be served while a
+        # fresh boot works through a large pending-install batch
+        # sequentially. Any request landing in that window sees a
+        # timed-out health check or a reset connection, not a slow
+        # response (GitHub #384's Schemathesis resumption: reproduced
+        # directly via the backend container's own logs showing
+        # mid-batch module installs still running at the exact moment
+        # the auth request failed).
+        return await asyncio.to_thread(_alembic_cmd, ["upgrade", f"{module.name}@head"])
 
     async def _run_downgrade(self, revision: str) -> None:
-        _alembic_cmd(["downgrade", revision])
+        await asyncio.to_thread(_alembic_cmd, ["downgrade", revision])
 
     async def _dump_tables(self, module_name: str, tables: list[str]) -> Path | None:
         if not tables:
@@ -370,8 +383,13 @@ class PendingProcessor:
         try:
             with target.open("w") as fh:
                 # 5 min cap so a locked / oversized table can't hang
-                # lifespan startup or an admin-triggered uninstall.
-                subprocess.run(args, stdout=fh, stderr=subprocess.PIPE, check=True, timeout=300)
+                # lifespan startup or an admin-triggered uninstall. Off
+                # the event loop thread for the same reason _run_migrate
+                # is - a large table's dump would otherwise block every
+                # other request this process is trying to serve.
+                await asyncio.to_thread(
+                    subprocess.run, args, stdout=fh, stderr=subprocess.PIPE, check=True, timeout=300
+                )
         except subprocess.CalledProcessError as exc:
             target.unlink(missing_ok=True)
             stderr = (exc.stderr or b"").decode(errors="replace")
