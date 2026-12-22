@@ -131,6 +131,7 @@ async def reserve_and_create_domain(
             select(OrganizationEmailQuota)
             .where(OrganizationEmailQuota.organization_id == organization_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if quota is None or not quota.custom_domains_enabled:

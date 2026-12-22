@@ -152,6 +152,7 @@ def _locked_suppression_query(normalized: str):
             EmailSuppression.email_address == normalized,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
