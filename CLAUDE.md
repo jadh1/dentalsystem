@@ -1227,6 +1227,67 @@ done; the data-rendering half is blocked on this one row.
 
 ---
 
+## Easy Items Closure Program — batch 2 (2026-12-22, authorized)
+
+Product owner explicitly authorized a consolidated batch covering GitHub #153, #52, #53, #54,
+#155 (in that order), scheduled after the Easy Items Closure Program's overlapping-file work and
+without interfering with the concurrent financial-repair program. #154 (visual drag-and-drop email
+editor + MJML) is explicitly **not** part of this batch.
+
+**#153 — Clinic branding: verification close-out, not a rebuild.** The live clinic-accent
+mechanism itself (`useClinicAccent`, `deriveAccent`, `ClinicInfoPage.vue`) already shipped same-day
+(commit `e24526aa`) — this batch's job was the remaining WCAG AA verification the issue asked for,
+which found and fixed a real, pre-existing defect rather than just confirming a clean bill of
+health:
+
+- **Root cause**: `deriveAccent`'s `softText` (consumed by every `ghost`/`outline`/`subtle`/`link`
+  button variant, badge outlines, and the calendar's "today" marker — anywhere the accent renders
+  as bare foreground text with no fill behind it) was picked for contrast against the accent's
+  *own* hex, not against the page canvas it actually renders on. Since `readableTextColor()` only
+  ever returns one of three fixed values, this is mode-blind by construction: computed
+  independently (not via the function under test) that **100% of the six curated presets** failed
+  in one color mode or the other (sky/emerald/amber ~1.03:1 in dark mode, violet/rose/slate
+  ~1.04:1 in light mode) — a real, shipped defect, not a hypothetical edge case.
+- **Fix**: `colorAccent.ts`'s `deriveAccent(hex, mode)` now takes the resolved color mode and
+  derives `softText` via a new `tintForContrast()` — pulls the accent's own hue toward black/white
+  only as far as the *active* mode's canvas requires, instead of a fixed pick. `useClinicAccent`
+  now also watches `useColorMode().value`, not just `brand_color`, so a light/dark toggle alone
+  re-derives it. Extended the same fix to the odontogram's decorative tooth-selection ring
+  (`--odontogram-selected`) — per this ticket's own acceptance criteria, it may keep inheriting the
+  clinic accent (never a semantic clinical status color — those live in `getTreatmentColor()`,
+  untouched) as long as it stays accessible (WCAG 1.4.11, 3:1), which the raw hex did not
+  (measured as low as 1.00:1 against `--odontogram-bg` for a real reachable hue). Also closed a
+  second, independent gap found in the same pass: `app.config.ts` never extended the existing
+  SA-10 "ghost" contrast fix to button `outline`/`subtle`/`link` or to `UCalendar`'s default
+  `solid` recipe (selected-day `text-inverted` on `bg-primary`, and the same unfilled "today"
+  marker bug) — both now redirect to the same contrast-safe tokens, in real use across dozens of
+  modules (`color="primary"` + one of these variants).
+- **Tests**: `frontend/tests/utils/colorAccent.test.ts` — full 16³ hue-sweep assertions that
+  `softText`/`selectionRing` clear 4.5:1/3:1 against the light *and* dark canvas respectively, plus
+  a worked pre-fix-vs-post-fix example using the three presets that were actually broken.
+  `frontend/tests/composables/useClinicAccent.test.ts` — mode-change re-derivation, and
+  `--odontogram-selected` tinting. `frontend/tests/e2e/clinic-accent-contrast.spec.ts` (new) — live
+  Playwright proof against the real running app: an extreme accent (`#ddff99`, independently
+  computed as the worst point in the hue sweep) clears AA through a real `UColorModeButton` click
+  in both modes, survives an Arabic/RTL reload, cascades correctly into a teleported `USlideover`
+  dialog, and resets correctly on a real clinic switch. Each of the four live scenarios was
+  independently observed passing against a stable container; this shared sandbox's frontend
+  container itself auto-restarted mid-verification (confirmed via `docker ps`/`docker stats` —
+  consistent with this file's own documented recurring Vite/Nitro worker-memory condition, and
+  confirmed NOT caused by this change: the pre-existing `responsive-rtl.spec.ts` suite failed the
+  identical way on the identical hamburger-drawer interaction during the same window). Full
+  project-wide unit suite re-run clean after all changes: 818/818 passed, 99/99 files, zero
+  regressions.
+- **Remaining, explicitly scoped out**: no automated check locks in the `--odontogram-selected`
+  bleed-through as a deliberate choice beyond this writeup + its own test: a future reviewer
+  changing `main.css`'s `--odontogram-selected: var(--color-primary)` line should re-read this
+  entry first. GitHub issue updated with this evidence; `qa:needs-investigation` label N/A (#153
+  never carried one).
+
+**#52/#53/#54/#155**: see their own entries below, added as each is completed in this same batch.
+
+---
+
 ## Dependency vulnerability management (Stage A, IN PROGRESS — 2026-12-08)
 
 **Nuxt/Vitest regression: CLOSED.** Root cause: `@nuxt/devtools-kit` (bumped 3.2.4→3.4.4 by this

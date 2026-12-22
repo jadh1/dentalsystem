@@ -112,6 +112,19 @@ export default defineAppConfig({
         { color: 'primary', variant: 'ghost', class: 'text-[var(--color-primary-soft-text)]' },
         { color: 'success', variant: 'ghost', class: 'text-[var(--color-success-text)]' },
         { color: 'warning', variant: 'ghost', class: 'text-[var(--color-warning-text)]' },
+        // GitHub #153 close-out (2026-12-22): `outline`/`subtle`/`link`
+        // were never added alongside `ghost` above — same bug (raw
+        // `text-primary`, no fill behind it), just not one of the
+        // variants the original sweep happened to measure. Verified in
+        // real use across dozens of modules (`color="primary"` paired
+        // with each of these three). Now exploitable by *any* clinic
+        // accent, not just this deployment's own sky-500 — see
+        // colorAccent.ts's `deriveAccent` docstring for why
+        // `--color-primary-soft-text` is now mode-aware rather than a
+        // fixed pick.
+        { color: 'primary', variant: 'outline', class: 'text-[var(--color-primary-soft-text)]' },
+        { color: 'primary', variant: 'subtle', class: 'text-[var(--color-primary-soft-text)]' },
+        { color: 'primary', variant: 'link', class: 'text-[var(--color-primary-soft-text)]' },
         // 'secondary' added to ui.colors alongside this pass (see that
         // comment) — same recipe, same fix, up front this time instead
         // of waiting for a route to surface it.
@@ -227,6 +240,30 @@ export default defineAppConfig({
         // audited dark token rather than inventing a badge-specific one.
         { color: 'success', variant: 'solid', class: 'text-[var(--color-primary-solid-text)]' },
         { color: 'error', variant: 'solid', class: 'text-[var(--color-primary-solid-text)]' }
+      ]
+    },
+    // GitHub #153 close-out (2026-12-22): `UCalendar`'s default recipe
+    // (color: primary, variant: solid — DatePicker.vue/DateRangePicker.vue/
+    // FilterDateRange.vue all use the default, confirmed via source read)
+    // has the exact same two bugs the button/badge/alert sweep above
+    // already fixed elsewhere, just never measured on this component:
+    // the selected day is `bg-primary text-inverted` (the pre-existing
+    // text-inverted-on-a-bright-solid-fill gap, SA-10's own button/alert
+    // fix reused here) and the unselected "today" marker is raw
+    // `text-primary` directly on the calendar's own background (the
+    // foreground-on-canvas gap `deriveAccent`'s `softText` now exists to
+    // cover). Both were already live-reachable with this deployment's
+    // own default sky-500 (not unique to clinic branding) but become
+    // exploitable by every clinic's own accent now that one is live.
+    calendar: {
+      compoundVariants: [
+        {
+          color: 'primary',
+          variant: 'solid',
+          class: {
+            cellTrigger: 'data-[selected]:bg-primary data-[selected]:text-[var(--color-primary-solid-text)] data-today:not-data-[selected]:text-[var(--color-primary-soft-text)] data-[highlighted]:bg-primary/20 hover:not-data-[selected]:bg-primary/20'
+          }
+        }
       ]
     },
     card: {
