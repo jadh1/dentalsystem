@@ -82,7 +82,10 @@ export const FAMILIES = {
       + 'codebase: grepped for `escapeParameter`, `sanitizeTranslatedHtml`, `<i18n-t>`, '
       + 'and `v-html` combined with `$t(...)`, and for any call passing a user-controlled '
       + '`locale` argument into `mergeLocaleMessage`/`mergeDateTimeFormat`/'
-      + '`mergeNumberFormat` — zero hits.',
+      + '`mergeNumberFormat` — zero hits. Re-confirmed 2026-12-22 against '
+      + 'GHSA-7356-3q55-jvxm (a 6th advisory in this same family, another '
+      + '`sanitizeTranslatedHtml` bypass, same affected version `=10.0.8`) — same grep, '
+      + 'same zero-hit result; this card\'s reasoning extends to it unchanged.',
     riskAssessment:
       'Low: the vulnerable code paths exist in the dependency but are never invoked by '
       + 'this application\'s own usage pattern, confirmed by direct grep, not assumption.',
@@ -166,6 +169,7 @@ export const ADVISORIES = {
   'GHSA-786j-gfwp-vhm5': { family: 'vue-i18n-intlify', title: 'Vue I18n: escapeParameter sanitizer leaves elements open to re-parsing on the rest of an SSR page', severity: 'moderate', cwe: ['CWE-79', 'CWE-116'], originPackage: '@intlify/shared', range: '=10.0.8' },
   'GHSA-9qc3-h48f-7h96': { family: 'vue-i18n-intlify', title: 'Vue I18n: sanitizeTranslatedHtml bypass via unterminated attribute values', severity: 'high', cwe: ['CWE-79'], originPackage: '@intlify/shared', range: '=10.0.8' },
   'GHSA-mp7h-j8pr-w35w': { family: 'vue-i18n-intlify', title: 'Vue I18n: Prototype Pollution via the locale argument of mergeLocaleMessage/mergeDateTimeFormat/mergeNumberFormat', severity: 'high', cwe: ['CWE-915', 'CWE-1321'], originPackage: 'vue-i18n', range: '>=7.0.0 <=11.4.13' },
+  'GHSA-7356-3q55-jvxm': { family: 'vue-i18n-intlify', title: 'Vue I18n: sanitizeTranslatedHtml allows DOM XSS via javascript: URLs after an unquoted attribute value that contains a quote', severity: 'high', cwe: ['CWE-79'], originPackage: '@intlify/shared', range: '=10.0.8' },
 
   'GHSA-82fw-gwwq-j7x9': { family: 'vitest', title: 'Vitest: Path Traversal / Arbitrary File Read via @vitest/mocker Redirect Mock', severity: 'moderate', cwe: ['CWE-22'], originPackage: 'vitest', range: '>=2.1.0 <4.1.11' },
   'GHSA-qxg6-89mg-rqv8': { family: 'vitest', title: 'Vitest: Code injection via unauthenticated manual mock registration', severity: 'moderate', cwe: ['CWE-94', 'CWE-116', 'CWE-306'], originPackage: '@vitest/mocker', range: '>=2.1.0-beta.7 <4.1.12' },

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(GitHub #381): `on_invoice_sent` read `invoice.balance_due` directly off the ORM
+  object — removed as a stored column (it's computed via `billing.compute_paid_summary` now,
+  only present on the response schema) — and wrapped its whole body in a blanket
+  `except Exception: logger.error(...)`, silently swallowing the resulting `AttributeError`
+  before it ever reached the event bus. Since this is a *transactional* handler, `EventBus
+  .publish` is contractually supposed to re-raise a handler's failure to the publisher so the
+  whole request rolls back (ADR 0019) — the local catch defeated that, so `POST .../send-email`
+  recorded a "sent" history entry and returned 200 even though nothing was queued. Fixed by
+  calling `compute_paid_summary` for the real balance and removing the blanket catch so a
+  genuine failure now propagates (`get_db` rolls back, the route returns 500 instead of a false
+  success). Tests: `tests/modules/notifications/test_invoice_sent.py` (issued and
+  partially-paid invoices, asserting a real outbox row with the correct computed balance).
+
 - fix(GitHub #150): this module is `auto_install=True` but three of its `manifest.depends`
   (`prescriptions`, `staff_tasks`, `lab_orders`) are optional, admin-activated modules
   (`auto_install=False` "by repo policy for new non-core modules") — on a genuinely fresh module

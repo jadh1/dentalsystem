@@ -643,6 +643,77 @@ class InvoiceWorkflowService:
         db.add(credit_note)
         await db.flush()
 
+        # GitHub #180: cap credited quantity *per original invoice line*,
+        # not just the invoice-wide monetary cap below. Without this, two
+        # separate credit notes (or two selections in the same one) can
+        # each independently fit the aggregate monetary cap while jointly
+        # crediting more units of one specific line than it ever had.
+        # Aggregate ACTIVE (non-void/cancelled, non-deleted) credited
+        # quantity per original invoice-item id across every existing
+        # credit note of this invoice — ``credit_for_item_id`` (below) is
+        # the real link; a legacy pre-#180 credit note has it ``NULL`` and
+        # is simply invisible to this specific per-line cap (it still
+        # counts fully against the monetary cap as before).
+        existing_rows = (
+            await db.execute(
+                select(InvoiceItem.credit_for_item_id, func.sum(InvoiceItem.quantity))
+                .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+                .where(
+                    Invoice.credit_note_for_id == original_invoice.id,
+                    Invoice.id != credit_note.id,
+                    Invoice.status.notin_(("voided", "cancelled")),
+                    Invoice.deleted_at.is_(None),
+                    InvoiceItem.credit_for_item_id.is_not(None),
+                )
+                .group_by(InvoiceItem.credit_for_item_id)
+            )
+        ).all()
+        already_credited_qty: dict[UUID, int] = {row[0]: int(row[1]) for row in existing_rows}
+
+        def _build_credit_item(
+            original_item: InvoiceItem, quantity: int, display_order: int
+        ) -> InvoiceItem:
+            # §10 / original discount is frozen at the ORIGINAL item's own
+            # quantity; a partial reversal crediting fewer units than the
+            # original line must prorate the discount by the same
+            # quantity ratio — otherwise the full line discount gets
+            # applied again on every partial reversal of the same line.
+            ratio = Decimal(quantity) / Decimal(original_item.quantity)
+            discount_value = (
+                (original_item.discount_value * ratio).quantize(Decimal("0.01"))
+                if original_item.discount_value is not None
+                and original_item.discount_type == "absolute"
+                else original_item.discount_value
+            )
+            credit_item = InvoiceItem(
+                clinic_id=original_invoice.clinic_id,
+                invoice_id=credit_note.id,
+                budget_item_id=original_item.budget_item_id,
+                catalog_item_id=original_item.catalog_item_id,
+                credit_for_item_id=original_item.id,
+                description=original_item.description,
+                internal_code=original_item.internal_code,
+                unit_price=-original_item.unit_price,  # Negative
+                quantity=quantity,
+                discount_type=original_item.discount_type,
+                discount_value=discount_value,
+                vat_type_id=original_item.vat_type_id,
+                vat_rate=original_item.vat_rate,
+                vat_exempt_reason=original_item.vat_exempt_reason,
+                tooth_number=original_item.tooth_number,
+                surfaces=original_item.surfaces,
+                display_order=display_order,
+            )
+            db.add(credit_item)
+            # Reverse exactly what was actually charged (§10): derive
+            # whether tax applied from the *original* item's own
+            # already-computed line_tax, never the organization's
+            # *current* taxation_enabled — a credit note must reverse
+            # the historical charge, not re-price it under today's
+            # policy, which could disagree with what was charged if
+            # the flag changed in between.
+            return credit_item
+
         # Create credit note items (negative amounts)
         if items:
             # Partial credit note: only specified items
@@ -657,37 +728,18 @@ class InvoiceWorkflowService:
                     )
 
                 quantity = item_spec.get("quantity") or original_item.quantity
-                if quantity > original_item.quantity:
+                already = already_credited_qty.get(original_item.id, 0)
+                if already + quantity > original_item.quantity:
                     raise InvoiceWorkflowError(
-                        f"Credit note quantity ({quantity}) exceeds original ({original_item.quantity})"
+                        f"Credit note quantity ({quantity}) plus already-credited quantity "
+                        f"({already}) exceeds original line quantity ({original_item.quantity}) "
+                        f"for item {original_item.id}"
                     )
+                already_credited_qty[original_item.id] = already + quantity
 
-                credit_item = InvoiceItem(
-                    clinic_id=original_invoice.clinic_id,
-                    invoice_id=credit_note.id,
-                    budget_item_id=original_item.budget_item_id,
-                    catalog_item_id=original_item.catalog_item_id,
-                    description=original_item.description,
-                    internal_code=original_item.internal_code,
-                    unit_price=-original_item.unit_price,  # Negative
-                    quantity=quantity,
-                    discount_type=original_item.discount_type,
-                    discount_value=original_item.discount_value,
-                    vat_type_id=original_item.vat_type_id,
-                    vat_rate=original_item.vat_rate,
-                    vat_exempt_reason=original_item.vat_exempt_reason,
-                    tooth_number=original_item.tooth_number,
-                    surfaces=original_item.surfaces,
-                    display_order=original_item.display_order,
+                credit_item = _build_credit_item(
+                    original_item, quantity, original_item.display_order
                 )
-                db.add(credit_item)
-                # Reverse exactly what was actually charged (§10): derive
-                # whether tax applied from the *original* item's own
-                # already-computed line_tax, never the organization's
-                # *current* taxation_enabled — a credit note must reverse
-                # the historical charge, not re-price it under today's
-                # policy, which could disagree with what was charged if
-                # the flag changed in between.
                 original_taxed = effective_rate_from_line_tax(original_item) != 0
                 await InvoiceService.calculate_item_totals(
                     credit_item, taxation_enabled=original_taxed
@@ -695,25 +747,14 @@ class InvoiceWorkflowService:
         else:
             # Full credit note: all items
             for idx, original_item in enumerate(original_invoice.items):
-                credit_item = InvoiceItem(
-                    clinic_id=original_invoice.clinic_id,
-                    invoice_id=credit_note.id,
-                    budget_item_id=original_item.budget_item_id,
-                    catalog_item_id=original_item.catalog_item_id,
-                    description=original_item.description,
-                    internal_code=original_item.internal_code,
-                    unit_price=-original_item.unit_price,  # Negative
-                    quantity=original_item.quantity,
-                    discount_type=original_item.discount_type,
-                    discount_value=original_item.discount_value,
-                    vat_type_id=original_item.vat_type_id,
-                    vat_rate=original_item.vat_rate,
-                    vat_exempt_reason=original_item.vat_exempt_reason,
-                    tooth_number=original_item.tooth_number,
-                    surfaces=original_item.surfaces,
-                    display_order=idx,
-                )
-                db.add(credit_item)
+                already = already_credited_qty.get(original_item.id, 0)
+                if already > 0:
+                    raise InvoiceWorkflowError(
+                        f"Item {original_item.id} already has {already} unit(s) credited by "
+                        "another active credit note — a full credit note cannot also claim it"
+                    )
+                already_credited_qty[original_item.id] = original_item.quantity
+                credit_item = _build_credit_item(original_item, original_item.quantity, idx)
                 # Same reasoning as the partial-credit-note branch above —
                 # reverse what was actually charged, not today's policy.
                 original_taxed = effective_rate_from_line_tax(original_item) != 0

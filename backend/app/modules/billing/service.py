@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, case, desc, func, or_, select
@@ -65,6 +66,59 @@ def active_invoice_link_clause():
         Invoice.status.notin_(("voided", "cancelled")),
         Invoice.deleted_at.is_(None),
     )
+
+
+async def _budget_linked_discount_for_quantity(
+    db: AsyncSession, clinic_id: UUID, budget_item: Any, quantity: int
+) -> tuple[str | None, Decimal | None]:
+    """GitHub #179: re-derive a budget-linked invoice line's discount
+    from the FROZEN accepted-quote terms for a given ``quantity`` — the
+    exact same formula ``InvoiceService.create_from_budget`` uses when
+    first creating the line. ``budget_item.line_discount`` and the
+    quote's global-discount share are both fixed regardless of which
+    quantity is being invoiced; only the proration ratio
+    (``quantity / budget_item.quantity``, the budget item's own FULL
+    quantity, never any invoice's prior quantity) changes. Call this
+    again whenever a budget-linked line's quantity changes post-creation
+    instead of leaving the discount amount stale from whatever quantity
+    it was originally prorated at.
+
+    ``clinic_id`` scopes the budget lookup explicitly rather than
+    trusting ``budget_item.budget_id`` alone — this codebase's
+    tenant-isolation structural guard (``test_tenant_scope_convention
+    .py``) requires it, and it's real defense in depth: a data-
+    integrity bug elsewhere could otherwise let this cross a tenant
+    boundary.
+    """
+    from app.modules.budget.models import Budget
+    from app.modules.budget.pricing import EffectiveRateView, allocate_global_discount
+
+    budget = (
+        await db.execute(
+            select(Budget)
+            .where(Budget.id == budget_item.budget_id, Budget.clinic_id == clinic_id)
+            .options(selectinload(Budget.items))
+        )
+    ).scalar_one()
+    global_shares = dict(
+        zip(
+            (str(bi.id) for bi in budget.items),
+            allocate_global_discount(
+                budget.global_discount_type,
+                budget.global_discount_value,
+                [EffectiveRateView(bi) for bi in budget.items],
+            ),
+            strict=True,
+        )
+    )
+    global_share = global_shares[str(budget_item.id)]
+    line_discount = Decimal(str(budget_item.line_discount or 0)) + global_share
+    if global_share == 0 and budget_item.discount_type == "percentage":
+        return "percentage", budget_item.discount_value
+    if line_discount > 0:
+        ratio = Decimal(quantity) / Decimal(budget_item.quantity)
+        return "absolute", (line_discount * ratio).quantize(Decimal("0.01"))
+    return None, None
 
 
 # Public sort field → SQL column. balance_due is computed (not stored),
@@ -842,6 +896,109 @@ class InvoiceItemService:
         data: dict,
     ) -> InvoiceItem:
         """Update an invoice item."""
+        # GitHub #181: a credit-note line's price/discount are derived
+        # (signed, frozen proportionally to the original being reversed
+        # — see `InvoiceWorkflowService.create_credit_note`), never
+        # freely editable through this generic path. Quantity edits stay
+        # allowed — growing/shrinking a draft credit note's selected
+        # quantity within the original line's own cap is an existing,
+        # tested flow (`test_issue_refuses_a_draft_grown_past_the_
+        # remaining_amount`); only price/discount mutation is blocked.
+        if invoice.credit_note_for_id is not None and (
+            ("unit_price" in data and data["unit_price"] is not None)
+            or "discount_type" in data
+            or "discount_value" in data
+        ):
+            raise ValueError(
+                "A credit-note line's price/discount cannot be edited directly — "
+                "it is derived from the original line it reverses"
+            )
+
+        # GitHub #177: a metadata-only edit (description, display order)
+        # must never re-price the line under today's tax/discount policy
+        # — only an edit that actually touches a price-affecting field
+        # does. Checked BEFORE mutating anything below, against the raw
+        # payload, so a reorder-only PUT leaves every stored amount
+        # (line_subtotal/line_discount/line_tax/line_total) untouched.
+        price_affecting = bool(
+            {
+                "unit_price",
+                "quantity",
+                "discount_type",
+                "discount_value",
+                "vat_type_id",
+                "vat_exempt_reason",
+            }
+            & data.keys()
+        )
+
+        # GitHub #170 (draft-edit half) / #179: a budget-linked line's
+        # quantity increase must be revalidated against the budget's
+        # real remaining capacity — excluding this row's own current
+        # quantity, under the same lock `create_from_budget` takes — not
+        # just resynced after the fact. A decrease never needs this
+        # check. When quantity changes and the discount wasn't also
+        # explicitly supplied in this same request, re-derive it from
+        # the frozen accepted-quote terms for the NEW quantity instead
+        # of leaving it stale from whatever quantity it was prorated at
+        # before.
+        new_quantity = data.get("quantity")
+        if (
+            item.budget_item_id is not None
+            and new_quantity is not None
+            and new_quantity != item.quantity
+            # A credit-note line's quantity is capped by the ORIGINAL
+            # line it reverses (GitHub #180, enforced in
+            # `InvoiceWorkflowService.create_credit_note`), never by the
+            # budget item's own remaining capacity — a credit note
+            # doesn't consume budget quantity, it releases it. Applying
+            # this ordinary-invoice capacity check to a credit-note line
+            # would wrongly block growing a draft credit note's quantity
+            # within its own, already-enforced cap.
+            and invoice.credit_note_for_id is None
+        ):
+            from app.modules.budget.models import BudgetItem
+
+            from .payment_bridge import lock_budget
+
+            budget_item = (
+                await db.execute(select(BudgetItem).where(BudgetItem.id == item.budget_item_id))
+            ).scalar_one()
+            await lock_budget(db, clinic_id, budget_item.budget_id)
+
+            if new_quantity > item.quantity:
+                # Same signed-quantity convention as `resync_invoiced_
+                # quantities` (credit notes subtract, deleted invoices
+                # excluded) — excluding THIS row so the edit is checked
+                # against every OTHER sibling line on the same budget
+                # item, not a stale invoiced_quantity cache.
+                signed_qty = case(
+                    (Invoice.credit_note_for_id.is_not(None), -InvoiceItem.quantity),
+                    else_=InvoiceItem.quantity,
+                )
+                sibling_invoiced = await db.scalar(
+                    select(func.coalesce(func.sum(signed_qty), 0))
+                    .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+                    .where(
+                        InvoiceItem.budget_item_id == item.budget_item_id,
+                        InvoiceItem.id != item.id,
+                        Invoice.deleted_at.is_(None),
+                    )
+                )
+                available = budget_item.quantity - max(0, sibling_invoiced)
+                if new_quantity > available:
+                    raise ValueError(
+                        f"Requested quantity ({new_quantity}) exceeds available "
+                        f"({available}) on budget item {budget_item.id}"
+                    )
+
+            if "discount_value" not in data and "discount_type" not in data:
+                discount_type, discount_value = await _budget_linked_discount_for_quantity(
+                    db, clinic_id, budget_item, new_quantity
+                )
+                item.discount_type = discount_type
+                item.discount_value = discount_value
+
         if "description" in data and data["description"] is not None:
             item.description = data["description"]
         if "unit_price" in data and data["unit_price"] is not None:
@@ -874,14 +1031,16 @@ class InvoiceItemService:
         if "display_order" in data and data["display_order"] is not None:
             item.display_order = data["display_order"]
 
-        # Recalculate line totals
-        taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
-        await InvoiceService.calculate_item_totals(item, taxation_enabled=taxation_enabled)
+        if price_affecting:
+            # Recalculate line totals
+            taxation_enabled = await taxation_enabled_for_clinic(db, clinic_id)
+            await InvoiceService.calculate_item_totals(item, taxation_enabled=taxation_enabled)
 
         await db.flush()
 
-        # Recalculate invoice totals
-        await InvoiceService.recalculate_totals(db, invoice)
+        if price_affecting:
+            # Recalculate invoice totals
+            await InvoiceService.recalculate_totals(db, invoice)
         await resync_invoiced_quantities(db, clinic_id, [item.budget_item_id])
 
         return item
@@ -1199,18 +1358,22 @@ class InvoiceService:
         already reflect the final merged state regardless of whether a
         partial update touched one field or both, making this the single
         correct choke point for the check (not the Create/Update schemas,
-        which only ever see one request's own fields). An absolute
-        discount already clamps to the line subtotal below; a percentage
-        must be rejected outright past 100, never silently clamped, since
+        which only ever see one request's own fields). A percentage must
+        be rejected outright past 100, never silently clamped, since
         clamping would silently charge a different discount than the one
         actually requested.
-        """
-        if item.discount_type == "percentage" and item.discount_value is not None:
-            if not (Decimal("0") <= item.discount_value <= Decimal("100")):
-                raise ValueError(
-                    f"A percentage discount must be between 0 and 100; got {item.discount_value}"
-                )
 
+        GitHub #172: an absolute discount is stored as a positive
+        magnitude regardless of the line's own sign — a credit-note line
+        negates ``unit_price`` (so ``line_subtotal`` is negative) but
+        keeps ``discount_value`` positive. The naive ``min(discount_value,
+        line_subtotal)`` cap then collapses onto the (negative) subtotal
+        itself, zeroing the credit instead of reversing it. Capping the
+        discount's *magnitude* at ``abs(line_subtotal)`` and giving it the
+        same sign as the subtotal keeps a positive line's behaviour
+        unchanged while making a negative (credit-note) line reverse
+        correctly.
+        """
         # Line subtotal = unit_price * quantity
         item.line_subtotal = item.unit_price * item.quantity
 
@@ -1218,9 +1381,15 @@ class InvoiceService:
         item.line_discount = Decimal("0.00")
         if item.discount_type and item.discount_value:
             if item.discount_type == "percentage":
+                if not (Decimal("0") <= item.discount_value <= Decimal("100")):
+                    raise ValueError(
+                        "A percentage discount must be between 0 and 100; got "
+                        f"{item.discount_value}"
+                    )
                 item.line_discount = item.line_subtotal * item.discount_value / Decimal("100")
             else:  # absolute
-                item.line_discount = min(item.discount_value, item.line_subtotal)
+                magnitude = min(item.discount_value, abs(item.line_subtotal))
+                item.line_discount = -magnitude if item.line_subtotal < 0 else magnitude
 
         # Subtotal after discount
         taxable_amount = item.line_subtotal - item.line_discount
@@ -1782,6 +1951,43 @@ class InvoiceService:
             )
         )
 
+        # GitHub #170: a batch with the same budget_item_id repeated
+        # across two rows would otherwise validate each row against the
+        # SAME pre-loop `available_qty` independently, letting both pass
+        # even though the budget item only has enough for one. Reject
+        # the batch outright under the budget lock already taken above —
+        # simpler and unambiguous than guessing how to split one
+        # budget_item_id's capacity across duplicate rows.
+        seen_budget_item_ids: set[str] = set()
+        for item_spec in items:
+            bid = str(item_spec["budget_item_id"])
+            if bid in seen_budget_item_ids:
+                raise ValueError(f"Budget item {bid} appears more than once in this request")
+            seen_budget_item_ids.add(bid)
+
+        # GitHub #178: cumulative absolute discount already assigned to
+        # ACTIVE invoice lines for each budget item in this batch, so
+        # the LAST partial invoice of a budget item can reconcile to the
+        # exact remaining entitlement instead of re-deriving its own
+        # independently-rounded share — three 1-unit invoices of a
+        # 3-unit, 1.00-fixed-discount line must sum to exactly 1.00, not
+        # 0.99 (0.33 x 3) or 1.02 (0.34 x 3).
+        already_assigned_discount: dict[str, Decimal] = {}
+        if seen_budget_item_ids:
+            rows = await db.execute(
+                select(InvoiceItem.budget_item_id, func.sum(InvoiceItem.discount_value))
+                .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
+                .where(
+                    InvoiceItem.budget_item_id.in_([UUID(bid) for bid in seen_budget_item_ids]),
+                    InvoiceItem.discount_type == "absolute",
+                    Invoice.deleted_at.is_(None),
+                    Invoice.status.notin_(("voided", "cancelled")),
+                    Invoice.credit_note_for_id.is_(None),
+                )
+                .group_by(InvoiceItem.budget_item_id)
+            )
+            already_assigned_discount = {str(row[0]): row[1] for row in rows.all()}
+
         for item_spec in items:
             budget_item_id = str(item_spec["budget_item_id"])
             budget_item = budget_items_map.get(budget_item_id)
@@ -1819,9 +2025,20 @@ class InvoiceService:
             if global_share == 0 and budget_item.discount_type == "percentage":
                 discount_type, discount_value = "percentage", budget_item.discount_value
             elif line_discount > 0:
-                ratio = Decimal(quantity) / Decimal(budget_item.quantity)
                 discount_type = "absolute"
-                discount_value = (line_discount * ratio).quantize(Decimal("0.01"))
+                if quantity == available_qty:
+                    # GitHub #178: this invoice consumes every remaining
+                    # unit of the budget item — reconcile to the exact
+                    # remainder of the entitlement rather than a fresh,
+                    # independently-rounded ratio, so the sum across
+                    # every partial invoice of this budget item is
+                    # always exactly `line_discount`, never a cent off.
+                    discount_value = line_discount - already_assigned_discount.get(
+                        budget_item_id, Decimal("0")
+                    )
+                else:
+                    ratio = Decimal(quantity) / Decimal(budget_item.quantity)
+                    discount_value = (line_discount * ratio).quantize(Decimal("0.01"))
             else:
                 discount_type, discount_value = None, None
 

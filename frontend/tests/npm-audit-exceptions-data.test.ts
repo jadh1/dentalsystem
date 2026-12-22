@@ -66,6 +66,23 @@ describe('the real npm-audit exception registry against the 2026-12-19 live repo
     expect(nuxtResult?.reason).toMatch(/unknown advisory/i)
   })
 
+  it('accepts GHSA-7356-3q55-jvxm, the 2026-12-22 sixth vue-i18n-intlify advisory, without extending its review date', () => {
+    expect(ADVISORIES['GHSA-7356-3q55-jvxm']).toMatchObject({
+      family: 'vue-i18n-intlify',
+      originPackage: '@intlify/shared',
+      range: '=10.0.8'
+    })
+    const vulnerabilities = {
+      '@intlify/shared': {
+        via: [{ url: 'https://github.com/advisories/GHSA-7356-3q55-jvxm' }]
+      }
+    }
+    const result = evaluateReport(vulnerabilities, { advisories: ADVISORIES, families: FAMILIES, today: '2026-12-22' })
+    expect(result.blocking).toEqual([])
+    expect(result.accepted.map(a => a.package)).toEqual(['@intlify/shared'])
+    expect(FAMILIES['vue-i18n-intlify'].reviewDate).toBe('2027-03-13')
+  })
+
   it('blocks every package once the review date has passed (expiration is enforced, not decorative)', () => {
     const result = evaluateReport(FIXTURE.vulnerabilities, {
       advisories: ADVISORIES,

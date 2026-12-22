@@ -443,12 +443,14 @@ async def refund_payment(
     reason_code: str,
     reason_note: str | None,
     refunded_by: UUID,
+    amount_tolerance: Decimal = Decimal("0"),
+    release_reservation: Decimal = Decimal("0"),
 ) -> Refund:
     """Create a Refund row, enforcing the per-payment cap.
 
-    ``amount=None`` means "refund exactly whatever remains" (GitHub
-    #168): a caller that already knows it intends to drain this
-    payment's entire remaining native-currency headroom — e.g.
+    ``amount=None`` means "refund exactly whatever remains, net of any
+    reservation" (GitHub #168): a caller that already knows it intends
+    to drain this payment's entire remaining headroom — e.g.
     ``settlement.build_reversal_settlement_portions``'s automatic
     FIFO allocation, when a payment's base-currency-converted headroom
     is the binding constraint — must not instead pass a base-currency
@@ -461,10 +463,41 @@ async def refund_payment(
     a 1,000,000 LBP headroom converts to 11.17 USD (rounds down) and
     back to 999,715 LBP — 285 LBP *less* than the patient is actually
     owed on a true final reversal, with no error raised at all to flag
-    the shortfall. Resolving ``None`` to the exact headroom here, under
-    the same lock the cap check already takes, is exact by construction
-    (no conversion involved) and can never itself violate the cap.
+    the shortfall. Resolving ``None`` to the exact remaining headroom
+    here, under the same lock the cap check already takes, is exact by
+    construction (no conversion involved) and can never itself violate
+    the cap.
+
+    GitHub #168 (manually-specified portions / pending execution — out
+    of scope for the automatic-FIFO ``amount=None`` fix above, since
+    only the FIFO allocator can reliably declare up front "this is a
+    full drain"): ``amount_tolerance`` covers the identical round-trip
+    error for every other caller. When the requested (already-
+    converted) ``amount`` is within ``amount_tolerance`` of the
+    payment's real remaining headroom, this snaps to that exact
+    remaining amount instead of rejecting a legitimate full refund for
+    being a few units "too high", or silently stranding a few native
+    units when it was meant to drain the payment exactly. Zero (the
+    default) preserves the exact cap for every ordinary refund.
+
+    GitHub #182: the cap also reserves ``payment.reserved_amount`` —
+    native-currency headroom another module (billing, for a ``pending``
+    credit-note settlement portion) has already earmarked for a refund
+    that hasn't executed yet. An ordinary direct refund (which never
+    passes ``release_reservation``) therefore cannot consume headroom a
+    pending commitment is counting on — including when it passes
+    ``amount=None``, which resolves against headroom net of other
+    reservations, never the payment's raw remaining balance.
+    ``release_reservation`` lets the caller that is *executing* its own
+    already-reserved portion release that exact amount from
+    ``reserved_amount`` as part of this same locked call, so the
+    portion being spent is never counted against itself (it would
+    otherwise show up both in ``reserved_amount`` and, the instant this
+    succeeds, in ``already_refunded``).
     """
+    if amount is not None and amount <= 0:
+        raise PaymentWorkflowError("Refund amount must be > 0")
+
     # Serialize concurrent refunds on the same payment (audit S3/C1, #97):
     # lock the payment row so the sum-and-cap check below can't race with
     # another refund and let Σrefund exceed payment.amount.
@@ -476,18 +509,24 @@ async def refund_payment(
         )
     )
     already_refunded: Decimal = result.scalar_one()
+    other_reserved = payment.reserved_amount - release_reservation
+    remaining = payment.amount - already_refunded - other_reserved
 
     if amount is None:
-        amount = payment.amount - already_refunded
+        amount = remaining
+    elif amount_tolerance > 0 and abs(amount - remaining) <= amount_tolerance:
+        amount = remaining
 
     if amount <= 0:
         raise PaymentWorkflowError("Refund amount must be > 0")
-
-    if already_refunded + amount > payment.amount:
+    if already_refunded + other_reserved + amount > payment.amount:
         raise PaymentWorkflowError(
-            f"Refund {amount} exceeds remaining cap "
-            f"{payment.amount - already_refunded} for payment {payment.id}"
+            f"Refund {amount} exceeds remaining cap {remaining} for payment {payment.id} "
+            f"(already refunded {already_refunded}, reserved by other commitments "
+            f"{other_reserved})"
         )
+    if release_reservation > 0:
+        payment.reserved_amount -= release_reservation
 
     now = _now()
     refund = Refund(
@@ -537,6 +576,50 @@ async def refund_payment(
     )
 
     return refund
+
+
+async def reserve_payment_amount(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    payment: Payment,
+    amount: Decimal,
+) -> None:
+    """GitHub #182: earmark ``amount`` of this payment's native balance
+    for a refund that will execute later (a ``pending`` credit-note
+    settlement portion), under the same cap ``refund_payment`` enforces
+    — Σ already-refunded + Σ already-reserved + this reservation must
+    not exceed ``payment.amount``. Locks the payment row first, same as
+    ``refund_payment``, so concurrent reservations can't both pass.
+
+    ``clinic_id`` is redundant with the caller's own clinic-scoped load
+    of ``payment`` (same defense-in-depth shape as ``refund_payment``'s
+    identical self-lock) — explicit here rather than trusting the
+    caller alone, and required by this codebase's tenant-isolation
+    structural guard (``test_tenant_scope_convention.py``).
+    """
+    if amount <= 0:
+        raise PaymentWorkflowError("Reservation amount must be > 0")
+
+    await db.execute(
+        select(Payment.id)
+        .where(Payment.id == payment.id, Payment.clinic_id == clinic_id)
+        .with_for_update()
+    )
+
+    result = await db.execute(
+        select(func.coalesce(func.sum(Refund.amount), Decimal("0"))).where(
+            Refund.payment_id == payment.id
+        )
+    )
+    already_refunded: Decimal = result.scalar_one()
+    if already_refunded + payment.reserved_amount + amount > payment.amount:
+        raise PaymentWorkflowError(
+            f"Reservation of {amount} exceeds remaining cap "
+            f"{payment.amount - already_refunded - payment.reserved_amount} "
+            f"for payment {payment.id}"
+        )
+    payment.reserved_amount += amount
 
 
 async def release_reserved_advances_for_budget(

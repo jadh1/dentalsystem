@@ -3,16 +3,117 @@
 ## Unreleased
 
 - feat(GitHub #50, DF-49 · B10): `InvoiceItem` gains `bundle_instance_id`/`bundle_id`/
-  `bundle_name_snapshot` (migration `bil_0014_bundle_tags.py`), copied straight through from the
+  `bundle_name_snapshot` (migration `bil_0015_bundle_tags.py`), copied straight through from the
   source `BudgetItem` in `create_from_budget` — display-grouping/provenance only, zero change to
   that method's existing discount/proration/partial-invoicing math. A bundle member line is
   invoiced identically to an ordinary line. 3 new tests
   (`tests/modules/billing/test_invoice_bundle_tags.py`): tags copy through, a tagged line's
   discount prorates identically to the existing non-bundle regression case, and
-  `resync_invoiced_quantities` stays bundle-oblivious. **Coordination note**: this migration's
-  number (`bil_0014`) was free on `main` as of this commit, but another in-progress branch has an
-  uncommitted `bil_0014` of its own (`credit_for_item_id`) — whichever lands on `main` second
-  must renumber to the actual next-free id before merging.
+  `resync_invoiced_quantities` stays bundle-oblivious. **Coordination note, resolved**: this
+  migration was originally drafted as `bil_0014`, with an explicit flag that another in-progress
+  branch had an uncommitted `bil_0014` of its own (`credit_for_item_id`, GitHub #180). That
+  branch's migration landed on `main` first — renumbered this one to `bil_0015` (`down_revision`
+  repointed to `bil_0014_credit_for_item_link`) before merging, per that note's own instruction.
+
+- fix(CI tenant-scope guard): `_budget_linked_discount_for_quantity`'s `Budget` lookup
+  (`select(Budget).where(Budget.id == budget_item.budget_id)`) had no `clinic_id` filter,
+  tripping `test_tenant_scope_convention.py`'s structural guard. Added a required
+  `clinic_id: UUID` parameter, used in the lookup; the one call site inside `update_item`
+  already had `clinic_id` in scope.
+- fix(GitHub #172, #180, #181 · credit-note line integrity): three defects in how a
+  credit-note's own lines are created and edited.
+  - **#172**: an absolute discount is stored as a positive magnitude regardless of the line's
+    sign — a credit-note line negates `unit_price` (negative `line_subtotal`) but kept
+    `discount_value` positive, so `calculate_item_totals`'s `min(discount_value,
+    line_subtotal)` collapsed onto the negative subtotal, zeroing the credit instead of
+    reversing it. Fixed by capping the discount's *magnitude* at `abs(line_subtotal)` and
+    giving it the subtotal's own sign.
+  - **#180**: `create_credit_note`'s only quantity guard compared a selection against the
+    *original line's own* quantity, with no awareness of quantity already credited by other
+    active credit notes (or repeated selections in the same note) — the invoice-level cap only
+    bounds the aggregate *monetary* value, not per-line quantity. New `InvoiceItem.credit_
+    for_item_id` (migration `bil_0014`, nullable self-FK) lets `create_credit_note` aggregate
+    real credited quantity per original line and reject an over-credit before it's created.
+  - **#181**: a credit-note line's price/discount flowed through the same generic
+    `update_item` path as an ordinary line — flipping a `-100` credit line's price to `+20`
+    passed the one-sided `assert_within_creditable` check (`-20 ≤ remaining`), inflating how
+    much allowance other credit notes against the same invoice appeared to have. `update_item`
+    now rejects any `unit_price`/`discount_type`/`discount_value` edit when the invoice is a
+    credit note (quantity edits stay allowed — an existing, tested flow).
+  Tests: `tests/modules/billing/test_credit_note_cap.py` (duplicate-selection cap, price-edit
+  rejection), `tests/modules/billing/test_github_168_173_182_186.py`.
+
+- fix(GitHub #173, #182, #186 · credit-note settlement reservation invariant): three gaps in
+  how a settlement's cash commitments are tracked against the underlying payment/invoice.
+  - **#173**: a `reduction` settlement portion (which lowers the *original* invoice's own owed
+    amount) was only capped against the invoice's gross total, not its real unpaid headroom —
+    a 100 invoice already paid 80 accepted a 50 reduction, landing at `100 - 80 - 50 = -30`.
+    `create_settlement` now caps new `reduction` portions against `compute_paid_summary`'s own
+    `balance_due` (already net of prior reductions).
+  - **#182**: a `pending` credit-note refund reserved no state on the payment itself — an
+    ordinary direct refund (`payments.refund_payment`, a separate code path) could consume
+    headroom the pending commitment was counting on, permanently stranding it (no cancellation
+    path exists for a pending portion). New `Payment.reserved_amount` (payments module,
+    migration `pay_0013`) is incremented at pending-creation and released exactly once at
+    execution (`refund_payment`'s new `release_reservation` parameter); the cap folds it in
+    alongside `already_refunded` for every refund, ordinary or not.
+  - **#186**: `payment_bridge.reconcile_payment`'s LIFO link-release loop (on reallocation)
+    had no awareness that a pending credit-note refund was reserved against a specific
+    original-invoice funding link — reallocating a payment fully away from budget A could
+    strand A's pending reservation, which would still (wrongly) execute later. The release
+    loop now floors each link's release at whatever's still reserved against it, rejecting the
+    reallocation outright if that floor can't be honored.
+  Tests: `tests/modules/billing/test_github_168_173_182_186.py`,
+  `tests/modules/billing/test_payment_bridge.py`.
+
+- fix(GitHub #170, #178, #179 · budget-linked invoicing quantity/discount integrity): three
+  gaps in how a budget's accepted quote terms carry through to its invoices.
+  - **#170**: `create_from_budget` validated each row of a batch against the same pre-loop
+    `available_qty` independently — two rows requesting 1 unit each of a budget item with only
+    1 unit remaining both passed. The draft-edit route (`update_item`) assigned a new quantity
+    with no capacity check at all, only resyncing afterward. Batches with a repeated
+    `budget_item_id` are now rejected outright; `update_item`'s quantity increase is revalidated
+    against live sibling-line quantity under the budget lock first.
+  - **#178**: each partial invoice of a budget item independently rounded its own ratio-based
+    discount share to the cent, so three 1-unit invoices of a 3-unit, 1.00-fixed-discount line
+    summed to 0.99 (0.33 × 3) instead of exactly 1.00. The batch now tracks cumulative discount
+    already assigned to active invoices per budget item and reconciles the *final* remaining
+    portion to the exact remainder instead of a fresh ratio.
+  - **#179**: editing a budget-linked line's quantity kept the stale discount amount prorated
+    for the *original* quantity, and the freed remainder got its own independent (also stale-
+    unaware) discount — a 3-unit, 30-discount quote drafted as one invoice then edited down to
+    1 unit kept the full 30 on that invoice, with the other 2 units getting another 20,
+    totaling 50 of discount against only 30 of real entitlement. New shared
+    `_budget_linked_discount_for_quantity` re-derives the discount from the frozen
+    accepted-quote terms for the edited quantity.
+  Tests: `tests/modules/billing/test_invoice_from_budget.py`.
+
+- fix(GitHub #183, #190 · payment-reallocation accounting): two gaps in `payment_bridge
+  .reconcile_payment`'s gross-money bookkeeping.
+  - **#183**: a manual invoice's payment creates an `on_account` allocation *and* an explicit
+    `InvoicePayment` link of the same amount (by design, #178) — reallocating that payment away
+    from `on_account` entirely left the manual link intact while a brand-new budget-invoice
+    link could claim the same cash, double-booking one receipt across two invoices.
+    `reconcile_payment` now rejects a reallocation that would leave less `on_account` allocated
+    than the manual invoice(s) have already committed.
+  - **#190**: a new budget-invoice link was capped directly at the invoice's *net* `balance_
+    due`, mixing a gross quantity (the link amount) with a net one — `compute_paid_summary`
+    then applied the payment's own refund ratio to that already-net-capped link a second time,
+    permanently under-crediting the invoice (and over-crediting further on each idempotent
+    re-run instead of converging). The cap is now expressed in gross terms, scaled by the
+    payment's own refund ratio, so the linked gross amount nets to exactly `balance_due` in one
+    pass.
+  Tests: `tests/modules/billing/test_payment_bridge.py`, `tests/modules/billing/
+  test_reserved_advance.py`.
+
+- fix(GitHub #177 · metadata-only edits must not re-price a line): `InvoiceItemService
+  .update_item` and budget's `BudgetItemService.update_item` both unconditionally recalculated
+  a line's tax/discount under today's taxation flag on *any* field change, including
+  `display_order`/`description` alone — reordering a draft line after an organization tax
+  switch silently changed its stored total with no price input changed. Both now skip
+  recalculation entirely unless the payload actually touches a price-affecting field
+  (`unit_price`, `quantity`, `discount_type`, `discount_value`, `vat_type_id`,
+  `vat_exempt_reason`). Tests: `tests/test_taxation_enforcement.py`.
 
 - fix(GitHub #169): a direct-treatment invoice line's `earned_entry_id` link
   outlived its own invoice. `delete_invoice` (soft-delete a draft) and

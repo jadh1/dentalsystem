@@ -307,6 +307,92 @@ async def test_invoice_item_tax_is_zero_while_taxation_disabled(
     assert Decimal(data["line_tax"]) == Decimal("0.00")
 
 
+async def test_reordering_an_invoice_item_after_a_tax_switch_does_not_reprice_it(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #177: a line priced at 100 while taxation is disabled
+    totals 100 (line_tax 0.00). Enabling taxation afterward and editing
+    ONLY display_order — no price input — must leave the stored line
+    untouched: 100/0.00, never retaxed to 121."""
+    ctx = await _setup(db_session)
+    await _set_taxation_enabled(client, ctx["headers"], False)
+
+    invoice = await client.post(
+        "/api/v1/billing/invoices",
+        headers=ctx["headers"],
+        json={"patient_id": ctx["patient_id"]},
+    )
+    assert invoice.status_code == 201, invoice.text
+    invoice_id = invoice.json()["data"]["id"]
+
+    item = await client.post(
+        f"/api/v1/billing/invoices/{invoice_id}/items",
+        headers=ctx["headers"],
+        json={
+            "description": "Reorder test line",
+            "unit_price": "100.00",
+            "quantity": 1,
+            "vat_type_id": ctx["vat_type_id"],
+        },
+    )
+    assert item.status_code == 201, item.text
+    item_id = item.json()["data"]["id"]
+    assert Decimal(item.json()["data"]["line_total"]) == Decimal("100.00")
+
+    await _set_taxation_enabled(client, ctx["headers"], True)
+
+    reordered = await client.put(
+        f"/api/v1/billing/invoices/{invoice_id}/items/{item_id}",
+        headers=ctx["headers"],
+        json={"display_order": 5},
+    )
+    assert reordered.status_code == 200, reordered.text
+    data = reordered.json()["data"]
+    assert data["display_order"] == 5
+    assert Decimal(data["line_tax"]) == Decimal("0.00"), (
+        "a metadata-only edit (display_order) must never re-price the line under today's "
+        "now-enabled taxation flag"
+    )
+    assert Decimal(data["line_total"]) == Decimal("100.00")
+
+    refetched = (
+        await client.get(f"/api/v1/billing/invoices/{invoice_id}", headers=ctx["headers"])
+    ).json()["data"]
+    assert Decimal(refetched["total"]) == Decimal("100.00")
+
+
+async def test_reordering_a_budget_item_after_a_tax_switch_does_not_reprice_it(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """Same GitHub #177 defect, budget side."""
+    ctx = await _setup(db_session)
+    await _set_taxation_enabled(client, ctx["headers"], False)
+
+    budget_id = await _create_budget(client, ctx)
+    item = await client.post(
+        f"/api/v1/budget/budgets/{budget_id}/items",
+        headers=ctx["headers"],
+        json={"catalog_item_id": ctx["catalog_item_id"], "quantity": 1},
+    )
+    assert item.status_code == 201, item.text
+    item_id = item.json()["data"]["id"]
+    assert Decimal(item.json()["data"]["line_tax"]) == Decimal("0.00")
+
+    await _set_taxation_enabled(client, ctx["headers"], True)
+
+    reordered = await client.put(
+        f"/api/v1/budget/budgets/{budget_id}/items/{item_id}",
+        headers=ctx["headers"],
+        json={"display_order": 3},
+    )
+    assert reordered.status_code == 200, reordered.text
+    data = reordered.json()["data"]
+    assert Decimal(data["line_tax"]) == Decimal("0.00"), (
+        "a metadata-only edit (display_order) must never re-price the line under today's "
+        "now-enabled taxation flag"
+    )
+
+
 async def test_credit_note_reverses_the_original_charges_tax_state_not_todays_flag(
     db_session: AsyncSession, client: AsyncClient
 ) -> None:

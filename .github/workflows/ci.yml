@@ -983,7 +983,23 @@ jobs:
         # spec's sake — accessibility.spec.ts's full catalog needs
         # every module, not one).
         run: |
-          docker compose exec -T backend python -m app.cli modules install-all
+          # `install-all` returns 3 (not 0) whenever ANY candidate module
+          # is blocked - and 8 modules (india_gst, nav_online, razorpay,
+          # sdi_it, sistema_ts, sms_gateway, telephony, verifactu) are
+          # PERMANENTLY excluded/deferred by product decision, so this
+          # step always exits 3, never 0, by design. Treating that as a
+          # step failure (the previous, unguarded form) meant this job
+          # could never pass - confirmed directly against
+          # app/cli/modules.py's own `_cmd_install_all`, not assumed.
+          # Fail on anything OTHER than the expected 0/3 so a genuine
+          # new installation error (a missing dependency, a real bug)
+          # still fails the build.
+          status=0
+          docker compose exec -T backend python -m app.cli modules install-all || status=$?
+          case "$status" in
+            0|3) ;;
+            *) exit "$status" ;;
+          esac
           docker compose restart backend
           for i in $(seq 1 60); do
             if curl -sf http://localhost:8000/health > /dev/null; then

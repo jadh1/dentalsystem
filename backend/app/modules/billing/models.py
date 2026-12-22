@@ -267,6 +267,21 @@ class InvoiceItem(Base, TimestampMixin):
     earned_entry_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("patient_earned_entries.id"), index=True, default=None
     )
+    # GitHub #180: the specific original invoice-item a credit-note line
+    # reverses — NULL for every non-credit-note line, and for a
+    # pre-#180 credit note whose line was never linked. Lets
+    # `InvoiceWorkflowService.create_credit_note` aggregate how much of
+    # *this exact original line* has already been credited (across other
+    # credit notes and other selections in the same one), instead of
+    # only the invoice-wide monetary cap, which lets two credit notes
+    # each independently fit the aggregate while jointly over-crediting
+    # one line. No `ondelete` — a credit-note line only ever points at a
+    # sibling row in this same table, never cross-invoice-deleted
+    # independently of the whole invoice (CASCADE on `invoice_id` already
+    # covers that).
+    credit_for_item_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("invoice_items.id"), index=True, default=None
+    )
 
     # Description (snapshotted)
     description: Mapped[str] = mapped_column(String(500))  # Treatment name

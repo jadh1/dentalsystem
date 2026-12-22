@@ -649,8 +649,24 @@ class NotificationHandlers:
         session. Nothing is sent here — the outbox tick owns the network
         I/O — so a rolled-back request queues nothing, and the rows this
         reads are the publisher's own (issue #183).
+
+        Deliberately uncaught (GitHub #381): this handler used to wrap
+        its whole body in a blanket ``except Exception: logger.error(...)``,
+        which silently swallowed an ``AttributeError`` from a stale
+        ``invoice.balance_due`` reference (removed as a stored column —
+        see ``billing/models.py`` and ``compute_paid_summary`` below)
+        before the exception ever reached the event bus. Because this is
+        a *transactional* handler, ``EventBus.publish`` is contractually
+        supposed to re-raise its failures to the publisher so the whole
+        request rolls back (ADR 0019) — the local catch defeated that,
+        so the send-invoice route recorded a "sent" history entry and
+        returned 200 even though nothing was queued. Letting a genuine
+        failure here propagate is the correct behavior: ``get_db``
+        rolls back the session and the route returns a 500 instead of a
+        false success.
         """
         from app.modules.billing.models import Invoice, InvoiceItem
+        from app.modules.billing.service import compute_paid_summary
         from app.modules.notifications.gateway import NotificationGateway
         from app.modules.patients.models import Patient
 
@@ -662,89 +678,85 @@ class NotificationHandlers:
             )
             return
 
-        try:
-            clinic_id = UUID(data["clinic_id"])
-            invoice_id = UUID(data["invoice_id"])
+        clinic_id = UUID(data["clinic_id"])
+        invoice_id = UUID(data["invoice_id"])
 
-            async with db.begin_nested():
-                # Get invoice with items
-                result = await db.execute(
-                    select(Invoice).where(Invoice.clinic_id == clinic_id, Invoice.id == invoice_id)
+        async with db.begin_nested():
+            # Get invoice with items
+            result = await db.execute(
+                select(Invoice).where(Invoice.clinic_id == clinic_id, Invoice.id == invoice_id)
+            )
+            invoice = result.scalar_one_or_none()
+            if not invoice:
+                return
+
+            # Get patient
+            result = await db.execute(
+                select(Patient).where(
+                    Patient.clinic_id == clinic_id, Patient.id == invoice.patient_id
                 )
-                invoice = result.scalar_one_or_none()
-                if not invoice:
-                    return
+            )
+            patient = result.scalar_one_or_none()
+            if not _has_contact(patient):
+                return
 
-                # Get patient
-                result = await db.execute(
-                    select(Patient).where(
-                        Patient.clinic_id == clinic_id, Patient.id == invoice.patient_id
-                    )
-                )
-                patient = result.scalar_one_or_none()
-                if not _has_contact(patient):
-                    return
+            # Get clinic info
+            from app.core.auth.models import Clinic
 
-                # Get clinic info
-                from app.core.auth.models import Clinic
+            result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+            clinic = result.scalar_one_or_none()
 
-                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
-                clinic = result.scalar_one_or_none()
+            # Get invoice items
+            result = await db.execute(
+                select(InvoiceItem).where(InvoiceItem.invoice_id == invoice_id)
+            )
+            items = result.scalars().all()
 
-                # Get invoice items
-                result = await db.execute(
-                    select(InvoiceItem).where(InvoiceItem.invoice_id == invoice_id)
-                )
-                items = result.scalars().all()
-
-                # Build items list for template
-                invoice_items = []
-                for item in items:
-                    invoice_items.append(
-                        {
-                            "description": item.description,
-                            "quantity": item.quantity,
-                            "unit_price": float(item.unit_price),
-                            "line_total": float(item.line_total),
-                        }
-                    )
-
-                # Build context
-                context = {
-                    "patient_name": f"{patient.first_name} {patient.last_name}",
-                    "invoice_number": invoice.invoice_number,
-                    "invoice_date": invoice.issue_date.isoformat() if invoice.issue_date else None,
-                    "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
-                    "items": invoice_items,
-                    "subtotal": float(invoice.subtotal),
-                    "total_discount": float(invoice.total_discount)
-                    if invoice.total_discount
-                    else None,
-                    "total_tax": float(invoice.total_tax) if invoice.total_tax else None,
-                    "total": float(invoice.total),
-                    "balance_due": float(invoice.balance_due),
-                    "billing_name": invoice.billing_name,
-                    "custom_message": data.get("custom_message"),
-                    "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
-                    "clinic_phone": clinic.phone if clinic else None,
-                    "clinic_address": clinic.address if clinic else None,
-                }
-
-                # Staff explicitly picked the channel on the send modal —
-                # same manual-send semantics as budget_sent above.
-                await NotificationGateway.enqueue(
-                    db=db,
-                    clinic_id=clinic_id,
-                    notification_type="invoice_sent",
-                    context=context,
-                    patient_id=patient.id,
-                    channels=[send_method],
-                    force_send=True,
-                    triggered_by_event="invoice.sent",
+            # Build items list for template
+            invoice_items = []
+            for item in items:
+                invoice_items.append(
+                    {
+                        "description": item.description,
+                        "quantity": item.quantity,
+                        "unit_price": float(item.unit_price),
+                        "line_total": float(item.line_total),
+                    }
                 )
 
-        except Exception as e:
-            logger.error(f"Error handling invoice.sent: {e}", exc_info=True)
+            _total_paid, balance_due = await compute_paid_summary(db, clinic_id, invoice_id)
+
+            # Build context
+            context = {
+                "patient_name": f"{patient.first_name} {patient.last_name}",
+                "invoice_number": invoice.invoice_number,
+                "invoice_date": invoice.issue_date.isoformat() if invoice.issue_date else None,
+                "due_date": invoice.due_date.isoformat() if invoice.due_date else None,
+                "items": invoice_items,
+                "subtotal": float(invoice.subtotal),
+                "total_discount": float(invoice.total_discount) if invoice.total_discount else None,
+                "total_tax": float(invoice.total_tax) if invoice.total_tax else None,
+                "total": float(invoice.total),
+                "balance_due": float(balance_due),
+                "billing_name": invoice.billing_name,
+                "custom_message": data.get("custom_message"),
+                "clinic_name": clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME,
+                "clinic_phone": clinic.phone if clinic else None,
+                "clinic_address": clinic.address if clinic else None,
+            }
+
+            # Staff explicitly picked the channel on the send modal —
+            # same manual-send semantics as budget_sent above.
+            await NotificationGateway.enqueue(
+                db=db,
+                clinic_id=clinic_id,
+                notification_type="invoice_sent",
+                context=context,
+                patient_id=patient.id,
+                channels=[send_method],
+                force_send=True,
+                triggered_by_event="invoice.sent",
+            )
 
     @staticmethod
     async def on_budget_accepted(data: dict[str, Any], *, db: AsyncSession) -> None:

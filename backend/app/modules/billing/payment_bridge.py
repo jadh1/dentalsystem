@@ -16,17 +16,22 @@ by design (ADR 0010) — they are the patient's credit until reassigned.
 from __future__ import annotations
 
 from collections import defaultdict
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.budget.models import Budget
+from app.modules.payments.models import Payment as PaymentModel
 from app.modules.payments.models import PaymentAllocation
-from app.modules.payments.workflow import release_reserved_advances_for_budget
+from app.modules.payments.models import Refund as RefundModel
+from app.modules.payments.workflow import (
+    PaymentWorkflowError,
+    release_reserved_advances_for_budget,
+)
 
-from .models import Invoice, InvoicePayment
+from .models import CreditNoteSettlementPortion, Invoice, InvoicePayment
 from .service import compute_paid_summary
 from .workflow import InvoiceWorkflowService
 
@@ -92,7 +97,44 @@ async def reconcile_payment(
     ``budget_id`` is NULL (manual invoices linked by the billing
     orchestrator) are never touched. Recomputes the status of every
     invoice whose links changed.
+
+    GitHub #183: a manual invoice's explicit ``InvoicePayment`` link
+    (created alongside an ``on_account`` allocation of the same amount —
+    see ``router.py``'s manual-payment path) is invisible to the budget
+    reconciliation below by design, but that money is still committed.
+    If the payment is reallocated away from ``on_account`` without that
+    commitment being honored, the manual invoice's link and a brand-new
+    budget-invoice link can both claim the same cash. Reject outright
+    rather than silently double-book: the caller must first release the
+    manual invoice's own payment/link before reassigning that money
+    elsewhere.
     """
+    manual_committed = await db.scalar(
+        select(func.coalesce(func.sum(InvoicePayment.amount), ZERO))
+        .join(Invoice, Invoice.id == InvoicePayment.invoice_id)
+        .where(
+            InvoicePayment.clinic_id == clinic_id,
+            InvoicePayment.payment_id == payment_id,
+            Invoice.budget_id.is_(None),
+            Invoice.deleted_at.is_(None),
+            Invoice.status.notin_(("voided", "cancelled")),
+        )
+    )
+    if manual_committed > ZERO:
+        on_account_total = await db.scalar(
+            select(func.coalesce(func.sum(PaymentAllocation.amount), ZERO)).where(
+                PaymentAllocation.clinic_id == clinic_id,
+                PaymentAllocation.payment_id == payment_id,
+                PaymentAllocation.target_type == "on_account",
+            )
+        )
+        if on_account_total < manual_committed:
+            raise PaymentWorkflowError(
+                f"Payment {payment_id} has {manual_committed} committed to a manual invoice "
+                f"via an explicit link, but only {on_account_total} remains allocated "
+                "on_account after this change — release the manual invoice's payment first"
+            )
+
     objective_rows = await db.execute(
         select(PaymentAllocation.budget_id, func.sum(PaymentAllocation.amount))
         .where(
@@ -103,6 +145,30 @@ async def reconcile_payment(
         .group_by(PaymentAllocation.budget_id)
     )
     objective: dict[UUID, Decimal] = {row[0]: row[1] for row in objective_rows.all()}
+
+    # GitHub #190: `objective`/`current`/`remaining` above are GROSS —
+    # this payment's own allocation amount, before any refund. A link's
+    # `amount` is later netted AGAIN by `compute_paid_summary`'s own
+    # refund-ratio adjustment (`refunded * imputed / payment.amount`)
+    # whenever anything reads the invoice's paid/due figures. Capping a
+    # NEW link directly at the invoice's NET `balance_due` (mixing a
+    # gross quantity with a net one) applies that same refund ratio
+    # twice — once implicitly here, once again every time
+    # `compute_paid_summary` runs — permanently under-crediting the
+    # invoice and, because the shortfall stays visible as more
+    # "remaining" on a later idempotent re-run, growing on each repeat
+    # call instead of converging. Scale the cap back up by this
+    # payment's own refund ratio so the GROSS amount linked nets to
+    # exactly `balance_due`, not a refund-ratio multiple short of it.
+    payment_amount = await db.scalar(
+        select(PaymentModel.amount).where(PaymentModel.id == payment_id)
+    )
+    refunded_total = await db.scalar(
+        select(func.coalesce(func.sum(RefundModel.amount), ZERO)).where(
+            RefundModel.payment_id == payment_id
+        )
+    )
+    refund_ratio = (refunded_total / payment_amount) if payment_amount > ZERO else ZERO
 
     linked_rows = await db.execute(
         select(InvoicePayment, Invoice.budget_id)
@@ -128,7 +194,20 @@ async def reconcile_payment(
             remaining = target - current
             for invoice in await _open_invoices(db, clinic_id, budget_id, prefer_invoice_id):
                 _, balance_due = await compute_paid_summary(db, clinic_id, invoice.id)
-                take = min(remaining, balance_due)
+                if balance_due <= ZERO:
+                    continue
+                if refund_ratio >= 1:
+                    # Fully refunded payment: any gross amount nets to
+                    # zero, so there is no gross figure that funds any
+                    # part of balance_due — take whatever's left purely
+                    # to keep the gross objective/current bookkeeping
+                    # itself consistent.
+                    gross_needed = remaining
+                else:
+                    gross_needed = (balance_due / (Decimal("1") - refund_ratio)).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                take = min(remaining, gross_needed)
                 if take <= ZERO:
                     continue
                 db.add(
@@ -148,16 +227,49 @@ async def reconcile_payment(
 
         elif target < current:
             excess = current - target
+            # GitHub #186: a pending credit-note refund was reserved
+            # against THIS payment on the strength of its funding link
+            # to THIS original invoice (`settlement.py`'s own
+            # `previously_committed`/`funded` checks, at creation time).
+            # Shrinking or removing that link here — purely because the
+            # payment's budget allocations changed — would strand that
+            # reservation: at execution time nothing re-checks the link
+            # still exists, so the refund still executes against a
+            # payment that, per this reallocation, no longer funds the
+            # invoice it was reserved for. Release from whichever links
+            # have unreserved room first (still LIFO among those); only
+            # after every link is floored at its own reservation do we
+            # reject the reallocation outright, for however much excess
+            # still can't be released.
             for link in reversed(linked[budget_id]):  # LIFO
                 if excess <= ZERO:
                     break
+                reserved_floor = await db.scalar(
+                    select(func.coalesce(func.sum(CreditNoteSettlementPortion.amount), ZERO))
+                    .join(Invoice, Invoice.id == CreditNoteSettlementPortion.credit_note_id)
+                    .where(
+                        Invoice.credit_note_for_id == link.invoice_id,
+                        CreditNoteSettlementPortion.payment_id == payment_id,
+                        CreditNoteSettlementPortion.status == "pending",
+                    )
+                )
+                releasable = link.amount - reserved_floor
+                if releasable <= ZERO:
+                    continue
+                take = min(excess, releasable)
                 touched.add(link.invoice_id)
-                if link.amount <= excess:
-                    excess -= link.amount
+                if link.amount - take <= ZERO:
                     await db.delete(link)
                 else:
-                    link.amount -= excess
-                    excess = ZERO
+                    link.amount -= take
+                excess -= take
+
+            if excess > ZERO:
+                raise PaymentWorkflowError(
+                    f"Cannot release {excess} from payment {payment_id}'s budget {budget_id} "
+                    "allocation — the remaining invoice link(s) are floored by pending "
+                    "credit-note refunds reserved against them"
+                )
 
     if not touched:
         return

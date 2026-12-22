@@ -6,6 +6,8 @@ invoice, drafts included; voided and deleted ones are not.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import pytest
 from httpx import AsyncClient
 
@@ -56,7 +58,12 @@ async def test_second_full_credit_note_is_refused(
 
     r = await client.post(f"{B}/{inv['id']}/credit-note", json={"reason": "again"}, headers=h)
     assert r.status_code == 400
-    assert "creditable" in r.json()["message"]
+    # GitHub #180: the per-original-line credited-quantity cap now
+    # catches this before the older aggregate monetary cap
+    # (`assert_within_creditable`, "creditable") even gets a chance to
+    # — both reject correctly, but the per-line check is earlier and
+    # more precise about *why*.
+    assert "already has" in r.json()["message"] and "credited" in r.json()["message"]
 
 
 @pytest.mark.asyncio
@@ -118,3 +125,35 @@ async def test_issue_refuses_a_draft_grown_past_the_remaining_amount(
     assert r.status_code == 200, r.text
     r = await client.post(f"{B}/{grown['id']}/issue", json={}, headers=h)
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
+async def test_editing_a_credit_note_lines_price_is_rejected(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    """GitHub #181: a credit-note line is created with a negative price
+    (-100 on a 100 original). Flipping it to +20 through the generic
+    item-update path would make the cap compare -20 against the
+    original's 100, inflating how much allowance appears available to
+    OTHER credit notes against the same invoice. Price/discount edits
+    on a credit-note line must be rejected outright; the draft must
+    stay exactly as issued it."""
+    h = auth_headers
+    inv = await _issued_invoice(client, h, budget_clinic_setup)
+
+    r = await client.post(f"{B}/{inv['id']}/credit-note", json={"reason": "error"}, headers=h)
+    assert r.status_code == 201, r.text
+    credit_note_id = r.json()["data"]["id"]
+    credit_note = (await client.get(f"{B}/{credit_note_id}", headers=h)).json()["data"]
+    item_id = credit_note["items"][0]["id"]
+    assert Decimal(credit_note["items"][0]["unit_price"]) == Decimal("-100.00")
+
+    r = await client.put(
+        f"{B}/{credit_note_id}/items/{item_id}", json={"unit_price": "20.00"}, headers=h
+    )
+    assert r.status_code == 400, r.text
+
+    unchanged = (await client.get(f"{B}/{credit_note_id}", headers=h)).json()["data"]
+    assert Decimal(unchanged["items"][0]["unit_price"]) == Decimal("-100.00"), (
+        "a rejected price edit must leave the credit-note line exactly as it was"
+    )

@@ -18,7 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.payments.models import Payment
 from app.modules.payments.models import Refund as RefundModel
-from app.modules.payments.workflow import PaymentWorkflowError, refund_payment
+from app.modules.payments.workflow import (
+    PaymentWorkflowError,
+    refund_payment,
+    reserve_payment_amount,
+)
 
 from .models import CreditNoteSettlementPortion, Invoice, InvoicePayment
 from .service import compute_paid_summary
@@ -75,6 +79,20 @@ def _base_equivalent(
     return (amount_in_payment_currency / fx_rate_applied).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_UP
     )
+
+
+def _native_rounding_tolerance(payment: Payment) -> Decimal:
+    """GitHub #168: the maximum native-currency error the base↔native
+    round-trip (``_base_equivalent`` then ``_amount_in_payment_currency``)
+    can introduce — one base-currency "cent" (this module's own fixed
+    2-decimal convention for every base-currency figure) converted at
+    the payment's frozen rate. Zero for a payment already in the base
+    currency (``fx_rate_applied is None``), where no conversion — and so
+    no rounding error — exists at all.
+    """
+    if payment.fx_rate_applied is None:
+        return Decimal("0")
+    return Decimal("0.01") * payment.fx_rate_applied
 
 
 async def _load_payment(db: AsyncSession, clinic_id: UUID, payment_id: UUID) -> Payment:
@@ -151,7 +169,32 @@ async def create_settlement(
 
     # §5 cap 2: Σ refund/pending portions across every credit note of this
     # original invoice ≤ Σ actually collected on it.
-    total_collected, _ = await compute_paid_summary(db, clinic_id, original_invoice.id)
+    total_collected, current_balance_due = await compute_paid_summary(
+        db, clinic_id, original_invoice.id
+    )
+
+    # GitHub #173: a ``reduction`` portion lowers the original invoice's
+    # own open balance (never disburses cash — see
+    # ``build_reversal_settlement_portions``'s module docstring) but was
+    # never capped against that balance, only against the *credit note's
+    # own* value (which in turn is capped against the original's gross
+    # total by ``assert_within_creditable`` — a much looser bound that
+    # ignores how much of the original was already paid). A 100 invoice
+    # already paid 80 has only 20 of eligible unpaid headroom; a 50
+    # reduction passed the gross-total cap and left 100 − 80 − 50 = −30
+    # on the original with no refund or credit created for the excess.
+    # ``current_balance_due`` already nets out every previously executed
+    # reduction (``compute_paid_summary``'s own join), so a *new*
+    # reduction must not exceed what's left of it.
+    new_reduction_total = sum(
+        (Decimal(str(p["amount"])) for p in portions if p["settlement_type"] == "reduction"),
+        ZERO,
+    )
+    if new_reduction_total > current_balance_due:
+        raise CreditNoteSettlementError(
+            f"Reduction portions of {new_reduction_total} would exceed the "
+            f"{current_balance_due} still unpaid on invoice {original_invoice.id}"
+        )
     # GitHub #77 (DF-76): `total_collected` (compute_paid_summary) is
     # already refund-adjusted — it nets out every EXECUTED refund by
     # reading the real payments.Refund rows those create. Summing every
@@ -304,6 +347,13 @@ async def create_settlement(
                     clinic_id=clinic_id,
                     payment=payment,
                     amount=refund_amount,
+                    # GitHub #168: a safety net for any case the FIFO
+                    # allocator's own `drain_full_native_headroom` flag
+                    # doesn't cover (refund_amount not None here) — see
+                    # `refund_payment`'s own docstring.
+                    amount_tolerance=_native_rounding_tolerance(payment)
+                    if refund_amount is not None
+                    else Decimal("0"),
                     method=spec.get("method") or payment.method,
                     reason_code="credit_note",
                     reason_note=f"Credit note {credit_note.invoice_number or credit_note.id}",
@@ -312,6 +362,22 @@ async def create_settlement(
             except PaymentWorkflowError as exc:
                 raise CreditNoteSettlementError(str(exc)) from exc
             row.refund_id = refund.id
+        elif settlement_type == "pending":
+            # GitHub #182: reserve this amount against the payment's
+            # native balance now, at creation time — not just at
+            # eventual execution — so an ordinary direct refund made in
+            # the meantime can't consume headroom this commitment is
+            # counting on. See `reserve_payment_amount`'s own docstring.
+            payment = await _load_payment(db, clinic_id, payment_id)
+            try:
+                await reserve_payment_amount(
+                    db,
+                    clinic_id=clinic_id,
+                    payment=payment,
+                    amount=_amount_in_payment_currency(amount, payment),
+                )
+            except PaymentWorkflowError as exc:
+                raise CreditNoteSettlementError(str(exc)) from exc
         # 'reduction' and 'credit' need no further action here — their
         # consequence is read live elsewhere (compute_paid_summary,
         # PatientReceivableService), not written at settlement time.
@@ -372,6 +438,12 @@ async def execute_pending_settlement(
             clinic_id=clinic_id,
             payment=payment,
             amount=_amount_in_payment_currency(portion.amount, payment),
+            amount_tolerance=_native_rounding_tolerance(payment),
+            # GitHub #182: this exact amount was already reserved on the
+            # payment when the pending portion was created above — release
+            # it as part of this same locked call so it is never counted
+            # against itself (reserved once, spent once).
+            release_reservation=_amount_in_payment_currency(portion.amount, payment),
             method=method,
             reason_code="credit_note",
             reason_note=f"Credit note settlement {portion.id} (pending refund executed)",

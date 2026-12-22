@@ -40,16 +40,21 @@ function deferred<T>() {
 // composable's file path does not, since nothing in the compiled
 // output actually imports from that path (confirmed live:
 // `vi.mock` here threw `ReferenceError: useTreasury is not defined`).
-const statementMock = vi.fn()
-const listAccountsMock = vi.fn()
-vi.stubGlobal('useTreasury', () => ({
-  listAccounts: listAccountsMock,
-  createAccount: vi.fn(),
-  updateAccount: vi.fn(),
-  transfer: vi.fn(),
-  statement: statementMock,
-  correct: vi.fn()
+const { statementMock, listAccountsMock } = vi.hoisted(() => ({
+  statementMock: vi.fn(),
+  listAccountsMock: vi.fn()
 }))
+function stubUseTreasury() {
+  vi.stubGlobal('useTreasury', () => ({
+    listAccounts: listAccountsMock,
+    createAccount: vi.fn(),
+    updateAccount: vi.fn(),
+    transfer: vi.fn(),
+    statement: statementMock,
+    correct: vi.fn()
+  }))
+}
+stubUseTreasury()
 // Host-level composables resolve through Nuxt's `#imports` virtual module,
 // which `mockNuxtImport` patches directly (unlike the module-layer case
 // above, where the compiled call site points at a real file, not `#imports`).
@@ -58,9 +63,40 @@ mockNuxtImport('useOrgDateTime', () => () => ({ formatDateTime: (iso: string) =>
 mockNuxtImport('useCurrency', () => () => ({ format: (v: unknown) => String(v), symbol: () => '$' }))
 mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
 mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
+// Defense-in-depth (CI, 2026-12-22): this suite passes in isolation and in
+// every smaller combination tried locally, but failed intermittently inside
+// the full 99-file suite with a REAL network call reaching `useApi()`'s
+// $fetch — proof the `vi.stubGlobal('useTreasury', ...)` binding above was
+// not the active one for that run on some runs. Root cause not pinned down
+// with certainty (tried re-asserting the stub in `beforeEach`; that alone
+// did not resolve it on the next CI run either). Routing a mocked `useApi`
+// through the SAME `statementMock`/`listAccountsMock` spies means that even
+// if the real `useTreasury()` ever runs in place of the stub above, it
+// still calls through to these exact spies (via the real composable's own
+// `api.get()` calls) instead of ever reaching a real socket — every
+// assertion below observes the same calls either way, and a genuine escape
+// now fails loudly (`unexpected GET ...`) instead of timing out on a
+// network connection that was never going to succeed in a test environment.
+mockNuxtImport('useApi', () => () => ({
+  get: vi.fn(async (url: string) => {
+    if (url === '/api/v1/treasury/accounts') return { data: await listAccountsMock() }
+    const entries = url.match(/^\/api\/v1\/treasury\/accounts\/([^/]+)\/entries$/)
+    if (entries) return { data: await statementMock(entries[1]) }
+    throw new Error(`useApi fallback mock: unexpected GET ${url}`)
+  }),
+  post: vi.fn(),
+  patch: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+  raw: vi.fn()
+}))
 
 describe('treasury/index.vue account switching (GitHub #196)', () => {
   beforeEach(() => {
+    // Re-assert the global stub before every test too, not just once at
+    // file load — free, and closes one more possible failure mode even
+    // though it alone did not resolve the CI flake described above.
+    stubUseTreasury()
     statementMock.mockReset()
     listAccountsMock.mockReset()
     listAccountsMock.mockResolvedValue([account('A', 'Caja A'), account('B', 'Caja B')])

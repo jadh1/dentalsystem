@@ -35,6 +35,15 @@
   across modules, the no-linked-budget no-op, and an ADR-0019 transactional-rollback proof
   (a forced handler failure leaves zero items on either side of the plan↔budget boundary).
 
+- fix(GitHub #177): `BudgetItemService.update_item` unconditionally recalculated a line's
+  tax under today's taxation flag on *any* field change, including `display_order` alone —
+  reordering a line after an organization tax switch silently changed its stored total with no
+  price input changed. Now skips recalculation entirely unless the payload actually touches a
+  price-affecting field (`unit_price`, `quantity`, `discount_type`, `discount_value`,
+  `vat_type_id`). Same fix, same shape, as billing's identical `InvoiceItemService.update_item`
+  gap. Test: `tests/test_taxation_enforcement.py::test_reordering_a_budget_item_after_a_tax_
+  switch_does_not_reprice_it`.
+
 - fix(GitHub #26, DF-25/AUD-090): `send_budget_reminders`' automated 7d/14d cron gated
   eligibility on a rolling 5-day cooldown against a single `last_reminder_sent_at` timestamp,
   with no record of which milestone had actually been delivered. A budget reminded on day 7

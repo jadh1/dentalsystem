@@ -388,3 +388,73 @@ async def test_split_payment_leaves_the_on_account_share_free_even_after_a_budge
         "the on-account 40 must stay free -- the 60 invoice link came from the budget "
         "allocation on this same payment, not from the on-account one"
     )
+
+
+@pytest.mark.asyncio
+async def test_partially_refunded_advance_fully_funds_a_smaller_invoice_in_one_pass(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #190: 150 collected on account reserved for a budget, 60
+    refunded (net 90 available), then a 90 invoice is issued for that
+    budget. Expected: the invoice is fully paid (0 due) -- there is
+    exactly enough real net money. Before the fix, capping the new
+    gross link directly at the net balance_due (90) applied the
+    refund ratio a second time at read time: paid=90-60*(90/150)=54,
+    due=36, even though 90 of real net money exists.
+    """
+    budget = await _budget(db_session, test_clinic, test_patient, "90.00")
+    payment = await _pay(
+        client,
+        auth_headers,
+        test_patient.id,
+        [
+            {
+                "target_type": "on_account",
+                "amount": "150.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
+    )
+    refund = await client.post(
+        f"/api/v1/payments/{payment['id']}/refunds",
+        json={"amount": "60.00", "method": "cash", "reason_code": "overpaid"},
+        headers=auth_headers,
+    )
+    assert refund.status_code == 201, refund.text
+
+    inv = await _draft_invoice(db_session, test_clinic, test_patient, "90.00", budget)
+    await _issue(client, auth_headers, inv.id)
+
+    invj = (await client.get(f"/api/v1/billing/invoices/{inv.id}", headers=auth_headers)).json()[
+        "data"
+    ]
+    assert invj["status"] == "paid", invj
+    assert Decimal(str(invj["total_paid"])) == Decimal("90.00")
+    assert Decimal(str(invj["balance_due"])) == Decimal("0.00")
+
+    # Idempotency: a second reconciliation of the same payment, no new
+    # cash, must be a genuine no-op -- not a second, further-wrong link.
+    from app.modules.billing.payment_bridge import reconcile_payment
+
+    inv_id = inv.id  # read before expire_all (async greenlet gotcha, see #378)
+    await reconcile_payment(
+        db_session,
+        clinic_id=test_clinic.id,
+        payment_id=payment["id"],
+        actor_id=await _user_id(db_session),
+    )
+    await db_session.commit()
+
+    db_session.expire_all()
+    invj_after = (
+        await client.get(f"/api/v1/billing/invoices/{inv_id}", headers=auth_headers)
+    ).json()["data"]
+    assert invj_after["status"] == "paid"
+    assert Decimal(str(invj_after["total_paid"])) == Decimal("90.00"), (
+        "a repeat reconciliation with no new cash must not add another, further-wrong link"
+    )
+    assert Decimal(str(invj_after["balance_due"])) == Decimal("0.00")

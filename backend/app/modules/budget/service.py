@@ -225,6 +225,16 @@ class BudgetItemService:
         columns — ``None`` on a NOT NULL field (quantity, unit_price,
         display_order) is ignored rather than turned into a DB error.
         """
+        # GitHub #177: a metadata-only edit (display_order, notes) must
+        # never re-price the line under today's tax/discount policy —
+        # only an edit that actually touches a price-affecting field
+        # does. Checked against the raw payload before any mutation, so
+        # a reorder-only PUT leaves every stored amount untouched.
+        price_affecting = bool(
+            {"unit_price", "quantity", "discount_type", "discount_value", "vat_type_id"}
+            & data.keys()
+        )
+
         for key, value in data.items():
             if not hasattr(item, key):
                 continue
@@ -232,9 +242,10 @@ class BudgetItemService:
                 continue
             setattr(item, key, value)
 
-        # Recalculate line totals
-        taxation_enabled = await taxation_enabled_for_clinic(db, item.clinic_id)
-        BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
+        if price_affecting:
+            # Recalculate line totals
+            taxation_enabled = await taxation_enabled_for_clinic(db, item.clinic_id)
+            BudgetItemService._calculate_line_totals(item, taxation_enabled=taxation_enabled)
 
         await db.flush()
 
@@ -275,12 +286,6 @@ class BudgetItemService:
         reasoning, as billing's identical InvoiceService
         .calculate_item_totals.
         """
-        if item.discount_type == "percentage" and item.discount_value is not None:
-            if not (Decimal("0") <= item.discount_value <= Decimal("100")):
-                raise ValueError(
-                    f"A percentage discount must be between 0 and 100; got {item.discount_value}"
-                )
-
         # Line subtotal = unit_price * quantity
         item.line_subtotal = item.unit_price * item.quantity
 
@@ -288,6 +293,17 @@ class BudgetItemService:
         item.line_discount = Decimal("0.00")
         if item.discount_value and item.discount_type:
             if item.discount_type == "percentage":
+                # GitHub #166 (QA04-DISC-01): a percentage discount above
+                # 100% was never rejected here — only billing's matching
+                # `InvoiceService.calculate_item_totals` had this check,
+                # not this budget-side twin. A discount_value of 125 on a
+                # 100 line produced line_discount=125, a negative taxable
+                # amount, negative tax and a negative total.
+                if not (Decimal("0") <= item.discount_value <= Decimal("100")):
+                    raise ValueError(
+                        "A percentage discount must be between 0 and 100; got "
+                        f"{item.discount_value}"
+                    )
                 item.line_discount = item.line_subtotal * (item.discount_value / Decimal("100"))
             else:  # absolute
                 item.line_discount = min(item.discount_value, item.line_subtotal)

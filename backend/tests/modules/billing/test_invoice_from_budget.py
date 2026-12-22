@@ -73,6 +73,107 @@ async def test_absolute_line_discount_prorated_on_partial_invoicing(
 
 
 @pytest.mark.asyncio
+async def test_duplicate_budget_item_id_in_one_batch_is_rejected(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    """GitHub #170: a budget item with 1 unit remaining, requested twice
+    (1 each) in the SAME create-from-budget request, must be rejected
+    outright -- not silently accepted as 2 units against a 1-unit cap."""
+    budget_id, item_id = await accepted_budget(client, auth_headers, budget_clinic_setup)
+    r = await client.post(
+        f"/api/v1/billing/invoices/from-budget/{budget_id}",
+        json={"items": [{"budget_item_id": item_id, "quantity": 1}] * 2},
+        headers=auth_headers,
+    )
+    assert r.status_code == 400, r.text
+
+
+@pytest.mark.asyncio
+async def test_shrinking_a_budget_linked_quantity_re_derives_the_discount_not_the_stale_amount(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    """GitHub #179: quote 3 units @100 with a 30 fixed discount
+    (accepted total 270, independently verified: 300 - 30 = 270). Draft
+    all 3 into one invoice, then edit its quantity down to 1 alone --
+    the discount must shrink to its own 1-unit share (10, not the
+    stale full 30). Invoicing the freed 2 units afterward must then
+    reconcile to the exact remaining discount (20), so the combined
+    total across both invoices is exactly 270 -- not 250 (30 kept on
+    the 1-unit invoice, an independent 20 on the 2-unit one is correct;
+    30 + 30 = 60 claimed against only a 3-unit, 30-discount quote would
+    be the regression)."""
+    budget_id, item_id = await accepted_budget(
+        client,
+        auth_headers,
+        budget_clinic_setup,
+        quantity=3,
+        line_discount={"discount_type": "absolute", "discount_value": 30},
+    )
+    first = await invoice_from_budget(client, auth_headers, budget_id, item_id, quantity=3)
+    assert Decimal(first["items"][0]["discount_value"]) == Decimal("30.00")
+    assert Decimal(first["total"]) == Decimal("270.00")
+
+    r = await client.put(
+        f"/api/v1/billing/invoices/{first['id']}/items/{first['items'][0]['id']}",
+        json={"quantity": 1},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    edited = r.json()["data"]
+    assert Decimal(edited["discount_value"]) == Decimal("10.00"), (
+        "shrinking to 1 of 3 units must re-derive the discount to its own 1-unit share (10), "
+        "not leave it at the stale full-quantity 30"
+    )
+    first_after = (
+        await client.get(f"/api/v1/billing/invoices/{first['id']}", headers=auth_headers)
+    ).json()["data"]
+    assert Decimal(first_after["total"]) == Decimal("90.00")
+
+    second = await invoice_from_budget(client, auth_headers, budget_id, item_id, quantity=2)
+    assert Decimal(second["items"][0]["discount_value"]) == Decimal("20.00")
+    assert Decimal(second["total"]) == Decimal("180.00")
+
+    combined = Decimal(first_after["total"]) + Decimal(second["total"])
+    assert combined == Decimal("270.00"), (
+        f"combined total {combined} must equal the quote's own accepted total 270.00 -- "
+        "the pre-fix bug left the first invoice's discount stale at 30 (total 70) while the "
+        "second still independently computed its own fresh 20, combining to 70 + 180 = 250"
+    )
+
+
+@pytest.mark.asyncio
+async def test_three_single_unit_invoices_of_an_uneven_discount_sum_to_the_exact_quote_total(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    """GitHub #178: 3 units @ 100 with a 1.00 fixed discount (accepted
+    total 299.00, independently verified: 3*100 - 1.00 = 299.00). Three
+    separate single-unit invoices must still sum to exactly 299.00 —
+    not 299.01 (0.33 x 3, a cent short of the real 1.00 discount) and
+    not 299.02 (0.34 x 3, a cent over)."""
+    budget_id, item_id = await accepted_budget(
+        client,
+        auth_headers,
+        budget_clinic_setup,
+        quantity=3,
+        line_discount={"discount_type": "absolute", "discount_value": 1},
+    )
+
+    totals = []
+    discounts = []
+    for _ in range(3):
+        inv = await invoice_from_budget(client, auth_headers, budget_id, item_id, quantity=1)
+        totals.append(Decimal(inv["total"]))
+        discounts.append(Decimal(inv["items"][0]["discount_value"]))
+
+    assert sum(discounts, Decimal("0")) == Decimal("1.00"), (
+        f"discounts {discounts} must sum to exactly 1.00, the quote's own fixed discount"
+    )
+    assert sum(totals, Decimal("0")) == Decimal("299.00"), (
+        f"totals {totals} must sum to exactly 299.00 (3 x 100 - 1.00)"
+    )
+
+
+@pytest.mark.asyncio
 async def test_absolute_global_discount_is_prorated_and_never_negative(
     client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
 ) -> None:
