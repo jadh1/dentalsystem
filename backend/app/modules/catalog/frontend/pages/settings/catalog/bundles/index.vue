@@ -40,7 +40,7 @@ const isCreateMode = computed(() => !editingBundle.value)
 const bundleName = ref('')
 const bundlePrice = ref(0)
 const members = ref<MemberRow[]>([])
-const pickedItemId = ref<string | null>(null)
+const pickedItemId = ref<string | undefined>(undefined)
 
 const pickerOptions = computed(() =>
   catalog.items.value.map(item => ({
@@ -79,7 +79,7 @@ function addPickedMember() {
       quantity: 1
     })
   }
-  pickedItemId.value = null
+  pickedItemId.value = undefined
 }
 
 function removeMember(idx: number) {
@@ -91,7 +91,7 @@ function openCreateModal() {
   bundleName.value = ''
   bundlePrice.value = 0
   members.value = []
-  pickedItemId.value = null
+  pickedItemId.value = undefined
   showFormModal.value = true
 }
 
@@ -106,7 +106,7 @@ function openEditModal(bundle: TreatmentBundle) {
     unit_price: Number(m.catalog_item.default_price) || 0,
     quantity: m.quantity
   }))
-  pickedItemId.value = null
+  pickedItemId.value = undefined
   showFormModal.value = true
 }
 

@@ -28,7 +28,7 @@ const {
   fetchBundles
 } = useCatalogBundles()
 
-const selectedBundleId = ref<string | null>(null)
+const selectedBundleId = ref<string | undefined>(undefined)
 
 const selectedBundle = computed(() =>
   activeBundles.value.find(b => b.id === selectedBundleId.value) ?? null
@@ -43,7 +43,7 @@ const bundleOptions = computed(() =>
 
 watch(() => props.open, (isOpen) => {
   if (isOpen) {
-    selectedBundleId.value = null
+    selectedBundleId.value = undefined
     fetchBundles()
   }
 })
