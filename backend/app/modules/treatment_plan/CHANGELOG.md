@@ -16,6 +16,12 @@
   (`test_treatment_plan_bundles.py`); full regression (`test_treatment_plan.py` +
   `test_treatment_reversal.py` + `test_treatment_plan_bundles.py` +
   `test_treatment_plan_create_professional.py`): 73 passed.
+- feat(GitHub #50, DF-49 · B10, frontend): "Add bundle" entry point in `PlanDetailView.vue`,
+  alongside the existing SA-6 "Add from catalog" bulk-add button — `modals/AddBundleModal.vue`
+  lists the clinic's active bundles (`useCatalogBundles`), previews members + live savings, and
+  calls a new `useTreatmentPlans().addBundle()` against the existing
+  `POST /treatment-plans/{id}/items/bundle` endpoint. E2E coverage:
+  `tests/e2e/budget-treatment-plan-add-bundle.spec.ts`.
 
 - fix(GitHub #29, DF-28 · B34-TX): `_finalize_item`'s publish of
   `EventType.TREATMENT_PLAN_TREATMENT_COMPLETED` now passes `db=db` — notifications'

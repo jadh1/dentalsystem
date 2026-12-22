@@ -1040,6 +1040,7 @@
       },
       "removeItemConfirm": "إزالة {name} من هذه الخطة؟ لا يمكن التراجع عن هذا الإجراء.",
       "addFromCatalog": "إضافة من الكتالوج",
+      "addBundle": "إضافة باقة",
       "addSelected": "إضافة {count} محدد"
     },
     "tooth": "السن"
@@ -1993,7 +1994,8 @@
     "default": "افتراضي",
     "download": "تنزيل",
     "remove": "إزالة",
-    "discardChanges": "هل تريد تجاهل مسودة الفاتورة هذه؟"
+    "discardChanges": "هل تريد تجاهل مسودة الفاتورة هذه؟",
+    "export": "تصدير"
   },
   "cabinet": {
     "toast": {
@@ -2339,6 +2341,7 @@
     "items": {
       "title": "العلاجات",
       "add": "إضافة علاج",
+      "addBundle": "إضافة باقة",
       "addSelected": "إضافة {count} علاج | إضافة {count} علاجًا",
       "remove": "إزالة العلاج",
       "empty": "لا توجد علاجات في هذه الخطة",
@@ -3911,5 +3914,57 @@
     "donut": {
       "ariaLabel": "رسم دائري، {count} قطاعًا"
     }
+  },
+  "catalogBundles": {
+    "title": "باقات العلاج",
+    "description": "اجمع عدة عناصر من الكتالوج بسعر واحد.",
+    "new": "باقة جديدة",
+    "edit": "تعديل الباقة",
+    "delete": "حذف الباقة",
+    "deleteConfirm": "حذف الباقة",
+    "noItems": "لا توجد باقات علاج بعد.",
+    "noMembers": "أضف عنصرًا واحدًا على الأقل من الكتالوج إلى هذه الباقة.",
+    "name": "اسم الباقة",
+    "namePlaceholder": "مثال: باقة تجميل الابتسامة",
+    "price": "سعر الباقة",
+    "members": "العناصر المضمّنة",
+    "addMemberPlaceholder": "ابحث عن عناصر الكتالوج…",
+    "each": "للوحدة",
+    "quantity": "الكمية",
+    "membersTotal": "إجمالي العناصر",
+    "savings": "وفّر {amount}",
+    "priceExceedsMembers": "لا يمكن أن يتجاوز سعر الباقة إجمالي العناصر",
+    "memberCount": "{count} عناصر",
+    "created": "تم إنشاء الباقة",
+    "updated": "تم تحديث الباقة",
+    "deleted": "تم حذف الباقة",
+    "createError": "تعذّر إنشاء الباقة",
+    "updateError": "تعذّر تحديث الباقة",
+    "deleteError": "تعذّر حذف الباقة",
+    "loadError": "تعذّر تحميل الباقات",
+    "deleteConflict": "لا يمكن حذف هذه الباقة الآن"
+  },
+  "catalogImport": {
+    "title": "استيراد / تصدير",
+    "description": "صدّر الكتالوج وعدّل الأسعار في جدول بيانات ثم أعد استيراده.",
+    "exportCsv": "تصدير CSV",
+    "exportXlsx": "تصدير Excel",
+    "uploadTitle": "إعادة الاستيراد",
+    "uploadHelp": "ارفع ملف CSV أو Excel المعدّل لتحديث الكتالوج بشكل جماعي.",
+    "chooseFile": "اختر ملفًا",
+    "check": "التحقق من الملف",
+    "commit": "تطبيق التغييرات",
+    "total": "الصفوف",
+    "toCreate": "عناصر جديدة",
+    "toUpdate": "عناصر للتحديث",
+    "created": "تم الإنشاء",
+    "updated": "تم التحديث",
+    "errorsFound": "أخطاء في الصفوف",
+    "noErrors": "لم يتم العثور على أخطاء — جاهز للتطبيق.",
+    "importSuccess": "اكتمل استيراد الكتالوج",
+    "importFailed": "تعذّر استيراد الملف",
+    "historyTitle": "سجل الاستيراد",
+    "noHistory": "لا توجد عمليات استيراد بعد.",
+    "row": "الصف"
   }
 }

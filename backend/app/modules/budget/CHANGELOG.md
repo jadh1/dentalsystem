@@ -18,6 +18,13 @@
   verbatim. New tests: `test_budget_bundles.py` (5) + `test_budget_bundle_pricing.py` (6, pure
   discount-math unit tests including the hand-computed "1.00 discount across three can lose a
   cent" conservation case).
+- feat(GitHub #50, DF-49 · B10, frontend): "Add bundle" entry point in the budget editor
+  (`budgets/[id].vue`, next to the existing "Add treatment" button, gated identically on
+  `canEdit`/`budget.write`/no linked plan) — `BudgetAddBundleModal.vue` lists the clinic's
+  active bundles (`useCatalogBundles`, already auto-imported cross-layer), previews members +
+  live savings, and calls a new `useBudgets().addBundle()` against the existing
+  `POST /budgets/{id}/bundle-items` endpoint. E2E coverage:
+  `tests/e2e/budget-treatment-plan-add-bundle.spec.ts`.
 
 - feat(GitHub #50, DF-49 · B10, continued): new `_on_bundle_added_to_plan` handler for
   `treatment_plan.bundle_added` distributes a plan-added bundle's discount across the budget

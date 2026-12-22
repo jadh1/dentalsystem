@@ -1040,6 +1040,7 @@
       },
       "removeItemConfirm": "Remove {name} from this plan? This cannot be undone.",
       "addFromCatalog": "Add from catalog",
+      "addBundle": "Add bundle",
       "addSelected": "Add {count} selected"
     },
     "tooth": "Tooth"
@@ -1993,7 +1994,8 @@
     "download": "Download",
     "remove": "Remove",
     "default": "Default",
-    "discardChanges": "Discard this draft invoice?"
+    "discardChanges": "Discard this draft invoice?",
+    "export": "Export"
   },
   "cabinet": {
     "toast": {
@@ -2339,6 +2341,7 @@
     "items": {
       "title": "Treatments",
       "add": "Add treatment",
+      "addBundle": "Add bundle",
       "addSelected": "Add {count} treatment | Add {count} treatments",
       "remove": "Remove treatment",
       "empty": "No treatments in this plan",
@@ -3911,5 +3914,57 @@
     "donut": {
       "ariaLabel": "Donut chart, {count} segments"
     }
+  },
+  "catalogBundles": {
+    "title": "Treatment bundles",
+    "description": "Package several catalog items together at one price.",
+    "new": "New bundle",
+    "edit": "Edit bundle",
+    "delete": "Delete bundle",
+    "deleteConfirm": "Delete the bundle",
+    "noItems": "No treatment bundles yet.",
+    "noMembers": "Add at least one catalog item to this bundle.",
+    "name": "Bundle name",
+    "namePlaceholder": "e.g. Smile makeover package",
+    "price": "Bundle price",
+    "members": "Members",
+    "addMemberPlaceholder": "Search catalog items…",
+    "each": "each",
+    "quantity": "Qty",
+    "membersTotal": "Members total",
+    "savings": "Save {amount}",
+    "priceExceedsMembers": "Bundle price cannot exceed the members' total",
+    "memberCount": "{count} items",
+    "created": "Bundle created",
+    "updated": "Bundle updated",
+    "deleted": "Bundle deleted",
+    "createError": "Could not create the bundle",
+    "updateError": "Could not update the bundle",
+    "deleteError": "Could not delete the bundle",
+    "loadError": "Could not load bundles",
+    "deleteConflict": "Cannot delete this bundle right now"
+  },
+  "catalogImport": {
+    "title": "Import / export",
+    "description": "Export the catalog, edit prices in a spreadsheet, and reimport.",
+    "exportCsv": "Export CSV",
+    "exportXlsx": "Export Excel",
+    "uploadTitle": "Reimport",
+    "uploadHelp": "Upload the edited CSV or Excel file to update your catalog in bulk.",
+    "chooseFile": "Choose file",
+    "check": "Check file",
+    "commit": "Apply changes",
+    "total": "Rows",
+    "toCreate": "New items",
+    "toUpdate": "Items to update",
+    "created": "Created",
+    "updated": "Updated",
+    "errorsFound": "Row errors",
+    "noErrors": "No errors found — ready to apply.",
+    "importSuccess": "Catalog import completed",
+    "importFailed": "Could not import the file",
+    "historyTitle": "Import history",
+    "noHistory": "No imports yet.",
+    "row": "Row"
   }
 }
