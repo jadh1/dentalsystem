@@ -39,6 +39,13 @@ const presetOptions = computed(() =>
 const selectedPreset = ref('previousMonth')
 const dateFrom = ref('')
 const dateTo = ref('')
+// GitHub #199: "invoice" (default) keeps the existing issuance-cohort
+// behavior; "transaction" reports a real cash period instead.
+const periodBasis = ref<'invoice' | 'transaction'>('invoice')
+const periodBasisOptions = computed(() => [
+  { value: 'invoice' as const, label: t('accountingExport.periodBasis.invoice') },
+  { value: 'transaction' as const, label: t('accountingExport.periodBasis.transaction') }
+])
 // DatePicker's v-model is `string | null`; these refs stay plain `string`
 // (matching `range.value.from || undefined` below) so this bridge is the
 // only place that touches the nullable shape.
@@ -76,7 +83,11 @@ let previewRequestId = 0
 const currentFilters = computed<ExportFilters | null>(() => {
   const r = range.value
   if (isCustom.value && (!r.from || !r.to)) return null
-  return { date_from: r.from || undefined, date_to: r.to || undefined }
+  return {
+    date_from: r.from || undefined,
+    date_to: r.to || undefined,
+    period_basis: periodBasis.value
+  }
 })
 
 const canRunPreview = computed(() => currentFilters.value !== null)
@@ -89,6 +100,7 @@ const canDownload = computed(() => {
   return (
     previewFilters.value.date_from === currentFilters.value.date_from
     && previewFilters.value.date_to === currentFilters.value.date_to
+    && previewFilters.value.period_basis === currentFilters.value.period_basis
   )
 })
 
@@ -100,7 +112,7 @@ const canDownload = computed(() => {
 // arrival (no *new* request had started yet to bump the counter) and
 // silently repopulate `preview`/`previewFilters` with data for a range the
 // user already moved away from.
-watch([selectedPreset, dateFrom, dateTo], () => {
+watch([selectedPreset, dateFrom, dateTo, periodBasis], () => {
   previewRequestId++
   preview.value = null
   previewFilters.value = null
@@ -176,6 +188,16 @@ const invoiceCols = ['numero', 'fecha_emision', 'cliente', 'nif', 'base', 'cuota
             <DatePicker v-model="dateToModel" />
           </UFormField>
         </template>
+        <UFormField
+          :label="t('accountingExport.periodBasis.label')"
+          class="w-full sm:w-auto"
+        >
+          <USelect
+            v-model="periodBasis"
+            :items="periodBasisOptions"
+            class="w-full sm:w-48"
+          />
+        </UFormField>
         <div class="flex gap-2 w-full sm:w-auto sm:ms-auto">
           <UButton
             icon="i-lucide-eye"

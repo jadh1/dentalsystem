@@ -4,6 +4,11 @@ export interface ExportFilters {
   date_from?: string
   date_to?: string
   status?: string[]
+  // GitHub #199: "invoice" (default) is an issuance cohort — every
+  // invoice issued in the window, regardless of when paid/refunded.
+  // "transaction" is a real cash-period report — every payment/refund
+  // whose own date falls in the window, regardless of issue date.
+  period_basis?: 'invoice' | 'transaction'
 }
 
 export interface ExportPreview {
@@ -20,6 +25,7 @@ function qs(filters: ExportFilters, extra: Record<string, string> = {}): string 
   const p = new URLSearchParams()
   if (filters.date_from) p.append('date_from', filters.date_from)
   if (filters.date_to) p.append('date_to', filters.date_to)
+  if (filters.period_basis) p.append('period_basis', filters.period_basis)
   for (const s of filters.status ?? []) p.append('status', s)
   for (const [k, v] of Object.entries(extra)) p.append(k, v)
   return p.toString()

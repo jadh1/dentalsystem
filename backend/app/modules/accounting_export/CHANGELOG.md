@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- feat(GitHub #199): export is invoice-issuance-cohort only — a January invoice paid in
+  February and refunded in March only ever appeared when January was queried, and querying
+  February or March omitted those cash events entirely, which could silently reopen a
+  previously-closed accounting period for the accountant. New `period_basis` param (`"invoice"`
+  default, unchanged; `"transaction"`) on `/preview` and `/run` — both endpoints share the exact
+  same `AccountingExportService.fetch`/`payment_rows` code path, so they can never disagree.
+  `InvoiceService.list_for_export(period_basis="transaction")` widens the candidate invoice set
+  to "has a payment or refund whose own date falls in the window" (a coarse UTC prefilter, one
+  day wider on each side); `payment_rows` then filters each *row* (the allocation row by
+  `payment_date`, a refund correction row by clinic-local `refunded_at`) to the exact window —
+  the underlying cumulative refund allocation (#198) still runs over every link regardless of
+  mode, so a transaction-period export agrees cent-for-cent with an invoice-cohort one on how
+  much any single link was ever allocated. Frontend gained a "Period basis" selector. Tests:
+  `tests/modules/accounting_export/test_export.py` (found by payment_date not issue_date,
+  payment/refund rows split by their own date across three period queries, and an explicit
+  regression guard that invoice-cohort mode is completely unchanged).
 - fix(GitHub #198): repeated partial refunds on the same payment could drift a cent onto the
   wrong link — `_allocate_minor_units` allocated each refund's own amount *independently*, so a
   string of small refunds on equal-weight links kept handing the single residual cent to the

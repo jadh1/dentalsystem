@@ -17,6 +17,7 @@ import io
 import zipfile
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -188,14 +189,24 @@ class AccountingExportService:
         date_from: date | None,
         date_to: date | None,
         statuses: list[str] | None,
+        period_basis: Literal["invoice", "transaction"] = "invoice",
     ) -> list:
-        """Issued invoices with items + allocated payments eager-loaded."""
+        """Issued invoices with items + allocated payments eager-loaded.
+
+        GitHub #199: ``period_basis`` is forwarded unchanged to
+        ``InvoiceService.list_for_export`` — see that function's own
+        docstring for the invoice-cohort vs. transaction-period
+        distinction. ``payment_rows`` below does the precise,
+        clinic-local-day row filtering for transaction mode; this call
+        only decides which invoices are even candidates.
+        """
         return await InvoiceService.list_for_export(
             db,
             clinic_id,
             date_from=date_from,
             date_to=date_to,
             statuses=statuses,
+            period_basis=period_basis,
         )
 
     @staticmethod
@@ -220,7 +231,14 @@ class AccountingExportService:
         return rows
 
     @staticmethod
-    async def payment_rows(db: AsyncSession, clinic_id: UUID, invoices: list) -> list[dict]:
+    async def payment_rows(
+        db: AsyncSession,
+        clinic_id: UUID,
+        invoices: list,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        period_basis: Literal["invoice", "transaction"] = "invoice",
+    ) -> list[dict]:
         """One row per invoice↔payment allocation (off-books safe), plus
         one signed correction row per refund that actually affects an
         exported invoice (GitHub #19, DF-18 · FIN-04).
@@ -250,6 +268,15 @@ class AccountingExportService:
         *other* invoices a particular export's date/status filter
         happened to include; filtering only decides which rows get
         printed, never how much any one of them is allocated.
+
+        GitHub #199: ``period_basis="transaction"`` filters each row by
+        its *own* date — ``payment_date`` for the allocation row,
+        clinic-local ``refunded_at`` for a refund correction — rather
+        than by the invoice's issue date. The allocation itself (the
+        block above) is computed over every link regardless of mode;
+        only whether a given row is *printed* changes, so a transaction-
+        period export still agrees cent-for-cent with an invoice-cohort
+        one on how much any single link was ever allocated.
         """
         rows: list[dict] = []
         # GitHub #164: a refund correction row used to date itself from
@@ -257,6 +284,18 @@ class AccountingExportService:
         # UTC+00:00, a refund made near local midnight landed on the
         # wrong accounting day.
         zone = await clinic_zone_for(db, clinic_id)
+
+        def _in_window(d: date | None) -> bool:
+            if period_basis != "transaction":
+                return True
+            if d is None:
+                return False
+            if date_from and d < date_from:
+                return False
+            if date_to and d > date_to:
+                return False
+            return True
+
         payment_ids = {ip.payment_id for inv in invoices for ip in inv.invoice_payments}
         all_links = await InvoiceService.list_all_invoice_payment_links_for_payments(
             db, clinic_id, list(payment_ids)
@@ -273,15 +312,18 @@ class AccountingExportService:
         for inv in invoices:
             for ip in inv.invoice_payments:
                 p = ip.payment
-                rows.append(
-                    {
-                        "fecha_pago": p.payment_date.isoformat() if p and p.payment_date else "",
-                        "factura": inv.invoice_number or "",
-                        "importe": ip.amount,
-                        "metodo": p.method if p else "",
-                        "referencia": (p.reference if p else "") or "",
-                    }
-                )
+                if _in_window(p.payment_date if p else None):
+                    rows.append(
+                        {
+                            "fecha_pago": p.payment_date.isoformat()
+                            if p and p.payment_date
+                            else "",
+                            "factura": inv.invoice_number or "",
+                            "importe": ip.amount,
+                            "metodo": p.method if p else "",
+                            "referencia": (p.reference if p else "") or "",
+                        }
+                    )
                 if p is None or not p.amount or not getattr(p, "refunds", None):
                     continue
 
@@ -304,11 +346,14 @@ class AccountingExportService:
                     )
                     if share <= 0:
                         continue
+                    refund_local_date = (
+                        refund.refunded_at.astimezone(zone).date() if refund.refunded_at else None
+                    )
+                    if not _in_window(refund_local_date):
+                        continue
                     rows.append(
                         {
-                            "fecha_pago": refund.refunded_at.astimezone(zone).date().isoformat()
-                            if refund.refunded_at
-                            else "",
+                            "fecha_pago": refund_local_date.isoformat() if refund_local_date else "",
                             "factura": inv.invoice_number or "",
                             "importe": -share,
                             "metodo": refund.method,
@@ -327,10 +372,18 @@ class AccountingExportService:
 
     @staticmethod
     async def build_zip(
-        db: AsyncSession, clinic_id: UUID, invoices: list, separator: str = ","
+        db: AsyncSession,
+        clinic_id: UUID,
+        invoices: list,
+        separator: str = ",",
+        date_from: date | None = None,
+        date_to: date | None = None,
+        period_basis: Literal["invoice", "transaction"] = "invoice",
     ) -> bytes:
         inv_csv = to_csv(AccountingExportService.invoice_rows(invoices), INVOICE_HEADERS, separator)
-        pay_rows = await AccountingExportService.payment_rows(db, clinic_id, invoices)
+        pay_rows = await AccountingExportService.payment_rows(
+            db, clinic_id, invoices, date_from, date_to, period_basis
+        )
         pay_csv = to_csv(pay_rows, PAYMENT_HEADERS, separator)
         return to_zip({"facturas.csv": inv_csv, "cobros.csv": pay_csv})
 

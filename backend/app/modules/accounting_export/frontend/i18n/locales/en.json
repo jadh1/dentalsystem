@@ -38,6 +38,11 @@
       "cuota_iva": "VAT",
       "total": "Total",
       "estado": "Status"
+    },
+    "periodBasis": {
+      "label": "Period basis",
+      "invoice": "Invoice cohort (by issue date)",
+      "transaction": "Cash period (by payment/refund date)"
     }
   }
 }

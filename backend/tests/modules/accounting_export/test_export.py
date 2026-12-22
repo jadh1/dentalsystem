@@ -39,6 +39,7 @@ async def _invoice(
     number: str,
     status: str = "issued",
     rates: list[float] = (21.0,),
+    issue_date_: date = date(2026, 5, 15),
 ) -> Invoice:
     inv = Invoice(
         id=uuid4(),
@@ -47,7 +48,7 @@ async def _invoice(
         invoice_number=number,
         sequential_number=sum(ord(c) for c in number),
         status=status,
-        issue_date=date(2026, 5, 15),
+        issue_date=issue_date_,
         billing_name="Acme SL",
         billing_tax_id="B12345678",
         subtotal=Decimal("100.00"),
@@ -131,7 +132,13 @@ async def _me(client: AsyncClient, headers: dict) -> str:
 
 
 async def _payment_with_links(
-    db, clinic_id, patient_id, user_id, payment_amount: Decimal, links: list[tuple]
+    db,
+    clinic_id,
+    patient_id,
+    user_id,
+    payment_amount: Decimal,
+    links: list[tuple],
+    payment_date_: date = date(2026, 5, 16),
 ) -> Payment:
     """A payment with one or more ``InvoicePayment`` links, amounts
     given explicitly rather than inferred — needed for #103's
@@ -145,7 +152,7 @@ async def _payment_with_links(
         currency="EUR",
         base_currency_equivalent=payment_amount,
         method="card",
-        payment_date=date(2026, 5, 16),
+        payment_date=payment_date_,
         recorded_by=user_id,
     )
     db.add(payment)
@@ -804,6 +811,166 @@ async def test_invoice_correction_is_stable_across_a_filtered_export(
             "a filtered-out sibling invoice must never change another invoice's own "
             "already-allocated correction"
         )
+
+
+# --------------------------------------------------------------- GitHub #199
+# "transaction" period_basis must report a real cash period (by
+# payment_date / clinic-local refunded_at), not an invoice-issuance
+# cohort — a January invoice paid in February and refunded in March must
+# show up under February and March queries, not just January.
+
+
+@pytest.mark.asyncio
+async def test_transaction_period_basis_finds_the_invoice_by_payment_date_not_issue_date(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        number="FAC-TXN-A",
+        issue_date_=date(2026, 1, 15),
+    )
+    await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("100.00"),
+        [(inv.id, Decimal("100.00"))],
+        payment_date_=date(2026, 2, 10),
+    )
+    await db_session.commit()
+
+    # Invoice-cohort mode (default): found only when querying its issue
+    # month, January — unaffected by this fix, confirms no regression.
+    january_invoice_mode = await AccountingExportService.fetch(
+        db_session, test_clinic.id, date(2026, 1, 1), date(2026, 1, 31), None
+    )
+    assert {i.invoice_number for i in january_invoice_mode} == {"FAC-TXN-A"}
+
+    february_invoice_mode = await AccountingExportService.fetch(
+        db_session, test_clinic.id, date(2026, 2, 1), date(2026, 2, 28), None
+    )
+    assert february_invoice_mode == [], (
+        "invoice-cohort mode must stay keyed to issue_date — unchanged by this fix"
+    )
+
+    # Transaction mode: found by payment_date (February), not issue_date
+    # (January) — and NOT found querying January, since no cash event
+    # happened then.
+    february_txn_mode = await AccountingExportService.fetch(
+        db_session, test_clinic.id, date(2026, 2, 1), date(2026, 2, 28), None, "transaction"
+    )
+    assert {i.invoice_number for i in february_txn_mode} == {"FAC-TXN-A"}
+
+    january_txn_mode = await AccountingExportService.fetch(
+        db_session, test_clinic.id, date(2026, 1, 1), date(2026, 1, 31), None, "transaction"
+    )
+    assert january_txn_mode == [], (
+        "transaction mode must not surface an invoice whose issue month had "
+        "no payment or refund activity of its own"
+    )
+
+
+@pytest.mark.asyncio
+async def test_transaction_period_basis_splits_payment_and_refund_rows_by_their_own_date(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """The ticket's own reproduction: a January invoice paid in February
+    and refunded in March must show the payment row under February and
+    the refund row under March — never both under the same query, and
+    never omitted from both."""
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        number="FAC-TXN-B",
+        issue_date_=date(2026, 1, 15),
+    )
+    payment = await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("100.00"),
+        [(inv.id, Decimal("100.00"))],
+        payment_date_=date(2026, 2, 10),
+    )
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"), date(2026, 3, 5))
+    await db_session.commit()
+
+    async def _txn_rows(date_from: date, date_to: date) -> list[dict]:
+        invoices = await AccountingExportService.fetch(
+            db_session, test_clinic.id, date_from, date_to, None, "transaction"
+        )
+        return await AccountingExportService.payment_rows(
+            db_session, test_clinic.id, invoices, date_from, date_to, "transaction"
+        )
+
+    february_rows = await _txn_rows(date(2026, 2, 1), date(2026, 2, 28))
+    assert [r["importe"] for r in february_rows] == [Decimal("100.00")], (
+        "February must show only the payment, not the March refund"
+    )
+
+    march_rows = await _txn_rows(date(2026, 3, 1), date(2026, 3, 31))
+    assert [r["importe"] for r in march_rows] == [Decimal("-30.00")], (
+        "March must show only the refund, not the February payment"
+    )
+
+    january_rows = await _txn_rows(date(2026, 1, 1), date(2026, 1, 31))
+    assert january_rows == [], "January had no cash event of its own in transaction mode"
+
+
+@pytest.mark.asyncio
+async def test_invoice_period_basis_still_prints_every_row_regardless_of_cash_date(
+    db_session: AsyncSession,
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+):
+    """Regression guard: the pre-existing invoice-cohort behavior is
+    completely unchanged by this fix — once an invoice is in scope, every
+    payment/refund row it has is printed, whatever its own date."""
+    user_id = await _me(client, auth_headers)
+    inv = await _invoice(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        number="FAC-TXN-C",
+        issue_date_=date(2026, 1, 15),
+    )
+    payment = await _payment_with_links(
+        db_session,
+        test_clinic.id,
+        test_patient.id,
+        user_id,
+        Decimal("100.00"),
+        [(inv.id, Decimal("100.00"))],
+        payment_date_=date(2026, 2, 10),
+    )
+    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"), date(2026, 3, 5))
+    await db_session.commit()
+
+    invoices = await AccountingExportService.fetch(
+        db_session, test_clinic.id, date(2026, 1, 1), date(2026, 1, 31), None
+    )
+    rows = await AccountingExportService.payment_rows(db_session, test_clinic.id, invoices)
+    assert sorted(r["importe"] for r in rows) == [Decimal("-30.00"), Decimal("100.00")]
 
 
 @pytest.mark.asyncio

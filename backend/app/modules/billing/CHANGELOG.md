@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- feat(GitHub #199, accounting_export): `InvoiceService.list_for_export` gains
+  `period_basis: Literal["invoice", "transaction"]` (default `"invoice"`, unchanged). In
+  `"transaction"` mode the invoice candidate set widens to "has a payment or refund whose own
+  date falls in the window," via a `UNION` of two subqueries over `InvoicePayment`/`Payment`/
+  `Refund` — a coarse, one-day-widened UTC prefilter; `accounting_export`'s own `payment_rows`
+  does the precise clinic-local-day row filtering. See that module's own CHANGELOG for the full
+  rationale (the invoice-cohort-vs-cash-period distinction this exists to serve).
 - feat(GitHub #50, DF-49 · B10): `InvoiceItem` gains `bundle_instance_id`/`bundle_id`/
   `bundle_name_snapshot` (migration `bil_0015_bundle_tags.py`), copied straight through from the
   source `BudgetItem` in `create_from_budget` — display-grouping/provenance only, zero change to

@@ -1,9 +1,9 @@
 """Billing module service layer - business logic."""
 
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import and_, case, desc, func, or_, select
@@ -1562,6 +1562,7 @@ class InvoiceService:
         date_from: date | None = None,
         date_to: date | None = None,
         statuses: list[str] | None = None,
+        period_basis: Literal["invoice", "transaction"] = "invoice",
     ) -> list[Invoice]:
         """Fetch issued invoices for accountant export, items + allocated
         payments eager-loaded.
@@ -1570,6 +1571,25 @@ class InvoiceService:
         bounded and fits in memory. Drafts are always excluded (they are
         not fiscal documents). When ``statuses`` is given it further
         narrows the set; otherwise all non-draft invoices are returned.
+
+        GitHub #199: ``period_basis="invoice"`` (default, unchanged) is
+        an invoice-issuance cohort — "every invoice issued in this
+        window," regardless of when it was paid or refunded. A January
+        invoice paid in February and refunded in March only ever shows
+        up when January is queried; querying February or March omits
+        those cash events entirely, which can silently reopen a
+        previously closed accounting period.
+        ``period_basis="transaction"`` instead widens the invoice set to
+        "every invoice with a payment or refund whose own date falls in
+        this window," regardless of issue date — a real cash-period
+        report. This is deliberately a coarse, UTC-based *prefilter*
+        (widened by a day on each side): the exact clinic-local day
+        match that decides which individual payment/refund *rows* this
+        export's ``payment_rows`` go on to include happens there, where
+        ``clinic_zone_for`` is already used for exactly this reason
+        (GitHub #164). Narrowing this prefilter to the clinic-exact
+        window would risk excluding an invoice entirely, instead of
+        just excluding the one row that's actually out of range.
         """
         conditions = [
             Invoice.clinic_id == clinic_id,
@@ -1578,10 +1598,40 @@ class InvoiceService:
         ]
         if statuses:
             conditions.append(Invoice.status.in_(statuses))
-        if date_from:
-            conditions.append(Invoice.issue_date >= date_from)
-        if date_to:
-            conditions.append(Invoice.issue_date <= date_to)
+
+        if period_basis == "transaction":
+            if date_from or date_to:
+                payment_conditions = [PaymentModel.clinic_id == clinic_id]
+                refund_conditions = [PaymentModel.clinic_id == clinic_id]
+                if date_from:
+                    wide_from = date_from - timedelta(days=1)
+                    payment_conditions.append(PaymentModel.payment_date >= wide_from)
+                    refund_conditions.append(
+                        RefundModel.refunded_at >= datetime.combine(wide_from, time.min, tzinfo=UTC)
+                    )
+                if date_to:
+                    wide_to = date_to + timedelta(days=1)
+                    payment_conditions.append(PaymentModel.payment_date <= wide_to)
+                    refund_conditions.append(
+                        RefundModel.refunded_at <= datetime.combine(wide_to, time.max, tzinfo=UTC)
+                    )
+                matching_invoice_ids = (
+                    select(InvoicePayment.invoice_id)
+                    .join(PaymentModel, PaymentModel.id == InvoicePayment.payment_id)
+                    .where(*payment_conditions)
+                    .union(
+                        select(InvoicePayment.invoice_id)
+                        .join(PaymentModel, PaymentModel.id == InvoicePayment.payment_id)
+                        .join(RefundModel, RefundModel.payment_id == PaymentModel.id)
+                        .where(*refund_conditions)
+                    )
+                )
+                conditions.append(Invoice.id.in_(matching_invoice_ids))
+        else:
+            if date_from:
+                conditions.append(Invoice.issue_date >= date_from)
+            if date_to:
+                conditions.append(Invoice.issue_date <= date_to)
 
         query = (
             select(Invoice)

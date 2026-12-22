@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response
@@ -41,12 +41,21 @@ async def preview(
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     status: list[str] | None = Query(default=None),
+    period_basis: Literal["invoice", "transaction"] = Query(default="invoice"),
 ) -> ApiResponse[ExportPreview]:
+    """GitHub #199: ``period_basis="transaction"`` reports a real cash
+    period (payment_date / clinic-local refunded_at) instead of the
+    default invoice-issuance cohort — see ``InvoiceService.
+    list_for_export``'s own docstring. Preview and ``/run`` share this
+    exact same code path, so they can never disagree on the definition.
+    """
     invoices = await AccountingExportService.fetch(
-        db, ctx.clinic_id, date_from, date_to, _statuses(status)
+        db, ctx.clinic_id, date_from, date_to, _statuses(status), period_basis
     )
     inv_rows = AccountingExportService.invoice_rows(invoices)
-    pay_rows = await AccountingExportService.payment_rows(db, ctx.clinic_id, invoices)
+    pay_rows = await AccountingExportService.payment_rows(
+        db, ctx.clinic_id, invoices, date_from, date_to, period_basis
+    )
     base, cuota, total = AccountingExportService.totals(inv_rows)
     return ApiResponse(
         data=ExportPreview(
@@ -70,11 +79,14 @@ async def run(
     date_to: date | None = Query(default=None),
     status: list[str] | None = Query(default=None),
     separator: str = Query(default=",", pattern="^[,;]$"),
+    period_basis: Literal["invoice", "transaction"] = Query(default="invoice"),
 ) -> Response:
     invoices = await AccountingExportService.fetch(
-        db, ctx.clinic_id, date_from, date_to, _statuses(status)
+        db, ctx.clinic_id, date_from, date_to, _statuses(status), period_basis
     )
-    content = await AccountingExportService.build_zip(db, ctx.clinic_id, invoices, separator)
+    content = await AccountingExportService.build_zip(
+        db, ctx.clinic_id, invoices, separator, date_from, date_to, period_basis
+    )
     suffix = f"{date_from or 'inicio'}_{date_to or 'fin'}"
     return Response(
         content=content,

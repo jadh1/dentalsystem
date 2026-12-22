@@ -38,6 +38,11 @@
       "cuota_iva": "TVA",
       "total": "Total",
       "estado": "Statut"
+    },
+    "periodBasis": {
+      "label": "Base de la période",
+      "invoice": "Cohorte de factures (par date d'émission)",
+      "transaction": "Période de trésorerie (par date de paiement/remboursement)"
     }
   }
 }
