@@ -90,6 +90,47 @@ def allocate_global_discount(
     return shares
 
 
+def allocate_bundle_discount(
+    implied_discount_net: Decimal,
+    items: Sequence[_LineTotals],
+) -> list[Decimal]:
+    """Ex-tax share of a bundle's implied discount for each member line
+    (same order as ``items``) — GitHub #50, DF-49 · B10.
+
+    **Net/ex-tax-based, not the same formula as
+    ``allocate_global_discount``'s absolute branch, which is
+    gross/VAT-inclusive.** A bundle (``catalog.TreatmentBundle``) stores
+    only a flat ``bundle_price``, never a discount — the discount it
+    implies is ``members_subtotal_now - bundle_price``, computed by the
+    caller from each member's *current* catalog ``default_price``. That
+    figure is already net (``default_price`` has no VAT baked in), so
+    there is nothing to divide back out of VAT the way the global-discount
+    absolute branch must; forcing it through that formula would need a
+    spurious gross/VAT round-trip for a value that was never gross in the
+    first place. Proportional by each line's own net base
+    (``line_subtotal - line_discount``); the last line absorbs any cent
+    drift, the same convention ``allocate_global_discount`` uses.
+
+    Returns zeros when there is no discount (non-positive or ``None``) or
+    no items. Clamps the discount to the items' total net base, same as
+    ``allocate_global_discount`` clamps to the gross total.
+    """
+    zeros = [Decimal("0.00") for _ in items]
+    if not items or not implied_discount_net or implied_discount_net <= 0:
+        return zeros
+
+    bases = [Decimal(str(i.line_subtotal)) - Decimal(str(i.line_discount)) for i in items]
+    total_base = sum(bases, Decimal("0"))
+    if total_base <= 0:
+        return zeros
+
+    discount = min(implied_discount_net, total_base)
+    shares = [(discount * base / total_base).quantize(CENT) for base in bases]
+    allocated = sum(shares, Decimal("0"))
+    shares[-1] = (shares[-1] + (discount - allocated)).quantize(CENT)
+    return shares
+
+
 def net_line_amount(item: _LineTotals, global_share: Decimal) -> Decimal:
     """Ex-tax amount the patient actually agreed to pay for a line."""
     return (
