@@ -44,6 +44,24 @@
   the idempotent-retry case and a genuine mid-batch-failure transactional-rollback proof (same
   precedent as patients' own equivalent test).
 
+- feat(GitHub #50/#51, DF-49/DF-50 · B10/B11, frontend): two new settings screens —
+  `/settings/catalog/bundles` (CRUD + member picker + live subtotal/savings preview,
+  `useCatalogBundles`) and `/settings/catalog/import-export` (export CSV/XLSX, upload →
+  check (dry run) → commit, collapsible import history, `useCatalogCsvImport`) — registered in
+  `plugins/settings.registry.ts` and `tests/e2e/route-catalog.ts`. "Add bundle" entry points
+  also added to the budget and treatment-plan editors (see those modules' own CHANGELOGs). E2E
+  coverage: `tests/e2e/catalog-bundles.spec.ts`, `tests/e2e/catalog-csv-import-export.spec.ts`,
+  `tests/e2e/budget-treatment-plan-add-bundle.spec.ts` — all run live against headless
+  Chromium, not just written. One genuine environment finding surfaced while verifying these
+  live: a cold Nuxt dev-server process pays Vite's on-demand per-route compile cost on its
+  *first* hit to any given route, during which a click can reach a button's DOM before Vue's
+  `@click` listener has attached — the same class of race `agenda-quick-patient-create.spec.ts`
+  already documented, generalized here into an explicit `expect(async () => {...})
+  .toPass({timeout: 30_000})` retry wrapper (re-clicking an idempotent open-modal trigger,
+  re-triggering a download, or re-uploading the same file buffer are all safe to repeat) —
+  confirmed to close the gap by deliberately restarting the dev server cold and re-running all
+  6 new tests clean on the very first hit of every route.
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` was `Numeric(5, 3)`, which only fits
   up to 99.999 — the documented upper boundary of exactly 100 was `le=100`-permitted at the
   schema layer but couldn't actually be stored. Widened to `Numeric(6, 3)` (migration

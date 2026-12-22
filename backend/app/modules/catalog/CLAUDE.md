@@ -74,7 +74,14 @@ None.
   silently resolves to an update instead of hitting the DB's unique constraint — reimporting the
   same exported file twice is idempotent. `CatalogImportLog` (migration
   `cat_0010_catalog_import_log.py`) is written only on a real commit, in the same transaction as
-  the rows it describes.
+  the rows it describes. **Frontend**: `/settings/catalog/import-export` (export/upload/check/
+  commit/history, `useCatalogCsvImport`) and `/settings/catalog/bundles` (bundle CRUD,
+  `useCatalogBundles`) — both wired with "Add bundle" entry points mirrored into the budget and
+  treatment-plan editors (see those modules' own CLAUDE.md/CHANGELOG). Both have live e2e
+  coverage (`tests/e2e/catalog-bundles.spec.ts`, `catalog-csv-import-export.spec.ts`,
+  `budget-treatment-plan-add-bundle.spec.ts`) — see those specs' own comments for a documented
+  dev-server cold-compile race and its `toPass()` retry fix, applicable to any new first-visit
+  route interaction in this codebase's e2e suite, not just these two screens.
 - **Session template** (``CatalogItemSession``) is optional per item;
   when present, the sum of ``default_price`` across sessions must
   equal the item's ``default_price`` (tolerance ±0.01). PUT

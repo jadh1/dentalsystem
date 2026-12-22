@@ -45,6 +45,8 @@ export const ROUTE_CATALOG: RouteEntry[] = [
   { module: 'budget', path: '/settings/billing/budget-reminders', kind: 'authenticated' },
   { module: 'calendar_sync', path: '/settings/integrations/calendar-sync', kind: 'authenticated' },
   { module: 'catalog', path: '/settings/catalog', kind: 'authenticated' },
+  { module: 'catalog', path: '/settings/catalog/bundles', kind: 'authenticated' },
+  { module: 'catalog', path: '/settings/catalog/import-export', kind: 'authenticated' },
   { module: 'catalog', path: '/settings/vat-types', kind: 'authenticated' },
   { module: 'contacts', path: '/contacts', kind: 'authenticated' },
   { module: 'copilot', path: '/copilot', kind: 'authenticated' },
