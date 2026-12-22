@@ -140,11 +140,24 @@ async def create_payment(
         payment = await record_payment(
             db,
             clinic_id=ctx.clinic_id,
-            # CUR-04: an explicit currency selection is validated against
-            # the organization's base/secondary pair in record_payment;
-            # omitting it preserves the exact pre-CUR-04 default.
+            # CUR-04: currency is validated against the organization's
+            # base/secondary pair in record_payment regardless of whether
+            # it was explicit or resolved from effective_currency() here -
+            # a clinic's own currency override (set independently of this
+            # request) can legitimately already be the organization's
+            # secondary currency, so gating organization_id on whether the
+            # *client* happened to pass a currency (GitHub #157) silently
+            # skipped FX conversion for that case: _resolve_currency_
+            # conversion treats organization_id=None as "no conversion,
+            # base_currency_equivalent == amount", so an omitted-currency
+            # LBP payment under a USD organization was recorded as if its
+            # raw LBP amount were already USD. organization_id=None still
+            # correctly preserves pre-CUR-04 behavior for a clinic with no
+            # resolvable organization at all (see that function's own
+            # docstring) - passing it unconditionally only ever adds the
+            # conversion this payment's real currency actually needs.
             currency=payload.currency or effective_currency(ctx.clinic),
-            organization_id=ctx.organization_id if payload.currency is not None else None,
+            organization_id=ctx.organization_id,
             patient_id=payload.patient_id,
             amount=payload.amount,
             method=payload.method,

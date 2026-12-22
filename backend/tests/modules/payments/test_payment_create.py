@@ -90,7 +90,9 @@ async def test_allocation_sum_invariant_enforced(
         "payment_date": date.today().isoformat(),
         "allocations": [
             {"target_type": "on_account", "amount": "60.00"}
-            # Missing 40 → must fail at the schema layer.
+            # Missing 40 → must fail (record_payment's own check against
+            # base_currency_equivalent — GitHub #157 removed the
+            # redundant, narrower schema-level check).
         ],
     }
     resp = await client.post(

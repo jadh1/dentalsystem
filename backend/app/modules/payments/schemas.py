@@ -93,13 +93,21 @@ class PaymentCreate(BaseModel):
     patient_id: UUID
     amount: Decimal = Field(gt=0)
     # CUR-04 (financial architecture program F4): explicit currency
-    # selection — None (default, unchanged behavior) collects in the
-    # clinic's own effective currency; otherwise must be the
-    # organization's base or secondary currency. When set, allocations
-    # are expressed in the organization's base currency (the converted
-    # equivalent), not in `currency` — the service layer is what
-    # resolves and validates that sum, since it needs the organization's
-    # configured exchange rate, which this schema has no access to.
+    # selection — None (default) resolves to the clinic's own effective
+    # currency in the router (effective_currency(ctx.clinic)), which can
+    # itself already be the organization's secondary currency (a
+    # clinic-level override, independent of this field). Either way,
+    # allocations are expressed in the organization's base currency (the
+    # converted equivalent), never in the nominal collected currency -
+    # the service layer is what resolves and validates that sum, since it
+    # needs the organization's configured exchange rate, which this
+    # schema has no access to. GitHub #157: a prior version of this
+    # schema only deferred that validation to the service layer when
+    # `currency` was explicitly set, and separately enforced `allocations
+    # == amount` itself whenever it was omitted - wrongly assuming
+    # "omitted" means "already the base currency." Removed entirely
+    # (see below) rather than duplicating record_payment's own, already-
+    # unconditional check.
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     method: PaymentMethod
     payment_date: date = Field(default_factory=date.today)
@@ -117,17 +125,11 @@ class PaymentCreate(BaseModel):
         v = v.strip()
         return v or None
 
-    @model_validator(mode="after")
-    def _check_allocation_sum(self) -> "PaymentCreate":
-        if self.currency is not None:
-            # CUR-04: the sum must match the base-currency equivalent,
-            # which needs the organization's exchange rate — resolved
-            # and validated in record_payment, not here.
-            return self
-        allocated = sum(a.amount for a in self.allocations)
-        if allocated != self.amount:
-            raise ValueError(f"Allocations must sum to amount ({self.amount}); got {allocated}")
-        return self
+    # No schema-level allocation-sum check: record_payment's own
+    # unconditional check against the resolved base_currency_equivalent
+    # (never just the nominal `amount`) is the single authoritative
+    # source for this invariant regardless of whether `currency` was
+    # explicit - see the field comment above and GitHub #157.
 
 
 class PaymentReallocate(BaseModel):

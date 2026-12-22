@@ -34,7 +34,9 @@ def _headers(user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _setup(db: AsyncSession, *, with_rate: bool = True) -> dict:
+async def _setup(
+    db: AsyncSession, *, with_rate: bool = True, clinic_currency: str | None = None
+) -> dict:
     org = Organization(
         id=uuid4(),
         name="Currency Selection Test Org",
@@ -80,6 +82,7 @@ async def _setup(db: AsyncSession, *, with_rate: bool = True) -> dict:
         organization_id=org.id,
         address={},
         settings={},
+        currency=clinic_currency,
     )
     db.add(clinic)
     await db.flush()
@@ -120,6 +123,38 @@ async def test_payment_in_secondary_currency_converts_to_base_equivalent(
         {
             "amount": "4000000",
             "currency": "LBP",
+            "method": "cash",
+            "allocations": [{"target_type": "on_account", "amount": "40.00"}],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    data = resp.json()["data"]
+    assert data["currency"] == "LBP"
+    assert Decimal(data["amount"]) == Decimal("4000000")
+    assert Decimal(data["fx_rate_applied"]) == Decimal("100000.000000")
+
+
+async def test_omitted_currency_still_converts_when_clinic_overrides_to_secondary(
+    db_session: AsyncSession, client: AsyncClient
+) -> None:
+    """GitHub #157: the router only forwarded organization_id to
+    record_payment when the client's request body *explicitly* set a
+    currency. A clinic whose own currency override is the organization's
+    secondary currency (LBP here) resolves to that currency via
+    effective_currency() even when the client omits `currency` entirely -
+    but organization_id=None made record_payment skip FX conversion,
+    recording the raw LBP amount as if it were already the USD
+    equivalent. Omitting `currency` must convert exactly like explicitly
+    passing it.
+    """
+    ctx = await _setup(db_session, clinic_currency="LBP")
+    resp = await _pay(
+        client,
+        ctx,
+        {
+            # currency deliberately omitted - must resolve to the
+            # clinic's own override (LBP) and still convert.
+            "amount": "4000000",
             "method": "cash",
             "allocations": [{"target_type": "on_account", "amount": "40.00"}],
         },

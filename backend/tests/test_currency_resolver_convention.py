@@ -183,10 +183,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "modules/payments/router.py",
         "create_payment",
     ): "payload.currency — PaymentCreate's own CUR-04 request field (explicit currency selection), not a Clinic/Organization read",
-    (
-        "modules/payments/schemas.py",
-        "_check_allocation_sum",
-    ): "self.currency — PaymentCreate's own CUR-04 request field, not a Clinic/Organization read",
     # -- reports module billing summary (8 confirmed reporting/analytics
     #    defects, #158-#164/#174): Invoice.currency, CUR-08's own
     #    snapshot field, coalesced with the resolver's own
