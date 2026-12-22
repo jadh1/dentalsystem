@@ -45,6 +45,21 @@ None.
 
 ## Gotchas
 
+- **Treatment bundles** (``TreatmentBundle``/``TreatmentBundleMember``, GitHub #50 · DF-49 · B10)
+  store only ``bundle_price`` — never a discount field. The discount a bundle implies is always
+  *derived* at consumption time (by `budget`/`treatment_plan`, see their own CLAUDE.md gotchas) as
+  ``max(0, members_subtotal_now - bundle_price)``, computed fresh from each member's current
+  ``default_price``. ``bundle_price`` is validated on every create/update against that live
+  subtotal and can never exceed it (422 `BundlePriceError` otherwise) — a no-op update still
+  re-validates, so raising a member's price *after* the bundle was created doesn't leave a stale,
+  now-invalid bundle behind. A bundle member referencing another clinic's catalog item is a 400
+  (`BundleMemberError`). **Soft-deleting a catalog item that's still a member of a non-deleted
+  bundle is blocked (409)** — the first FK-style delete guard this module has had; every other
+  soft-delete in this module has never needed to check for references, since the row simply stays
+  and `deleted_at` is a marker nothing else depended on breaking cleanly around. Permission is
+  `catalog.write` for bundle mutations (a bundle is a sellable composite product, same tier as a
+  treatment), not `catalog.admin` (reserved for categories/VAT types — taxonomy/tax policy, a
+  different tier).
 - **Session template** (``CatalogItemSession``) is optional per item;
   when present, the sum of ``default_price`` across sessions must
   equal the item's ``default_price`` (tolerance ±0.01). PUT

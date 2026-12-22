@@ -19,16 +19,22 @@ from .schemas import (
     CategoryResponse,
     CategoryUpdate,
     OdontogramTreatmentResponse,
+    TreatmentBundleCreate,
+    TreatmentBundleResponse,
+    TreatmentBundleUpdate,
     VatTypeCreate,
     VatTypeResponse,
     VatTypeUpdate,
 )
 from .seed import seed_clinic_defaults
 from .service import (
+    BundleMemberError,
+    BundlePriceError,
     CatalogService,
     CategoryService,
     OdontogramCatalogService,
     SessionTemplateError,
+    TreatmentBundleService,
     VatTypeService,
 )
 
@@ -527,7 +533,109 @@ async def delete_item(
             detail="Cannot delete system catalog item",
         )
 
+    if await TreatmentBundleService.catalog_item_is_in_active_bundle(db, ctx.clinic_id, item_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete a catalog item that is a member of an active bundle",
+        )
+
     await CatalogService.delete_item(db, item, hard=False)
+
+
+# ============================================================================
+# Treatment Bundle Endpoints (GitHub #50, DF-49 · B10)
+# ============================================================================
+
+
+@router.get("/bundles", response_model=ApiResponse[list[TreatmentBundleResponse]])
+async def list_bundles(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    include_inactive: bool = Query(default=False),
+) -> ApiResponse[list[TreatmentBundleResponse]]:
+    """List treatment bundles for this clinic."""
+    bundles = await TreatmentBundleService.list_bundles(db, ctx.clinic_id, include_inactive)
+    return ApiResponse(data=[TreatmentBundleResponse.model_validate(b) for b in bundles])
+
+
+@router.get("/bundles/{bundle_id}", response_model=ApiResponse[TreatmentBundleResponse])
+async def get_bundle(
+    bundle_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TreatmentBundleResponse]:
+    """Get a treatment bundle by ID."""
+    bundle = await TreatmentBundleService.get_bundle(db, ctx.clinic_id, bundle_id)
+    if not bundle:
+        raise HTTPException(status_code=404, detail="Treatment bundle not found")
+    return ApiResponse(data=TreatmentBundleResponse.model_validate(bundle))
+
+
+@router.post("/bundles", response_model=ApiResponse[TreatmentBundleResponse], status_code=201)
+async def create_bundle(
+    data: TreatmentBundleCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TreatmentBundleResponse]:
+    """Create a treatment bundle."""
+    try:
+        bundle = await TreatmentBundleService.create_bundle(
+            db, ctx.clinic_id, data.model_dump()
+        )
+    except BundlePriceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except BundleMemberError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    created = await TreatmentBundleService.get_bundle(db, ctx.clinic_id, bundle.id)
+    return ApiResponse(data=TreatmentBundleResponse.model_validate(created))
+
+
+@router.put("/bundles/{bundle_id}", response_model=ApiResponse[TreatmentBundleResponse])
+async def update_bundle(
+    bundle_id: UUID,
+    data: TreatmentBundleUpdate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[TreatmentBundleResponse]:
+    """Update a treatment bundle."""
+    bundle = await TreatmentBundleService.get_bundle(db, ctx.clinic_id, bundle_id)
+    if not bundle:
+        raise HTTPException(status_code=404, detail="Treatment bundle not found")
+
+    update_data = data.model_dump(exclude_unset=True)
+    try:
+        await TreatmentBundleService.update_bundle(db, ctx.clinic_id, bundle, update_data)
+    except BundlePriceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except BundleMemberError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    updated = await TreatmentBundleService.get_bundle(db, ctx.clinic_id, bundle_id)
+    return ApiResponse(data=TreatmentBundleResponse.model_validate(updated))
+
+
+@router.delete("/bundles/{bundle_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_bundle(
+    bundle_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    """Soft-delete a treatment bundle."""
+    bundle = await TreatmentBundleService.get_bundle(db, ctx.clinic_id, bundle_id)
+    if not bundle:
+        raise HTTPException(status_code=404, detail="Treatment bundle not found")
+
+    await TreatmentBundleService.delete_bundle(db, bundle)
 
 
 # ============================================================================

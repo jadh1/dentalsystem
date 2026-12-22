@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- feat(GitHub #50, DF-49 · B10): treatment bundles — `TreatmentBundle`/`TreatmentBundleMember`
+  (migration `cat_0009_treatment_bundles.py`) tie together N existing catalog items with a
+  quantity each, plus a flat `bundle_price`. No discount field is stored — the price is
+  validated at create/update time against the live sum of its members' *current* prices and can
+  never exceed it, so a catalog price change is immediately visible on the bundle rather than
+  requiring a second, possibly-stale discount to stay in sync. New endpoints `GET/POST
+  /catalog/bundles`, `GET/PUT/DELETE /catalog/bundles/{id}`, gated on `catalog.write`/`read` (a
+  bundle is a sellable composite product, same tier as a treatment — not `catalog.admin`, which
+  stays reserved for categories/VAT types). Soft-deleting a catalog item still referenced by an
+  active bundle now returns 409 — the first FK-style delete guard this module has had; previously
+  nothing checked for references since a soft-deleted row simply stays in place. New tests:
+  `tests/test_catalog_bundles.py` (10 tests — price-boundary validation, live re-validation on
+  update, the delete guard, cross-clinic member rejection, permission/tenant isolation).
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` was `Numeric(5, 3)`, which only fits
   up to 99.999 — the documented upper boundary of exactly 100 was `le=100`-permitted at the
   schema layer but couldn't actually be stored. Widened to `Numeric(6, 3)` (migration
