@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- feat(GitHub #50, DF-49 · B10): `POST /treatment-plans/{id}/items/bundle`
+  (`TreatmentPlanService.add_bundle`) adds every member of a `catalog.TreatmentBundle` to a plan,
+  expanding each member's quantity into independent `Treatment`/`PlannedTreatmentItem` rows
+  (`uq_planned_item_treatment` is strictly 1:1, Treatment has no quantity concept) inside one
+  `db.begin_nested()` savepoint mirroring `add_items_bulk`'s existing all-or-nothing shape. New
+  tag columns on `PlannedTreatmentItem` — `bundle_instance_id`/`bundle_id`/`bundle_name_snapshot`
+  (migration `tp_0007_bundle_tags.py`) — are display-grouping/provenance only; completion,
+  session-snapshotting and FIN-13 reversal needed zero modification, proven by a dedicated
+  regression test. New `EventType.TREATMENT_PLAN_BUNDLE_ADDED`, published once after the loop
+  (in addition to each member's own `TREATMENT_PLAN_TREATMENT_ADDED`) so `budget`'s mirror
+  handler can distribute the bundle's implied discount across the sibling lines. 5 new tests
+  (`test_treatment_plan_bundles.py`); full regression (`test_treatment_plan.py` +
+  `test_treatment_reversal.py` + `test_treatment_plan_bundles.py` +
+  `test_treatment_plan_create_professional.py`): 73 passed.
+
 - fix(GitHub #29, DF-28 · B34-TX): `_finalize_item`'s publish of
   `EventType.TREATMENT_PLAN_TREATMENT_COMPLETED` now passes `db=db` — notifications'
   `on_treatment_plan_treatment_completed` subscriber is transactional now (see that module's own

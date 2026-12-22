@@ -66,7 +66,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `telephony` | 0.1.0 | community | patients, staff_tasks | manual | yes | 4 | 5 | 1 | yes |
 | `treasury` | 0.1.0 | community | — | manual | yes | 2 | 2 | 0 | yes |
 | `treatment_consumables` | 0.1.0 | community | catalog, inventory | manual | yes | 2 | 0 | 1 | yes |
-| `treatment_plan` | 0.1.0 | official | patients, agenda, odontogram, catalog, budget, media | auto | no | 5 | 13 | 8 | yes |
+| `treatment_plan` | 0.1.0 | official | patients, agenda, odontogram, catalog, budget, media | auto | no | 5 | 14 | 8 | yes |
 | `verifactu` | 0.1.0 | official | billing, catalog, notifications | manual | yes | 5 | 1 | 2 | yes |
 | `whatsapp_kapso` | 0.1.0 | community | notifications, patients | manual | yes | 2 | 0 | 0 | yes |
 | `whatsapp_webhook` | 0.1.0 | community | notifications | manual | yes | 2 | 0 | 0 | yes |
@@ -1349,6 +1349,7 @@ Patient treatment plans with budget + odontogram sync.
   - `treatment_plan.plans.write`
 - **Events emitted:**
   - `treatment_plan.budget_sync_requested`
+  - `treatment_plan.bundle_added`
   - `treatment_plan.closed`
   - `treatment_plan.confirmed`
   - `treatment_plan.created`

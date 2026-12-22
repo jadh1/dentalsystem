@@ -197,6 +197,11 @@ class EventType:
     TREATMENT_PLAN_CREATED = "treatment_plan.created"
     TREATMENT_PLAN_STATUS_CHANGED = "treatment_plan.status_changed"
     TREATMENT_PLAN_TREATMENT_ADDED = "treatment_plan.treatment_added"
+    # GitHub #50 (DF-49 · B10): published once after add_bundle's loop
+    # publishes one TREATMENT_PLAN_TREATMENT_ADDED per expanded member —
+    # tells budget's mirror handler "now apply the bundle discount across
+    # the sibling lines you just individually mirrored in."
+    TREATMENT_PLAN_BUNDLE_ADDED = "treatment_plan.bundle_added"
     TREATMENT_PLAN_TREATMENT_REMOVED = "treatment_plan.treatment_removed"
     TREATMENT_PLAN_TREATMENT_COMPLETED = "treatment_plan.treatment_completed"
     TREATMENT_PLAN_BUDGET_SYNC_REQUESTED = "treatment_plan.budget_sync_requested"

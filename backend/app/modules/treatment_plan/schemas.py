@@ -229,6 +229,14 @@ class PlannedTreatmentItemsBulkCreate(BaseModel):
     catalog_item_ids: list[UUID] = Field(min_length=1, max_length=50)
 
 
+class PlannedTreatmentBundleCreate(BaseModel):
+    """Add every member of a treatment bundle to a plan (GitHub #50,
+    DF-49 · B10), expanding each member's quantity into independent
+    treatments."""
+
+    bundle_id: UUID
+
+
 class PlannedTreatmentItemUpdate(BaseModel):
     """Update a planned treatment item (scheduling metadata only)."""
 
@@ -273,6 +281,12 @@ class PlannedTreatmentItemResponse(BaseModel):
     notes: str | None
     created_at: datetime
     updated_at: datetime
+
+    # Treatment bundle provenance (GitHub #50, DF-49). Display-grouping
+    # only — never affects completion/session/reversal logic.
+    bundle_instance_id: UUID | None = None
+    bundle_id: UUID | None = None
+    bundle_name_snapshot: dict[str, str] | None = None
 
     # Embedded Treatment + optional catalog item.
     treatment: TreatmentBrief | None = None

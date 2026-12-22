@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -750,6 +750,108 @@ class TreatmentPlanService:
                         db, clinic_id, plan_id, {"treatment_id": treatment.id}
                     )
                 )
+        return items
+
+    @staticmethod
+    async def add_bundle(
+        db: AsyncSession,
+        clinic_id: UUID,
+        plan_id: UUID,
+        user_id: UUID,
+        bundle_id: UUID,
+    ) -> list[PlannedTreatmentItem]:
+        """Add every member of a treatment bundle to the plan (GitHub #50,
+        DF-49 · B10), expanding each member's quantity into independent
+        ``Treatment``/``PlannedTreatmentItem`` rows — ``uq_planned_item_
+        treatment`` requires exactly one plan item per Treatment, and
+        Treatment has no quantity concept of its own, so quantity N means
+        N separate rows, the same shape :meth:`add_items_bulk` already
+        uses for a plain list of catalog items.
+
+        Each member's ``Treatment.price_snapshot`` is set at its own full
+        catalog price — bundle discounting is never baked in here, only
+        at the ``budget``/``billing`` line-item layer, exactly like an
+        ordinary line/global discount never touches a Treatment either.
+        Publishes one ``TREATMENT_PLAN_BUNDLE_ADDED`` event after every
+        member's own ``TREATMENT_PLAN_TREATMENT_ADDED`` has already
+        fired, telling budget's mirror handler to distribute the
+        bundle's implied discount across the sibling lines it just
+        individually mirrored in.
+        """
+        from app.modules.catalog.models import TreatmentBundle
+        from app.modules.odontogram.service import TreatmentService
+
+        plan = await TreatmentPlanService.get(db, clinic_id, plan_id)
+        if not plan:
+            raise ValueError("Treatment plan not found")
+
+        bundle = await db.get(
+            TreatmentBundle, bundle_id, options=[selectinload(TreatmentBundle.members)]
+        )
+        if not bundle or bundle.clinic_id != clinic_id or bundle.deleted_at is not None:
+            raise ValueError("Invalid treatment bundle")
+        if not bundle.members:
+            raise ValueError("Treatment bundle has no members")
+
+        bundle_instance_id = uuid4()
+        items: list[PlannedTreatmentItem] = []
+        event_members: list[dict] = []
+        async with db.begin_nested():
+            for member in bundle.members:
+                for _ in range(member.quantity):
+                    treatment = await TreatmentService.create(
+                        db=db,
+                        clinic_id=clinic_id,
+                        patient_id=plan.patient_id,
+                        user_id=user_id,
+                        catalog_item_id=member.catalog_item_id,
+                        clinical_type=None,
+                        tooth_numbers=[],
+                        teeth=None,
+                        common_surfaces=None,
+                        status="planned",
+                        notes=None,
+                        budget_item_id=None,
+                        source_module="treatment_plan",
+                        scope="global_mouth",
+                    )
+                    item = await TreatmentPlanService.add_item(
+                        db, clinic_id, plan_id, {"treatment_id": treatment.id}
+                    )
+                    item.bundle_instance_id = bundle_instance_id
+                    item.bundle_id = bundle.id
+                    item.bundle_name_snapshot = bundle.names
+                    items.append(item)
+                    event_members.append(
+                        {
+                            "treatment_id": str(treatment.id),
+                            "planned_treatment_item_id": str(item.id),
+                            "catalog_item_id": str(member.catalog_item_id),
+                            "unit_price": (
+                                str(treatment.price_snapshot)
+                                if treatment.price_snapshot is not None
+                                else None
+                            ),
+                            "quantity": 1,
+                        }
+                    )
+            await db.flush()
+
+            await event_bus.publish(
+                EventType.TREATMENT_PLAN_BUNDLE_ADDED,
+                {
+                    "plan_id": str(plan_id),
+                    "clinic_id": str(clinic_id),
+                    "budget_id": str(plan.budget_id) if plan.budget_id else None,
+                    "bundle_id": str(bundle.id),
+                    "bundle_price": str(bundle.bundle_price),
+                    "bundle_name_snapshot": bundle.names,
+                    "bundle_instance_id": str(bundle_instance_id),
+                    "members": event_members,
+                },
+                db=db,
+            )
+
         return items
 
     @staticmethod

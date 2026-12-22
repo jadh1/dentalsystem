@@ -36,6 +36,7 @@ it, so the detail endpoint is `/api/v1/treatment_plan/treatment-plans/{id}`).
 - `GET   /treatment-plans/{id}`         — detail
 - `PUT   /treatment-plans/{id}`         — update; status transitions
 - `POST  /treatment-plans/{id}/items`   — add item from catalog or odontogram tooth treatment
+- `POST  /treatment-plans/{id}/items/bundle` — add every member of a `catalog.TreatmentBundle`, expanding quantities into independent treatments (GitHub #50, DF-49)
 - `PUT   /treatment-plans/{id}/items/reorder`
 - `POST  /treatment-plans/{id}/items/{item_id}/complete`
 - `POST  /treatment-plans/{id}/confirm`     — `plans.confirm`; draft → pending
@@ -73,6 +74,7 @@ the `clinical_notes` module since issue #60.
 | `treatment_plan.closed` | any → closed | payload includes `closure_reason`. Subscriber: `patient_timeline`. |
 | `treatment_plan.reactivated` | closed → draft | Subscriber: `patient_timeline`. |
 | `treatment_plan.treatment_added` | item added | snapshot payload (catalog_item_id, tooth, surfaces, unit_price, budget_id). Subscriber: `budget`. |
+| `treatment_plan.bundle_added` | bundle added via `add_bundle` | GitHub #50, DF-49. Published once, after every expanded member's own `treatment_added` has already fired — payload carries `bundle_id`, `bundle_price`, `bundle_name_snapshot`, `bundle_instance_id`, and `members[]` (treatment_id, planned_treatment_item_id, catalog_item_id, unit_price). Subscriber: `budget` (distributes the bundle's implied discount across the sibling lines the per-item events already mirrored in). |
 | `treatment_plan.treatment_removed` | item removed | payload includes `budget_id`. Subscriber: `budget`. |
 | `treatment_plan.treatment_completed` | item marked done | consumed by `patient_timeline`, `recalls`. Payload includes `treatment_category_key` (snapshot, may be null) so subscribers can map a completed treatment to a follow-up policy without importing catalog or treatment_plan models (issue #62). Earned-ledger generation **moved out** of this event since the multi-session feature — see `item_session_completed` below. |
 | `treatment_plan.item_session_completed` | one session of a multi-session item marked done | payload: `{plan_id, item_id, session_id, sequence, label, amount, treatment_id, patient_id, completed_by, occurred_at}`. Consumed by `payments` (earned entry, idempotent on `(treatment_id, session_id)`). Fires for every completed session — single-session items publish it once on completion. |
@@ -222,6 +224,21 @@ migration — future ALTERs live on the ``tp`` Alembic branch.
 - **Don't import `clinical_notes`.** The dependency is one-way:
   `clinical_notes → treatment_plan`. The frontend calls both modules
   during completion; do not add a server-side cross-module import.
+- **Treatment bundles** (GitHub #50, DF-49 · B10): `add_bundle` expands each member's `quantity`
+  into independent `TreatmentService.create()` + `add_item()` calls — `uq_planned_item_treatment`
+  means one Treatment can never serve more than one plan item, and Treatment has no quantity
+  concept, so quantity N is genuinely N separate rows, the same shape `add_items_bulk` already
+  uses for a plain catalog-item list. Each member's `Treatment.price_snapshot` is set at its own
+  **full** catalog price — bundle discounting is never baked in here, only at the
+  `budget`/`billing` line-item layer (same as an ordinary line/global discount never touching a
+  Treatment either). This means completion, session-snapshotting and FIN-13 reversal all apply to
+  a bundle member **unmodified** — it is an ordinary `PlannedTreatmentItem` to every other code
+  path in this module, tagged with `bundle_instance_id`/`bundle_id`/`bundle_name_snapshot` purely
+  for display grouping. One `TREATMENT_PLAN_BUNDLE_ADDED` event publishes after the loop (still
+  inside the same `db.begin_nested()` savepoint) in addition to each member's own
+  `TREATMENT_PLAN_TREATMENT_ADDED` — its only purpose is telling `budget`'s mirror handler to
+  distribute the bundle's discount across the sibling lines those per-item events already
+  mirrored in.
 - **Auto-close cron lives here** (`tasks.py:auto_close_expired_plans`),
   not in budget — closing a plan is a treatment_plan write and budget
   is in this module's depends, so the read of `budgets` from the

@@ -22,7 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
 from app.database import Base, TimestampMixin
@@ -156,6 +156,22 @@ class PlannedTreatmentItem(Base, TimestampMixin):
 
     notes: Mapped[str | None] = mapped_column(Text)
 
+    # Treatment bundle provenance (GitHub #50, DF-49 · B10). Purely a
+    # display-grouping/provenance tag, same convention as
+    # budget.BudgetItem's own bundle columns — never read by completion,
+    # session-snapshot or reversal logic, which treat a bundle member as
+    # an ordinary PlannedTreatmentItem. bundle_instance_id is a fresh
+    # uuid4 per "add bundle" call (not a FK); bundle_id is
+    # informational-only (SET NULL if the bundle definition is later
+    # deleted); bundle_name_snapshot is frozen at add-time.
+    bundle_instance_id: Mapped[UUID | None] = mapped_column(
+        UUID(as_uuid=True), index=True, default=None
+    )
+    bundle_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("treatment_bundles.id", ondelete="SET NULL"), default=None
+    )
+    bundle_name_snapshot: Mapped[dict | None] = mapped_column(JSONB, default=None)
+
     # Relationships
     clinic: Mapped["Clinic"] = relationship()
     treatment_plan: Mapped["TreatmentPlan"] = relationship(back_populates="items")
@@ -180,6 +196,7 @@ class PlannedTreatmentItem(Base, TimestampMixin):
             "treatment_plan_id",
             "assigned_professional_id",
         ),
+        Index("idx_planned_items_bundle_instance", "bundle_instance_id"),
     )
 
 

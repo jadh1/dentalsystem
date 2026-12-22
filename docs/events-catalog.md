@@ -131,6 +131,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `treasury.transferred` | `EventType.TREASURY_TRANSFERRED` | `treasury` | `activity_journal` |
 | `treatment.completed` | `EventType.TREATMENT_COMPLETED` | — | — |
 | `treatment_plan.budget_sync_requested` | `EventType.TREATMENT_PLAN_BUDGET_SYNC_REQUESTED` | `treatment_plan` | `activity_journal`, `budget` |
+| `treatment_plan.bundle_added` | `EventType.TREATMENT_PLAN_BUNDLE_ADDED` | `treatment_plan` | — |
 | `treatment_plan.closed` | `EventType.TREATMENT_PLAN_CLOSED` | `treatment_plan` | `patient_timeline` |
 | `treatment_plan.confirmed` | `EventType.TREATMENT_PLAN_CONFIRMED` | `treatment_plan` | `patient_timeline` |
 | `treatment_plan.created` | `EventType.TREATMENT_PLAN_CREATED` | `treatment_plan` | `patient_timeline` |
@@ -1110,6 +1111,13 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Subscribers:**
   - `activity_journal`
   - `budget`
+
+### `treatment_plan.bundle_added`
+
+- **Constant:** `EventType.TREATMENT_PLAN_BUNDLE_ADDED`
+- **Publishers:**
+  - `treatment_plan` — `backend/app/modules/treatment_plan/service.py`
+- **Subscribers:** —
 
 ### `treatment_plan.closed`
 
