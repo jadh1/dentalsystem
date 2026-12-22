@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- fix(GitHub #176): `_fifo_unpaid_entries` walked every `PatientEarnedEntry` chronologically,
+  consuming `net_paid` against each independently — it had no concept of a later negative
+  compensating entry (FIN-13 reversal) cancelling an earlier positive original, so a fully
+  reversed treatment stayed stuck in `pending-charges`/aging-receivables forever (and could mask
+  a genuinely new, later charge behind its stale amount). Both sides of a matched reversal pair
+  (`reverses_entry_id`) are now excluded from the FIFO walk entirely, before allocation, rather
+  than trying to net them mid-loop. Shared by `compute_pending_charges` and `aging_receivables`
+  — both fixed by the one change. Tests: `tests/modules/payments/test_pending_charges.py`.
 - fix(GitHub #171): `record_mixed_currency_checkout` had no batch-level idempotency — only
   the single-payment `idempotency_key` (#365) existed, so a lost-response retry of a whole
   mixed-currency checkout (e.g. $50 cash + 4,000,000 LBP cash) could record the entire batch

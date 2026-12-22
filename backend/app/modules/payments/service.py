@@ -343,12 +343,33 @@ async def _fifo_unpaid_entries(
     (single patient) and ``aging_receivables`` (#160: the oldest entry in
     THIS list — not the patient's oldest entry overall, which stays the
     age anchor even once paid off — is the correct bucketing anchor).
+
+    GitHub #176: a reversed treatment's original entry and its negative
+    compensating entry (``reverses_entry_id``, FIN-13) must never both
+    reach the FIFO walk below. The loop consumes ``net_paid`` against
+    each entry *independently and chronologically* — it has no concept
+    of "this later negative entry cancels that earlier positive one,"
+    so a compensation arriving after its original had already been
+    appended to ``unpaid`` left the fully-reversed original's full gross
+    amount stuck in the pending-charges suggestion forever (the negative
+    entry's own amount just inflated ``remaining`` uselessly, with no
+    later entry left to apply it to). Excluding both sides of every
+    matched pair up front — rather than trying to net them inside the
+    loop — keeps the simple oldest-first consumption correct for every
+    other entry's relative order.
     """
+    reversed_originals = select(PatientEarnedEntry.reverses_entry_id).where(
+        PatientEarnedEntry.clinic_id == clinic_id,
+        PatientEarnedEntry.patient_id == patient_id,
+        PatientEarnedEntry.reverses_entry_id.is_not(None),
+    )
     result = await db.execute(
         select(PatientEarnedEntry)
         .where(
             PatientEarnedEntry.clinic_id == clinic_id,
             PatientEarnedEntry.patient_id == patient_id,
+            PatientEarnedEntry.reverses_entry_id.is_(None),
+            PatientEarnedEntry.id.not_in(reversed_originals),
         )
         .order_by(PatientEarnedEntry.performed_at)
     )

@@ -268,3 +268,117 @@ async def test_pending_charges_empty_when_fully_paid(
         headers=auth_headers,
     )
     assert r.json()["data"] == []
+
+
+# --------------------------------------------------------------- GitHub #176
+# A reversed treatment's compensating negative entry arrives chronologically
+# *after* its original — the FIFO loop processed entries independently and
+# never removed an already-appended original when its later compensation
+# showed up, so a fully reversed treatment stayed stuck in pending-charges
+# forever (and could mask a legitimate later charge behind it).
+
+
+@pytest.mark.asyncio
+async def test_reversed_treatment_entry_pair_is_excluded_from_pending_charges(
+    db_session: AsyncSession, auth_headers: dict, client: AsyncClient
+):
+    ctx = await _setup_clinic(db_session, auth_headers, client)
+    treatment_id = str(uuid4())
+    original_id = uuid4()
+    db_session.add(
+        PatientEarnedEntry(
+            id=original_id,
+            clinic_id=UUID(ctx["clinic_id"]),
+            patient_id=UUID(ctx["patient_id"]),
+            treatment_id=UUID(treatment_id),
+            source_session_id=None,
+            description="Original",
+            amount=Decimal("100.00"),
+            performed_at=datetime(2026, 5, 1, 10, 0, tzinfo=UTC),
+            source_event="odontogram.treatment.performed",
+        )
+    )
+    await db_session.commit()
+    db_session.add(
+        PatientEarnedEntry(
+            id=uuid4(),
+            clinic_id=UUID(ctx["clinic_id"]),
+            patient_id=UUID(ctx["patient_id"]),
+            treatment_id=UUID(treatment_id),
+            source_session_id=None,
+            description="Reversal",
+            amount=Decimal("-100.00"),
+            performed_at=datetime(2026, 5, 2, 10, 0, tzinfo=UTC),
+            source_event="odontogram.treatment.reversed",
+            reverses_entry_id=original_id,
+        )
+    )
+    await db_session.commit()
+
+    r = await client.get(
+        f"/api/v1/payments/patients/{ctx['patient_id']}/pending-charges",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["data"] == [], "a fully reversed treatment must leave nothing pending"
+
+
+@pytest.mark.asyncio
+async def test_reversed_treatment_does_not_hide_a_later_legitimate_charge(
+    db_session: AsyncSession, auth_headers: dict, client: AsyncClient
+):
+    """The example from #176's own report: +100 reversed to 0, then +10 of
+    genuinely new work — only the 10 must show, not the stale 100 nor a
+    100+10 merge."""
+    ctx = await _setup_clinic(db_session, auth_headers, client)
+    reversed_treatment_id = str(uuid4())
+    original_id = uuid4()
+    db_session.add(
+        PatientEarnedEntry(
+            id=original_id,
+            clinic_id=UUID(ctx["clinic_id"]),
+            patient_id=UUID(ctx["patient_id"]),
+            treatment_id=UUID(reversed_treatment_id),
+            source_session_id=None,
+            description="Original",
+            amount=Decimal("100.00"),
+            performed_at=datetime(2026, 5, 1, 10, 0, tzinfo=UTC),
+            source_event="odontogram.treatment.performed",
+        )
+    )
+    await db_session.commit()
+    db_session.add(
+        PatientEarnedEntry(
+            id=uuid4(),
+            clinic_id=UUID(ctx["clinic_id"]),
+            patient_id=UUID(ctx["patient_id"]),
+            treatment_id=UUID(reversed_treatment_id),
+            source_session_id=None,
+            description="Reversal",
+            amount=Decimal("-100.00"),
+            performed_at=datetime(2026, 5, 2, 10, 0, tzinfo=UTC),
+            source_event="odontogram.treatment.reversed",
+            reverses_entry_id=original_id,
+        )
+    )
+    await db_session.commit()
+    await _add_earned(
+        db_session,
+        clinic_id=ctx["clinic_id"],
+        patient_id=ctx["patient_id"],
+        treatment_id=str(uuid4()),
+        session_id=str(uuid4()),
+        amount="10.00",
+        description="New work",
+        performed_at=datetime(2026, 5, 3, 10, 0, tzinfo=UTC),
+    )
+
+    r = await client.get(
+        f"/api/v1/payments/patients/{ctx['patient_id']}/pending-charges",
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert len(data) == 1
+    assert Decimal(data[0]["amount"]) == Decimal("10.00")
+    assert data[0]["description"] == "New work"
