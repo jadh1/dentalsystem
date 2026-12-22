@@ -695,8 +695,8 @@ async def test_checkout_idempotency_key_concurrent_race_converges_on_one_batch(
     original = wf._validate_allocations_for_clinic
     injected = {"done": False}
 
-    async def validate_then_race(db, clinic_id, allocations):
-        await original(db, clinic_id, allocations)
+    async def validate_then_race(db, clinic_id, allocations, patient_id):
+        await original(db, clinic_id, allocations, patient_id)
         if not injected["done"]:
             injected["done"] = True
             # Simulate a concurrent duplicate checkout that already won the

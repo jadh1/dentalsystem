@@ -317,10 +317,10 @@ async def test_idempotency_key_concurrent_race_adopts_winner(
     setup = await _setup_clinic(db_session, auth_headers, client)
     original = wf._validate_allocations_for_clinic
 
-    async def validate_then_race(db, clinic_id, allocations):
+    async def validate_then_race(db, clinic_id, allocations, patient_id):
         # Runs after the pre-check SELECT and before the INSERT — inject the
         # concurrent writer's row here so our INSERT collides.
-        await original(db, clinic_id, allocations)
+        await original(db, clinic_id, allocations, patient_id)
         await db.execute(
             text(
                 "INSERT INTO payments (id, clinic_id, patient_id, amount, currency, "
@@ -354,3 +354,154 @@ async def test_idempotency_key_concurrent_race_adopts_winner(
         f"/api/v1/payments?clinic_id={setup['clinic_id']}", headers=auth_headers
     )
     assert listing.json()["total"] == 1
+
+
+# --------------------------------------------------------------- GitHub #185
+# Budget allocation/reservation targets must belong to the SAME patient as
+# the payment, not just the same clinic — a staff selection error or a
+# stale form must not be able to credit one patient's invoice (or reserve
+# an advance) using another patient's receipt.
+
+
+async def _add_second_patient(db: AsyncSession, clinic_id: str) -> str:
+    patient = Patient(
+        id=uuid4(),
+        clinic_id=clinic_id,
+        first_name="Otro",
+        last_name="Paciente",
+    )
+    db.add(patient)
+    await db.commit()
+    return str(patient.id)
+
+
+async def _create_budget_for(db: AsyncSession, clinic_id: str, patient_id: str, user_id: str):
+    from datetime import date as _date
+
+    from app.modules.budget.models import Budget
+
+    budget = Budget(
+        id=uuid4(),
+        clinic_id=clinic_id,
+        patient_id=patient_id,
+        budget_number=f"PRES-OWN-{uuid4().hex[:6]}",
+        version=1,
+        status="accepted",
+        valid_from=_date.today(),
+        created_by=user_id,
+        subtotal=Decimal("500.00"),
+        total_discount=Decimal("0"),
+        total_tax=Decimal("0"),
+        total=Decimal("500.00"),
+    )
+    db.add(budget)
+    await db.commit()
+    await db.refresh(budget)
+    return budget
+
+
+@pytest.mark.asyncio
+async def test_payment_cannot_allocate_to_another_patients_budget(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+):
+    setup = await _setup_clinic(db_session, auth_headers, client)
+    other_patient_id = await _add_second_patient(db_session, setup["clinic_id"])
+    other_budget = await _create_budget_for(
+        db_session, setup["clinic_id"], other_patient_id, setup["user_id"]
+    )
+
+    resp = await client.post(
+        f"/api/v1/payments?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+        json={
+            "patient_id": setup["patient_id"],
+            "amount": "80.00",
+            "method": "card",
+            "payment_date": date.today().isoformat(),
+            "allocations": [
+                {"target_type": "budget", "target_id": str(other_budget.id), "amount": "80.00"}
+            ],
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    assert "another patient" in resp.text
+
+    listing = await client.get(
+        f"/api/v1/payments?clinic_id={setup['clinic_id']}", headers=auth_headers
+    )
+    assert listing.json()["total"] == 0, "the rejected payment must not have been created"
+
+
+@pytest.mark.asyncio
+async def test_payment_cannot_reserve_against_another_patients_budget(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+):
+    """SET-01 reservation targets go through the same ownership check."""
+    setup = await _setup_clinic(db_session, auth_headers, client)
+    other_patient_id = await _add_second_patient(db_session, setup["clinic_id"])
+    other_budget = await _create_budget_for(
+        db_session, setup["clinic_id"], other_patient_id, setup["user_id"]
+    )
+
+    resp = await client.post(
+        f"/api/v1/payments?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+        json={
+            "patient_id": setup["patient_id"],
+            "amount": "80.00",
+            "method": "card",
+            "payment_date": date.today().isoformat(),
+            "allocations": [
+                {
+                    "target_type": "on_account",
+                    "amount": "80.00",
+                    "reserved_for_budget_id": str(other_budget.id),
+                }
+            ],
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    assert "another patient" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_reallocate_cannot_target_another_patients_budget(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+):
+    setup = await _setup_clinic(db_session, auth_headers, client)
+    other_patient_id = await _add_second_patient(db_session, setup["clinic_id"])
+    other_budget = await _create_budget_for(
+        db_session, setup["clinic_id"], other_patient_id, setup["user_id"]
+    )
+
+    created = await client.post(
+        f"/api/v1/payments?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+        json={
+            "patient_id": setup["patient_id"],
+            "amount": "80.00",
+            "method": "card",
+            "payment_date": date.today().isoformat(),
+            "allocations": [{"target_type": "on_account", "amount": "80.00"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    payment_id = created.json()["data"]["id"]
+
+    resp = await client.post(
+        f"/api/v1/payments/{payment_id}/reallocate?clinic_id={setup['clinic_id']}",
+        headers=auth_headers,
+        json={
+            "allocations": [
+                {"target_type": "budget", "target_id": str(other_budget.id), "amount": "80.00"}
+            ]
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    assert "another patient" in resp.text

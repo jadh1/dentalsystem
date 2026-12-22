@@ -40,9 +40,19 @@ async def _validate_allocations_for_clinic(
     db: AsyncSession,
     clinic_id: UUID,
     allocations: list[dict],
+    patient_id: UUID,
 ) -> None:
-    """Confirm every budget target (and SET-01 reservation target) exists
-    and belongs to ``clinic_id``."""
+    """Confirm every budget target (and SET-01 reservation target) exists,
+    belongs to ``clinic_id``, and — GitHub #185 — belongs to this same
+    payment's own ``patient_id``. Without the patient check, a staff
+    selection error or a stale form could credit one patient's invoice
+    (or reserve an advance against an unrelated budget) using another
+    patient's receipt within the same clinic: clinic scoping alone never
+    ruled that out. Checked here, the one place both ``record_payment``
+    and ``reallocate_payment`` funnel every budget/reservation target
+    through, rather than in billing's downstream reconciliation — by the
+    time an allocation exists to reconcile, the ownership mismatch has
+    already happened."""
     budget_ids = {
         a["target_id"]
         for a in allocations
@@ -64,7 +74,9 @@ async def _validate_allocations_for_clinic(
         return
 
     result = await db.execute(
-        select(Budget.id, Budget.clinic_id, Budget.status).where(Budget.id.in_(all_ids))
+        select(Budget.id, Budget.clinic_id, Budget.patient_id, Budget.status).where(
+            Budget.id.in_(all_ids)
+        )
     )
     rows = {row.id: row for row in result.all()}
 
@@ -74,6 +86,8 @@ async def _validate_allocations_for_clinic(
             raise PaymentWorkflowError(f"Budget {bid} not found")
         if row.clinic_id != clinic_id:
             raise PaymentWorkflowError(f"Budget {bid} belongs to another clinic")
+        if row.patient_id != patient_id:
+            raise PaymentWorkflowError(f"Budget {bid} belongs to another patient")
 
 
 def _allocations_sum(allocations: list[dict]) -> Decimal:
@@ -231,7 +245,7 @@ async def record_payment(
             )
     # else: the batch checkout caller already validated the aggregate — see docstring.
 
-    await _validate_allocations_for_clinic(db, clinic_id, allocations)
+    await _validate_allocations_for_clinic(db, clinic_id, allocations, patient_id)
 
     payment = Payment(
         clinic_id=clinic_id,
@@ -366,7 +380,7 @@ async def reallocate_payment(
     if _allocations_sum(new_allocations) != payment.base_currency_equivalent:
         raise PaymentWorkflowError("New allocations must sum to payment.base_currency_equivalent")
 
-    await _validate_allocations_for_clinic(db, clinic_id, new_allocations)
+    await _validate_allocations_for_clinic(db, clinic_id, new_allocations, payment.patient_id)
 
     previous_state = [
         {

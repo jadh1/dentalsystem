@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- fix(GitHub #185): `_validate_allocations_for_clinic` (shared by `record_payment` and
+  `reallocate_payment`) checked a budget/reservation target's `clinic_id` but never its
+  `patient_id` — a staff selection error or a stale form could credit one patient's invoice (or
+  reserve an advance against an unrelated budget) using another patient's receipt, as long as
+  both patients shared the same clinic. Now rejects any budget target (allocation or SET-01
+  `reserved_for_budget_id`) whose `patient_id` doesn't match the payment's own, at the one place
+  every such target already funnels through — before the mismatched allocation is ever created,
+  so billing's downstream reconciliation never even sees it. Tests:
+  `tests/modules/payments/test_payment_create.py` (allocate, reserve, reallocate — all three
+  paths).
 - fix(GitHub #184): the patient-ledger timeline never exposed a payment row's frozen
   `base_currency_equivalent` (CUR-04) — only the native collected `amount`. The frontend's
   "Asignar a presupuesto" reallocation action (`PatientPaymentsPanel.vue` →
