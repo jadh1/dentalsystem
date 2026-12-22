@@ -132,9 +132,16 @@ test.describe('add bundle entry points', () => {
     await loggedIn.getByTestId('plan-add-bundle-submit').click()
     await expect(loggedIn.getByRole('dialog')).not.toBeVisible({ timeout: 10_000 })
 
+    // Scoped to the plan's own item rows (PlanTreatmentList.vue's
+    // `.plan-item`) — a page-wide getByText(name) also matches the same
+    // catalog item's name inside the odontogram tooth-treatment picker's
+    // hidden option list, which Playwright's toBeVisible() correctly
+    // rejects but which the previous unscoped locator could still race
+    // against (14 matches for one name observed in CI).
+    const planItems = loggedIn.locator('.plan-item')
     for (const item of items) {
       const name = item.names?.en || item.internal_code
-      await expect(loggedIn.getByText(name, { exact: false }).first()).toBeVisible({ timeout: 10_000 })
+      await expect(planItems.filter({ hasText: name }).first()).toBeVisible({ timeout: 10_000 })
     }
   })
 })
