@@ -39,6 +39,13 @@ settings, logs).
 ## Dependencies
 
 `manifest.depends = ["patients", "agenda", "budget", "billing", "catalog", "prescriptions", "staff_tasks", "lab_orders", "payments"]`.
+This module is itself `auto_install=True`, but `prescriptions`/`staff_tasks`/`lab_orders` are
+each `auto_install=False` (optional, admin-activated). **GitHub #150, closed:** that combination
+no longer blocks mounting — `core/plugins/loader.py`'s `_dependency_blocks_mount` only treats a
+missing-entirely or hard (`auto_install=True`) dependency as a real mount blocker, since the
+three events this module reads those modules' models for (`prescription.issued`/
+`staff_task.created`/`lab_order.status_changed`) can only ever be published by each source
+module's own active code anyway. See that module's own docstring and this module's CHANGELOG.
 
 ## Permissions
 

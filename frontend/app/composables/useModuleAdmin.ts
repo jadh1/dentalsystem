@@ -6,6 +6,7 @@
  * restart, plus status and doctor polling.
  */
 
+import { RESTRICTED_MODULE_IDS } from '~/config/restrictedModules'
 import { errorMessage } from '~/utils/error'
 import type {
   ApiResponse,
@@ -19,11 +20,13 @@ import type {
 const MODULES_BASE = '/api/v1/modules'
 
 /**
- * Country-specific modules hidden from the module admin UI by product
- * decision — not removed, not disabled, just not shown here. Remove an
- * ID from this set to make that module visible again.
+ * Excluded/deferred modules hidden from the module admin UI by an
+ * explicit, final product decision (GitHub #208) — not removed, not
+ * uninstalled, just never shown or activatable here. The backend
+ * independently rejects activation through every path regardless of
+ * this list (`core/plugins/restricted.py`); this is the UI-hiding half.
  */
-const HIDDEN_MODULE_IDS = new Set(['nav_online', 'sdi_it', 'sistema_ts', 'verifactu', 'india_gst'])
+const HIDDEN_MODULE_IDS = RESTRICTED_MODULE_IDS
 
 /** Grace period after `restart()` so SIGTERM has time to take effect. */
 const POLL_INITIAL_DELAY_MS = 1_500
@@ -58,11 +61,30 @@ export interface BulkModuleOperationResult {
  * a persisted `error_message` (see `ModuleService.status()`), so "failed"
  * is never inferred from a timeout, a network error, or an empty response
  * — those all have to go through `status === null` → `'unknown'`.
+ *
+ * GitHub #149: `status.pending`/`.errored` are system-wide — every module
+ * currently mid-operation or erroring, not just the one(s) a caller just
+ * requested. Passing `requestedNames` scopes both checks to that set: an
+ * unrelated module's pre-existing or concurrent error no longer overrides
+ * *this* operation's own result, and an unrelated module still pending no
+ * longer blocks this one's own `'completed'` the moment its own requested
+ * names have cleared. Omitting `requestedNames` (or passing `[]`) keeps
+ * the original system-wide behavior for any caller that genuinely wants
+ * overall health rather than one operation's own outcome.
  */
-export function classifyModuleStatus(status: ModuleStatus | null): ModuleInstallProgressStatus {
+export function classifyModuleStatus(
+  status: ModuleStatus | null,
+  requestedNames: string[] = []
+): ModuleInstallProgressStatus {
   if (status === null) return 'unknown'
-  if (status.errored.length > 0) return 'failed'
-  if (status.pending.length === 0) return 'completed'
+  const errored = requestedNames.length > 0
+    ? status.errored.filter(name => requestedNames.includes(name))
+    : status.errored
+  if (errored.length > 0) return 'failed'
+  const pending = requestedNames.length > 0
+    ? status.pending.filter(name => requestedNames.includes(name))
+    : status.pending
+  if (pending.length === 0) return 'completed'
   return 'applying'
 }
 
@@ -218,9 +240,15 @@ export function useModuleAdmin() {
    * a persisted `error_message` on the backend (`classifyModuleStatus`).
    * Bounded by design: callers that want to keep waiting call it again,
    * rather than this looping forever on its own.
+   *
+   * GitHub #149: `names` — the module(s) this specific restart was
+   * actually requested for, captured by the caller *before* the restart
+   * — scopes the pending/errored check to them (`classifyModuleStatus`),
+   * so an unrelated module's own error or still-pending state can no
+   * longer override this operation's own result.
    */
   async function pollUntilSettled(
-    { maxTotalMs = POLL_MAX_TOTAL_MS }: { maxTotalMs?: number } = {}
+    { names = [], maxTotalMs = POLL_MAX_TOTAL_MS }: { names?: string[], maxTotalMs?: number } = {}
   ): Promise<ModuleInstallProgress> {
     const startedAt = Date.now()
     let attempts = 0
@@ -240,7 +268,7 @@ export function useModuleAdmin() {
       }
 
       if (current) status.value = current
-      const classification = classifyModuleStatus(current)
+      const classification = classifyModuleStatus(current, names)
 
       if (classification === 'completed' || classification === 'failed') {
         applying.value = false

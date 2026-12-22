@@ -56,6 +56,34 @@ describe('useModuleAdmin — classifyModuleStatus (pure)', () => {
   })
 })
 
+describe('useModuleAdmin — classifyModuleStatus scoped to requested names (GitHub #149)', () => {
+  it('an unrelated module\'s stale/concurrent error never overrides this operation\'s own result', async () => {
+    const { classifyModuleStatus } = await import('~/composables/useModuleAdmin')
+    // "patients" is being installed by THIS operation; "budget" errored
+    // from something else entirely (a prior attempt, another admin).
+    const status: ModuleStatus = { by_state: {}, pending: [], errored: ['budget'], total: 2 }
+    expect(classifyModuleStatus(status, ['patients'])).toBe('completed')
+  })
+
+  it('an unrelated module still pending never blocks this operation\'s own "completed"', async () => {
+    const { classifyModuleStatus } = await import('~/composables/useModuleAdmin')
+    const status: ModuleStatus = { by_state: {}, pending: ['budget'], errored: [], total: 2 }
+    expect(classifyModuleStatus(status, ['patients'])).toBe('completed')
+  })
+
+  it('still reports failed when the error genuinely belongs to a requested name', async () => {
+    const { classifyModuleStatus } = await import('~/composables/useModuleAdmin')
+    const status: ModuleStatus = { by_state: {}, pending: [], errored: ['patients', 'budget'], total: 2 }
+    expect(classifyModuleStatus(status, ['patients'])).toBe('failed')
+  })
+
+  it('an empty requestedNames list falls back to the original system-wide behavior', async () => {
+    const { classifyModuleStatus } = await import('~/composables/useModuleAdmin')
+    expect(classifyModuleStatus(FAILED, [])).toBe('failed')
+    expect(classifyModuleStatus(FAILED)).toBe('failed')
+  })
+})
+
 describe('useModuleAdmin — pollUntilSettled', () => {
   beforeEach(() => {
     getMock.mockReset()
@@ -137,6 +165,32 @@ describe('useModuleAdmin — pollUntilSettled', () => {
 
     expect(result.status).toBe('unknown')
     expect(result.status).not.toBe('failed')
+  })
+
+  it('resolves completed for the requested module even while an unrelated one is still pending (GitHub #149)', async () => {
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const MIXED: ModuleStatus = { by_state: {}, pending: ['budget'], errored: [], total: 2 }
+    getMock.mockResolvedValue(statusResponse(MIXED))
+    const admin = useModuleAdmin()
+
+    const resultPromise = admin.pollUntilSettled({ names: ['patients'] })
+    await vi.runAllTimersAsync()
+    const result = await resultPromise
+
+    expect(result.status).toBe('completed')
+  })
+
+  it('does not report failed for a requested module when a DIFFERENT, unrelated module is the one erroring (GitHub #149)', async () => {
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const UNRELATED_ERROR: ModuleStatus = { by_state: {}, pending: [], errored: ['budget'], total: 2 }
+    getMock.mockResolvedValue(statusResponse(UNRELATED_ERROR))
+    const admin = useModuleAdmin()
+
+    const resultPromise = admin.pollUntilSettled({ names: ['patients'] })
+    await vi.runAllTimersAsync()
+    const result = await resultPromise
+
+    expect(result.status).toBe('completed')
   })
 
   it('never exceeds the configured time budget (bounded, not indefinite)', async () => {
@@ -223,6 +277,39 @@ describe('useModuleAdmin — recovery when the browser was closed during an oper
     // settled truth, with no stale "still applying" state to recover from.
     expect(admin.status.value?.pending.length).toBe(0)
     expect(getMock).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('useModuleAdmin — restricted modules stay hidden (GitHub #208)', () => {
+  beforeEach(() => {
+    getMock.mockReset()
+  })
+
+  it('refresh() filters out every one of the eight excluded/deferred modules', async () => {
+    const { RESTRICTED_MODULE_IDS } = await import('~/config/restrictedModules')
+    expect(RESTRICTED_MODULE_IDS.size).toBe(8)
+
+    const allNames = [...RESTRICTED_MODULE_IDS, 'patients', 'billing']
+    getMock.mockImplementation((path: string) => {
+      if (path.includes('/-/status')) return Promise.resolve(statusResponse(DONE))
+      if (path.includes('/-/doctor')) {
+        return Promise.resolve({ data: { ok: true, orphans: [], missing_dependencies: [], manifest_errors: [], errored_modules: [] }, message: '' })
+      }
+      return Promise.resolve({
+        data: allNames.map(name => ({ name, state: 'uninstalled' })),
+        message: ''
+      })
+    })
+
+    const { useModuleAdmin } = await import('~/composables/useModuleAdmin')
+    const admin = useModuleAdmin()
+    await admin.refresh()
+
+    const visibleNames = admin.modules.value.map(m => m.name)
+    expect(visibleNames).toEqual(['patients', 'billing'])
+    for (const restricted of RESTRICTED_MODULE_IDS) {
+      expect(visibleNames).not.toContain(restricted)
+    }
   })
 })
 

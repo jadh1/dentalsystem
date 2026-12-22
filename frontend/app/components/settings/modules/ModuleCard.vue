@@ -2,7 +2,7 @@
 import type { ModuleInfo } from '~/types'
 import type { UiColor } from '~/config/severity'
 import { MODULE_STATE_ROLE } from '~/config/severity'
-import { getModuleBusinessCategory } from '~/config/moduleBusinessCategories'
+import { getModuleBusinessCategories } from '~/config/moduleBusinessCategories'
 import { isModuleInstallEligible, isModuleUninstallEligible } from '~/utils/moduleEligibility'
 
 interface Props {
@@ -50,9 +50,19 @@ const categoryColor = computed<UiColor>(() =>
   props.module.category === 'official' ? 'primary' : 'info'
 )
 
-const businessCategory = computed(() => getModuleBusinessCategory(props.module.name))
-const businessCategoryLabel = computed(() =>
-  businessCategory.value ? t(`settings.modules.businessCategory.${businessCategory.value}`) : null
+// GitHub #207: a module can belong to more than one business category
+// (e.g. Imaging AI is both Clinical and Artificial Intelligence). The
+// first entry — kept stable from the original single-category map — is
+// the primary badge; any others collapse into an accessible "+N"
+// disclosure rather than rendering N separate badges on the card.
+const businessCategories = computed(() => getModuleBusinessCategories(props.module.name))
+const primaryBusinessCategory = computed(() => businessCategories.value[0])
+const primaryBusinessCategoryLabel = computed(() =>
+  primaryBusinessCategory.value ? t(`settings.modules.businessCategory.${primaryBusinessCategory.value}`) : null
+)
+const extraBusinessCategories = computed(() => businessCategories.value.slice(1))
+const extraBusinessCategoryLabels = computed(() =>
+  extraBusinessCategories.value.map(c => t(`settings.modules.businessCategory.${c}`))
 )
 </script>
 
@@ -79,13 +89,26 @@ const businessCategoryLabel = computed(() =>
             {{ categoryLabel }}
           </UBadge>
           <UBadge
-            v-if="businessCategoryLabel"
+            v-if="primaryBusinessCategoryLabel"
             color="neutral"
             variant="outline"
             size="xs"
             icon="i-lucide-tag"
           >
-            {{ businessCategoryLabel }}
+            {{ primaryBusinessCategoryLabel }}
+          </UBadge>
+          <UBadge
+            v-if="extraBusinessCategoryLabels.length > 0"
+            color="neutral"
+            variant="outline"
+            size="xs"
+            tabindex="0"
+            :title="extraBusinessCategoryLabels.join(', ')"
+            :aria-label="t('settings.modules.businessCategoryMore', {
+              labels: extraBusinessCategoryLabels.join(', ')
+            })"
+          >
+            +{{ extraBusinessCategoryLabels.length }}
           </UBadge>
           <span class="text-caption text-subtle">v{{ module.version }}</span>
           <span

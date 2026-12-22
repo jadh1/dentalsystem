@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import type { ModuleInfo, ModuleState } from '~/types'
 import { PERMISSIONS } from '~/config/permissions'
-import { MODULE_BUSINESS_CATEGORIES, getModuleBusinessCategory } from '~/config/moduleBusinessCategories'
+import {
+  MODULE_BUSINESS_CATEGORIES,
+  moduleMatchesAnyBusinessCategory,
+  normalizeBusinessCategoryTokens
+} from '~/config/moduleBusinessCategories'
 import { errorMessage } from '~/utils/error'
 import { isModuleInstallEligible, isModuleUninstallEligible } from '~/utils/moduleEligibility'
 
@@ -86,9 +90,7 @@ const categoryFilter = ref<string[]>(
     : []
 )
 const businessCategoryFilter = ref<string[]>(
-  typeof route.query.bcat === 'string'
-    ? route.query.bcat.split(',').filter(Boolean)
-    : []
+  normalizeBusinessCategoryTokens(typeof route.query.bcat === 'string' ? route.query.bcat : undefined)
 )
 const page = ref(Number(route.query.page) > 0 ? Number(route.query.page) : 1)
 
@@ -122,7 +124,7 @@ const filteredModules = computed(() => {
     if (categories.length > 0 && !categories.includes(m.category)) {
       return false
     }
-    if (businessCategories.length > 0 && !businessCategories.includes(getModuleBusinessCategory(m.name) ?? '')) {
+    if (businessCategories.length > 0 && !moduleMatchesAnyBusinessCategory(m.name, businessCategories)) {
       return false
     }
     return true
@@ -233,7 +235,7 @@ watch(
       categoryFilter.value = parsedCategory
     }
 
-    const parsedBusinessCategory = typeof q.bcat === 'string' ? q.bcat.split(',').filter(Boolean) : []
+    const parsedBusinessCategory = normalizeBusinessCategoryTokens(typeof q.bcat === 'string' ? q.bcat : undefined)
     if (JSON.stringify(parsedBusinessCategory) !== JSON.stringify(businessCategoryFilter.value)) {
       businessCategoryFilter.value = parsedBusinessCategory
     }
@@ -538,6 +540,10 @@ async function onBulkConfirm(variant: 'bulk-install' | 'bulk-uninstall', force: 
 }
 
 async function runApply() {
+  // GitHub #149: captured BEFORE the restart/poll even starts, so an
+  // unrelated module's pre-existing or concurrent error/pending state can
+  // never be mistaken for *this* operation's own outcome.
+  const requestedNames = pendingModules.value.map(m => m.name)
   restarting.value = true
   try {
     await admin.restart()
@@ -550,18 +556,20 @@ async function runApply() {
     })
     return
   }
-  await handleApplyOutcome(await admin.pollUntilSettled())
+  await handleApplyOutcome(await admin.pollUntilSettled({ names: requestedNames }), requestedNames)
 }
 
 /**
- * Render the outcome of a poll started by `runApply()` (or resumed on
- * mount, see `onMounted`). `'failed'` only fires when the backend itself
- * recorded an `error_message` — a timeout or network blip during the
- * restart (`'unknown'`) is never presented as a failure, since the install
- * may well still be in progress or may already have completed.
+ * Render the outcome of a poll started by `runApply()`. `'failed'` only
+ * fires when the backend itself recorded an `error_message` for one of
+ * `requestedNames` (GitHub #149 — scoped, not the system-wide queue) — a
+ * timeout or network blip during the restart (`'unknown'`) is never
+ * presented as a failure, since the install may well still be in progress
+ * or may already have completed.
  */
 async function handleApplyOutcome(
-  outcome: Awaited<ReturnType<typeof admin.pollUntilSettled>>
+  outcome: Awaited<ReturnType<typeof admin.pollUntilSettled>>,
+  requestedNames: string[]
 ): Promise<void> {
   restarting.value = false
   // Best-effort refresh so the list reflects the new state when reachable;
@@ -575,9 +583,10 @@ async function handleApplyOutcome(
   }
 
   if (outcome.status === 'failed') {
+    const errored = (admin.status.value?.errored ?? []).filter(name => requestedNames.includes(name))
     toast.add({
       title: t('settings.modules.restart.failed'),
-      description: (admin.status.value?.errored ?? []).join(', '),
+      description: (errored.length > 0 ? errored : requestedNames).join(', '),
       color: 'error'
     })
   } else if (outcome.status === 'unknown') {
@@ -586,10 +595,27 @@ async function handleApplyOutcome(
       color: 'warning'
     })
   } else {
-    toast.add({
-      title: t('settings.modules.toasts.applied'),
-      color: 'success'
-    })
+    // GitHub #149: an empty pending/errored queue only means the backend
+    // finished *scheduling* work — it does not by itself prove a just-
+    // requested module actually mounted. `doctor()`'s own
+    // `missing_dependencies` (GitHub #150: now also flags a dependency
+    // that exists but isn't active, not just one that's missing outright)
+    // is the one place that distinguishes a real mount failure from a
+    // genuine success once the queue has drained.
+    const unmountable = (admin.doctor.value?.missing_dependencies ?? [])
+      .filter(d => requestedNames.includes(d.module))
+    if (unmountable.length > 0) {
+      toast.add({
+        title: t('settings.modules.restart.mountIncomplete'),
+        description: unmountable.map(d => `${d.module}: ${d.missing}`).join(', '),
+        color: 'warning'
+      })
+    } else {
+      toast.add({
+        title: t('settings.modules.toasts.applied'),
+        color: 'success'
+      })
+    }
   }
 }
 

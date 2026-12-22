@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- fix(GitHub #150): this module is `auto_install=True` but three of its `manifest.depends`
+  (`prescriptions`, `staff_tasks`, `lab_orders`) are optional, admin-activated modules
+  (`auto_install=False` "by repo policy for new non-core modules") — on a genuinely fresh module
+  registry, this module got recorded `INSTALLED` while `core.plugins.loader.mount_modules`
+  silently skipped actually mounting it (no router, no event handlers, no tools), since its
+  mount-skip condition treated *any* inactive dependency as blocking. Resolved per this issue's
+  own stated preference ("keep core notifications usable when optional producers are absent"):
+  the loader's skip condition now only blocks on a dependency that's either missing entirely or
+  itself a hard (`auto_install=True`) requirement — `_dependency_blocks_mount` in
+  `core/plugins/loader.py`. Safe specifically because the three events this module subscribes
+  to from those dependencies (`prescription.issued`/`staff_task.created`/
+  `lab_order.status_changed`) can only ever be published by each source module's own active
+  code — the handler is simply never invoked while that module is inactive, not a latent crash
+  waiting to happen. `core.plugins.service.ModuleService.doctor()`'s `missing_dependencies` check
+  reuses the same helper so it never disagrees with what the loader actually does. Confirmed via
+  a real `mount_modules` call in `tests/test_module_activation.py::test_mount_does_not_skip_
+  module_for_an_inactive_optional_dependency` (and the matching `doctor()` cases in
+  `tests/test_module_service.py`) — this is the only `auto_install=True` → `auto_install=False`
+  dependency pair in the codebase today (checked directly), so the blast radius of this loader
+  change is exactly this module.
+
 - fix(GitHub #29, DF-28 · B34-TX): `on_treatment_plan_treatment_completed` was own-session — it
   opened its own connection and committed the queued "treatment completed" message immediately,
   independent of whatever transaction the publisher (`treatment_plan`) was still running. A later

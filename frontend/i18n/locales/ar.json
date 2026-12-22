@@ -1391,6 +1391,22 @@
     "brandColor": "لون العلامة التجارية",
     "brandColorHelp": "لون التمييز المستخدم في رسائل البريد الإلكتروني المُنشأة.",
     "brandColorPick": "اختر لون تمييز",
+    "brandColorPresets": "ألوان جاهزة",
+    "brandColorInvalid": "أدخل لونًا صالحًا بصيغة #RRGGBB، مثل ‎#2563EB.",
+    "brandColorPreviewLight": "على خلفية فاتحة",
+    "brandColorPreviewDark": "على خلفية داكنة",
+    "brandColorNames": {
+      "blue": "أزرق",
+      "sky": "سماوي",
+      "teal": "أزرق مخضر",
+      "emerald": "زمردي",
+      "green": "أخضر",
+      "violet": "بنفسجي",
+      "indigo": "نيلي",
+      "rose": "وردي",
+      "amber": "كهرماني",
+      "slate": "رمادي أردوازي"
+    },
     "timezone": "المنطقة الزمنية",
     "timezoneHelp": "تُفسَّر كل الجداول والمواعيد وفق هذه المنطقة الزمنية.",
     "currency": "العملة",
@@ -1529,6 +1545,7 @@
       "filterInstallStatus": "الحالة",
       "filterCategory": "الفئة",
       "filterBusinessCategory": "فئة النشاط",
+      "businessCategoryMore": "أيضًا ضمن: {labels}",
       "deps": "التبعيات",
       "noDeps": "لا توجد تبعيات",
       "state": {
@@ -1558,7 +1575,13 @@
         "procurement": "المشتريات",
         "communications": "الاتصالات",
         "documents": "المستندات",
-        "platform": "المنصة"
+        "platform": "المنصة",
+        "financial": "المالية",
+        "ai": "الذكاء الاصطناعي",
+        "imaging": "التصوير",
+        "analytics": "التحليلات",
+        "staff": "الموظفون",
+        "integrations": "التكاملات"
       },
       "bulk": {
         "selectOne": "تحديد {name}",
@@ -1637,7 +1660,8 @@
         "done": "طُبقت التغييرات",
         "failed": "فشل تطبيق التغييرات",
         "timeout": "انتهت مهلة انتظار الخادم",
-        "statusUnknown": "تعذر تأكيد النتيجة — تحقق بعد لحظة."
+        "statusUnknown": "تعذر تأكيد النتيجة — تحقق بعد لحظة.",
+        "mountIncomplete": "تم التثبيت، لكنه ليس نشطًا بالكامل بعد — إحدى التبعيات لا تعمل"
       },
       "toasts": {
         "scheduled": "جُدولت العملية. طبّق التغييرات لإتمامها.",

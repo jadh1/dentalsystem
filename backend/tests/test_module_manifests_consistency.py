@@ -21,6 +21,7 @@ import pytest
 
 from app.core.auth.permissions import ROLE_PERMISSIONS, has_permission
 from app.core.plugins.loader import discover_modules
+from app.core.plugins.restricted import RESTRICTED_MODULES
 
 MODULE_NAMES = {
     "patients",
@@ -76,11 +77,25 @@ def test_manifest_permissions_covered_by_module_get_permissions(modules) -> None
 def test_manifest_matches_legacy_role_table(modules) -> None:
     """Expanding each manifest's role_permissions (with module prefix)
     must yield the same namespaced permission set that
-    ``has_permission`` already honours for that role."""
+    ``has_permission`` already honours for that role.
+
+    GitHub #208: ``has_permission`` -> ``get_role_permissions`` merges a
+    module's ``role_permissions`` only from *active* modules — by design,
+    the eight ``RESTRICTED_MODULES`` are never mounted/active anymore,
+    regardless of their ``core_module`` state, so `has_permission` now
+    correctly returns ``False`` for them while the manifest's own
+    (purely static, activity-blind) declaration still says the grant
+    exists on paper. That is no longer a drift bug for these eight —
+    it is the intended effect of being restricted — so they are excluded
+    from this specific comparison instead of either assertion being
+    silently weakened for every module.
+    """
     for role in ROLE_PERMISSIONS:
         if role == "admin":
             continue  # admin has '*' everywhere by contract
         for module_name, module in modules.items():
+            if module_name in RESTRICTED_MODULES:
+                continue
             manifest_perms = _expand_manifest_perms(module, role)
             for perm in module.get_permissions():
                 namespaced = f"{module_name}.{perm}"

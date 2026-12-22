@@ -40,6 +40,7 @@ from app.config import settings
 
 from .base import BaseModule
 from .registry import module_registry
+from .restricted import is_restricted, restriction_reason
 from .topology import topological_sort
 
 logger = logging.getLogger(__name__)
@@ -162,15 +163,76 @@ def register_discovered() -> list[BaseModule]:
     return ordered
 
 
-def mount_modules(app: FastAPI, modules: Iterable[BaseModule]) -> list[BaseModule]:
+def _dependency_blocks_mount(dep_name: str) -> bool:
+    """Whether an inactive ``dep_name`` should actually prevent mounting
+    the module that declares it (GitHub #150).
+
+    A dependency that isn't discovered at all always blocks — there is no
+    manifest to say otherwise. Among discovered ones: a dependency that
+    is itself an optional, admin-activated module (``auto_install=False``
+    — ships inactive "by repo policy for new non-core modules", per that
+    module's own manifest comment) is never a hard mount requirement for
+    an ``auto_install=True`` dependent that merely *reacts to its events*
+    (e.g. ``notifications`` -> ``prescriptions``/``staff_tasks``/
+    ``lab_orders``: the subscribed event can only ever be published by
+    the source module's own active code, so the handler is simply never
+    invoked while that module is inactive — not a latent crash waiting
+    to happen). Blocking the mount anyway left ``notifications`` recorded
+    ``INSTALLED`` but never actually mounted on a fresh registry, contra
+    the "prefer keeping core notifications usable when optional producers
+    are absent" resolution for this issue. A dependency that is itself
+    expected to be active by default (``auto_install=True``) still blocks
+    — that combination has no real-world instance in this codebase today
+    (checked directly), but would indicate a genuine structural
+    requirement, not an optional event producer.
+    """
+    dep_module = module_registry.get(dep_name)
+    if dep_module is None:
+        return True
+    try:
+        return dep_module.get_manifest().auto_install
+    except Exception:
+        return True
+
+
+def mount_modules(
+    app: FastAPI, modules: Iterable[BaseModule], *, include_restricted: bool = False
+) -> list[BaseModule]:
     """Mount ``modules`` (router, event handlers, tools) and mark them active.
 
     ``modules`` must come in dependency order (``register_discovered``
-    output, possibly filtered). A module whose declared dependency is not
-    active is skipped with an error — that state is only reachable through
-    ``uninstall --force`` and mounting it would fail at first request
-    anyway. Already-active modules are skipped silently. Returns what was
-    mounted this call.
+    output, possibly filtered). A module whose declared dependency is
+    missing entirely, or is itself a hard (auto-install) dependency that
+    isn't active, is skipped with an error — that state is only reachable
+    through ``uninstall --force`` and mounting it would fail at first
+    request anyway. An inactive *optional* dependency (see
+    ``_dependency_blocks_mount``, GitHub #150) does not block mounting.
+    Already-active modules are skipped silently.
+
+    GitHub #208: a module named in ``restricted.RESTRICTED_MODULES`` is
+    never mounted here — no router, no event handlers, no tools, no
+    scheduler jobs, no provider calls — regardless of its persisted
+    ``core_module.state``. This is what makes an *already*-``installed``
+    instance from before the policy existed (or a direct DB/migration
+    edit bypassing ``ModuleService.install``'s own guard) inactive at
+    runtime without ever touching that row: "preserve historical state
+    and records" is explicit in the issue, so the fix lives here, at the
+    one place every module becomes live, rather than in a migration that
+    would rewrite the state column.
+
+    ``include_restricted`` is the one deliberate, narrow escape hatch —
+    every real runtime caller (the app lifespan, ``ModuleService``, the
+    CLI) leaves it at the default ``False`` and gets the restriction
+    above unconditionally. It exists only for ``tests/conftest.py``'s
+    single shared-app fixture, which mounts *every* discovered module
+    once so each module's own test suite can exercise its router/events
+    directly — the ADR's own "the eight modules' own code, models,
+    migrations, tests... are left completely unchanged" promise would be
+    broken otherwise (confirmed: without this, every HTTP-level test in
+    e.g. ``tests/modules/india_gst/`` 404s, since its router is never
+    registered on the shared test app). This does not weaken the product
+    restriction itself — it only affects an isolated test double of the
+    app, never one reachable by a real request.
     """
     from app.core.agents.tools.registry import tool_registry
     from app.core.erasure.registry import erasure_registry
@@ -180,7 +242,18 @@ def mount_modules(app: FastAPI, modules: Iterable[BaseModule]) -> list[BaseModul
     for module in modules:
         if module_registry.is_active(module.name):
             continue
-        missing = [dep for dep in module.dependencies if not module_registry.is_active(dep)]
+        if is_restricted(module.name) and not include_restricted:
+            logger.error(
+                "Not mounting %s: excluded/deferred by product decision (%s)",
+                module.name,
+                restriction_reason(module.name),
+            )
+            continue
+        missing = [
+            dep
+            for dep in module.dependencies
+            if not module_registry.is_active(dep) and _dependency_blocks_mount(dep)
+        ]
         if missing:
             logger.error("Not mounting %s: dependencies not active: %s", module.name, missing)
             continue

@@ -209,7 +209,11 @@ from app.modules.verifactu.models import (  # noqa: F401
 
 # Tests run with every discovered module mounted (the lifespan mounts only
 # the installed ones; conftest is the one place that explicitly wants all).
-mount_modules(app, register_discovered())
+# `include_restricted=True`: GitHub #208 excludes/defers 8 modules from the
+# live product (never installable, never mounted by the real app), but
+# their own test suites still need their router/events live on this shared
+# test app — see `mount_modules`'s own docstring for why this is safe.
+mount_modules(app, register_discovered(), include_restricted=True)
 
 
 async def _build_schema_template(template_url: str) -> None:

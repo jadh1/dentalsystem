@@ -1391,6 +1391,22 @@
     "brandColor": "Couleur de marque",
     "brandColorHelp": "Couleur d'accent utilisée dans les e-mails générés.",
     "brandColorPick": "Choisir une couleur d'accent",
+    "brandColorPresets": "Couleurs prédéfinies",
+    "brandColorInvalid": "Saisissez une couleur valide au format #RRGGBB, par ex. #2563EB.",
+    "brandColorPreviewLight": "Sur clair",
+    "brandColorPreviewDark": "Sur foncé",
+    "brandColorNames": {
+      "blue": "Bleu",
+      "sky": "Azur",
+      "teal": "Sarcelle",
+      "emerald": "Émeraude",
+      "green": "Vert",
+      "violet": "Violet",
+      "indigo": "Indigo",
+      "rose": "Rose",
+      "amber": "Ambre",
+      "slate": "Ardoise"
+    },
     "timezone": "Fuseau horaire",
     "timezoneHelp": "Tous les horaires et rendez-vous sont interprétés dans ce fuseau horaire.",
     "currency": "Devise",
@@ -1529,6 +1545,7 @@
       "filterInstallStatus": "Statut",
       "filterCategory": "Catégorie",
       "filterBusinessCategory": "Catégorie métier",
+      "businessCategoryMore": "Aussi dans : {labels}",
       "deps": "Dépendances",
       "noDeps": "Aucune dépendance",
       "state": {
@@ -1558,7 +1575,13 @@
         "procurement": "Achats",
         "communications": "Communications",
         "documents": "Documents",
-        "platform": "Plateforme"
+        "platform": "Plateforme",
+        "financial": "Finance",
+        "ai": "Intelligence artificielle",
+        "imaging": "Imagerie",
+        "analytics": "Analytique",
+        "staff": "Personnel",
+        "integrations": "Intégrations"
       },
       "bulk": {
         "selectOne": "Sélectionner {name}",
@@ -1637,7 +1660,8 @@
         "done": "Modifications appliquées",
         "failed": "Échec de l'application des modifications",
         "timeout": "Délai d'attente dépassé en attendant le backend",
-        "statusUnknown": "Impossible de confirmer le résultat — vérifiez à nouveau dans un instant."
+        "statusUnknown": "Impossible de confirmer le résultat — vérifiez à nouveau dans un instant.",
+        "mountIncomplete": "Installé, mais pas encore pleinement actif — une dépendance n'est pas en cours d'exécution"
       },
       "toasts": {
         "scheduled": "Opération programmée. Appliquez les modifications pour finaliser.",

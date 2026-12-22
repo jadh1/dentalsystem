@@ -71,3 +71,36 @@ describe('ModuleCard — selection checkbox', () => {
     expect(wrapper.emitted('update:selected')).toEqual([['budget', true]])
   })
 })
+
+describe('ModuleCard — business-category badges (GitHub #207)', () => {
+  it('shows only the primary badge for a single-category module', async () => {
+    const wrapper = await mountSuspended(ModuleCard, {
+      props: { module: makeModule({ name: 'patients' }), canWrite: true }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('settings.modules.businessCategory.patients')
+    expect(wrapper.text()).not.toMatch(/\+\d/)
+  })
+
+  it('shows the primary badge plus a "+N" disclosure for a multi-category module', async () => {
+    // imaging_ai: clinical (primary) + ai + imaging = 3 categories, "+2".
+    const wrapper = await mountSuspended(ModuleCard, {
+      props: { module: makeModule({ name: 'imaging_ai' }), canWrite: true }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('settings.modules.businessCategory.clinical')
+    expect(wrapper.text()).toContain('+2')
+    expect(wrapper.text()).not.toContain('settings.modules.businessCategory.ai')
+  })
+
+  it('renders nothing business-category related for an unmapped module', async () => {
+    const wrapper = await mountSuspended(ModuleCard, {
+      props: { module: makeModule({ name: 'zz_totally_unmapped_module' }), canWrite: true }
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toMatch(/\+\d/)
+  })
+})

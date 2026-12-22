@@ -20,9 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .alembic_paths import resolve_module_branch_head
 from .base import BaseModule
 from .db_models import ModuleOperationLog, ModuleRecord
+from .loader import _dependency_blocks_mount
 from .manifest import Manifest, ManifestError
 from .operation_log import LogEntry, log_entry_from_row
 from .registry import module_registry
+from .restricted import is_restricted, restriction_reason
 from .state import ModuleCategory, ModuleState
 from .topology import MissingDependencyError, topological_sort
 
@@ -374,11 +376,32 @@ class ModuleService:
             except ManifestError as exc:
                 manifest_errors.append((name, str(exc)))
 
+        # GitHub #149/#150: a dependency that exists but isn't *active* is
+        # just as unmountable as one that's missing outright — the only
+        # difference `module_registry.is_active` can't see is whether the
+        # name is known at all. Reuses the loader's own
+        # `_dependency_blocks_mount` so this report never disagrees with
+        # what `mount_modules` actually does: an inactive *optional*
+        # dependency (e.g. `notifications` -> `prescriptions`/
+        # `staff_tasks`/`lab_orders`, each `auto_install=False` by repo
+        # policy) no longer blocks mounting (GitHub #150's own
+        # resolution) and must not be reported as a real problem here
+        # either — only a genuinely missing or hard-dependency-inactive
+        # case is.
         known_names = set(discovered) | set(records)
         missing_deps: list[tuple[str, str]] = []
         for name, module in discovered.items():
+            record = records.get(name)
+            # Only a module genuinely recorded `INSTALLED` can have a real
+            # "unsatisfied dependency" problem worth reporting — one that
+            # was never installed at all has no mounting expectation to
+            # fall short of.
+            if record is None or record.state != ModuleState.INSTALLED.value:
+                continue
             for dep in module.dependencies:
                 if dep not in known_names:
+                    missing_deps.append((name, dep))
+                elif not module_registry.is_active(dep) and _dependency_blocks_mount(dep):
                     missing_deps.append((name, dep))
 
         errored = [
@@ -438,11 +461,24 @@ class ModuleService:
         """
         module = self._require_discovered(name)
         manifest = module.get_manifest()
+        # GitHub #208: checked before `force` is even consulted — unlike
+        # the `installable=False` check just below, which `force` is
+        # allowed to override for unrelated reasons, this restriction
+        # has no bypass. Reject the whole operation outright (never
+        # scheduling anything, not even the chain's other members) the
+        # moment either the requested module or any of its dependencies
+        # is restricted — "no partial changes" per the issue.
+        chain = self._dependency_chain(name)  # already includes `name` itself
+        restricted_in_chain = [n for n in chain if is_restricted(n)]
+        if restricted_in_chain:
+            reasons = "; ".join(f"{n}: {restriction_reason(n)}" for n in restricted_in_chain)
+            raise ModuleOperationError(
+                f"Cannot install '{name}': excluded/deferred by product decision ({reasons})"
+            )
         if not manifest.installable and not force:
             raise ModuleOperationError(f"Module '{name}' is marked installable=False")
 
         records = await self._load_existing_records()
-        chain = self._dependency_chain(name)
         scheduled: list[str] = []
         now = datetime.now(UTC)
 
@@ -553,6 +589,11 @@ class ModuleService:
         """
         module = self._require_discovered(name)
         manifest = module.get_manifest()
+        if is_restricted(name):
+            raise ModuleOperationError(
+                f"Cannot upgrade '{name}': excluded/deferred by product decision "
+                f"({restriction_reason(name)})"
+            )
         record = (
             await self.db.execute(select(ModuleRecord).where(ModuleRecord.name == name))
         ).scalar_one_or_none()

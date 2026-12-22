@@ -76,6 +76,21 @@ const MODULES_PARTIAL_KEYS = new Set([
   'settings.modules.businessCategory.communications',
   'settings.modules.businessCategory.documents',
   'settings.modules.businessCategory.platform',
+  // GitHub #207: six new overlapping category filters (Financial, AI,
+  // Imaging, Analytics, Staff, Integrations) plus the "+N" badge
+  // disclosure — shipped en/ar/fr/es only, same mechanism as the original
+  // ten categories just above.
+  'settings.modules.businessCategory.financial',
+  'settings.modules.businessCategory.ai',
+  'settings.modules.businessCategory.imaging',
+  'settings.modules.businessCategory.analytics',
+  'settings.modules.businessCategory.staff',
+  'settings.modules.businessCategory.integrations',
+  'settings.modules.businessCategoryMore',
+  // GitHub #149: the "mount incomplete" warning toast shipped en/ar/fr
+  // only, same as statusUnknown/inProgressDetail above — never
+  // registered here when #149 landed.
+  'settings.modules.restart.mountIncomplete',
   'settings.modules.actions.installing',
   'settings.modules.actions.uninstalling',
   'settings.modules.actions.upgrading',
@@ -315,6 +330,23 @@ const B12_AGENT_APPROVALS_AND_B18_BRAND_COLOR_KEYS = new Set([
   // default (black) was indistinguishable from a deliberately-chosen
   // black accent.
   'settings.brandColorPick',
+  // GitHub #152: preset swatch grid + light/dark preview for the brand
+  // color picker — shipped en/ar/fr/es only, same mechanism as the two
+  // brand-color keys just above.
+  'settings.brandColorPresets',
+  'settings.brandColorInvalid',
+  'settings.brandColorPreviewLight',
+  'settings.brandColorPreviewDark',
+  'settings.brandColorNames.blue',
+  'settings.brandColorNames.sky',
+  'settings.brandColorNames.teal',
+  'settings.brandColorNames.emerald',
+  'settings.brandColorNames.green',
+  'settings.brandColorNames.violet',
+  'settings.brandColorNames.indigo',
+  'settings.brandColorNames.rose',
+  'settings.brandColorNames.amber',
+  'settings.brandColorNames.slate',
   'settings.agentApprovals.title',
   'settings.agentApprovals.description',
   'settings.agentApprovals.empty',
@@ -605,6 +637,14 @@ const PARTIAL_TRANSLATION_EXCEPTIONS: Record<string, Set<string>> = {
 // locale it ships besides en/ar/fr.
 const NOV20_MODULE_PARTIAL_KEYS: Record<string, Set<string>> = {
   treasury: new Set(['treasury.date', 'treasury.type', 'treasury.entryMemo']),
+  // GitHub #200: the "all time" preset + its incomplete-custom-range
+  // guard shipped en/fr/ar/es only — translator review pending for the
+  // rest, same mechanism as every other entry in this map.
+  accounting_export: new Set([
+    'accountingExport.presets.allTime',
+    'accountingExport.allTimeSelected',
+    'accountingExport.incompleteCustomRange'
+  ]),
   staff_attendance: new Set(['staffAttendance.type', 'staffAttendance.time', 'staffAttendance.hours']),
   // 2026-12-08: Task 5 (lead conversion inherits the shared duplicate-review
   // contract, patient-import hardening) added leads.convert.duplicateFound

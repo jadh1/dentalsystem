@@ -107,6 +107,68 @@ def test_mount_skips_module_whose_dependency_is_not_active(caplog) -> None:
         module_registry.unregister("needs_ghost")
 
 
+class _OptionalProducerModule(BaseModule):
+    """A module that ships inactive by repo policy (``auto_install=False``)
+    — e.g. ``prescriptions``/``staff_tasks``/``lab_orders`` for real."""
+
+    manifest = {
+        "name": "optional_producer",
+        "version": "0.1.0",
+        "depends": [],
+        "auto_install": False,
+        "removable": True,
+    }
+
+    def get_models(self) -> list:
+        return []
+
+    def get_router(self) -> APIRouter:
+        return APIRouter()
+
+    def get_tools(self) -> list:
+        return []
+
+
+class _ReactsToOptionalModule(BaseModule):
+    """An auto-install module that merely reacts to an optional module's
+    events — mirrors ``notifications`` -> ``prescriptions``."""
+
+    manifest = {
+        "name": "reacts_to_optional",
+        "version": "0.1.0",
+        "depends": ["optional_producer"],
+        "auto_install": True,
+        "removable": True,
+    }
+
+    def get_models(self) -> list:
+        return []
+
+    def get_router(self) -> APIRouter:
+        return APIRouter()
+
+    def get_tools(self) -> list:
+        return []
+
+
+def test_mount_does_not_skip_module_for_an_inactive_optional_dependency() -> None:
+    """GitHub #150: an inactive dependency that is itself optional
+    (``auto_install=False``) must not block mounting the dependent —
+    the fresh-registry scenario this issue describes exactly (the
+    producer was never installed at all, let alone activated)."""
+    producer = _OptionalProducerModule()
+    dependent = _ReactsToOptionalModule()
+    module_registry.register(producer)
+    module_registry.register(dependent)
+    try:
+        assert not module_registry.is_active("optional_producer")
+        assert mount_modules(FastAPI(), [dependent]) == [dependent]
+        assert module_registry.is_active("reacts_to_optional")
+    finally:
+        module_registry.unregister("reacts_to_optional")
+        module_registry.unregister("optional_producer")
+
+
 def test_role_permissions_follow_activation() -> None:
     """Manifest grants apply once the module is active — not while it is
     merely on disk, and not after it is gone."""

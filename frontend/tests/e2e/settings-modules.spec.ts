@@ -57,6 +57,43 @@ test.describe('admin sees module manager', () => {
   })
 })
 
+test.describe('multi-category business filters (GitHub #207)', () => {
+  test.use({ role: 'admin' })
+
+  test('bcat=ai,imaging discovers Imaging AI once via either category', async ({ loggedIn }) => {
+    // Imaging AI is both Clinical/AI and Clinical/Imaging. Selecting both
+    // new filters together must still surface exactly one card for it
+    // (OR semantics, no duplicate), per the #207 acceptance matrix.
+    await loggedIn.goto('/settings/modules?bcat=ai,imaging')
+
+    await expect(
+      loggedIn.getByRole('heading', { level: 3, name: /^imaging_ai$/ })
+    ).toBeVisible({ timeout: 10_000 })
+    await expect(
+      loggedIn.getByRole('heading', { level: 3, name: /^imaging_ai$/ })
+    ).toHaveCount(1)
+  })
+
+  test('a legacy single-category link (bcat=billing,accounting) still works', async ({ loggedIn }) => {
+    await loggedIn.goto('/settings/modules?bcat=billing,accounting')
+
+    await expect(
+      loggedIn.getByRole('heading', { level: 3, name: /^billing$/ })
+    ).toBeVisible({ timeout: 10_000 })
+  })
+
+  test('an invalid category token does not blank the catalog', async ({ loggedIn }) => {
+    await loggedIn.goto('/settings/modules?bcat=not-a-real-category')
+
+    // Invalid tokens are dropped during normalization, leaving no active
+    // category filter — the full authorized catalog stays visible.
+    await loggedIn.getByPlaceholder(/buscar módulos|search modules/i).fill('patients')
+    await expect(
+      loggedIn.getByRole('heading', { level: 3, name: /^patients$/ })
+    ).toBeVisible({ timeout: 10_000 })
+  })
+})
+
 test.describe('hygienist cannot reach module manager', () => {
   test.use({ role: 'hygienist' })
 

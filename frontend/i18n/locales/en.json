@@ -1391,6 +1391,22 @@
     "brandColor": "Brand color",
     "brandColorHelp": "Accent color used in generated emails.",
     "brandColorPick": "Pick an accent color",
+    "brandColorPresets": "Preset colors",
+    "brandColorInvalid": "Enter a valid color as #RRGGBB, e.g. #2563EB.",
+    "brandColorPreviewLight": "On light",
+    "brandColorPreviewDark": "On dark",
+    "brandColorNames": {
+      "blue": "Blue",
+      "sky": "Sky",
+      "teal": "Teal",
+      "emerald": "Emerald",
+      "green": "Green",
+      "violet": "Violet",
+      "indigo": "Indigo",
+      "rose": "Rose",
+      "amber": "Amber",
+      "slate": "Slate"
+    },
     "timezone": "Timezone",
     "timezoneHelp": "All schedules and appointments are interpreted in this timezone.",
     "currency": "Currency",
@@ -1529,6 +1545,7 @@
       "filterInstallStatus": "Status",
       "filterCategory": "Type",
       "filterBusinessCategory": "Category",
+      "businessCategoryMore": "Also in: {labels}",
       "deps": "Dependencies",
       "noDeps": "No dependencies",
       "state": {
@@ -1558,7 +1575,13 @@
         "procurement": "Procurement",
         "communications": "Communications",
         "documents": "Documents",
-        "platform": "Platform"
+        "platform": "Platform",
+        "financial": "Financial",
+        "ai": "Artificial Intelligence",
+        "imaging": "Imaging",
+        "analytics": "Analytics",
+        "staff": "Staff",
+        "integrations": "Integrations"
       },
       "bulk": {
         "selectOne": "Select {name}",
@@ -1637,7 +1660,8 @@
         "done": "Changes applied",
         "failed": "Failed to apply changes",
         "timeout": "Timed out waiting for backend",
-        "statusUnknown": "Couldn't confirm the result — check back in a moment."
+        "statusUnknown": "Couldn't confirm the result — check back in a moment.",
+        "mountIncomplete": "Installed, but not fully active yet — a dependency isn't running"
       },
       "toasts": {
         "scheduled": "Operation scheduled. Apply changes to complete.",

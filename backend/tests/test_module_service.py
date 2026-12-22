@@ -82,6 +82,62 @@ async def test_doctor_flags_orphans(db_session: AsyncSession) -> None:
 
 
 @pytest.mark.asyncio
+async def test_doctor_flags_installed_module_with_an_inactive_hard_dependency(
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #149: a dependency that *exists* but isn't *active* is just
+    as unmountable as a missing one when it's a genuine, hard (auto-
+    install) requirement — the loader's own ``mount_modules`` skip
+    condition checks ``is_active``, never just "is discovered".
+    ``doctor()`` previously only checked the latter, so this case
+    silently passed even though the dependent module would never
+    actually mount. ``budget`` -> ``catalog`` are both ``auto_install``,
+    real modules with a real ``depends`` edge — a genuine blocking case,
+    unlike the ``notifications`` -> ``prescriptions`` case covered by
+    the next test.
+    """
+    from app.core.plugins.registry import module_registry
+
+    svc = ModuleService(db_session)
+    await svc.reconcile_with_db()
+
+    assert module_registry.is_active("catalog")  # sanity: real dep, active in this suite
+    module_registry._active.discard("catalog")
+    try:
+        report = await svc.doctor()
+        assert ("budget", "catalog") in report.missing_dependencies
+        assert report.ok is False
+    finally:
+        module_registry._active.add("catalog")
+
+
+@pytest.mark.asyncio
+async def test_doctor_does_not_flag_an_inactive_optional_dependency(
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #150: ``notifications`` (auto-install) depending on
+    ``prescriptions`` (optional, ships inactive by repo policy) is NOT a
+    real mounting problem — ``prescriptions.issued`` can only ever be
+    published by ``prescriptions``' own active code, so the handler is
+    simply never invoked while it's inactive. ``doctor()`` must not
+    report this as a defect; it would contradict the loader's own
+    ``_dependency_blocks_mount`` resolution for this exact issue.
+    """
+    from app.core.plugins.registry import module_registry
+
+    svc = ModuleService(db_session)
+    await svc.reconcile_with_db()
+
+    assert module_registry.is_active("prescriptions")  # sanity: real dep, active in this suite
+    module_registry._active.discard("prescriptions")
+    try:
+        report = await svc.doctor()
+        assert ("notifications", "prescriptions") not in report.missing_dependencies
+    finally:
+        module_registry._active.add("prescriptions")
+
+
+@pytest.mark.asyncio
 async def test_orphan_command_resets_state(db_session: AsyncSession) -> None:
     svc = ModuleService(db_session)
     await svc.reconcile_with_db()
