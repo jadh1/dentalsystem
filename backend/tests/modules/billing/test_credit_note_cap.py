@@ -56,7 +56,12 @@ async def test_second_full_credit_note_is_refused(
 
     r = await client.post(f"{B}/{inv['id']}/credit-note", json={"reason": "again"}, headers=h)
     assert r.status_code == 400
-    assert "creditable" in r.json()["message"]
+    # GitHub #180: the per-original-line credited-quantity cap now
+    # catches this before the older aggregate monetary cap
+    # (`assert_within_creditable`, "creditable") even gets a chance to
+    # — both reject correctly, but the per-line check is earlier and
+    # more precise about *why*.
+    assert "already has" in r.json()["message"] and "credited" in r.json()["message"]
 
 
 @pytest.mark.asyncio

@@ -443,8 +443,38 @@ async def refund_payment(
     reason_code: str,
     reason_note: str | None,
     refunded_by: UUID,
+    amount_tolerance: Decimal = Decimal("0"),
+    release_reservation: Decimal = Decimal("0"),
 ) -> Refund:
-    """Create a Refund row, enforcing the per-payment cap."""
+    """Create a Refund row, enforcing the per-payment cap.
+
+    GitHub #168: ``amount`` is sometimes derived by converting a
+    base-currency figure (already rounded to the base-currency's own
+    2-decimal convention) back into this payment's *native* currency via
+    its frozen ``fx_rate_applied`` — a lossy round-trip that can land a
+    few native units on either side of what's actually left on the
+    payment, for a genuinely full/final refund. ``amount_tolerance``
+    (in this payment's native currency) lets a caller declare how large
+    that specific rounding error can possibly be; when the requested
+    ``amount`` is within it of the payment's real remaining native
+    balance, this snaps to that exact remaining balance instead of
+    rejecting a legitimate full refund for being a few units "too high",
+    or silently leaving a few native units stranded, unrefunded, when it
+    was meant to drain the payment exactly. Zero (the default) preserves
+    the exact cap for every ordinary, non-FX refund.
+
+    GitHub #182: the cap also reserves ``payment.reserved_amount`` —
+    native-currency headroom another module (billing, for a ``pending``
+    credit-note settlement portion) has already earmarked for a refund
+    that hasn't executed yet. An ordinary direct refund (which never
+    passes ``release_reservation``) therefore cannot consume headroom a
+    pending commitment is counting on. ``release_reservation`` lets the
+    caller that is *executing* its own already-reserved portion release
+    that exact amount from ``reserved_amount`` as part of this same
+    locked call, so the portion being spent is never counted against
+    itself (it would otherwise show up both in ``reserved_amount`` and,
+    the instant this succeeds, in ``already_refunded``).
+    """
     if amount <= 0:
         raise PaymentWorkflowError("Refund amount must be > 0")
 
@@ -459,11 +489,18 @@ async def refund_payment(
         )
     )
     already_refunded: Decimal = result.scalar_one()
-    if already_refunded + amount > payment.amount:
+    other_reserved = payment.reserved_amount - release_reservation
+    remaining = payment.amount - already_refunded - other_reserved
+    if amount_tolerance > 0 and abs(amount - remaining) <= amount_tolerance:
+        amount = remaining
+    if already_refunded + other_reserved + amount > payment.amount:
         raise PaymentWorkflowError(
-            f"Refund {amount} exceeds remaining cap "
-            f"{payment.amount - already_refunded} for payment {payment.id}"
+            f"Refund {amount} exceeds remaining cap {remaining} for payment {payment.id} "
+            f"(already refunded {already_refunded}, reserved by other commitments "
+            f"{other_reserved})"
         )
+    if release_reservation > 0:
+        payment.reserved_amount -= release_reservation
 
     now = _now()
     refund = Refund(
@@ -513,6 +550,39 @@ async def refund_payment(
     )
 
     return refund
+
+
+async def reserve_payment_amount(
+    db: AsyncSession,
+    *,
+    payment: Payment,
+    amount: Decimal,
+) -> None:
+    """GitHub #182: earmark ``amount`` of this payment's native balance
+    for a refund that will execute later (a ``pending`` credit-note
+    settlement portion), under the same cap ``refund_payment`` enforces
+    — Σ already-refunded + Σ already-reserved + this reservation must
+    not exceed ``payment.amount``. Locks the payment row first, same as
+    ``refund_payment``, so concurrent reservations can't both pass.
+    """
+    if amount <= 0:
+        raise PaymentWorkflowError("Reservation amount must be > 0")
+
+    await db.execute(select(Payment.id).where(Payment.id == payment.id).with_for_update())
+
+    result = await db.execute(
+        select(func.coalesce(func.sum(Refund.amount), Decimal("0"))).where(
+            Refund.payment_id == payment.id
+        )
+    )
+    already_refunded: Decimal = result.scalar_one()
+    if already_refunded + payment.reserved_amount + amount > payment.amount:
+        raise PaymentWorkflowError(
+            f"Reservation of {amount} exceeds remaining cap "
+            f"{payment.amount - already_refunded - payment.reserved_amount} "
+            f"for payment {payment.id}"
+        )
+    payment.reserved_amount += amount
 
 
 async def release_reserved_advances_for_budget(

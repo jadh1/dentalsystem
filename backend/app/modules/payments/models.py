@@ -116,6 +116,15 @@ class Payment(Base, TimestampMixin):
     # instead of a second payment. Unique per clinic when not null.
     idempotency_key: Mapped[str | None] = mapped_column(String(100), default=None)
 
+    # GitHub #182: native-currency amount earmarked by another module
+    # (billing, for a `pending` credit-note settlement portion) for a
+    # refund that hasn't executed yet. `refund_payment`'s cap folds this
+    # in alongside `already_refunded` so an ordinary direct refund can't
+    # consume headroom a pending commitment is counting on. Payments
+    # owns and reads this column; billing writes it (payments must never
+    # import billing — ADR 0010) via the `Payment` row it already loads.
+    reserved_amount: Mapped[Decimal] = mapped_column(Numeric(13, 3), default=Decimal("0"))
+
     recorded_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
 
     # Relationships

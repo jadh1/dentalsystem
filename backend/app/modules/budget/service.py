@@ -262,6 +262,17 @@ class BudgetItemService:
         item.line_discount = Decimal("0.00")
         if item.discount_value and item.discount_type:
             if item.discount_type == "percentage":
+                # GitHub #166 (QA04-DISC-01): a percentage discount above
+                # 100% was never rejected here — only billing's matching
+                # `InvoiceService.calculate_item_totals` had this check,
+                # not this budget-side twin. A discount_value of 125 on a
+                # 100 line produced line_discount=125, a negative taxable
+                # amount, negative tax and a negative total.
+                if not (Decimal("0") <= item.discount_value <= Decimal("100")):
+                    raise ValueError(
+                        "A percentage discount must be between 0 and 100; got "
+                        f"{item.discount_value}"
+                    )
                 item.line_discount = item.line_subtotal * (item.discount_value / Decimal("100"))
             else:  # absolute
                 item.line_discount = min(item.discount_value, item.line_subtotal)

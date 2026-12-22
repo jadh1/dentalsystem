@@ -158,12 +158,23 @@ async def on_treatment_reversed(data: dict[str, Any], *, db: AsyncSession) -> No
     if not original_ids:
         return
 
+    # GitHub #169: an inactive link (the draft was voided, or soft-
+    # deleted while still nominally "draft" — see
+    # ``service._active_invoice_clause``) is not something this
+    # handler needs to correct — the charge it represented is already
+    # gone from every financial total. Without this filter, a treatment
+    # whose draft invoice line was voided/deleted independently of the
+    # reversal flow would hit this handler's "unexpected status" branch
+    # below and raise a false 409, blocking an otherwise-legitimate
+    # clinical reversal.
+    from .service import _active_invoice_clause
+
     rows = (
         await db.execute(
             select(InvoiceItem, Invoice)
             .join(Invoice, InvoiceItem.invoice_id == Invoice.id)
             .options(selectinload(Invoice.items))
-            .where(InvoiceItem.earned_entry_id.in_(original_ids))
+            .where(InvoiceItem.earned_entry_id.in_(original_ids), _active_invoice_clause())
         )
     ).all()
     if not rows:
