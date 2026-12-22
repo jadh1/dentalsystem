@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(GitHub #196): `pages/treasury/index.vue`'s `refresh()` and a `watch(selectedId, ...)`
+  independently wrote the same shared `entries` ref after their own `await statement()`, with no
+  clearing beforehand and no check that an in-flight response still belonged to the
+  currently-selected account — switching accounts quickly (or a slow/failed response) could show
+  a mismatched statement under the new account's heading, including to the manual-correction
+  flow which posts against `selectedId`. Replaced both call sites with a single `loadEntries`
+  function guarded by a monotonic request-generation counter plus an account-id check, removed
+  the separate watcher (account switching now goes through one explicit `selectAccount` instead),
+  and split the statement panel's loading/error/empty states from the accounts list's own
+  (previously shared `isLoading`). New `entriesError` state shows a request failure distinctly
+  from "no entries". Test: `frontend/tests/treasury/treasuryAccountSwitch.test.ts` (3 cases,
+  deferred promises resolving out of order, a rejected request, initial load) — first frontend
+  test this module has ever had.
+
 - fix(CUR-02, financial architecture program F1): `pages/treasury/index.vue`
   built its own `Intl.NumberFormat` (reading `currentClinic.value?.currency`
   correctly, but reimplementing the shared composable's logic — and

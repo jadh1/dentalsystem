@@ -26,6 +26,14 @@ const accounts = ref<TreasuryAccount[]>([])
 const entries = ref<TreasuryEntry[]>([])
 const selectedId = ref<string | null>(null)
 const isLoading = ref(false)
+const entriesLoading = ref(false)
+const entriesError = ref<string | null>(null)
+// GitHub #196: monotonic generation guard — two code paths used to write
+// `entries.value` independently after their own await, with no check that
+// a response still belonged to the currently-selected account. Switching
+// A -> B while A's slower response was still in flight could overwrite
+// B's just-displayed entries with A's once it resolved.
+let entriesRequestId = 0
 
 const showAccountModal = ref(false)
 const newName = ref('')
@@ -73,12 +81,40 @@ const entryColumns = [
   { accessorKey: 'amount', header: t('treasury.amount') }
 ]
 
+// GitHub #196: the one path that ever writes `entries.value`/`entriesError`.
+// Clears stale data immediately (so a mismatched statement is never shown
+// under the newly-selected account's name) and ignores an out-of-order
+// response — one whose generation or target account no longer matches the
+// latest request by the time it resolves.
+async function loadEntries(accountId: string) {
+  const requestId = ++entriesRequestId
+  entries.value = []
+  entriesError.value = null
+  entriesLoading.value = true
+  try {
+    const result = await statement(accountId)
+    if (requestId !== entriesRequestId || accountId !== selectedId.value) return
+    entries.value = result
+  } catch (e: unknown) {
+    if (requestId !== entriesRequestId || accountId !== selectedId.value) return
+    entriesError.value = errorDetail(e) ?? String(e)
+  } finally {
+    if (requestId === entriesRequestId) entriesLoading.value = false
+  }
+}
+
+function selectAccount(id: string) {
+  if (id === selectedId.value) return
+  selectedId.value = id
+  void loadEntries(id)
+}
+
 async function refresh() {
   isLoading.value = true
   try {
     accounts.value = await listAccounts()
     if (!selectedId.value && accounts.value.length > 0) selectedId.value = accounts.value[0]!.id
-    if (selectedId.value) entries.value = await statement(selectedId.value)
+    if (selectedId.value) await loadEntries(selectedId.value)
   } finally {
     isLoading.value = false
   }
@@ -126,9 +162,6 @@ async function doCorrect() {
 }
 
 onMounted(refresh)
-watch(selectedId, async () => {
-  if (selectedId.value) entries.value = await statement(selectedId.value)
-})
 </script>
 
 <template>
@@ -207,7 +240,7 @@ watch(selectedId, async () => {
               type="button"
               class="w-full flex justify-between rounded px-2 py-1 hover:bg-surface"
               :class="{ 'bg-surface': account.id === selectedId }"
-              @click="selectedId = account.id"
+              @click="selectAccount(account.id)"
             >
               <span>{{ account.name }}</span>
               <span
@@ -245,9 +278,15 @@ watch(selectedId, async () => {
           </div>
         </template>
         <USkeleton
-          v-if="isLoading"
+          v-if="entriesLoading"
           class="h-24"
         />
+        <p
+          v-else-if="entriesError"
+          class="text-sm text-[var(--color-danger-text)]"
+        >
+          {{ entriesError }}
+        </p>
         <p
           v-else-if="entries.length === 0"
           class="text-sm text-muted"
