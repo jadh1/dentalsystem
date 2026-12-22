@@ -725,3 +725,56 @@ async def test_organization_has_financial_activity_is_scoped_per_organization(
 
     assert await organization_has_financial_activity(db_session, org_with_activity.id) is True
     assert await organization_has_financial_activity(db_session, other_org.id) is False
+
+
+async def test_organization_has_financial_activity_detects_a_funded_treasury_account(
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #195: a treasury account's opening_balance is real funded
+    money — balance()/balances() include it in the account's total —
+    but no TreasuryEntry is ever posted for it. An account funded only
+    at creation, with zero *movements* since, was previously invisible
+    to this check, letting a base-currency change reinterpret that
+    figure in the new currency with no conversion at all."""
+    from app.core.utils.currency import organization_has_financial_activity
+    from app.modules.treasury.models import TreasuryAccount
+
+    org = await _org(db_session)
+    clinic = await _clinic(db_session, org.id)
+    db_session.add(
+        TreasuryAccount(
+            id=uuid4(),
+            clinic_id=clinic.id,
+            name="Caja inicial",
+            kind="cash",
+            opening_balance=Decimal("1000.00"),
+        )
+    )
+    await db_session.commit()
+
+    assert await organization_has_financial_activity(db_session, org.id) is True
+
+
+async def test_organization_has_financial_activity_ignores_a_zero_balance_treasury_account(
+    db_session: AsyncSession,
+) -> None:
+    """The common case (an account opened with no initial funding) must
+    not block a base-currency change that would otherwise be legitimate —
+    only a genuinely nonzero opening_balance counts as activity."""
+    from app.core.utils.currency import organization_has_financial_activity
+    from app.modules.treasury.models import TreasuryAccount
+
+    org = await _org(db_session)
+    clinic = await _clinic(db_session, org.id)
+    db_session.add(
+        TreasuryAccount(
+            id=uuid4(),
+            clinic_id=clinic.id,
+            name="Caja vacía",
+            kind="cash",
+            opening_balance=Decimal("0.00"),
+        )
+    )
+    await db_session.commit()
+
+    assert await organization_has_financial_activity(db_session, org.id) is False

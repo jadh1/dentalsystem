@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(GitHub #195): `organization_has_financial_activity` (`core/utils/currency.py`, the
+  base-currency-change protection gate) checked `treasury_entries` but never
+  `treasury_accounts` — an account's `opening_balance` is real funded money (`balance()`/
+  `balances()` include it in the account total) with no corresponding `TreasuryEntry` row, so an
+  account funded only at creation, with zero movements since, was invisible to the gate: a base
+  currency change would reinterpret that figure in the new currency with no conversion at all.
+  Added `treasury_accounts` (narrowed to `opening_balance <> 0`) to the checked table list.
+  Also added `trg_lock_currency_treasury_accounts` (migration `tre_0005`) attaching the same
+  shared currency-change-lock trigger `tre_0002` already put on `treasury_entries` — closes the
+  matching concurrency gap (creating a new funded account raced a concurrent currency change the
+  same way an un-triggered entry insert would have). Tests:
+  `tests/test_organization_financial_settings.py` (activity-detection unit tests, run normally)
+  and `tests/test_organization_currency_concurrency.py` (`alembic_roundtrip`-marked: trigger
+  existence + a real timing proof the new trigger blocks).
 - fix(GitHub #194): `delete_account` counted ledger entries, then deleted the account in two
   separate statements with no lock between them — a transfer/correction posted against the
   account in that gap had its entry silently wiped by the `account_id` FK's `ON DELETE CASCADE`,

@@ -135,10 +135,14 @@ async def _hold_exclusive_lock(
 
 def test_organization_currency_lock_triggers_exist() -> None:
     """Cheap sanity check before the real concurrency proof below:
-    confirms migration 0025 + its five module-branch triggers actually
+    confirms migration 0025 + its module-branch triggers actually
     landed on this database, so a failure in the timing test below can't
     be mistaken for "triggers were never created" vs. "triggers exist
-    but don't block correctly"."""
+    but don't block correctly". GitHub #195 added
+    ``trg_lock_currency_treasury_accounts`` — an account's
+    ``opening_balance`` is real funded money with no corresponding
+    ``treasury_entries`` row, so it needed its own trigger alongside
+    the movements-only one."""
     _alembic("upgrade", "heads")
 
     async def _check() -> list[str]:
@@ -159,6 +163,7 @@ def test_organization_currency_lock_triggers_exist() -> None:
         "trg_lock_currency_invoices",
         "trg_lock_currency_patient_earned_entries",
         "trg_lock_currency_payments",
+        "trg_lock_currency_treasury_accounts",
         "trg_lock_currency_treasury_entries",
     ]
 
@@ -209,6 +214,57 @@ def test_payment_insert_blocks_while_currency_change_lock_is_held() -> None:
         f"acquired — expected it to block for ~{hold_seconds}s, proving the "
         "shared-lock trigger did not actually serialize against the "
         "currency-change lock"
+    )
+
+
+def test_funded_treasury_account_insert_blocks_while_currency_change_lock_is_held() -> None:
+    """GitHub #195: same proof as the payment test above, for a newly
+    created treasury account with a nonzero opening_balance — real
+    funded money with no corresponding treasury_entries row, so it
+    needed its own trigger (tre_0005) rather than relying on the
+    movements-only one from tre_0002."""
+    _alembic("upgrade", "heads")
+    ctx = asyncio.run(_seed())
+
+    hold_seconds = 1.0
+    acquired_at: list[float] = []
+    completed_at: list[float] = []
+
+    async def _insert_funded_account() -> None:
+        await asyncio.sleep(0.3)  # head start so the holder locks first
+        conn = await asyncpg.connect(_dsn())
+        try:
+            tr = conn.transaction()
+            await tr.start()
+            await conn.execute(
+                "INSERT INTO treasury_accounts "
+                "(id, clinic_id, name, kind, opening_balance, is_active, "
+                "created_at, updated_at) "
+                "VALUES ($1, $2, 'Caja inicial', 'cash', 1000.00, true, now(), now())",
+                uuid.uuid4(),
+                ctx["clinic_id"],
+            )
+            await tr.commit()
+            completed_at.append(time.monotonic())
+        finally:
+            await conn.close()
+
+    async def _run() -> None:
+        await asyncio.gather(
+            _hold_exclusive_lock(ctx["organization_id"], hold_seconds, acquired_at),
+            _insert_funded_account(),
+        )
+
+    asyncio.run(_run())
+
+    assert len(acquired_at) == 1
+    assert len(completed_at) == 1
+    elapsed = completed_at[0] - acquired_at[0]
+    assert elapsed >= hold_seconds - 0.15, (
+        f"funded account insert completed {elapsed:.3f}s after the exclusive lock "
+        f"was acquired — expected it to block for ~{hold_seconds}s, proving the "
+        "accounts trigger did not actually serialize against the currency-change "
+        "lock"
     )
 
 

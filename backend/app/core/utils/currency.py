@@ -235,6 +235,13 @@ _FINANCIAL_ACTIVITY_TABLES: tuple[tuple[str, str | None], ...] = (
     ("budgets", "x.status IN ('accepted', 'completed')"),
     ("expenses", None),
     ("treasury_entries", None),
+    # GitHub #195: a treasury account's opening_balance is real funded
+    # money (balance()/balances() include it in the account's total) but
+    # no TreasuryEntry is ever posted for it — an account funded only at
+    # creation, with zero *movements* since, was invisible to this check
+    # even though a base-currency change would reinterpret that figure
+    # in the new currency with no conversion at all.
+    ("treasury_accounts", "x.opening_balance <> 0"),
 )
 
 
@@ -249,7 +256,7 @@ async def organization_has_financial_activity(db: AsyncSession, organization_id:
     authoritative when it was recorded.
 
     Raw SQL against the table names directly (not ORM model imports):
-    this module is `core`, and the six tables checked belong to five
+    this module is `core`, and the seven tables checked belong to five
     different modules (payments, billing, budget, expenses, treasury) —
     importing their models here would invert the module dependency
     direction those modules declare on `core`, risking an import cycle.
