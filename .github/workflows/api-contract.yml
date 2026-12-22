@@ -115,10 +115,26 @@ jobs:
           # not assumed) - schemathesis 3.39.9's own CLI error for this is
           # explicit: "Open API 3.1.0 ... currently not fully supported.
           # Tip: Proceed with --experimental=openapi-3.1."
+          # Module-lifecycle endpoints (install/uninstall/upgrade/restart) are
+          # real, working admin actions, not request-contract surfaces to
+          # fuzz: install/uninstall/upgrade run genuine Alembic migrations
+          # against whatever module name Hypothesis happens to generate, and
+          # /-/restart sends a real SIGTERM to PID 1, actually restarting the
+          # container (confirmed in app/core/plugins/router.py). Exercising
+          # them blindly under property-based fuzzing previously took the
+          # backend down for the remainder of the run (178 cascading
+          # connection-reset errors in one run, root-caused to this exact
+          # endpoint - see GitHub #383/#384). Excluded by exact path, not by
+          # a blanket tag, so any other `/modules/**` route added later is
+          # still fuzzed by default.
           schemathesis run http://localhost:8000/openapi.json \
             --experimental=openapi-3.1 \
             -H "Authorization: Bearer ${{ steps.auth.outputs.token }}" \
             --checks not_a_server_error --checks status_code_conformance --checks response_schema_conformance \
+            --exclude-path "/api/v1/modules/{name}/install" \
+            --exclude-path "/api/v1/modules/{name}/uninstall" \
+            --exclude-path "/api/v1/modules/{name}/upgrade" \
+            --exclude-path "/api/v1/modules/-/restart" \
             --hypothesis-max-examples=20 \
             --junit-xml=schemathesis-report.xml || status=$?
           test -s schemathesis-report.xml
