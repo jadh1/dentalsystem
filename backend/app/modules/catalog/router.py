@@ -4,12 +4,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
 
+from .csv_export import build_items_csv, build_items_xlsx
 from .schemas import (
     CatalogItemBrief,
     CatalogItemCreate,
@@ -367,6 +369,46 @@ async def search_items(
     """Search catalog items by name or code."""
     items = await CatalogService.search_items(db, ctx.clinic_id, q, limit)
     return ApiResponse(data=[CatalogItemBrief.model_validate(i) for i in items])
+
+
+# ----------------------------------------------------------------------
+# CSV/XLSX export (GitHub #51, DF-50 · B11) — literal paths registered
+# before the `/items/{item_id}` parameterized route below, same
+# convention as `/items/popular`/`/items/search` above (route order
+# matters: `{item_id}` would otherwise greedily match "export.csv").
+# ----------------------------------------------------------------------
+
+
+@router.get("/items/export.csv")
+async def export_items_csv(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> StreamingResponse:
+    """Export this clinic's active catalog items as CSV."""
+    items = await CatalogService.list_items_for_export(db, ctx.clinic_id)
+    content = build_items_csv(items)
+    return StreamingResponse(
+        iter([content]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=catalog_items.csv"},
+    )
+
+
+@router.get("/items/export.xlsx")
+async def export_items_xlsx(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("catalog.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    """Export this clinic's active catalog items as XLSX."""
+    items = await CatalogService.list_items_for_export(db, ctx.clinic_id)
+    content = build_items_xlsx(items)
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=catalog_items.xlsx"},
+    )
 
 
 @router.get("/items/{item_id}", response_model=ApiResponse[CatalogItemResponse])

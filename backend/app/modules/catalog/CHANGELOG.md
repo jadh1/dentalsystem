@@ -16,6 +16,16 @@
   `tests/test_catalog_bundles.py` (10 tests — price-boundary validation, live re-validation on
   update, the delete guard, cross-clinic member rejection, permission/tenant isolation).
 
+- feat(GitHub #51, DF-50 · B11, export half): `GET /catalog/items/export.csv` and
+  `/export.xlsx` — the first `openpyxl` *write* path in this codebase (every other `.xlsx` use
+  is read-only import). Columns: `id, internal_code, code_system, code_system_version,
+  category_key, name_en, name_ar, name_fr, default_price, cost_price, vat_type_id, is_active`
+  (`vat_type_id` is the raw UUID, not a human key — `VatType` has no key/slug column anywhere
+  in this codebase; locale columns are restricted to this product's three maintained locales
+  per the root CLAUDE.md). Every free-text cell routed through `app/core/csv_safety.csv_row`
+  (#611). Gated on `catalog.read`, not `write` — export-only staff never need to mutate.
+  3 new tests (`test_catalog_csv_export.py`).
+
 - fix(GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` was `Numeric(5, 3)`, which only fits
   up to 99.999 — the documented upper boundary of exactly 100 was `le=100`-permitted at the
   schema layer but couldn't actually be stored. Widened to `Numeric(6, 3)` (migration

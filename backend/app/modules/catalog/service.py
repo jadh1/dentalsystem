@@ -423,6 +423,25 @@ class CatalogService:
         return list(items), total
 
     @staticmethod
+    async def list_items_for_export(
+        db: AsyncSession,
+        clinic_id: UUID,
+    ) -> list[TreatmentCatalogItem]:
+        """All active, non-deleted items for CSV/XLSX export (GitHub #51,
+        DF-50 · B11) — unbounded, unlike ``list_items``'s page-size-100
+        clamp."""
+        result = await db.execute(
+            select(TreatmentCatalogItem)
+            .where(
+                TreatmentCatalogItem.clinic_id == clinic_id,
+                TreatmentCatalogItem.deleted_at.is_(None),
+            )
+            .options(joinedload(TreatmentCatalogItem.category))
+            .order_by(TreatmentCatalogItem.internal_code, TreatmentCatalogItem.id)
+        )
+        return list(result.unique().scalars().all())
+
+    @staticmethod
     async def get_item(
         db: AsyncSession,
         clinic_id: UUID,
