@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-18 complete, Task 19 next
+## Status: IN PROGRESS — Tasks 0-19 complete, Task 20 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -116,7 +116,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 16 | **COMPLETE** | `bank_transfer`/`direct_debit` can no longer be recorded directly — new `StagedCollection` model + `claim`/`cancel` (`payments/staged_collection.py`), `record_payment(..., pending_collection_id=None)` as the chokepoint: 4-field validation (clinic_id, patient_id, amount, currency, each with its own error), atomic confirm-flip inside the same transaction as the `Payment` insert, a stray id rejected for any non-staged method. New `payments/exceptions.py` resolving a real import-cycle. 6 required tests including a genuine 3-session atomicity/rollback proof and a real 2-connection concurrency proof (b5ced37e). One interrupted dispatch mid-task (an agent's own API session-usage limit, not a defect) and one process incident (an unintentional parallel-agent overlap, resolved without harm — both converged on identical work, independently re-verified) — both recorded in the SDD ledger for process learning. **Review**: Approved, 0 Critical, 0 Important — every spec element and both highest-risk tests independently re-verified live. 2 Minors deferred (pre-existing-pattern inheritances, not new gaps). |
 | 17 | **COMPLETE** | Verification-only, zero new production code: a `direct_debit` payment that later "returns" (bank bounce) is reversible via the existing `refund_payment` with `reason_code="payment_returned"` (added Task 3), with zero direct-debit-specific branching anywhere — confirmed by two genuinely discriminating end-to-end tests (full refund + partial/cap-enforcement), each with a same-amount cash payment+refund built alongside as a concrete control and explicit tier-1-not-tier-3 treasury-account verification (7d9b4836). Verified directly by controller (small, low-risk, no separate reviewer dispatch). |
 | 18 | **COMPLETE** | `SettlementService.reverse_settlement` — type-distinguished (`correction`/`processor_reversal`), fee-reversibility table, positive `FundConsumption` sign (independently hand-traced against two concrete scenarios and confirmed correct), the double-counting fix (`outstanding_clearing_balance` formalized with zero special-case term), new `tre_0013` migration (`reversal_out`/`reversal_in` kinds, correctly added to `_SIGN`). 12 tests including a direct proof the persisted sign is positive and a direct numeric proof the double-counting defect can't recur (deba1c17). **Verified entirely directly by the controller — no reviewer agent dispatched**, per the new one-task-at-a-time-no-agents instruction: full code read, independent hand-trace of the signed equation against real numbers, and an independent full test-suite re-run (174/174, matching the implementer's claim exactly). |
-| 19–51 | not started | |
+| 19 | **COMPLETE** | Settlement API — `POST /settlements` (`treasury.confirm`), `POST /settlements/{id}/reverse` (`treasury.reverse`), `GET /settlements` (`treasury.read`); thin wrappers over Tasks 15/18, new `SettlementService.list_settlements`. Added `except ValueError` → 422 and `SettlementFullyConsumedError` → 409 mappings (no global `ValueError` handler exists — confirmed by reading `app/main.py` directly; an uncaught one would have been a raw 500). Fixed a second stale-doc gap in `docs/technical/treasury/permissions.md` (a Task-10-era guessed endpoint path that turned out wrong once Task 19 actually built it). 8 new HTTP tests (0b11b017). **Implemented, tested, and verified entirely directly by the controller — the first F6 task with no agent dispatch at all**, per the explicit no-more-agents instruction. Full regression: 177 passed (169+8), 5 deselected, zero regressions; ruff clean. |
+| 20–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -133,15 +134,18 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-18 complete. Proceed to Task 19: Settlement API — `POST /treasury/settlements`
-(`treasury.confirm`), `POST /treasury/settlements/{id}/reverse` (`treasury.reverse`, body includes
-`reversal_type`/`reason`/`fee_was_incurred`/`fee_waived_amount` per Task 18's real signature — read
-it directly, don't guess the field names), `GET /treasury/settlements` (`treasury.read`); files
-`treasury/router.py`, `schemas.py`; an RBAC-boundary test and a schema-validation test that
-`reversal_type` is a required field at the API layer too, not optional/inferred. Then Task 20 (a
-structural regression guard — a static test asserting `treasury/settlement.py` and
-`treasury/posting.py` never import `app.modules.expenses` — should pass clean against the code
-Tasks 15/18 already wrote, proving the property rather than retrofitting it).
+Tasks 0-19 complete. Proceed to Task 20: structural regression guard — new
+`backend/tests/modules/treasury/test_settlement_no_expenses_import.py` with two tests
+(`test_settlement_module_never_imports_expenses`, `test_posting_module_never_imports_expenses`)
+that grep/AST-parse `treasury/settlement.py` and `treasury/posting.py` for any import of
+`app.modules.expenses` and fail if one is found — same convention as this codebase's other
+structural guards (e.g. billing's off-books-boundary tool test). This should pass clean on the
+first run (Tasks 15/18 already keep this property true; the task's own job is to make it
+*permanent*, not to fix anything) — if it doesn't pass clean, that's a real, unexpected regression
+worth investigating carefully before just making the test pass. Also: add the three fee events
+(`TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED`) to `treasury/CLAUDE.md`'s "Events published"
+table if they aren't already listed there (check first — Task 18's own documentation pass may have
+already added this).
 
 **Process rule, effective 2026-12-24 (explicit user instruction, superseding the one below it)**:
 **no more agent dispatches at all.** Every task from Task 19 onward is implemented, verified, and
