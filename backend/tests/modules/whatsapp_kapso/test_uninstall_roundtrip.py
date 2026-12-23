@@ -64,23 +64,24 @@ def test_whatsapp_kapso_uninstall_roundtrip_is_branch_scoped() -> None:
     )
     baseline_other = before - KAPSO_TABLES
 
-    # `-10`, not `-1` — the branch now has ten revisions
-    # (wak_0001..wak_0010, the last two added by the platform
-    # administration foundation's Stages 1/3, 2026-12-10), so clearing it
-    # needs ten steps. `@base` looks more correct on paper, but in this
-    # codebase it isn't viable: Alembic's branch-qualified `@base`
-    # resolves against the full revision graph, which drags in
-    # clinical_notes' `cn_0002` — a migration that deliberately raises
-    # `NotImplementedError` on downgrade (pre-prod, no rollback path
-    # provided) — and aborts the whole command. Stepping back by exactly
-    # this branch's own revision count avoids that unrelated branch
-    # entirely. Bump this number again the next time a revision is added
-    # to this branch — confirmed stale at `-4` during the platform
-    # administration foundation's Stage 5 verification (2026-12-10): this
-    # test is excluded from the default run (alembic_roundtrip marker),
-    # so a stale count here goes undetected until someone runs it
-    # explicitly, not on every regular test run.
-    _alembic("downgrade", "whatsapp_kapso@-10")
+    # `-11`, not `-1` — the branch now has eleven revisions
+    # (wak_0001..wak_0011, the last one added by the provider-usage
+    # tracking work, 2026-12-22), so clearing it needs eleven steps.
+    # `@base` looks more correct on paper, but in this codebase it isn't
+    # viable: Alembic's branch-qualified `@base` resolves against the
+    # full revision graph, which drags in clinical_notes' `cn_0002` — a
+    # migration that deliberately raises `NotImplementedError` on
+    # downgrade (pre-prod, no rollback path provided) — and aborts the
+    # whole command. Stepping back by exactly this branch's own revision
+    # count avoids that unrelated branch entirely. Bump this number again
+    # the next time a revision is added to this branch — confirmed stale
+    # at `-4` during the platform administration foundation's Stage 5
+    # verification (2026-12-10), and again at `-10` once `wak_0011`
+    # landed without updating this count (CI repair #203/#204/#384,
+    # 2026-12-23): this test is excluded from the default run
+    # (alembic_roundtrip marker), so a stale count here goes undetected
+    # until someone runs it explicitly, not on every regular test run.
+    _alembic("downgrade", "whatsapp_kapso@-11")
     after_down = _list_tables()
     assert KAPSO_TABLES.isdisjoint(after_down), (
         f"whatsapp_kapso tables survived downgrade: {KAPSO_TABLES & after_down}"

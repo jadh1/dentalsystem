@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): `test_whatsapp_kapso_uninstall_roundtrip_is_branch_scoped`'s
+  hardcoded downgrade step count was stale at `-10` after `wak_0011` (provider-usage
+  tracking, 2026-12-22) landed without bumping it — the comment's own prior history already
+  records this exact class of staleness (`-4` → `-10`). A `-10` step from head only reaches
+  `wak_0001` (still applied), one short of actually downgrading past it, so
+  `whatsapp_kapso_settings`/`whatsapp_kapso_templates` (created by `wak_0001`) survived the
+  "uninstall" the test was supposed to prove complete. Bumped to `-11`. Verified by direct
+  inspection of the migration chain (11 files, linear `down_revision` chain wak_0001..wak_0011)
+  rather than a live run — this test drives real `alembic downgrade`/`upgrade` against
+  whatever `DATABASE_URL` resolves to, which in this shared sandbox is the live dev database,
+  not an isolated one; CI's own isolated run is the authoritative execution.
+
 - feat(GitHub #38, DF-37): Kapso-reported WABA usage reconciliation — **corrects this
   module's own earlier "Known gaps" claim** ("Kapso's managed billing doesn't expose
   per-customer spend") against Kapso's current, directly-confirmed API reference
