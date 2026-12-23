@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: STARTING — Task 0/1 in progress
+## Status: IN PROGRESS — Tasks 0-13 complete, Task 14 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -110,7 +110,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 10 | **COMPLETE** | treasury.confirm/treasury.reverse permissions, frontend config, permissions.md (23b6e1bb); doc wording fix (e5bb0668). Review approved. |
 | 11 | **COMPLETE** | GET /accounts/eligible, PATCH /accounts/{id}/set-default (atomic, locked), card_clearing deactivation guard (interim formula, flagged for Task 14) (2cb55b50); permissions.md fix (5c0ad0ad). Review approved. |
 | 12 | **COMPLETE** | TreasuryPostingService.post_payment_recorded — payload-only, idempotent via existing unique index, raise-not-swallow (e8b497fe, includes unplanned migration tre_0010 adding `payment_in` to the kind CHECK). Review approved. |
-| 13–51 | not started | |
+| 13 | **COMPLETE** | Refund funding (`post_payment_refunded`, `tre_0011` adding `payment_out`) — three-tier cascade (unsettled clearing → this payment's settled bank leg(s) FIFO → ordinary bank balance), `explicit_funding` override, single `FOR UPDATE ... ORDER BY id` lock across tier 1+2, whole-unit idempotency (acf26b27). **Fix round 1** (controller-found Critical bug, not the reviewer's): tier 1's original `status='pending'` filter excluded every non-card method, misrouting a cash/insurance/upi/netbanking/other refund to the generic bank account instead of its own origin account; fixing it surfaced a second issue the implementer found independently — a confirmed/non-settlement entry is correctly REJECTED by the Task 6 trigger, closed via new `_is_consumable_fund` mirroring the trigger's own rule exactly (55ed6f18). **Review round 1** (opus, highest-risk task): Approved, 0 Critical, `_is_consumable_fund` independently re-verified against the real trigger SQL; 2 Important findings (explicit-funding path had no lock, could double-fund concurrently with a cascade delivery; zero-tier-1-candidates silently fell through to tier 3 with no signal). **Fix round 2**: advisory lock keyed `(clinic_id, refund_id)` ahead of both resolution paths; warning (never raise) on the zero-candidate anomaly (589b850a + docs 47fda9f8). **Review round 2** (scoped, sonnet): Approved, both fixes independently re-run live, 136/136 full module suite. 8 minors deferred to final whole-branch triage (see `.superpowers/sdd/.../progress.md` for the full list). |
+| 14–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -127,7 +128,13 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Task 1 complete. Proceed to Task 0 (precision follow-up #390 verification) and Task 2 (event types
-definition). Task 2 is ready to start: `EXPENSE_RECORDED`, `EXPENSE_CORRECTED`, `EXPENSE_REVERSED`,
-`TREASURY_FEE_RECORDED`, `TREASURY_FEE_ADJUSTED`, `TREASURY_FEE_REVERSED` need to be added to
-`backend/app/core/events/types.py` and `generate_catalogs.py` run.
+Tasks 0-13 complete (Task 13, refund funding, was the highest-risk task in the program — now fully
+closed after 2 fix rounds and 2 review rounds). Proceed to Task 14: wire `post_payment_recorded`/
+`post_payment_refunded` (both already built and directly tested, `posting.py`) to the real
+`payment.recorded`/`payment.refunded` event-bus subscriptions — today nothing calls either from a
+real payment event. Task 14 must also account for the two residual notes flagged during Task 13's
+review: (1) the module CLAUDE.md's own forward-looking note that `_is_consumable_fund`'s safety
+argument depends on `treasury_entries` staying append-only — don't introduce a status mutation
+without re-deriving the consumption-bounds argument; (2) tier-2's FIFO ordering assumes a
+settlement's `at` is set to the real settlement time — Task 15 (settlement confirmation) must honor
+that. Check the plan file's own Task 14 brief text before dispatching.
