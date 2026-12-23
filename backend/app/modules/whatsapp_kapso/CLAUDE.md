@@ -1100,16 +1100,42 @@ proven by the full existing dedicated-number test suite passing unmodified
   patient has opted in.
 - **Disclosure** — every session-kind (free-form, 24h-window) shared-sender
   message is wrapped in `shared_sender.DISCLOSURE_TEMPLATE` ("Dentisflow, on
-  behalf of `<clinic>`: `<body>`"). **Template (HSM) sends are deliberately
-  refused, not silently stripped of disclosure** — Meta rejects any deviation
-  from an approved template's exact components, so the mandatory disclosure
-  cannot be prepended to an already-approved dedicated-number template; it
-  would need its own, separately-authored and separately-submitted
-  shared-sender template set (`template_registry.TEMPLATE_REGISTRY` stays
-  exclusively for dedicated-number use). No template submission is
-  authorized in this phase, so proactive shared-sender messaging is not
-  supported yet — only free-form session-window replies are. This is an
-  explicit, documented scope boundary, not an oversight.
+  behalf of `<clinic>`: `<body>`"). **Template (HSM) sends, corrected
+  2026-12-23 (GitHub #389 reconciliation):** an earlier pass unconditionally
+  refused every template-kind shared-sender send on the theory that Meta's
+  template-fidelity rule blocked disclosure. That reasoning was imprecise.
+  Meta never re-reviews a NAMED parameter's runtime VALUE, only the approved
+  body text/placeholder structure — this is exactly how `patient_name`
+  already works for every dedicated-number send today, substituted per
+  message with no re-approval. Every registry template already declares
+  `clinic_name` as a NAMED parameter, so disclosure is satisfiable with the
+  EXISTING registry content by formatting that parameter's value
+  (`"Dentisflow, on behalf of <clinic>"`) at send time — no new template body
+  needs authoring. The real, narrower prerequisite: a template must be
+  approved against the SENDING number's own WABA before Meta will deliver
+  it, and the shared platform number's WABA is necessarily different from
+  any clinic's, so none of the per-clinic approved templates exist on it
+  regardless of parameter content. `WhatsappSharedSenderTemplate` (new
+  table, platform-number-scoped, mirrors `WhatsappKapsoTemplate`) plus
+  `SharedSenderTemplateAdmin.provision_templates`/`sync_templates` (reusing
+  `KapsoService._resolve_or_create_on_waba`, the pure Meta-interaction core
+  extracted from `_provision_one` for exactly this reuse, with zero
+  behavior change to the dedicated path — proven by the existing 35-test
+  `test_template_provisioning.py`/`test_template_activation.py` suite
+  passing unmodified) let that real prerequisite actually be satisfied once
+  a platform number exists. `KapsoAdapter._send_shared` now sends a
+  template-kind message whenever `SharedSenderTemplateAdmin
+  .get_active_template` finds an approved row for that notification type/
+  locale, and refuses with the accurate reason (no approved template on
+  this WABA yet) otherwise — never the earlier, inaccurate "disclosure not
+  possible" message. Two new platform-admin endpoints (`POST .../numbers/
+  {id}/templates/provision`, gated by the existing
+  `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` flag — reused, not duplicated —
+  since this is a real Meta submission; `POST .../numbers/{id}/templates/
+  sync`) drive this. **Still not live**: no template has actually been
+  submitted anywhere in this work — every test mocks `client.list_templates`/
+  `create_message_template` — and no real platform number exists to submit
+  against regardless.
 - **Reply attribution + quarantine** — `WhatsappSharedSenderInboundEvent`
   (new table, nullable `resolved_clinic_id`, unlike the per-clinic inbound
   table whose `clinic_id` is known immediately). The `/webhook` route falls
@@ -1155,6 +1181,8 @@ proven by the full existing dedicated-number test suite passing unmodified
 | POST | `/platform/shared-sender/numbers` | `platform.whatsapp_shared_sender.write` |
 | GET | `/platform/shared-sender/numbers/{purpose}` | `platform.whatsapp_shared_sender.read` |
 | PUT | `/platform/shared-sender/numbers/{number_id}/enabled` | `platform.whatsapp_shared_sender.write` |
+| POST | `/platform/shared-sender/numbers/{number_id}/templates/provision` | `platform.whatsapp_shared_sender.write` (also gated by `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`) |
+| POST | `/platform/shared-sender/numbers/{number_id}/templates/sync` | `platform.whatsapp_shared_sender.write` |
 | POST | `/platform/shared-sender/clinics/{clinic_id}/authorize` | `platform.whatsapp_shared_sender.write` |
 | PUT | `/platform/shared-sender/clinics/{clinic_id}/active` | `platform.whatsapp_shared_sender.write` |
 | GET | `/shared-sender/participation` | `whatsapp_kapso.settings.read` |
@@ -1185,37 +1213,57 @@ proven by the full existing dedicated-number test suite passing unmodified
   `SharedSenderLimitGuard.record_quality` exists and is tested, but nothing
   calls it on a schedule yet (would need a live Kapso health-check call
   against a real number, which doesn't exist).
+- **No real platform number exists and no template has actually been
+  submitted anywhere** — the template-provisioning mechanism (above) is
+  code-complete and tested with mocks, but is only usable once a platform
+  owner registers a real platform number (which requires purchasing
+  additional Kapso capacity — not done) and explicitly authorizes a real
+  submission. Proactive business notifications (appointment confirmation/
+  reminder/cancellation/reschedule, payment reminders, and the other
+  patient-facing types) are therefore architecturally supported by the
+  shared sender now, but not actually usable until that two-step real-world
+  prerequisite is satisfied — tracked as its own follow-up, not silently
+  implied to be ready.
 - **E2E (Playwright) coverage is backend-API-level only** — no frontend
   exists to drive, so there is no browser-level E2E for any shared-sender
-  scenario. All 32 new tests are backend pytest (`tests/modules/
+  scenario. All 39 new tests are backend pytest (`tests/modules/
   whatsapp_kapso/test_shared_sender.py`): platform-number admin
   (register/duplicate-guard/enable-disable), participation
-  (authorize/activate/migrate/cross-clinic-isolation), the adapter's full
-  three-gate decision tree (dedicated-always-wins, patient opt-in, global
-  flag, disabled number, unauthorized clinic, disclosure content, template
-  refusal, daily limit + reset), webhook resolution/signature/staging, and
-  attribution/quarantine (matched, missing `context.id`, unmatched
-  `context.id`, cross-clinic non-collision).
+  (authorize/activate/migrate/cross-clinic-isolation), template
+  provisioning/sync/activation against the platform number's own WABA
+  (create/adopt/conflict/cached-fast-path outcomes, reusing the refactored
+  shared core), the adapter's full decision tree (dedicated-always-wins,
+  patient opt-in, global flag, disabled number, unauthorized clinic,
+  disclosure content on both session and template sends, accurate refusal
+  when no template is approved yet, daily limit + reset), webhook
+  resolution/signature/staging, and attribution/quarantine (matched,
+  missing `context.id`, unmatched `context.id`, cross-clinic
+  non-collision).
 - **No live Kapso capacity was purchased and no real patient messaging was
   activated** — every provider call in every test is mocked
-  (`kapso_client.send_message` monkeypatched); nothing here talks to a real
-  Kapso account.
+  (`kapso_client.send_message`/`list_templates`/`create_message_template`
+  monkeypatched); nothing here talks to a real Kapso account.
 
 ### Verification
 
-Full regression after this work: `whatsapp_kapso` + `notifications` module
-suites — 565 passed, 1 deselected, 0 failed (zero regressions on the
-dedicated-number path). Structural guards re-run: `test_alembic_model_
-parity.py`, `test_manifest_validator.py`, `test_core_permission_catalog_
-consumption.py` (confirms the two new `platform.whatsapp_shared_sender.*`
-permissions are genuinely consumed by real `require_platform_permission(...)`
-call sites, not orphaned catalog entries), `test_route_permissions.py`,
+Full regression after the GitHub #389 reconciliation pass (template
+provisioning generalized to the platform number's own WABA): `whatsapp_kapso`
++ `notifications` module suites — 572 passed, 1 deselected, 0 failed (zero
+regressions on the dedicated-number path; the existing 35-test
+`test_template_provisioning.py`/`test_template_activation.py` suite in
+particular passed unmodified both before and after the `_resolve_or_create_
+on_waba` extraction, proving the refactor changed no clinic-path behavior).
+Structural guards re-run: `test_alembic_model_parity.py`,
+`test_manifest_validator.py`, `test_core_permission_catalog_consumption.py`
+(confirms the two new `platform.whatsapp_shared_sender.*` permissions are
+genuinely consumed by real `require_platform_permission(...)` call sites, not
+orphaned catalog entries), `test_route_permissions.py`,
 `test_jwt_algorithm_pinning.py` — all passed. `alembic_roundtrip`-marked
 tests (excluded from the default run, must drive real `alembic upgrade
-heads`): migration `wak_0012` up/down round-trips cleanly, the module's own
-`test_uninstall_roundtrip.py` passes (branch-scoped downgrade drops exactly
-the 3 new tables and nothing else), `test_cli_db_check_drift.py` and
-`test_alembic_model_parity.py` confirm the live schema matches the ORM
+heads`): migrations `wak_0012`/`wak_0013` up/down round-trip cleanly, the
+module's own `test_uninstall_roundtrip.py` passes (branch-scoped downgrade
+drops exactly the 4 new tables and nothing else), `test_cli_db_check_drift.py`
+and `test_alembic_model_parity.py` confirm the live schema matches the ORM
 models exactly.
 
 **Two real defects found and fixed during this same verification pass, not

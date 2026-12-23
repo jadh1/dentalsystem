@@ -11,7 +11,7 @@ import json
 import logging
 from datetime import UTC, datetime
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from limits import parse as parse_rate_limit
@@ -27,7 +27,7 @@ from app.core.auth.dependencies import (
     require_permission,
     require_platform_permission,
 )
-from app.core.auth.models import Organization
+from app.core.auth.models import Organization, PlatformAuditLog
 from app.core.auth.router import limiter
 from app.core.schemas import ApiResponse
 from app.core.utils.dates import usage_period_start_utc
@@ -65,6 +65,8 @@ from .schemas import (
     SharedSenderParticipationActiveUpdate,
     SharedSenderParticipationAuthorizeRequest,
     SharedSenderParticipationResponse,
+    SharedSenderTemplateProvisionResponse,
+    SharedSenderTemplateResponse,
 )
 from .service import (
     KapsoCapacityAdmin,
@@ -782,6 +784,78 @@ async def set_shared_sender_number_enabled(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     return ApiResponse(data=_shared_number_response(row))
+
+
+@router.post(
+    "/platform/shared-sender/numbers/{number_id}/templates/provision",
+    response_model=ApiResponse[SharedSenderTemplateProvisionResponse],
+)
+async def provision_shared_sender_templates(
+    number_id: UUID,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.write"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderTemplateProvisionResponse]:
+    """Submits every applicable registry template, every supported
+    language, against this platform number's own WABA. Gated by the
+    EXISTING `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` flag (the same
+    authorization gate the dedicated-number auto-provisioning sweep
+    already uses) rather than a second, duplicate flag — this is a real
+    submission to Meta via Kapso, never attempted implicitly."""
+    if not app_settings.WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES is not enabled on this deployment "
+            "— template submission is not authorized",
+        )
+    try:
+        results = await shared_sender.SharedSenderTemplateAdmin.provision_templates(db, number_id)
+    except KapsoNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    db.add(
+        PlatformAuditLog(
+            id=uuid4(),
+            actor_user_id=ctx.user_id,
+            action="whatsapp_kapso.shared_sender.templates_provisioned",
+            details={"platform_number_id": str(number_id), "results": results},
+        )
+    )
+    await db.commit()
+    return ApiResponse(data=SharedSenderTemplateProvisionResponse(results=results))
+
+
+@router.post(
+    "/platform/shared-sender/numbers/{number_id}/templates/sync",
+    response_model=ApiResponse[list[SharedSenderTemplateResponse]],
+)
+async def sync_shared_sender_templates(
+    number_id: UUID,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.write"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[SharedSenderTemplateResponse]]:
+    """Re-syncs already-provisioned templates' approval status from Meta
+    — the activation step `KapsoAdapter._send_shared` depends on."""
+    try:
+        rows = await shared_sender.SharedSenderTemplateAdmin.sync_templates(db, number_id)
+    except KapsoNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return ApiResponse(
+        data=[
+            SharedSenderTemplateResponse(
+                name=t.name,
+                language=t.language,
+                status=t.status,
+                category=t.category,
+                registry_notification_type=t.registry_notification_type,
+            )
+            for t in rows
+        ]
+    )
 
 
 @router.post(

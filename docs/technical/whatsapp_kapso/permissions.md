@@ -27,7 +27,7 @@ administration foundation, Stages 3–4, 2026-12-10).
 | `platform.whatsapp_quota.write` | Edit the default/per-organization WhatsApp quota | `PUT /platform/quota/default`, `PUT /platform/quota/organizations/{organization_id}` |
 | `platform.whatsapp_usage.read` | View platform-wide WhatsApp usage totals | `GET /platform/usage` |
 | `platform.whatsapp_shared_sender.read` | View the shared platform number's status (GitHub #389, 2026-12-23) | `GET /platform/shared-sender/numbers/{purpose}` |
-| `platform.whatsapp_shared_sender.write` | Register/enable/disable the shared platform number, authorize/activate a clinic's participation (GitHub #389, 2026-12-23) | `POST /platform/shared-sender/numbers`, `PUT /platform/shared-sender/numbers/{number_id}/enabled`, `POST /platform/shared-sender/clinics/{clinic_id}/authorize`, `PUT /platform/shared-sender/clinics/{clinic_id}/active` |
+| `platform.whatsapp_shared_sender.write` | Register/enable/disable the shared platform number, provision/sync its templates, authorize/activate a clinic's participation (GitHub #389, 2026-12-23) | `POST /platform/shared-sender/numbers`, `PUT /platform/shared-sender/numbers/{number_id}/enabled`, `POST /platform/shared-sender/numbers/{number_id}/templates/provision` (also gated by `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`), `POST /platform/shared-sender/numbers/{number_id}/templates/sync`, `POST /platform/shared-sender/clinics/{clinic_id}/authorize`, `PUT /platform/shared-sender/clinics/{clinic_id}/active` |
 
 Default role mapping: `platform_owner` (`*`) and `platform_admin` (all five rows above —
 `platform_admin` explicitly does **not** get `platform.admins.manage`, which stays

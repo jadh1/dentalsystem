@@ -388,6 +388,86 @@ class KapsoService:
         return row
 
     @staticmethod
+    async def _resolve_or_create_on_waba(
+        api_key: str,
+        business_account_id: str,
+        spec,
+        locale: str,
+        meta_language: str,
+        body: str,
+    ) -> tuple[str, dict | None]:
+        """Pure Meta/Kapso interaction for one (spec, locale) pair against
+        a given WABA — no DB cache reads or writes. Extracted (GitHub
+        #389) so the identical adopt-or-conflict-or-create decision isn't
+        duplicated between the clinic-scoped cache (``WhatsappKapsoTemplate
+        .clinic_id``) and the platform-number-scoped one
+        (``WhatsappSharedSenderTemplate.platform_number_id``) —
+        ``business_account_id`` is the only thing that actually
+        distinguishes "whose WABA," and this function already took it as a
+        plain parameter even before the extraction.
+
+        Returns ``(outcome, raw)``: outcome is ``'adopted'`` (an existing
+        template's content already matches), ``'conflict'`` (same name+
+        language, different content — never overwritten/duplicated),
+        ``'created'`` (a genuine new submission), or ``'failed'`` (the
+        create call itself failed). ``raw`` is Meta's own template dict for
+        ``'adopted'``/``'created'``, ``None`` otherwise — the caller decides
+        how to shape its own cache row from it.
+        """
+        raw_templates = await client.list_templates(api_key, business_account_id)
+        raw_match = next(
+            (
+                t
+                for t in raw_templates
+                if t.get("name") == spec.notification_type and t.get("language") == meta_language
+            ),
+            None,
+        )
+
+        if raw_match is not None:
+            content_matches = raw_match.get(
+                "category"
+            ) == spec.category and KapsoService._body_matches(raw_match.get("components"), body)
+            if content_matches:
+                return "adopted", raw_match
+            # Same (name, language) but different content/category — a
+            # real conflict (e.g. an operator's own hand-edited template
+            # occupying this slot). Never overwritten, never duplicated.
+            logger.error(
+                "whatsapp_kapso template provisioning: WABA %s already has a "
+                "'%s'/%s template that does not match the registry definition "
+                "(category=%s) - not touching it",
+                business_account_id,
+                spec.notification_type,
+                meta_language,
+                raw_match.get("category"),
+            )
+            return "conflict", None
+
+        # Genuinely new - create it.
+        try:
+            created = await client.create_message_template(
+                api_key,
+                business_account_id,
+                name=spec.notification_type,
+                language=meta_language,
+                category=spec.category,
+                body_text=body,
+                parameter_names=list(spec.parameters),
+                examples=spec.examples(locale),
+            )
+        except client.KapsoError as exc:
+            logger.error(
+                "whatsapp_kapso template provisioning failed for WABA %s (%s/%s): %s",
+                business_account_id,
+                spec.notification_type,
+                meta_language,
+                exc,
+            )
+            return "failed", None
+        return "created", created
+
+    @staticmethod
     async def _provision_one(
         db: AsyncSession,
         clinic_id: UUID,
@@ -425,91 +505,25 @@ class KapsoService:
         ):
             return "adopted", cached
 
-        # Ask Meta (via Kapso) directly for the authoritative current
-        # state - catches a template created by another session/process
-        # this cache doesn't know about yet, and is what actually
-        # verifies content/category/parameter-format match, not just
-        # name+language.
-        raw_templates = await client.list_templates(api_key, business_account_id)
-        raw_match = next(
-            (
-                t
-                for t in raw_templates
-                if t.get("name") == spec.notification_type and t.get("language") == meta_language
-            ),
-            None,
+        outcome, raw = await KapsoService._resolve_or_create_on_waba(
+            api_key, business_account_id, spec, locale, meta_language, body
         )
-
-        if raw_match is not None:
-            content_matches = raw_match.get(
-                "category"
-            ) == spec.category and KapsoService._body_matches(raw_match.get("components"), body)
-            if content_matches:
-                row = await KapsoService._upsert_template_cache(
-                    db,
-                    clinic_id,
-                    name=spec.notification_type,
-                    language=meta_language,
-                    status=(raw_match.get("status") or "").lower(),
-                    category=raw_match.get("category"),
-                    provider_template_id=raw_match.get("id"),
-                    rejection_reason=raw_match.get("rejected_reason"),
-                    registry_notification_type=spec.notification_type,
-                    registry_version=spec.version,
-                )
-                return "adopted", row
-            # Same (name, language) but different content/category — a
-            # real conflict (e.g. an operator's own hand-edited template
-            # occupying this slot). Never overwritten, never duplicated;
-            # recorded as organic (registry fields left None) so it's
-            # never mistaken for a registry-managed row, and logged for
-            # operator visibility.
-            logger.error(
-                "whatsapp_kapso template provisioning: clinic %s already has a "
-                "'%s'/%s template that does not match the registry definition "
-                "(category=%s) - not touching it",
-                clinic_id,
-                spec.notification_type,
-                meta_language,
-                raw_match.get("category"),
-            )
-            return "conflict", None
-
-        # Genuinely new - create it.
-        try:
-            created = await client.create_message_template(
-                api_key,
-                business_account_id,
-                name=spec.notification_type,
-                language=meta_language,
-                category=spec.category,
-                body_text=body,
-                parameter_names=list(spec.parameters),
-                examples=spec.examples(locale),
-            )
-        except client.KapsoError as exc:
-            logger.error(
-                "whatsapp_kapso template provisioning failed for clinic %s (%s/%s): %s",
-                clinic_id,
-                spec.notification_type,
-                meta_language,
-                exc,
-            )
-            return "failed", None
+        if outcome in ("conflict", "failed"):
+            return outcome, None
 
         row = await KapsoService._upsert_template_cache(
             db,
             clinic_id,
             name=spec.notification_type,
             language=meta_language,
-            status=(created.get("status") or "pending").lower(),
-            category=spec.category,
-            provider_template_id=created.get("id"),
-            rejection_reason=None,
+            status=(raw.get("status") or ("pending" if outcome == "created" else "")).lower(),
+            category=raw.get("category") or spec.category,
+            provider_template_id=raw.get("id"),
+            rejection_reason=raw.get("rejected_reason"),
             registry_notification_type=spec.notification_type,
             registry_version=spec.version,
         )
-        return "created", row
+        return outcome, row
 
     @staticmethod
     async def provision_templates_for_clinic(db: AsyncSession, clinic_id: UUID) -> dict[str, str]:

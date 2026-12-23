@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- fix(GitHub #389 reconciliation, 2026-12-24): corrected an imprecise design decision from the
+  initial shared-sender pass (below) — template-kind sends were unconditionally refused on the
+  theory that Meta's template-fidelity rule blocked the mandatory disclosure. That reasoning was
+  wrong: Meta never re-reviews a NAMED parameter's runtime value (exactly how `patient_name`
+  already works for every dedicated-number send today), so every registry template's existing
+  `clinic_name` parameter already supports disclosure via its formatted value, with no new
+  template body needed. The real, narrower prerequisite — a template must be approved against
+  the SENDING number's own WABA, and the shared platform number's WABA is necessarily different
+  from any clinic's — is what new `WhatsappSharedSenderTemplate` (migration `wak_0013`,
+  platform-number-scoped sibling of `WhatsappKapsoTemplate`) and
+  `SharedSenderTemplateAdmin.provision_templates`/`sync_templates` now let be satisfied once a
+  real platform number exists. Extracted `KapsoService._resolve_or_create_on_waba` (the pure
+  Meta-interaction decision logic) out of `_provision_one` so both the clinic-scoped and
+  platform-number-scoped paths share one implementation — zero behavior change to the dedicated
+  path, proven by the existing 35-test `test_template_provisioning.py`/`test_template_
+  activation.py` suite passing unmodified. `KapsoAdapter._send_shared` now sends a template-kind
+  message when an approved template exists for the platform number, and refuses with the
+  accurate reason (no approved template on this WABA yet) otherwise. 2 new platform-admin
+  endpoints (`POST .../numbers/{id}/templates/{provision,sync}`, the former also gated by the
+  existing `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES` flag — reused, not duplicated). 7 new tests.
+  **Still dormant**: no template submitted anywhere, no real platform number exists, every
+  provider call in every test mocked. See module CLAUDE.md's "Shared Dentisflow-owned WhatsApp
+  sender" section for the full corrected design.
+
 - feat(GitHub #389, 2026-12-23): shared Dentisflow-owned WhatsApp sender — approved after
   Kapso's written confirmation its Terms permit the architecture (Meta's own policy position
   remains unconfirmed; the risk is accepted knowingly, not resolved by this work). New

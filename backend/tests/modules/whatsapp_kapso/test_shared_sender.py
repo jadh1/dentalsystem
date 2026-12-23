@@ -43,7 +43,7 @@ from app.modules.notifications.models import CommunicationMessage
 from app.modules.notifications.service import NotificationService
 from app.modules.patients.models import Patient
 from app.modules.whatsapp_kapso import client as kapso_client
-from app.modules.whatsapp_kapso import shared_sender
+from app.modules.whatsapp_kapso import shared_sender, template_registry
 from app.modules.whatsapp_kapso.adapter import KapsoAdapter
 from app.modules.whatsapp_kapso.models import (
     WhatsappKapsoPlatformNumber,
@@ -493,7 +493,16 @@ async def test_session_send_includes_mandatory_disclosure(db_session, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_template_kind_send_is_refused_not_silently_stripped_of_disclosure(db_session):
+async def test_template_kind_send_is_refused_with_the_accurate_reason_when_nothing_is_approved_yet(
+    db_session,
+):
+    """Corrected 2026-12-23 (GitHub #389 reconciliation): the refusal
+    itself is still correct when no template has been provisioned+
+    approved against the platform number's own WABA yet — but the REASON
+    is now accurate (no approved template on this WABA), not the earlier,
+    imprecise "disclosure can't be added" framing (disclosure was never
+    actually blocked — see test_template_kind_send_succeeds_once_a_
+    template_is_approved below for the positive case)."""
     org = await _org(db_session)
     clinic = await _clinic(db_session, org.id, "Clinic A", "TAX-A")
     patient = await _patient(db_session, clinic.id)
@@ -503,7 +512,72 @@ async def test_template_kind_send_is_refused_not_silently_stripped_of_disclosure
 
     res = await KapsoAdapter().send(db_session, _msg(clinic.id, patient.id, kind="template"))
     assert res.status == SendStatus.FAILED
-    assert "template" in res.error_message
+    assert "no approved shared-sender template" in res.error_message
+    assert "disclosure" not in res.error_message.lower()
+
+
+@pytest.mark.asyncio
+async def test_template_kind_send_succeeds_once_a_template_is_approved_on_the_platform_waba(
+    db_session, monkeypatch
+):
+    """The positive case proving the GitHub #389 reconciliation finding:
+    once a template is approved against the platform number's own WABA,
+    a template-kind shared-sender send succeeds, and the mandatory
+    disclosure is carried via the EXISTING registry's own clinic_name
+    parameter value — no new template body, no new submission content."""
+    org = await _org(db_session)
+    clinic = await _clinic(db_session, org.id, "Acme Dental", "TAX-A")
+    patient = await _patient(db_session, clinic.id)
+    await _opt_in_patient(db_session, clinic.id, patient.id)
+    platform_number = await _platform_number(db_session)
+    await _authorize_and_activate(
+        db_session, clinic.id, platform_number.id, disclosure_name="Acme Dental"
+    )
+
+    await shared_sender.SharedSenderTemplateAdmin._upsert_cache(
+        db_session,
+        platform_number.id,
+        name="appointment_reminder",
+        language="en_US",
+        status="approved",
+        category="UTILITY",
+        provider_template_id="meta-template-123",
+        rejection_reason=None,
+        registry_notification_type="appointment_reminder",
+        registry_version=1,
+    )
+
+    captured = {}
+
+    async def fake_send(api_key, pnid, payload):
+        captured["payload"] = payload
+        captured["pnid"] = pnid
+        return {"messages": [{"id": "wamid.shared-template"}]}
+
+    monkeypatch.setattr(kapso_client, "send_message", fake_send)
+    res = await KapsoAdapter().send(
+        db_session,
+        _msg(
+            clinic.id,
+            patient.id,
+            kind="template",
+            context={
+                "patient_name": "Ana",
+                "clinic_name": "Acme Dental",
+                "appointment_date": "2026-12-24",
+            },
+        ),
+    )
+    assert res.status == SendStatus.SENT
+    assert captured["pnid"] == platform_number.phone_number_id
+    assert captured["payload"]["type"] == "template"
+    assert captured["payload"]["template"]["name"] == "appointment_reminder"
+    components = captured["payload"]["template"]["components"]
+    body_component = next(c for c in components if c["type"] == "body")
+    clinic_name_param = next(
+        p for p in body_component["parameters"] if p.get("parameter_name") == "clinic_name"
+    )
+    assert clinic_name_param["text"] == "Dentisflow, on behalf of Acme Dental"
 
 
 @pytest.mark.asyncio
@@ -543,6 +617,213 @@ async def test_daily_message_count_resets_on_a_new_day(db_session):
     assert allowed is True
     assert platform_number.daily_message_count == 1
     assert platform_number.daily_count_date == datetime.now(UTC).date()
+
+
+# --------------------------------------------------------------------------- #
+# Platform-number template provisioning/sync (GitHub #389 reconciliation).
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_provision_creates_every_type_and_locale_against_the_platform_waba(
+    db_session, monkeypatch
+):
+    platform_number = await _platform_number(db_session)
+
+    created_calls = []
+
+    async def fake_list_templates(api_key, business_account_id):
+        return []
+
+    async def fake_create(api_key, business_account_id, **kw):
+        created_calls.append((kw["name"], kw["language"]))
+        return {"id": f"tpl_{len(created_calls)}", "status": "PENDING", "category": kw["category"]}
+
+    monkeypatch.setattr(kapso_client, "list_templates", fake_list_templates)
+    monkeypatch.setattr(kapso_client, "create_message_template", fake_create)
+
+    results = await shared_sender.SharedSenderTemplateAdmin.provision_templates(
+        db_session, platform_number.id
+    )
+    expected_count = len(template_registry.TEMPLATE_REGISTRY) * len(
+        template_registry.SUPPORTED_LOCALES
+    )
+    assert len(results) == expected_count
+    assert all(outcome == "created" for outcome in results.values())
+    assert len(created_calls) == expected_count
+
+
+@pytest.mark.asyncio
+async def test_resolve_or_create_on_waba_adopts_an_existing_matching_template(
+    db_session, monkeypatch
+):
+    """Exercises the refactored shared core directly (GitHub #389
+    reconciliation) — the same function both the clinic-scoped and
+    platform-number-scoped provisioning paths now call, for exactly one
+    (spec, locale) pair, mirroring how test_template_provisioning.py's own
+    equivalent clinic test calls ``KapsoService._provision_one`` directly
+    rather than the full multi-pair sweep."""
+    spec = template_registry.get_spec("welcome")
+    meta_language = template_registry.LOCALE_TO_META_LANGUAGE["en"]
+
+    async def fake_list_templates(api_key, business_account_id):
+        return [
+            {
+                "id": "tpl_existing",
+                "name": "welcome",
+                "language": meta_language,
+                "status": "APPROVED",
+                "category": "UTILITY",
+                "components": [{"type": "BODY", "text": spec.bodies["en"]}],
+            }
+        ]
+
+    create_called = False
+
+    async def fake_create(*a, **kw):
+        nonlocal create_called
+        create_called = True
+        raise AssertionError("should not create — an adoptable match already exists")
+
+    monkeypatch.setattr(kapso_client, "list_templates", fake_list_templates)
+    monkeypatch.setattr(kapso_client, "create_message_template", fake_create)
+
+    from app.modules.whatsapp_kapso.service import KapsoService
+
+    outcome, raw = await KapsoService._resolve_or_create_on_waba(
+        "api-key", "SHARED-BAID", spec, "en", meta_language, spec.bodies["en"]
+    )
+    assert outcome == "adopted"
+    assert raw["id"] == "tpl_existing"
+    assert create_called is False
+
+
+@pytest.mark.asyncio
+async def test_resolve_or_create_on_waba_detects_conflict_and_never_overwrites(
+    db_session, monkeypatch
+):
+    spec = template_registry.get_spec("welcome")
+    meta_language = template_registry.LOCALE_TO_META_LANGUAGE["en"]
+
+    async def fake_list_templates(api_key, business_account_id):
+        return [
+            {
+                "id": "tpl_conflict",
+                "name": "welcome",
+                "language": meta_language,
+                "status": "APPROVED",
+                "category": "UTILITY",
+                "components": [{"type": "BODY", "text": "Completely different hand-written body"}],
+            }
+        ]
+
+    async def fake_create(*a, **kw):
+        raise AssertionError(
+            "should not create — a conflicting template already occupies this slot"
+        )
+
+    monkeypatch.setattr(kapso_client, "list_templates", fake_list_templates)
+    monkeypatch.setattr(kapso_client, "create_message_template", fake_create)
+
+    from app.modules.whatsapp_kapso.service import KapsoService
+
+    outcome, raw = await KapsoService._resolve_or_create_on_waba(
+        "api-key", "SHARED-BAID", spec, "en", meta_language, spec.bodies["en"]
+    )
+    assert outcome == "conflict"
+    assert raw is None
+
+
+@pytest.mark.asyncio
+async def test_provision_adopts_an_already_cached_registry_version_with_zero_api_calls(
+    db_session, monkeypatch
+):
+    """The full-sweep fast path: once every (type, locale) pair is already
+    cached at the current registry version, provisioning again makes zero
+    API calls at all — proven by making both fakes raise unconditionally."""
+    platform_number = await _platform_number(db_session)
+
+    async def fail_list_templates(*a, **kw):
+        raise AssertionError("must not call Kapso at all — everything is already cached")
+
+    async def fail_create(*a, **kw):
+        raise AssertionError("must not call Kapso at all — everything is already cached")
+
+    monkeypatch.setattr(kapso_client, "list_templates", fail_list_templates)
+    monkeypatch.setattr(kapso_client, "create_message_template", fail_create)
+
+    for spec in template_registry.TEMPLATE_REGISTRY:
+        for locale in template_registry.SUPPORTED_LOCALES:
+            meta_language = template_registry.LOCALE_TO_META_LANGUAGE[locale]
+            await shared_sender.SharedSenderTemplateAdmin._upsert_cache(
+                db_session,
+                platform_number.id,
+                name=spec.notification_type,
+                language=meta_language,
+                status="approved",
+                category=spec.category,
+                provider_template_id="tpl_x",
+                rejection_reason=None,
+                registry_notification_type=spec.notification_type,
+                registry_version=spec.version,
+            )
+
+    results = await shared_sender.SharedSenderTemplateAdmin.provision_templates(
+        db_session, platform_number.id
+    )
+    assert all(outcome == "adopted" for outcome in results.values())
+
+
+@pytest.mark.asyncio
+async def test_sync_templates_updates_cached_status_from_meta(db_session, monkeypatch):
+    platform_number = await _platform_number(db_session)
+    await shared_sender.SharedSenderTemplateAdmin._upsert_cache(
+        db_session,
+        platform_number.id,
+        name="welcome",
+        language="en_US",
+        status="pending",
+        category="UTILITY",
+        provider_template_id="tpl_1",
+        rejection_reason=None,
+        registry_notification_type="welcome",
+        registry_version=1,
+    )
+
+    async def fake_list_templates(api_key, business_account_id):
+        return [
+            {"name": "welcome", "language": "en_US", "status": "APPROVED", "category": "UTILITY"}
+        ]
+
+    monkeypatch.setattr(kapso_client, "list_templates", fake_list_templates)
+    rows = await shared_sender.SharedSenderTemplateAdmin.sync_templates(
+        db_session, platform_number.id
+    )
+
+    assert len(rows) == 1
+    assert rows[0].status == "approved"
+
+
+@pytest.mark.asyncio
+async def test_get_active_template_only_matches_approved_status(db_session):
+    platform_number = await _platform_number(db_session)
+    await shared_sender.SharedSenderTemplateAdmin._upsert_cache(
+        db_session,
+        platform_number.id,
+        name="welcome",
+        language="en_US",
+        status="pending",
+        category="UTILITY",
+        provider_template_id="tpl_1",
+        rejection_reason=None,
+        registry_notification_type="welcome",
+        registry_version=1,
+    )
+
+    found = await shared_sender.SharedSenderTemplateAdmin.get_active_template(
+        db_session, platform_number.id, "welcome", "en"
+    )
+    assert found is None  # still pending, not approved — never usable yet
 
 
 # --------------------------------------------------------------------------- #

@@ -332,3 +332,15 @@ class SharedSenderParticipationResponse(BaseModel):
     is_active: bool
     disclosure_name: str | None
     migrated_to_dedicated_at: datetime | None
+
+
+class SharedSenderTemplateProvisionResponse(BaseModel):
+    results: dict[str, str]
+
+
+class SharedSenderTemplateResponse(BaseModel):
+    name: str
+    language: str
+    status: str
+    category: str | None
+    registry_notification_type: str | None

@@ -489,6 +489,64 @@ class WhatsappKapsoPlatformNumber(Base, TimestampMixin):
     )
 
 
+class WhatsappSharedSenderTemplate(Base, TimestampMixin):
+    """Cache of templates provisioned against a SHARED platform number's
+    own WABA — the platform-number-scoped sibling of
+    ``WhatsappKapsoTemplate`` (clinic-scoped). A separate table, not a
+    nullable ``clinic_id`` on the existing one, for the identical reason
+    ``WhatsappKapsoPlatformNumber`` is separate from ``WhatsappKapsoSettings``:
+    ``WhatsappKapsoTemplate.clinic_id`` is mandatory and heavily relied on
+    by the existing, heavily-tested clinic-scoped provisioning path.
+
+    GitHub #389 reconciliation (2026-12-23): template bodies in
+    ``template_registry.TEMPLATE_REGISTRY`` already declare ``clinic_name``
+    as a NAMED parameter — Meta never re-reviews a NAMED parameter's
+    runtime VALUE, only the approved body text/placeholder structure (this
+    is literally how ``patient_name`` already works for every dedicated-
+    number send today, unapproved per-message, by design). The mandatory
+    "Dentisflow, on behalf of X" disclosure is therefore satisfiable with
+    the EXISTING registry content — no new template body needs authoring —
+    by formatting the ``clinic_name`` parameter's value to include it at
+    send time (see ``adapter._send_shared``). The one genuine prerequisite
+    is that a template must be approved specifically against the SENDING
+    number's own WABA (``business_account_id``) before Meta will deliver
+    it — the shared platform number's WABA is necessarily different from
+    any clinic's, so none of the per-clinic approved templates exist on it
+    regardless of parameter content. This table is what lets that real,
+    narrow prerequisite actually be satisfied once a real platform number
+    exists and submission is separately authorized — see
+    ``shared_sender.provision_templates_for_platform_number``.
+    """
+
+    __tablename__ = "whatsapp_shared_sender_templates"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    platform_number_id: Mapped[UUID] = mapped_column(
+        ForeignKey("whatsapp_kapso_platform_numbers.id"), index=True
+    )
+
+    name: Mapped[str] = mapped_column(String(200))
+    language: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(20))  # approved | pending | rejected
+    category: Mapped[str | None] = mapped_column(String(50), default=None)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    provider_template_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    registry_notification_type: Mapped[str | None] = mapped_column(String(100), default=None)
+    registry_version: Mapped[int | None] = mapped_column(Integer, default=None)
+
+    platform_number: Mapped["WhatsappKapsoPlatformNumber"] = relationship(
+        foreign_keys=[platform_number_id]
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "platform_number_id", "name", "language", name="uq_whatsapp_shared_sender_template"
+        ),
+        Index("idx_whatsapp_shared_sender_templates_platform_number", "platform_number_id"),
+    )
+
+
 class WhatsappSharedSenderParticipation(Base, TimestampMixin):
     """One clinic's contractual authorization to route messages through a
     shared :class:`WhatsappKapsoPlatformNumber`.

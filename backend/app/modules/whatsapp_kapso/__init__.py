@@ -28,6 +28,7 @@ from .models import (
     WhatsappKapsoTemplate,
     WhatsappSharedSenderInboundEvent,
     WhatsappSharedSenderParticipation,
+    WhatsappSharedSenderTemplate,
 )
 from .router import router
 
@@ -55,6 +56,7 @@ KAPSO_TABLES = {
     "whatsapp_kapso_platform_numbers",
     "whatsapp_shared_sender_participations",
     "whatsapp_shared_sender_inbound_events",
+    "whatsapp_shared_sender_templates",
 }
 
 
@@ -83,6 +85,7 @@ class WhatsappKapsoModule(BaseModule):
             WhatsappKapsoPlatformNumber,
             WhatsappSharedSenderParticipation,
             WhatsappSharedSenderInboundEvent,
+            WhatsappSharedSenderTemplate,
         ]
 
     def get_router(self) -> APIRouter:

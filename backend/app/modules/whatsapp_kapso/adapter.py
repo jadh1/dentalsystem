@@ -289,19 +289,24 @@ class KapsoAdapter:
         by clinic-level authorization) and the mandatory Dentisflow+
         clinic disclosure.
 
-        **Template (HSM) sends are deliberately refused here, not
-        silently downgraded or stripped of disclosure.** Meta rejects
-        any deviation from an approved template's exact components, so
-        the mandatory "Dentisflow, on behalf of <clinic>" disclosure
-        cannot be prepended to an already-approved dedicated-number
-        template — it must be baked into the template's own body text at
-        submission time. That requires its own, separate shared-sender
-        template set (authored and submitted independently of
-        ``template_registry.TEMPLATE_REGISTRY`, which stays exclusively
-        for dedicated-number use), which has not been authored or
-        submitted — no template submission is authorized in this phase.
-        Free-form session-window replies have no such constraint and are
-        fully supported below.
+        **Template (HSM) sends go through a real check, corrected
+        2026-12-23 (GitHub #389 reconciliation) from an earlier, imprecise
+        blanket refusal.** The registry's own templates already declare
+        ``clinic_name`` as a NAMED parameter, and Meta never re-reviews a
+        NAMED parameter's runtime VALUE — only the approved body text/
+        placeholder structure (exactly how ``patient_name`` already works
+        for every dedicated-number send today, unapproved per message, by
+        design). Disclosure was never actually blocked by template
+        content. The real, narrower prerequisite: a template must be
+        approved against the SENDING number's own WABA, and the shared
+        platform number's WABA is necessarily different from any
+        clinic's — so none of the per-clinic approved templates exist on
+        it regardless of parameter content.
+        ``shared_sender.SharedSenderTemplateAdmin.get_active_template`` is
+        the real gate (mirrors the dedicated path's own single gate,
+        ``NotificationTemplate.provider_template_status == "approved"``);
+        only once a template is actually approved on this platform
+        number's own WABA does a template-kind send proceed.
         """
         if msg.patient_id is None:
             return AdapterResult(
@@ -318,18 +323,6 @@ class KapsoAdapter:
                 error_message="patient has not opted into the shared WhatsApp sender",
             )
 
-        if msg.message_kind != "session":
-            return AdapterResult(
-                status=SendStatus.FAILED,
-                provider=self.adapter_name,
-                error_message=(
-                    "shared-sender proactive template messaging requires its own "
-                    "disclosure-compliant template set (not yet authored/submitted) — "
-                    "only free-form session-window replies are supported via the "
-                    "shared number today"
-                ),
-            )
-
         allowed = await shared_sender.SharedSenderLimitGuard.check_and_reserve(db, platform_number)
         if not allowed:
             return AdapterResult(
@@ -338,14 +331,6 @@ class KapsoAdapter:
                 error_message="shared sender daily message limit reached",
             )
 
-        clinic_name = (
-            participation.disclosure_name
-            or await db.scalar(select(Clinic.name).where(Clinic.id == msg.clinic_id))
-            or "your clinic"
-        )
-        disclosed_body = shared_sender.DISCLOSURE_TEMPLATE.format(
-            clinic=clinic_name, body=msg.body_text or ""
-        )
         api_key = app_settings.KAPSO_API_KEY
         if not api_key:
             return AdapterResult(
@@ -353,7 +338,42 @@ class KapsoAdapter:
                 provider=self.adapter_name,
                 error_message="central KAPSO_API_KEY not configured",
             )
-        payload = client.text_payload(msg.to_address, disclosed_body)
+
+        clinic_name = (
+            participation.disclosure_name
+            or await db.scalar(select(Clinic.name).where(Clinic.id == msg.clinic_id))
+            or "your clinic"
+        )
+
+        if msg.message_kind == "session":
+            disclosed_body = shared_sender.DISCLOSURE_TEMPLATE.format(
+                clinic=clinic_name, body=msg.body_text or ""
+            )
+            payload = client.text_payload(msg.to_address, disclosed_body)
+        else:
+            template_row = await shared_sender.SharedSenderTemplateAdmin.get_active_template(
+                db, platform_number.id, msg.template_key, msg.locale
+            )
+            if template_row is None:
+                return AdapterResult(
+                    status=SendStatus.FAILED,
+                    provider=self.adapter_name,
+                    error_message=(
+                        f"no approved shared-sender template for {msg.template_key!r}/"
+                        f"{msg.locale!r} yet — provision and approve one against this "
+                        "platform number's own WABA first (POST "
+                        "/platform/shared-sender/numbers/{id}/templates/provision)"
+                    ),
+                )
+            context = await _formatted_template_context(db, msg)
+            if "clinic_name" in context:
+                context = {**context, "clinic_name": f"Dentisflow, on behalf of {clinic_name}"}
+            payload = client.template_payload(
+                to=msg.to_address,
+                name=msg.template_key,
+                language=msg.locale,
+                components=client.build_named_components(context),
+            )
 
         try:
             data = await client.send_message(api_key, platform_number.phone_number_id, payload)

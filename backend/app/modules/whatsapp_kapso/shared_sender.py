@@ -51,6 +51,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
 from app.core.auth.models import PlatformAuditLog
@@ -58,11 +59,14 @@ from app.core.email.encryption import decrypt_password, encrypt_password
 from app.modules.notifications.gateway import NotificationGateway
 from app.modules.notifications.models import CommunicationMessage
 
+from . import client
 from .models import (
     WhatsappKapsoPlatformNumber,
     WhatsappSharedSenderInboundEvent,
     WhatsappSharedSenderParticipation,
+    WhatsappSharedSenderTemplate,
 )
+from .service import KapsoNotConfiguredError, KapsoService
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -201,6 +205,226 @@ class KapsoPlatformNumberAdmin:
         Dentisflow-owned number is that it lives inside Dentisflow's own
         Kapso project, never a clinic's."""
         return decrypt_password(platform_number.webhook_secret_encrypted)
+
+
+# --------------------------------------------------------------------------- #
+# Platform-number templates (GitHub #389 reconciliation, 2026-12-23).
+#
+# Corrects the original design: template-kind sends were unconditionally
+# refused on the theory that the mandatory disclosure couldn't be injected
+# into an approved template. That's wrong — Meta never re-reviews a NAMED
+# parameter's runtime value (patient_name already works this exact way for
+# every dedicated-number send today), so the EXISTING registry content
+# (every body already declares clinic_name as a parameter) already
+# supports disclosure, formatted at send time. The real, narrower
+# prerequisite: a template must be approved against the SENDING number's
+# own WABA before Meta will deliver it with that template, and the shared
+# platform number's WABA is necessarily different from any clinic's. This
+# section is what lets that real prerequisite actually be satisfied once a
+# platform number exists — it does not submit anything on its own; see
+# the module docstring's "dormant by design" note and
+# WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES below.
+# --------------------------------------------------------------------------- #
+
+
+class SharedSenderTemplateAdmin:
+    @staticmethod
+    async def _upsert_cache(
+        db: AsyncSession,
+        platform_number_id: UUID,
+        *,
+        name: str,
+        language: str,
+        status: str,
+        category: str | None,
+        provider_template_id: str | None,
+        rejection_reason: str | None,
+        registry_notification_type: str | None,
+        registry_version: int | None,
+    ) -> WhatsappSharedSenderTemplate:
+        row = (
+            await db.execute(
+                select(WhatsappSharedSenderTemplate).where(
+                    WhatsappSharedSenderTemplate.platform_number_id == platform_number_id,
+                    WhatsappSharedSenderTemplate.name == name,
+                    WhatsappSharedSenderTemplate.language == language,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = WhatsappSharedSenderTemplate(
+                platform_number_id=platform_number_id, name=name, language=language
+            )
+            db.add(row)
+        row.status = status
+        row.category = category
+        row.synced_at = datetime.now(UTC)
+        row.provider_template_id = provider_template_id
+        row.rejection_reason = rejection_reason
+        row.registry_notification_type = registry_notification_type
+        row.registry_version = registry_version
+        try:
+            await db.flush()
+        except IntegrityError:
+            # Same concurrent-provisioning backstop as the clinic-scoped
+            # cache (KapsoService._upsert_template_cache) — identical race,
+            # identical recovery.
+            await db.rollback()
+            existing = (
+                await db.execute(
+                    select(WhatsappSharedSenderTemplate).where(
+                        WhatsappSharedSenderTemplate.platform_number_id == platform_number_id,
+                        WhatsappSharedSenderTemplate.name == name,
+                        WhatsappSharedSenderTemplate.language == language,
+                    )
+                )
+            ).scalar_one()
+            return existing
+        return row
+
+    @staticmethod
+    async def provision_templates(db: AsyncSession, platform_number_id: UUID) -> dict[str, str]:
+        """Provision every applicable registry template, every supported
+        language, against this platform number's own WABA. Mirrors
+        ``KapsoService.provision_templates_for_clinic`` exactly (same
+        resumable discover-or-create-or-adopt shape, same underlying
+        Meta-interaction logic via ``KapsoService._resolve_or_create_on_
+        waba``) — the only real difference is which cache table/owner key
+        it writes into. Gated by ``WHATSAPP_KAPSO_AUTO_PROVISION_
+        TEMPLATES`` at the router layer (reuses the existing authorization
+        flag rather than adding a second one — this function itself does
+        not check it, same as ``provision_templates_for_clinic`` doesn't
+        either)."""
+        from . import template_registry
+
+        platform_number = await db.get(WhatsappKapsoPlatformNumber, platform_number_id)
+        if platform_number is None or not platform_number.business_account_id:
+            raise KapsoNotConfiguredError(
+                "cannot provision templates: no business_account_id configured for this "
+                "platform number"
+            )
+        api_key = settings.KAPSO_API_KEY
+        if not api_key:
+            raise KapsoNotConfiguredError("central KAPSO_API_KEY not configured")
+
+        results: dict[str, str] = {}
+        for spec in template_registry.TEMPLATE_REGISTRY:
+            for locale in template_registry.SUPPORTED_LOCALES:
+                meta_language = template_registry.LOCALE_TO_META_LANGUAGE[locale]
+                body = spec.bodies[locale]
+
+                cached = (
+                    await db.execute(
+                        select(WhatsappSharedSenderTemplate).where(
+                            WhatsappSharedSenderTemplate.platform_number_id == platform_number_id,
+                            WhatsappSharedSenderTemplate.name == spec.notification_type,
+                            WhatsappSharedSenderTemplate.language == meta_language,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if (
+                    cached is not None
+                    and cached.registry_notification_type == spec.notification_type
+                    and cached.registry_version == spec.version
+                ):
+                    results[f"{spec.notification_type}:{locale}"] = "adopted"
+                    continue
+
+                outcome, raw = await KapsoService._resolve_or_create_on_waba(
+                    api_key, platform_number.business_account_id, spec, locale, meta_language, body
+                )
+                if outcome in ("conflict", "failed"):
+                    results[f"{spec.notification_type}:{locale}"] = outcome
+                    continue
+
+                await SharedSenderTemplateAdmin._upsert_cache(
+                    db,
+                    platform_number_id,
+                    name=spec.notification_type,
+                    language=meta_language,
+                    status=(
+                        raw.get("status") or ("pending" if outcome == "created" else "")
+                    ).lower(),
+                    category=raw.get("category") or spec.category,
+                    provider_template_id=raw.get("id"),
+                    rejection_reason=raw.get("rejected_reason"),
+                    registry_notification_type=spec.notification_type,
+                    registry_version=spec.version,
+                )
+                results[f"{spec.notification_type}:{locale}"] = outcome
+        await db.commit()
+        return results
+
+    @staticmethod
+    async def sync_templates(
+        db: AsyncSession, platform_number_id: UUID
+    ) -> list[WhatsappSharedSenderTemplate]:
+        """Re-sync every already-provisioned template's status from Meta
+        — the activation step. Unlike the clinic path (which separately
+        mirrors status into ``NotificationTemplate`` for the gateway to
+        read), this cache's own ``status`` field IS the thing
+        ``get_active_template`` checks directly — there is no second
+        mirroring step for a platform number, since there is no per-clinic
+        notification-preference concept to gate here."""
+        platform_number = await db.get(WhatsappKapsoPlatformNumber, platform_number_id)
+        if platform_number is None or not platform_number.business_account_id:
+            raise KapsoNotConfiguredError(
+                "cannot sync templates: no business_account_id configured for this platform number"
+            )
+        api_key = settings.KAPSO_API_KEY
+        if not api_key:
+            raise KapsoNotConfiguredError("central KAPSO_API_KEY not configured")
+
+        raw = await client.list_templates(api_key, platform_number.business_account_id)
+        now = datetime.now(UTC)
+        out: list[WhatsappSharedSenderTemplate] = []
+        for t in raw:
+            name, lang = t.get("name"), t.get("language")
+            if not name or not lang:
+                continue
+            existing = (
+                await db.execute(
+                    select(WhatsappSharedSenderTemplate).where(
+                        WhatsappSharedSenderTemplate.platform_number_id == platform_number_id,
+                        WhatsappSharedSenderTemplate.name == name,
+                        WhatsappSharedSenderTemplate.language == lang,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is None:
+                existing = WhatsappSharedSenderTemplate(
+                    platform_number_id=platform_number_id, name=name, language=lang
+                )
+                db.add(existing)
+            existing.status = (t.get("status") or "").lower()
+            existing.category = t.get("category")
+            existing.synced_at = now
+            out.append(existing)
+        await db.commit()
+        return out
+
+    @staticmethod
+    async def get_active_template(
+        db: AsyncSession, platform_number_id: UUID, notification_type: str, locale: str
+    ) -> WhatsappSharedSenderTemplate | None:
+        """The one real gate ``KapsoAdapter._send_shared`` checks before
+        attempting a template-kind send — mirrors the dedicated-number
+        path's own single gate (``NotificationTemplate.provider_template_
+        status == "approved"``), scoped to this platform number's own
+        cache instead."""
+        from . import template_registry
+
+        meta_language = template_registry.LOCALE_TO_META_LANGUAGE.get(locale, locale)
+        return (
+            await db.execute(
+                select(WhatsappSharedSenderTemplate).where(
+                    WhatsappSharedSenderTemplate.platform_number_id == platform_number_id,
+                    WhatsappSharedSenderTemplate.registry_notification_type == notification_type,
+                    WhatsappSharedSenderTemplate.language == meta_language,
+                    WhatsappSharedSenderTemplate.status == "approved",
+                )
+            )
+        ).scalar_one_or_none()
 
 
 # --------------------------------------------------------------------------- #
