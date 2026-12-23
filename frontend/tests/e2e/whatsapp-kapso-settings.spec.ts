@@ -41,7 +41,7 @@ function connectionFixture(overrides: Record<string, unknown> = {}) {
 }
 
 async function mockConnection(page: import('@playwright/test').Page, body: unknown, status = 200) {
-  await page.route(CONNECTION_URL, async (route) => {
+  await page.context().route(CONNECTION_URL, async (route) => {
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }
@@ -61,7 +61,16 @@ async function mockConnection(page: import('@playwright/test').Page, body: unkno
 async function gotoKapsoSettings(page: import('@playwright/test').Page) {
   await page.goto('/settings')
   await page.waitForLoadState('networkidle')
+  // Wait on the actual mocked connection response resolving, not just
+  // 'networkidle' — a real, deterministic synchronization point (not an
+  // arbitrary delay) for the one network call the whole page's reactive
+  // state (including the Connect button's disabled binding) depends on.
+  const connectionResponse = page.waitForResponse(
+    response => /\/api\/v1\/whatsapp_kapso\/connection(\?.*)?$/.test(response.url()),
+    { timeout: 15_000 }
+  )
   await page.goto(PAGE_PATH)
+  await connectionResponse
   await page.waitForLoadState('networkidle')
 }
 
@@ -80,7 +89,7 @@ test.describe('WhatsApp Kapso settings — connection states', () => {
       loggedIn,
       connectionFixture({
         status: 'operational',
-        business_name: 'Dentisflow',
+        business_name: 'Acme Dental WABA',
         display_phone_number: '+1 202-908-7551',
         connection_type: 'dedicated',
         can_disconnect: true,
@@ -89,7 +98,7 @@ test.describe('WhatsApp Kapso settings — connection states', () => {
     )
     await gotoKapsoSettings(loggedIn)
 
-    await expect(loggedIn.getByText('Dentisflow')).toBeVisible()
+    await expect(loggedIn.getByText('Acme Dental WABA')).toBeVisible()
     await expect(loggedIn.getByText('+1 202-908-7551')).toBeVisible()
     // Regression guard against the raw-i18n-key class of bug this
     // repo has hit before (CLAUDE.md's own "Nuxt/Vitest regression"
@@ -108,7 +117,7 @@ test.describe('WhatsApp Kapso settings — connection states', () => {
       loggedIn,
       connectionFixture({
         status: 'limited',
-        business_name: 'Dentisflow',
+        business_name: 'Acme Dental WABA',
         display_phone_number: '+1 202-908-7551',
         connection_type: 'dedicated',
         can_disconnect: true
@@ -127,7 +136,7 @@ test.describe('WhatsApp Kapso settings — connection states', () => {
     await mockConnection(loggedIn, connectionFixture({ status: 'not_connected' }))
     await gotoKapsoSettings(loggedIn)
 
-    await loggedIn.route(CONNECTION_URL, async (route) => {
+    await loggedIn.context().route(CONNECTION_URL, async (route) => {
       await new Promise(resolve => setTimeout(resolve, 1500))
       await route.fulfill({
         status: 200,
@@ -156,7 +165,7 @@ test.describe('WhatsApp Kapso settings — connection states', () => {
       loggedIn,
       connectionFixture({
         status: 'operational',
-        business_name: 'Dentisflow',
+        business_name: 'Acme Dental WABA',
         display_phone_number: '+1 202-908-7551',
         quota: { available: false, allowance: null, used: null, remaining: null, reset_at: null }
       })
@@ -174,7 +183,7 @@ test.describe('WhatsApp Kapso settings — onboarding and disconnection (fully m
   test('clicking Connect posts to the mocked onboarding endpoint, never the real one', async ({ loggedIn }) => {
     await mockConnection(loggedIn, connectionFixture({ status: 'not_connected' }))
     let onboardCalled = false
-    await loggedIn.route(ONBOARD_URL, async (route) => {
+    await loggedIn.context().route(ONBOARD_URL, async (route) => {
       onboardCalled = true
       await route.fulfill({
         status: 200,
@@ -203,13 +212,13 @@ test.describe('WhatsApp Kapso settings — onboarding and disconnection (fully m
       loggedIn,
       connectionFixture({
         status: 'operational',
-        business_name: 'Dentisflow',
+        business_name: 'Acme Dental WABA',
         display_phone_number: '+1 202-908-7551',
         can_disconnect: true
       })
     )
     let disconnectCalled = false
-    await loggedIn.route(DISCONNECT_URL, async (route) => {
+    await loggedIn.context().route(DISCONNECT_URL, async (route) => {
       disconnectCalled = true
       await route.fulfill({
         status: 200,
@@ -238,16 +247,16 @@ test.describe('WhatsApp Kapso settings — persistence, responsiveness, locale',
       loggedIn,
       connectionFixture({
         status: 'operational',
-        business_name: 'Dentisflow',
+        business_name: 'Acme Dental WABA',
         display_phone_number: '+1 202-908-7551'
       })
     )
     await gotoKapsoSettings(loggedIn)
-    await expect(loggedIn.getByText('Dentisflow')).toBeVisible()
+    await expect(loggedIn.getByText('Acme Dental WABA')).toBeVisible()
 
     await loggedIn.reload()
     await loggedIn.waitForLoadState('networkidle')
-    await expect(loggedIn.getByText('Dentisflow')).toBeVisible()
+    await expect(loggedIn.getByText('Acme Dental WABA')).toBeVisible()
   })
 
   test('mobile viewport renders without horizontal overflow', async ({ loggedIn }) => {
@@ -255,7 +264,7 @@ test.describe('WhatsApp Kapso settings — persistence, responsiveness, locale',
       loggedIn,
       connectionFixture({
         status: 'operational',
-        business_name: 'Dentisflow',
+        business_name: 'Acme Dental WABA',
         display_phone_number: '+1 202-908-7551',
         can_disconnect: true
       })
