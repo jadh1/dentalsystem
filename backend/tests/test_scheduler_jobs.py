@@ -43,7 +43,14 @@ def test_modules_declare_their_jobs() -> None:
         },
         BudgetModule: {"expire_budgets", "send_budget_reminders", "purge_budget_access_logs"},
         TreatmentPlanModule: {"auto_close_expired_plans"},
-        CopilotModule: {"copilot_morning_digests"},
+        CopilotModule: {
+            "copilot_morning_digests",
+            # GitHub #37: 6-hourly OpenRouter usage/limit refresh for every
+            # clinic using its own API key. Pre-existing gap, closed here:
+            # the job existed since #37 but was never added to this
+            # guard's expected set.
+            "copilot_refresh_provider_usage",
+        },
         # Declared, not self-registered from install() — so the jobs exist
         # on every boot the module is installed, and never otherwise (#91).
         VerifactuModule: {
