@@ -17,7 +17,7 @@
 
   **Prerequisite fix, found during this task's own investigation, not in the task brief**:
   `payments/workflow.py`'s `record_payment` published `EventType.PAYMENT_RECORDED` with no `db=`
-  at all (`app/modules/payments/workflow.py:336-357`, before this fix) — unlike its own
+  at all (`app/modules/payments/workflow.py:336-363`, before this fix) — unlike its own
   `PAYMENT_REFUNDED` publish call a few hundred lines later (`:600-613`), which already passed
   `db=db`. `EventBus.publish` (`app/core/events/bus.py`) raises `RuntimeError` immediately, for
   *every* event of that type system-wide, the instant any subscriber to an event declares a `db`
@@ -152,7 +152,7 @@
 - feat(financial architecture program, F6, Task 13): `post_payment_refunded(db, payload,
   explicit_funding=None)` (`treasury/posting.py`) — the refund-funding cascade, the counterpart to
   Task 12's `post_payment_recorded`. Payload-only (the real `PAYMENT_REFUNDED` event,
-  `payments/workflow.py:601-611`), returns `list[TreasuryEntry]` (a refund can need several legs);
+  `payments/workflow.py:613-628`), returns `list[TreasuryEntry]` (a refund can need several legs);
   wiring it to the real `payment.refunded` subscription is still Task 14.
 
   **Resolution order.** An `explicit_funding` list of real `(account_id, amount)` pairs wins

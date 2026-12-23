@@ -14,7 +14,7 @@
   class); nothing in this module changed. See `notifications/CHANGELOG.md` and that handler's
   own docstring.
 - fix(F6 Task 14, financial-architecture program — prerequisite found while wiring `treasury`):
-  `record_payment`'s `EventType.PAYMENT_RECORDED` publish call (`workflow.py:336-357`) now passes
+  `record_payment`'s `EventType.PAYMENT_RECORDED` publish call (`workflow.py:336-363`) now passes
   `db=db`. It previously published with no `db=` at all, unlike `EventType.PAYMENT_REFUNDED`'s
   own publish call a few hundred lines later (`:598-613`), which already did. The asymmetry
   predates this fix and was never a bug on its own — this event's only subscriber until now,

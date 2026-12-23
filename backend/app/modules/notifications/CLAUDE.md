@@ -93,7 +93,7 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   shape as `copilot_morning_digest` below — `patient_id` stays `None` so
   the patient consent path never runs. All six of these events are now
   transactional (ADR 0019) — **`payment.recorded`'s publisher
-  (`payments/workflow.py:336-357`) does pass `db=db`**, since F6 Task
+  (`payments/workflow.py:336-363`) does pass `db=db`**, since F6 Task
   14 (that was *required* for `treasury`'s own new transactional
   subscriber to the same event, not optional — `EventBus.publish`
   raises `RuntimeError` for every delivery of an event the instant any

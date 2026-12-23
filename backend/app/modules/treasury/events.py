@@ -8,8 +8,8 @@ plain, payload-only functions in ``posting.py``
 :func:`~app.modules.treasury.posting.post_payment_refunded`). Payload
 only, same as ``posting.py`` itself: ``treasury`` stays
 ``manifest.depends = []`` and never imports ``payments.models`` — the
-real event payload's shape (``payments/workflow.py:336-362`` for
-``PAYMENT_RECORDED``, ``payments/workflow.py:613-627`` for
+real event payload's shape (``payments/workflow.py:336-363`` for
+``PAYMENT_RECORDED``, ``payments/workflow.py:613-628`` for
 ``PAYMENT_REFUNDED``) is the only contract.
 
 Registered in
@@ -31,7 +31,7 @@ the B34-TX bug class once this task made it concretely reachable
 received" notification could survive a treasury posting failure that
 rolled the payment itself back) — converted to transactional
 (``begin_nested`` on this same session) the same day. See
-``app/modules/payments/workflow.py:336-362`` and
+``app/modules/payments/workflow.py:336-363`` and
 ``app/modules/notifications/handlers.py``'s ``on_payment_recorded``
 docstring for the corresponding fix.
 

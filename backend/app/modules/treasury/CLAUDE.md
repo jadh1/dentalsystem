@@ -292,7 +292,7 @@ once that service exists. Every other `kind` is unaffected — existing deactiva
 The first payment-posting service code in the F6 program. `post_payment_recorded(db, payload)
 -> TreasuryEntry` is a plain, payload-only, directly-testable function — this task's own tests
 call it directly with a hand-built payload dict shaped exactly like the real `PAYMENT_RECORDED`
-event (`payments/workflow.py:336-357`: every value is a string, even `amount`, parsed here via
+event (`payments/workflow.py:336-363`: every value is a string, even `amount`, parsed here via
 `Decimal(payload["amount"])`). **Wired to the real `payment.recorded` event-bus subscription as
 of Task 14** — see "Event subscriptions" below; `posting.py` itself still never imports
 `app.core.events` or subscribes to anything — that wiring lives entirely in `events.py`.
@@ -337,7 +337,7 @@ auto-create-default design means a brand-new currency is never literally "unreso
 
 `post_payment_refunded(db, payload, explicit_funding=None) -> list[TreasuryEntry]` — the
 counterpart to `post_payment_recorded`, same payload-only shape (the real `PAYMENT_REFUNDED`
-event, `payments/workflow.py:601-611`: `clinic_id, payment_id, refund_id, amount, currency,
+event, `payments/workflow.py:613-628`: `clinic_id, payment_id, refund_id, amount, currency,
 reason_code, refunded_by, occurred_at`, every value a string). Returns a **list** because one
 refund can legitimately need several funding legs. **Wired to the real `payment.refunded`
 event-bus subscription as of Task 14** — see "Event subscriptions" below.
@@ -577,7 +577,7 @@ task, not a second, duplicate dict.
 
 **Prerequisite fix this task required, in a different module**: `payments/workflow.py`'s
 `record_payment` published `EventType.PAYMENT_RECORDED` with no `db=` at all
-(`app/modules/payments/workflow.py:336-357`, before this task) — `EventType.PAYMENT_REFUNDED`'s
+(`app/modules/payments/workflow.py:336-363`, before this task) — `EventType.PAYMENT_REFUNDED`'s
 own publish call a few hundred lines later already passed `db=db` and needed no change. Since
 `EventBus.publish` (`app/core/events/bus.py:85-90`) raises `RuntimeError` for *every* delivery of
 an event the instant any one of its subscribers declares a `db` parameter while the publisher
