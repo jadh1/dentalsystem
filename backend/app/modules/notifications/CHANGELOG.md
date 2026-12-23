@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): `NotificationGateway.cancel_scheduled`'s `SELECT … FOR
+  UPDATE` had no `.execution_options(populate_existing=True)` — flagged by
+  `tests/test_row_lock_populate_existing.py`'s repo-wide structural guard (the same #122-class
+  identity-map-staleness bug documented elsewhere in this module and in `billing`'s own
+  CLAUDE.md). If a caller's session had already loaded this `CommunicationMessage` earlier,
+  the lock would hand back the stale pre-lock instance instead of the just-locked row's real
+  values. Added the missing option, matching the existing convention
+  (`prescriptions/service.py`).
+
 - fix(CI repair, #203/#204/#384): `EmailTemplatesPage.vue`'s `sorted` computed spread
   `templates.value` (a `readonly(...)`-wrapped `Ref<EmailTemplate[]>`), so every row handed to
   `openEdit`/`openDuplicate`/`doPublish`/etc. was deeply readonly — `frontend-typecheck` failed

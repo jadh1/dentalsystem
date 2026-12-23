@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): `assert_credit_note_quantities_within_line_caps`'s two
+  `InvoiceItem` queries had no `clinic_id` filter reachable — flagged by
+  `tests/test_tenant_scope_convention.py`'s repo-wide structural guard. Both already resolved
+  `credit_note_for_id`/the owning invoice from an already clinic-authorized `credit_note`
+  object (not attacker-controlled cross-tenant input), but the convention requires an
+  explicit filter as defense-in-depth, same shape its sibling `assert_within_creditable`
+  already uses one query above it. Added `Invoice.clinic_id == credit_note.clinic_id` to the
+  joined query and `InvoiceItem.clinic_id == credit_note.clinic_id` to the id-lookup query.
+  No behavior change (both IDs were already scoped by construction) — this closes the
+  convention-guard gap, not a reachable cross-tenant leak.
+
 - fix(GitHub #380): `CREDIT_NOTE_ISSUED`'s event payload now carries `currency` — the credit
   note's own snapshot (CUR-08), frozen at the *original* invoice's issue time, never the
   clinic's current currency. Before this, a clinic that changed its base currency between

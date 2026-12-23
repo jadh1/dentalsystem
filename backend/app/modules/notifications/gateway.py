@@ -628,6 +628,11 @@ class NotificationGateway:
                 CommunicationMessage.clinic_id == clinic_id,
             )
             .with_for_update()
+            # GitHub #122-class: if this session already loaded this row
+            # earlier (e.g. a caller sharing one session across a prior
+            # read and this cancel), the identity map would otherwise hand
+            # back the stale pre-lock instance instead of re-reading it.
+            .execution_options(populate_existing=True)
         )
         msg = result.scalar_one_or_none()
         if msg is None:

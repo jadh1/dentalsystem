@@ -151,6 +151,7 @@ class InvoiceWorkflowService:
                 select(InvoiceItem.credit_for_item_id, func.sum(InvoiceItem.quantity))
                 .join(Invoice, Invoice.id == InvoiceItem.invoice_id)
                 .where(
+                    Invoice.clinic_id == credit_note.clinic_id,
                     Invoice.credit_note_for_id == credit_note.credit_note_for_id,
                     Invoice.id != credit_note.id,
                     Invoice.status.notin_(("voided", "cancelled")),
@@ -165,7 +166,8 @@ class InvoiceWorkflowService:
         original_rows = (
             await db.execute(
                 select(InvoiceItem.id, InvoiceItem.quantity).where(
-                    InvoiceItem.id.in_(own_by_original.keys())
+                    InvoiceItem.clinic_id == credit_note.clinic_id,
+                    InvoiceItem.id.in_(own_by_original.keys()),
                 )
             )
         ).all()
