@@ -45,7 +45,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `patients` | 0.1.0 | official | — | auto | no | 2 | 4 | 0 | yes |
 | `patients_clinical` | 0.1.0 | official | patients | auto | no | 4 | 1 | 0 | yes |
 | `payment_gateways` | 0.1.0 | official | patients, budget, payments | manual | yes | 0 | 0 | 0 | no |
-| `payments` | 0.1.0 | official | patients, budget | auto | no | 4 | 3 | 3 | yes |
+| `payments` | 0.1.0 | official | patients, budget | auto | no | 4 | 3 | 6 | yes |
 | `payroll` | 0.1.0 | official | — | manual | yes | 3 | 2 | 0 | yes |
 | `periodontogram` | 0.1.0 | official | patients, odontogram | manual | yes | 2 | 1 | 2 | yes |
 | `prescriptions` | 0.1.0 | official | patients, patients_clinical, medical_reference | manual | yes | 3 | 2 | 0 | yes |
@@ -931,6 +931,9 @@ Patient-centric collections, allocations to budgets / on-account, refunds, patie
   - `payment.recorded`
   - `payment.refunded`
 - **Events consumed:**
+  - `budget.cancelled`
+  - `budget.expired`
+  - `budget.rejected`
   - `odontogram.treatment.performed`
   - `odontogram.treatment.reversed`
   - `treatment_plan.item_session_completed`
