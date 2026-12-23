@@ -2,8 +2,10 @@
 
 from fastapi import APIRouter
 
+from app.core.events.types import EventType
 from app.core.plugins import BaseModule
 
+from .events import on_payment_recorded, on_payment_refunded
 from .models import CardSettlement, FundConsumption, TreasuryAccount, TreasuryEntry
 from .router import router
 
@@ -55,3 +57,14 @@ class TreasuryModule(BaseModule):
         # ``treasury.read`` / ``treasury.write`` / ``treasury.confirm`` /
         # ``treasury.reverse``.
         return ["read", "write", "confirm", "reverse"]
+
+    def get_event_handlers(self) -> dict:
+        # F6 Task 14 — wires the payload-only posting functions in
+        # posting.py to the real payment lifecycle. Deliberately does
+        # NOT yet include an expense/fee event: those publishers don't
+        # exist until Task 23 of this program (see events.py's own
+        # module docstring).
+        return {
+            EventType.PAYMENT_RECORDED: on_payment_recorded,
+            EventType.PAYMENT_REFUNDED: on_payment_refunded,
+        }
