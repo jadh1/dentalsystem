@@ -542,6 +542,26 @@ architecture program's F2 phase (2026-12-16): `Organization.base_currency`'s `se
 to `"USD"`. Before adding any new currency default/fallback anywhere in the codebase, use `"USD"`
 — never reach for `"EUR"` out of habit.
 
+**Caught a third instance of this same class, 2026-12-23 (CI repair #203/#204/#384): a seeded
+`Organization`/`Clinic` pair can independently drift apart on currency even with both defaults
+correct.** `scripts/seed_demo.py`'s `seed_clinic` built `Organization(name=...)` with no
+`base_currency` (falling back to the column's own correct `"USD"` default) while
+`Clinic.currency` is set from `demo_data.get_clinic_data()["currency"]`, which is
+**locale-dependent** (`EUR` for `es`/`fr`, `INR` for `ta`/`te`/`hi`, only `en` happens to match
+`USD`). `effective_currency()` reads the clinic's own override first — so every non-English
+`--lang` seed produced a clinic whose effective currency was never actually valid against its
+own organization's base/secondary pair, and the very first payment created with no explicit
+`currency` (the common case) 422ed with `"<currency> is neither the organization's base nor
+secondary currency"`. Found via a real CI e2e failure (`payments-new-patient-search.spec.ts`,
+`--lang es`), confirmed against the CI run's own Playwright trace, not assumed. Fixed by passing
+`base_currency=clinic_data["currency"]` into the `Organization(...)` constructor so the two can
+never disagree at creation. Regression: `tests/test_seed_demo.py`, parametrized over all 6
+supported languages — confirmed failing on 5 of 6 (all but `en`) against the pre-fix code, for
+exactly this reason, before applying the fix. **The general lesson**: whenever a seed/fixture
+script creates an `Organization` and a `Clinic` in the same call and either one sets a currency
+value independently, verify the other agrees — don't rely on "the column default happens to be
+right" the way this one silently did for `en` only.
+
 **A `Numeric(precision, scale)` column's digit budget must actually fit its own documented
 boundary — and every Pydantic `Field` validating it must be widened in lockstep.** Fixed
 2026-12-18 (GitHub #9, DF-08 · FIN-14 follow-up): `VatType.rate` and its three cross-module

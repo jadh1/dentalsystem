@@ -198,7 +198,16 @@ async def seed_clinic(db: AsyncSession) -> Clinic:
     from app.modules.agenda.models import Cabinet
 
     clinic_data = get_clinic_data()
-    organization = Organization(name=clinic_data["name"])
+    # The organization's base_currency and the clinic's own currency
+    # override must agree at creation (effective_currency() reads the
+    # clinic's override first, but the payments workflow validates that
+    # value against the organization's base/secondary currency pair —
+    # a mismatch here 422s the very first payment on a freshly reset
+    # demo). Organization() otherwise falls back to its column default
+    # ("USD"), which only coincidentally matched the "en" locale variant
+    # of clinic_data["currency"] — "es"/"fr" (EUR) and "ta"/"te"/"hi"
+    # (INR) never did.
+    organization = Organization(name=clinic_data["name"], base_currency=clinic_data["currency"])
     db.add(organization)
     await db.flush()
 
