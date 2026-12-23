@@ -179,3 +179,188 @@ class TreasuryEntry(Base, TimestampMixin):
             "source_id",
         ),
     )
+
+
+class CardSettlement(Base, TimestampMixin):
+    """One card-processor payout: the gross amount the processor collected,
+    the fee it kept, and the net it actually deposited in the bank.
+
+    Added ``tre_0008`` (financial architecture program, F6). Schema only at
+    this revision — ``confirm_settlement``/``reverse_settlement`` land in a
+    later task; nothing writes this table yet.
+
+    A settlement moves money out of a ``card_clearing`` account (where a
+    card payment sits as pending, unsettled funds) and into a ``bank``
+    account. Which pending funds a given settlement actually drew down is
+    recorded in ``fund_consumptions`` below, not here — a settlement can
+    span many pending entries, and the same entry can be partly consumed
+    by different consumers.
+
+    Reversals are **type-distinguished**: a ``correction`` (the settlement
+    was recorded wrongly — an operator error) and a ``processor_reversal``
+    (the processor genuinely clawed the payout back) have the same shape
+    but different financial meaning, and must stay distinguishable in the
+    audit trail forever. ``reversed_amount``/``fee_reversed_amount`` are
+    tracked separately because a processor can hand back the gross without
+    refunding its fee.
+    """
+
+    __tablename__ = "card_settlements"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+
+    # RESTRICT on both legs, same reasoning as TreasuryEntry.account_id
+    # (tre_0004, GitHub #194): an account with settlement history must not
+    # be deletable out from under it in a count-then-delete race window.
+    card_clearing_account_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("treasury_accounts.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    bank_account_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("treasury_accounts.id", ondelete="RESTRICT"),
+        index=True,
+    )
+
+    # ISO 4217. A settlement never crosses currencies — both accounts and
+    # every consumed entry share this one.
+    currency: Mapped[str] = mapped_column(String(3))
+    gross_amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))
+    fee_amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))
+    net_amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))
+
+    # Retry-safe confirmation: a duplicated confirm request reuses the same
+    # key and is rejected by the UNIQUE constraint rather than booking a
+    # second payout. Globally unique (not per-clinic like
+    # TreasuryEntry.idempotency_key) and NOT NULL — unlike a manual
+    # transfer, a settlement is never recorded without one.
+    idempotency_key: Mapped[str] = mapped_column(String(100), unique=True)
+    settled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+
+    # confirmed | reversed | partially_reversed
+    status: Mapped[str] = mapped_column(String(20), server_default="confirmed")
+
+    reversed_amount: Mapped[Decimal] = mapped_column(
+        Numeric(13, 3), default=Decimal("0"), server_default="0"
+    )
+    fee_reversed_amount: Mapped[Decimal] = mapped_column(
+        Numeric(13, 3), default=Decimal("0"), server_default="0"
+    )
+    # correction | processor_reversal — see the class docstring for why the
+    # distinction is load-bearing rather than cosmetic.
+    reversal_type: Mapped[str | None] = mapped_column(String(20), default=None)
+    reversal_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    reversed_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id"), default=None, index=True
+    )
+    # Makes a repeated *reversal* request idempotent, independently of the
+    # original confirmation's own key. Nullable (most settlements are never
+    # reversed); UNIQUE, with Postgres's standard NULLS-DISTINCT semantics
+    # so the un-reversed majority never collide with each other.
+    reversal_idempotency_key: Mapped[str | None] = mapped_column(
+        String(100), unique=True, default=None
+    )
+
+    __table_args__ = (
+        # The settlement's own conservation rule. Enforced in the database
+        # because every later task's arithmetic (fee posting, reversal
+        # settlement, reconciliation) assumes it holds unconditionally.
+        CheckConstraint(
+            "gross_amount = fee_amount + net_amount",
+            name="ck_card_settlements_totals",
+        ),
+        # A processor can only hand back a fee it actually charged.
+        CheckConstraint(
+            "fee_reversed_amount <= fee_amount",
+            name="ck_card_settlements_fee_reversed_within_fee",
+        ),
+        CheckConstraint(
+            "status IN ('confirmed', 'reversed', 'partially_reversed')",
+            name="ck_card_settlements_status",
+        ),
+        CheckConstraint(
+            "reversal_type IS NULL OR reversal_type IN ('correction', 'processor_reversal')",
+            name="ck_card_settlements_reversal_type",
+        ),
+    )
+
+
+class FundConsumption(Base, TimestampMixin):
+    """The general fund ledger: "this consumer drew this much from that
+    treasury entry."
+
+    Added ``tre_0008`` (financial architecture program, F6). Deliberately
+    **general-purpose**, not settlement-specific: every later
+    settlement/refund/reversal task records what it drew down here, so
+    "how much of this fund is still available?" is one indexed SUM against
+    one table rather than a per-feature bespoke calculation.
+
+    ``consumer_id`` is polymorphic and carries **no FK on purpose** — it may
+    point at a ``card_settlements`` row, at a refund (which lives in
+    ``payments``, a module ``treasury`` does not and must not depend on),
+    or at another ``treasury_entries`` row. ``consumer_type`` names which.
+
+    ``amount`` is **signed**: a positive row consumes availability, a
+    negative row restores it (a reversal giving back what a settlement
+    took). Availability is therefore always
+    ``source_entry.amount - SUM(fund_consumptions.amount)``, never a
+    stored, drift-prone running total.
+
+    Three invariants are enforced by ``fn_check_fund_consumption_bounds()``
+    (a BEFORE INSERT trigger created in ``tre_0008``, *not* by
+    ``create_all()`` — see that migration's docstring and
+    ``tests/modules/treasury/test_migrations.py``):
+
+    1. **Clinic isolation** — ``clinic_id`` must equal the source entry's
+       own ``clinic_id``.
+    2. **Valid direction** — the source entry must be either
+       ``status='pending'`` (money not yet settled) or
+       ``source_type='settlement'`` (a settlement's own bank-inflow leg,
+       which is real settled money — ``status='confirmed'`` forever — but
+       is still a fund a later refund may draw against). Anything else (a
+       plain transfer, a correction, an opening balance, a fee outflow) is
+       not a fund and cannot be drawn from.
+    3. **Non-negative remaining availability** — the signed sum of every
+       consumption for a source entry, including the row being inserted,
+       must stay within ``[0, source_entry.amount]``: the lower bound stops
+       over-consumption, the upper bound stops a wrongly-large negative row
+       from restoring more than was ever consumed.
+    """
+
+    __tablename__ = "fund_consumptions"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    source_entry_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("treasury_entries.id", ondelete="RESTRICT"),
+    )
+    # settlement | refund | settlement_reversal
+    consumer_type: Mapped[str] = mapped_column(String(20))
+    consumer_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True))
+    # Signed — see the class docstring.
+    amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))
+    consumed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(
+            "consumer_type IN ('settlement', 'refund', 'settlement_reversal')",
+            name="ck_fund_consumptions_consumer_type",
+        ),
+        # The duplicate-delivery guard: a redelivered event re-attempting
+        # the same consumption for the same consumer collides here instead
+        # of double-consuming the source. Its leading column also serves
+        # every ``WHERE source_entry_id = ?`` availability lookup (and the
+        # trigger's own SUM), so no separate index on that column is needed.
+        UniqueConstraint(
+            "source_entry_id",
+            "consumer_type",
+            "consumer_id",
+            name="uq_fund_consumptions_source_consumer",
+        ),
+        Index("ix_fund_consumptions_consumer", "consumer_type", "consumer_id"),
+    )

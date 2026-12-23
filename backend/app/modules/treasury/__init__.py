@@ -4,7 +4,7 @@ from fastapi import APIRouter
 
 from app.core.plugins import BaseModule
 
-from .models import TreasuryAccount, TreasuryEntry
+from .models import CardSettlement, FundConsumption, TreasuryAccount, TreasuryEntry
 from .router import router
 
 
@@ -45,7 +45,7 @@ class TreasuryModule(BaseModule):
     }
 
     def get_models(self) -> list:
-        return [TreasuryAccount, TreasuryEntry]
+        return [TreasuryAccount, TreasuryEntry, CardSettlement, FundConsumption]
 
     def get_router(self) -> APIRouter:
         return router

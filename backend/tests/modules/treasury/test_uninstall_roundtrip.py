@@ -1,7 +1,8 @@
 """treasury round-trip uninstall test.
 
 Install → uninstall → reinstall must drop ONLY the module's tables
-(``treasury_accounts``, ``treasury_entries``) and leave every other
+(``treasury_accounts``, ``treasury_entries``, and — as of ``tre_0008`` —
+``card_settlements`` and ``fund_consumptions``) and leave every other
 module untouched.
 
 **Corrected 2026-12-17**: the branch grew a second revision
@@ -37,7 +38,13 @@ pytestmark = pytest.mark.alembic_roundtrip
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
 
-TRE_TABLES = {"treasury_accounts", "treasury_entries"}
+TRE_TABLES = {
+    "treasury_accounts",
+    "treasury_entries",
+    # tre_0008 (financial architecture program, F6).
+    "card_settlements",
+    "fund_consumptions",
+}
 
 
 def _alembic(*args: str) -> None:

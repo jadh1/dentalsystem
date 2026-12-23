@@ -66,6 +66,81 @@ default outright, so the flag's effect is only ever observed at the Postgres cat
 see `tests/modules/treasury/test_migrations.py` for why the data-level collision test this would
 normally get isn't constructible here).
 
+`card_settlements` (added `tre_0008`, financial architecture program F6 — **schema only; nothing
+writes it yet**) — one card-processor payout. `gross_amount` (what the processor collected),
+`fee_amount` (what it kept), `net_amount` (what it deposited), all `Numeric(13, 3)`; the two
+account legs `card_clearing_account_id` → `bank_account_id` (both FK `treasury_accounts.id`
+**ON DELETE RESTRICT**, same TOCTOU reasoning as `tre_0004`'s entry→account FK); `currency`,
+`settled_at`, `confirmed_by`, and a globally-unique **NOT NULL** `idempotency_key` (unlike a
+manual transfer, a settlement is never recorded without one). Which pending funds a settlement
+actually drew down is **not** recorded here — that lives in `fund_consumptions` below, because a
+settlement can span many pending entries and one entry can be partly consumed by different
+consumers. Constraints:
+
+- `ck_card_settlements_totals` — `gross_amount = fee_amount + net_amount`. The settlement's own
+  conservation rule, enforced at the database because every later task's arithmetic assumes it
+  holds unconditionally.
+- `ck_card_settlements_fee_reversed_within_fee` — `fee_reversed_amount <= fee_amount`. A
+  processor can only hand back a fee it actually charged.
+- `ck_card_settlements_status` — `confirmed` | `reversed` | `partially_reversed`.
+- `ck_card_settlements_reversal_type` — `reversal_type` is NULL or one of `correction` (the
+  settlement was recorded wrongly: an operator error) / `processor_reversal` (the processor
+  genuinely clawed the payout back). Same shape, **different financial meaning** — they must stay
+  distinguishable in the audit trail forever, which is why this is a type and not a boolean.
+  `reversed_amount` and `fee_reversed_amount` are tracked separately because a processor can hand
+  back the gross without refunding its fee. `reversal_idempotency_key` (nullable, UNIQUE) makes a
+  repeated *reversal* request idempotent, independently of the original confirmation's own key.
+
+`fund_consumptions` (added `tre_0008`, same program phase — **schema only; nothing writes it
+yet**) — the general fund ledger: "this consumer drew this much from that treasury entry."
+Deliberately **general-purpose**, not settlement-specific, so "how much of this fund is still
+available?" is one indexed SUM against one table rather than a per-feature bespoke calculation.
+`consumer_id` is polymorphic and carries **no FK on purpose** — it may point at a
+`card_settlements` row, at a refund (which lives in `payments`, a module this one does not and
+must not depend on), or at another `treasury_entries` row; `consumer_type`
+(`settlement` | `refund` | `settlement_reversal`) names which. `amount` is **signed**: positive
+consumes availability, negative restores it, so availability is always
+`source_entry.amount - SUM(fund_consumptions.amount)` and never a stored, drift-prone running
+total. `uq_fund_consumptions_source_consumer` — `UNIQUE(source_entry_id, consumer_type,
+consumer_id)` — is the duplicate-delivery guard: a redelivered event re-attempting the same
+consumption collides there instead of double-consuming the source. Its leading column also serves
+every `WHERE source_entry_id = ?` availability lookup, so there is deliberately no separate index
+on that column.
+
+**`fn_check_fund_consumption_bounds()` — the trigger every later settlement/refund/reversal task
+depends on.** `BEFORE INSERT ON fund_consumptions FOR EACH ROW`, created by `tre_0008`'s raw SQL
+(so it exists only in a real migrated database — a `Base.metadata.create_all()` test schema has
+no knowledge of it; see `tests/modules/treasury/test_migrations.py` for how the regression tests
+install the migration's own exported DDL constants instead of assuming it). Its exact rules, in
+order — **read these before writing any code that inserts a `FundConsumption`**:
+
+1. **Source must exist** — the `treasury_entries` row named by `NEW.source_entry_id` is read
+   `FOR NO KEY UPDATE`; a missing row raises. (The lock serializes two concurrent consumptions
+   against the same source, which would otherwise both pass a stale availability check and
+   jointly over-consume. `FOR NO KEY UPDATE`, not `FOR UPDATE`: the weakest lock that still
+   conflicts with itself, and the only one that does not conflict with the `FOR KEY SHARE` lock
+   the `source_entry_id` foreign key itself takes on that same parent row.)
+2. **Clinic isolation** — `NEW.clinic_id` must equal the source entry's own `clinic_id`. Tenant
+   isolation at the database itself, not only in whatever service inserts the row.
+3. **Valid direction** — the source entry must satisfy `status = 'pending'` **OR**
+   `source_type = 'settlement'`. The second half exists for exactly one case: a settlement's own
+   bank-inflow leg is real, settled money (`status = 'confirmed'` from the moment it is created,
+   never `'pending'`) and is still a fund a later refund may legitimately draw against. Everything
+   else — a plain transfer leg, a correction, an opening balance, a fee outflow — fails both
+   halves and is correctly rejected: those are not funds anything draws down. Written NULL-safely
+   (`source_type IS DISTINCT FROM 'settlement'`) because `source_type` is nullable and plain
+   three-valued logic would turn `NOT (false OR NULL)` into `NULL`, which `IF` silently treats as
+   "don't raise."
+4. **Non-negative remaining availability** —
+   `remaining = source_entry.amount - (signed sum of existing consumptions + NEW.amount)` must
+   stay within `[0, source_entry.amount]`. The lower bound stops over-consumption; the **upper**
+   bound stops a wrongly-large *negative* row from restoring more than was ever consumed.
+
+A violation surfaces to SQLAlchemy as a plain `sqlalchemy.exc.DBAPIError` wrapping
+`asyncpg.exceptions.RaiseError` (**not** `IntegrityError` — that is what a CHECK/UNIQUE violation
+raises), so a test or service distinguishing the two must match on the message text
+(`over-consumption`, `over-restoration`, `not consumable`, `does not match`).
+
 ## Dependencies
 
 None (core only). Payment/expense auto-posting explicitly Later.

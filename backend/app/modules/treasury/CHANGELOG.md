@@ -2,6 +2,92 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6), migration `tre_0008`: two new tables —
+  `card_settlements` and the general `fund_consumptions` ledger — plus the BEFORE INSERT trigger
+  `fn_check_fund_consumption_bounds()` that enforces the ledger's core financial invariants in
+  the database itself. Schema only at this revision: nothing writes either table yet
+  (`confirm_settlement`/`reverse_settlement` and the refund-funding path land in later tasks of
+  this same program).
+
+  `card_settlements` — one card-processor payout: `gross_amount` (what the processor collected),
+  `fee_amount` (what it kept), `net_amount` (what it deposited), the two account legs
+  (`card_clearing_account_id` → `bank_account_id`, both FK `treasury_accounts.id` **ON DELETE
+  RESTRICT**, same TOCTOU reasoning as `tre_0004`'s entry→account FK), `currency`, `settled_at`,
+  `confirmed_by`, and a globally-unique, NOT NULL `idempotency_key` (unlike a manual transfer, a
+  settlement is never recorded without one). `CHECK gross_amount = fee_amount + net_amount` is
+  the settlement's own conservation rule, enforced at the database because every later task's
+  arithmetic assumes it holds unconditionally. Reversals are **type-distinguished** —
+  `reversal_type` is `correction` (recorded wrongly: an operator error) or `processor_reversal`
+  (the processor genuinely clawed the payout back): the same shape, different financial meaning,
+  and they must stay distinguishable in the audit trail forever. `reversed_amount` and
+  `fee_reversed_amount` are tracked separately because a processor can hand back the gross
+  without refunding its fee — hence the second CHECK, `fee_reversed_amount <= fee_amount` (it can
+  only ever hand back a fee it actually charged). `reversal_idempotency_key` (nullable, UNIQUE)
+  is what makes a repeated *reversal* request idempotent, independently of the original
+  confirmation's own key.
+
+  `fund_consumptions` — "this consumer drew this much from that treasury entry," deliberately
+  **general-purpose** rather than settlement-specific (it replaces the narrower
+  `CardSettlementAllocation` idea this program's plan originally sketched), so "how much of this
+  fund is still available?" is one indexed SUM against one table instead of a per-feature bespoke
+  calculation. `consumer_id` is polymorphic and carries **no FK on purpose** — it may point at a
+  `card_settlements` row, at a refund (which lives in `payments`, a module `treasury` does not and
+  must not depend on), or at another `treasury_entries` row; `consumer_type`
+  (`settlement`|`refund`|`settlement_reversal`) names which. `amount` is **signed**: positive
+  consumes availability, negative restores it, so availability is always
+  `source_entry.amount - SUM(fund_consumptions.amount)` and never a stored, drift-prone running
+  total. `UNIQUE(source_entry_id, consumer_type, consumer_id)` is the duplicate-delivery guard —
+  a redelivered event re-attempting the same consumption collides there instead of
+  double-consuming the source; its leading column also serves every availability lookup (and the
+  trigger's own SUM), so no separate index on `source_entry_id` is needed.
+
+  `fn_check_fund_consumption_bounds()` (BEFORE INSERT, FOR EACH ROW) enforces the three
+  invariants a CHECK constraint cannot express, because all three need the *source row* and/or
+  the rest of the ledger: **(1) clinic isolation** — `NEW.clinic_id` must equal the source
+  entry's own `clinic_id`; **(2) valid direction** — the source entry must be either
+  `status = 'pending'` (money posted but not yet settled) **or** `source_type = 'settlement'`,
+  the OR's second half existing for exactly one case (a settlement's own bank-inflow leg is real,
+  settled money — `status = 'confirmed'` from creation, never `'pending'` — yet is still a fund a
+  later refund may legitimately draw against), with everything else (a plain transfer leg, a
+  correction, an opening balance, a fee outflow) correctly rejected; **(3) non-negative remaining
+  availability** — `source_entry.amount - (signed sum of existing consumptions + NEW.amount)` must
+  stay within `[0, source_entry.amount]`, the lower bound stopping over-consumption and the
+  **upper** bound stopping a wrongly-large *negative* row from restoring more than was ever
+  consumed. Two details that are load-bearing rather than stylistic: the direction check is
+  written NULL-safely (`source_type IS DISTINCT FROM 'settlement'`) because `source_type` is
+  nullable and plain three-valued logic would turn `NOT (false OR NULL)` into `NULL`, which `IF`
+  silently treats as "don't raise" — admitting every `source_type IS NULL` entry (covered by its
+  own regression test); and the function takes `FOR NO KEY UPDATE` on the source entry before
+  reading the ledger, so two concurrent consumptions against the same source serialize instead of
+  both passing a stale availability check and jointly over-consuming (`FOR NO KEY UPDATE` rather
+  than `FOR UPDATE`: the weakest lock that still conflicts with itself, and the only one that
+  does not conflict with the `FOR KEY SHARE` lock the `source_entry_id` foreign key itself takes
+  on that same parent row). `CREATE OR REPLACE FUNCTION`, never a bare `CREATE` — precedent and
+  full reasoning in core migration `0025`.
+
+  Tests: 14 new cases in `tests/modules/treasury/test_migrations.py` (both CHECK constraints
+  rejecting and *not* over-rejecting at the real `Numeric(13, 3)` boundary, reversal-key
+  uniqueness, a settlement with two consumptions summing exactly to its gross, over-consumption
+  rejected at +0.001 past exhaustion, a +145.000/−145.000 pair restoring availability to exactly
+  the original amount — proven both by the signed sum being exactly `Decimal("0")` and by a fresh
+  full-amount draw then being accepted — over-restoration rejected, both halves of the direction
+  check (`source_type='expense'` and `source_type IS NULL`) rejected, a settlement's own bank leg
+  accepted, cross-clinic rejected, duplicate consumer rejected, invalid `consumer_type`
+  rejected). **The trigger tests install the migration's own exported DDL constants** rather than
+  assuming the trigger is present: `db_session` builds its schema via
+  `Base.metadata.create_all()`, which by construction knows nothing about a raw-SQL
+  function/trigger created in an `op.execute(...)` — the exact trap documented in
+  `tests/test_organization_currency_concurrency.py`, whose first version "passed" while the
+  trigger never fired at all. Verified the tests genuinely depend on the trigger by running them
+  once with the installation disabled: exactly the five trigger-enforced cases failed with "DID
+  NOT RAISE", the nine constraint-level cases still passed. Also re-ran the
+  `alembic_roundtrip`-marked `test_alembic_model_parity.py` (real `alembic upgrade heads` on a
+  scratch database — zero model/migration drift for either new table) and
+  `test_uninstall_roundtrip.py` (its `TRE_TABLES` set widened to the four tables), and confirmed
+  against the real migrated dev database that `pg_proc`/`pg_trigger` actually carry the function
+  and trigger and that a live over-consumption attempt is refused with the expected message
+  (probe run inside an explicit `ROLLBACK`; nothing persisted).
+
 - feat(financial architecture program, F6), migration `tre_0007`: `TreasuryAccount` gains
   `currency` (ISO 4217, nullable — existing rows predate this column; backfilling a real value
   is a separate reconciliation task, not this migration's job) and `is_default`

@@ -20,12 +20,18 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, text
-from sqlalchemy.exc import IntegrityError, StatementError
+import pytest_asyncio
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic
-from app.modules.treasury.models import TreasuryAccount, TreasuryEntry
+from app.core.auth.models import Clinic, User
+from app.modules.treasury.models import (
+    CardSettlement,
+    FundConsumption,
+    TreasuryAccount,
+    TreasuryEntry,
+)
 
 
 async def _make_account(db_session: AsyncSession, clinic: Clinic) -> TreasuryAccount:
@@ -348,5 +354,578 @@ async def test_invalid_kind_is_rejected_by_check_constraint(
         kind="bogus",
     )
     db_session.add(account)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+# --- tre_0008: CardSettlement + the general fund_consumptions ledger ---
+#
+# **Why the ``fund_consumptions`` bounds trigger is installed by a fixture
+# here instead of being assumed present**: ``db_session`` builds its schema
+# via ``Base.metadata.create_all()`` (ORM reflection), which has no notion
+# of a raw-SQL Postgres function/trigger created inside an Alembic
+# migration's ``op.execute(...)`` — exactly the trap documented at length
+# in ``tests/test_organization_currency_concurrency.py`` (its first version
+# "passed" while the trigger never fired at all). Rather than pay the
+# ``alembic_roundtrip`` subprocess cost for every one of these, the
+# ``fund_consumption_trigger`` fixture below executes the **migration's own
+# DDL strings, imported from the migration module itself** — one source of
+# truth, no re-typed copy that could drift from what actually ships. The
+# real migrated schema is still covered by the ``alembic_roundtrip``-marked
+# ``test_alembic_model_parity.py`` / ``test_uninstall_roundtrip.py``.
+
+
+@pytest_asyncio.fixture
+async def fund_consumption_trigger(db_session: AsyncSession):
+    """Install ``fn_check_fund_consumption_bounds()`` + its BEFORE INSERT
+    trigger on this test's own ``create_all()``-built database, using the
+    exact DDL ``tre_0008`` ships."""
+    from app.modules.treasury.migrations.versions.tre_0008_settlements import (
+        FUND_CONSUMPTION_BOUNDS_FUNCTION_SQL,
+        FUND_CONSUMPTION_BOUNDS_TRIGGER_SQL,
+    )
+
+    await db_session.execute(text(FUND_CONSUMPTION_BOUNDS_FUNCTION_SQL))
+    await db_session.execute(
+        text("DROP TRIGGER IF EXISTS trg_check_fund_consumption_bounds ON fund_consumptions")
+    )
+    await db_session.execute(text(FUND_CONSUMPTION_BOUNDS_TRIGGER_SQL))
+    await db_session.commit()
+
+
+async def _make_user(db_session: AsyncSession) -> User:
+    user = User(
+        email=f"settlement-{uuid4().hex[:12]}@example.com",
+        password_hash="x",
+        first_name="Set",
+        last_name="Tler",
+    )
+    db_session.add(user)
+    await db_session.flush()
+    return user
+
+
+async def _make_clinic(db_session: AsyncSession, name: str) -> Clinic:
+    clinic = Clinic(
+        name=name,
+        tax_id=f"B{uuid4().int % 10**8:08d}",
+        address={"street": "Test St", "city": "Beirut"},
+        settings={},
+        timezone="Asia/Beirut",
+    )
+    db_session.add(clinic)
+    await db_session.flush()
+    return clinic
+
+
+async def _make_settlement(
+    db_session: AsyncSession,
+    clinic: Clinic,
+    *,
+    gross: str,
+    fee: str,
+    net: str,
+    fee_reversed: str = "0",
+) -> CardSettlement:
+    clearing = TreasuryAccount(
+        clinic_id=clinic.id, name=f"Clearing {uuid4()}", kind="card_clearing", currency="USD"
+    )
+    bank = TreasuryAccount(clinic_id=clinic.id, name=f"Bank {uuid4()}", kind="bank", currency="USD")
+    db_session.add_all([clearing, bank])
+    user = await _make_user(db_session)
+    await db_session.flush()
+    return CardSettlement(
+        clinic_id=clinic.id,
+        card_clearing_account_id=clearing.id,
+        bank_account_id=bank.id,
+        currency="USD",
+        gross_amount=Decimal(gross),
+        fee_amount=Decimal(fee),
+        net_amount=Decimal(net),
+        fee_reversed_amount=Decimal(fee_reversed),
+        idempotency_key=f"settle-{uuid4().hex[:16]}",
+        settled_at=datetime.now(UTC),
+        confirmed_by=user.id,
+        status="confirmed",
+    )
+
+
+async def _make_entry(
+    db_session: AsyncSession,
+    clinic: Clinic,
+    *,
+    amount: str,
+    status: str = "pending",
+    source_type: str | None = "payment",
+    kind: str = "transfer_in",
+) -> TreasuryEntry:
+    account = await _make_account(db_session, clinic)
+    entry = TreasuryEntry(
+        clinic_id=clinic.id,
+        account_id=account.id,
+        group_id=uuid4(),
+        kind=kind,
+        amount=Decimal(amount),
+        at=datetime.now(UTC),
+        status=status,
+        source_type=source_type,
+        source_id=uuid4() if source_type else None,
+    )
+    db_session.add(entry)
+    await db_session.flush()
+    return entry
+
+
+@pytest.mark.asyncio
+async def test_card_settlement_totals_check_rejects_mismatched_triple(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """``gross_amount = fee_amount + net_amount`` is the settlement's own
+    conservation rule — 100 = 3 + 95 is arithmetically wrong (97 ≠ 100) and
+    must be rejected by ``ck_card_settlements_totals``, not silently
+    stored."""
+    settlement = await _make_settlement(
+        db_session, test_clinic, gross="100.000", fee="3.000", net="95.000"
+    )
+    db_session.add(settlement)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_card_settlement_totals_check_accepts_an_exact_triple(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The same CHECK must not over-reject: 100.000 = 2.750 + 97.250 is
+    exact at the real ``Numeric(13, 3)`` precision boundary."""
+    settlement = await _make_settlement(
+        db_session, test_clinic, gross="100.000", fee="2.750", net="97.250"
+    )
+    db_session.add(settlement)
+    await db_session.commit()
+    settlement_id = settlement.id
+    db_session.expire_all()
+
+    reloaded = (
+        await db_session.execute(select(CardSettlement).where(CardSettlement.id == settlement_id))
+    ).scalar_one()
+    assert reloaded.gross_amount == Decimal("100.000")
+    assert reloaded.fee_amount == Decimal("2.750")
+    assert reloaded.net_amount == Decimal("97.250")
+    assert reloaded.reversed_amount == Decimal("0")
+    assert reloaded.fee_reversed_amount == Decimal("0")
+    assert reloaded.reversal_type is None
+
+
+@pytest.mark.asyncio
+async def test_card_settlement_fee_reversed_cannot_exceed_fee_amount(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A processor can hand back at most the fee it actually charged —
+    ``fee_reversed_amount <= fee_amount``."""
+    settlement = await _make_settlement(
+        db_session,
+        test_clinic,
+        gross="100.000",
+        fee="2.750",
+        net="97.250",
+        fee_reversed="2.751",
+    )
+    db_session.add(settlement)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_card_settlement_reversal_idempotency_key_is_unique(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """What makes a *repeated reversal request* idempotent — a second
+    settlement reusing the same ``reversal_idempotency_key`` must be
+    rejected outright."""
+    key = f"reverse-{uuid4().hex[:16]}"
+    first = await _make_settlement(
+        db_session, test_clinic, gross="10.000", fee="0.000", net="10.000"
+    )
+    first.reversal_idempotency_key = key
+    db_session.add(first)
+    await db_session.commit()
+
+    second = await _make_settlement(
+        db_session, test_clinic, gross="10.000", fee="0.000", net="10.000"
+    )
+    second.reversal_idempotency_key = key
+    db_session.add(second)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_settlement_with_two_fund_consumptions_summing_to_gross_round_trips(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """The real shape a settlement takes: one settlement drawing down two
+    separate pending card entries whose amounts sum exactly to its
+    ``gross_amount`` (60.000 + 40.000 = 100.000)."""
+    settlement = await _make_settlement(
+        db_session, test_clinic, gross="100.000", fee="2.750", net="97.250"
+    )
+    db_session.add(settlement)
+    first = await _make_entry(db_session, test_clinic, amount="60.000")
+    second = await _make_entry(db_session, test_clinic, amount="40.000")
+    await db_session.commit()
+
+    db_session.add_all(
+        [
+            FundConsumption(
+                clinic_id=test_clinic.id,
+                source_entry_id=first.id,
+                consumer_type="settlement",
+                consumer_id=settlement.id,
+                amount=Decimal("60.000"),
+                consumed_at=datetime.now(UTC),
+            ),
+            FundConsumption(
+                clinic_id=test_clinic.id,
+                source_entry_id=second.id,
+                consumer_type="settlement",
+                consumer_id=settlement.id,
+                amount=Decimal("40.000"),
+                consumed_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    await db_session.commit()
+    settlement_id = settlement.id
+    db_session.expire_all()
+
+    rows = (
+        (
+            await db_session.execute(
+                select(FundConsumption).where(FundConsumption.consumer_id == settlement_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2
+    assert sum(row.amount for row in rows) == Decimal("100.000")
+
+
+@pytest.mark.asyncio
+async def test_fund_consumption_cannot_exceed_source_entry_amount(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """The core financial invariant: a 100.000 source entry can fund 60.000
+    plus 40.000 exactly, but never a further 0.001 — the trigger must
+    refuse the over-consumption rather than let the ledger go negative."""
+    entry = await _make_entry(db_session, test_clinic, amount="100.000")
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement",
+            consumer_id=uuid4(),
+            amount=Decimal("60.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement",
+            consumer_id=uuid4(),
+            amount=Decimal("40.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="refund",
+            consumer_id=uuid4(),
+            amount=Decimal("0.001"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    with pytest.raises(DBAPIError, match="over-consumption"):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_negative_consumption_restores_availability_exactly(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """A +145.000 consumption followed by a -145.000 reversal must leave the
+    source entry's remaining availability exactly 145.000 again — proven by
+    the signed sum being exactly ``Decimal("0")`` and by a fresh 145.000
+    consumption (the full original amount) then being accepted, which is
+    only possible if nothing was lost to rounding."""
+    entry = await _make_entry(db_session, test_clinic, amount="145.000")
+    await db_session.commit()
+    settlement_id = uuid4()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement",
+            consumer_id=settlement_id,
+            amount=Decimal("145.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement_reversal",
+            consumer_id=settlement_id,
+            amount=Decimal("-145.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    consumed = (
+        await db_session.execute(
+            select(func.coalesce(func.sum(FundConsumption.amount), 0)).where(
+                FundConsumption.source_entry_id == entry.id
+            )
+        )
+    ).scalar_one()
+    assert consumed == Decimal("0")
+
+    # Independently computed expectation: original 145.000 - net consumed
+    # 0.000 = 145.000 available, so a full 145.000 draw must be accepted.
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="refund",
+            consumer_id=uuid4(),
+            amount=Decimal("145.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_restoring_more_than_was_consumed_is_rejected(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """The trigger's upper bound: a lone negative consumption would make
+    remaining availability *exceed* the source entry's own amount — money
+    conjured from nothing."""
+    entry = await _make_entry(db_session, test_clinic, amount="145.000")
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement_reversal",
+            consumer_id=uuid4(),
+            amount=Decimal("-0.001"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    with pytest.raises(DBAPIError, match="over-restoration"):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_consumption_against_a_fee_outflow_entry_is_rejected(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """An entry that is neither ``status='pending'`` nor
+    ``source_type='settlement'`` is not a fund anything may draw down — a
+    confirmed fee outflow / plain correction is money already spent, not
+    money waiting to be settled."""
+    entry = await _make_entry(
+        db_session,
+        test_clinic,
+        amount="2.750",
+        status="confirmed",
+        source_type="expense",
+        kind="correction_out",
+    )
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="refund",
+            consumer_id=uuid4(),
+            amount=Decimal("1.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    with pytest.raises(DBAPIError, match="not consumable"):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_consumption_against_a_confirmed_entry_with_no_source_type_is_rejected(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """The NULL half of the same rule — ``source_type IS NULL`` must fail
+    the direction check too, not slip through on SQL three-valued logic
+    (``NOT (false OR NULL)`` is ``NULL``, which an ``IF`` would silently
+    treat as "don't raise")."""
+    entry = await _make_entry(
+        db_session,
+        test_clinic,
+        amount="10.000",
+        status="confirmed",
+        source_type=None,
+        kind="opening",
+    )
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="refund",
+            consumer_id=uuid4(),
+            amount=Decimal("1.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    with pytest.raises(DBAPIError, match="not consumable"):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_consumption_against_a_settlements_own_bank_leg_is_accepted(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """The one case the OR-condition exists for: a settlement's own
+    bank-inflow leg is real, settled money (``status='confirmed'`` forever,
+    never ``'pending'``) and is still a fund a later refund may draw
+    against — identified by ``source_type='settlement'``."""
+    entry = await _make_entry(
+        db_session,
+        test_clinic,
+        amount="97.250",
+        status="confirmed",
+        source_type="settlement",
+        kind="transfer_in",
+    )
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="refund",
+            consumer_id=uuid4(),
+            amount=Decimal("97.250"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    consumed = (
+        await db_session.execute(
+            select(func.coalesce(func.sum(FundConsumption.amount), 0)).where(
+                FundConsumption.source_entry_id == entry.id
+            )
+        )
+    ).scalar_one()
+    assert consumed == Decimal("97.250")
+
+
+@pytest.mark.asyncio
+async def test_cross_clinic_consumption_is_rejected(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """Tenant isolation, enforced in the database itself: a consumption row
+    stamped with clinic B cannot draw down a source entry belonging to
+    clinic A."""
+    other_clinic = await _make_clinic(db_session, f"Other Clinic {uuid4().hex[:8]}")
+    entry = await _make_entry(db_session, test_clinic, amount="100.000")
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=other_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement",
+            consumer_id=uuid4(),
+            amount=Decimal("10.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    with pytest.raises(DBAPIError, match="does not match"):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_consumer_for_the_same_source_is_rejected_by_the_unique_constraint(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    """What stops a duplicate event delivery from double-consuming the same
+    source for the same consumer: ``UNIQUE(source_entry_id, consumer_type,
+    consumer_id)``."""
+    entry = await _make_entry(db_session, test_clinic, amount="100.000")
+    await db_session.commit()
+    consumer_id = uuid4()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement",
+            consumer_id=consumer_id,
+            amount=Decimal("10.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="settlement",
+            consumer_id=consumer_id,
+            amount=Decimal("10.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_invalid_consumer_type_is_rejected_by_check_constraint(
+    db_session: AsyncSession, test_clinic: Clinic, fund_consumption_trigger
+):
+    entry = await _make_entry(db_session, test_clinic, amount="100.000")
+    await db_session.commit()
+
+    db_session.add(
+        FundConsumption(
+            clinic_id=test_clinic.id,
+            source_entry_id=entry.id,
+            consumer_type="bogus",
+            consumer_id=uuid4(),
+            amount=Decimal("10.000"),
+            consumed_at=datetime.now(UTC),
+        )
+    )
     with pytest.raises(IntegrityError):
         await db_session.commit()
