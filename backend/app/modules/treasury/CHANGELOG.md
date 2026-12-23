@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+- fix(financial architecture program, F6, Task 13 — task review findings, both Important):
+  `post_payment_refunded` had two gaps found during review of the tier-1 correction above.
+
+  **1. The explicit-funding path had no serialization point at all.** The cascade path's two
+  concurrent-cascade-calls race was already closed (`_lock_funding_sources`'s `FOR UPDATE` on the
+  payment lineage, taken before either call's own `_existing_refund_legs` replay check), but the
+  `explicit_funding` branch (lines 231-253 before this fix) took no lock of any kind. Concrete
+  failure: an operator posts `explicit_funding=[(A, 100)]` for `refund_id=R` at the same instant
+  the real cascade (no explicit funding) runs for the same `R` — different idempotency keys
+  (`refund:R:explicit:{A}` vs `refund:R:clearing`) mean neither call's uncommitted row is visible
+  to the other's replay check, so both commit: refund `R` funded twice for 200 against a 100
+  refund. Fixed with a Postgres advisory transaction lock keyed on `(clinic_id, refund_id)` —
+  `func.pg_advisory_xact_lock(func.hashtextextended(f"{clinic_id}:refund:{refund_id}", 0))`, same
+  idiom as `routing._create_default_account` / `core.utils.currency
+  .lock_organization_currency_change` — taken at the very top of `post_payment_refunded`, before
+  either branch does anything. Scoped to this one refund's own lineage only (never a broader lock
+  that would serialize unrelated refunds against each other); **additional** to, not a
+  replacement for, the existing `FOR UPDATE` row lock (which still does its own real work:
+  letting the cascade's tier-1/tier-2 availability computation see prior consumption correctly).
+  Proven with a real two-connection test (two separate engines/sessions, one call's transaction
+  deliberately held open after posting but before commit while the other starts and blocks):
+  `tests/modules/treasury/test_refund_posting.py::
+  test_concurrent_explicit_and_cascade_refunds_for_the_same_refund_id_fund_exactly_once` — asserts
+  both calls commit (the second as an idempotent replay, not a rejection), both agree on the exact
+  same persisted leg ids, the refund's total posted amount is exactly 100.000 (never 200.000), and
+  the second call genuinely blocked for roughly the first's hold duration before resolving.
+
+  **2. A zero-tier-1-candidate refund fell through to tier 3 with no signal at all.**
+  `post_payment_recorded` guarantees exactly one `source_type='payment'` entry per payment
+  (`idempotency_key=f"payment:{payment_id}"`), so after the tier-1 correction above (tier 1 now
+  matches regardless of status), `_lock_funding_sources` returning zero rows for a real
+  `payment_id` is itself an anomaly — out-of-order event delivery, a failed earlier posting, or a
+  refund of a payment that predates treasury's installation in this clinic — not a legitimate
+  "nothing to see here." Before this fix the tiered loop simply did nothing and the full refund
+  amount silently fell through to tier 3 (the generic bank account) — exactly the misattribution
+  class the tier-1 fix above exists to eliminate, just with zero observability. Fixed by logging a
+  `logger.warning(...)` (module-level `logger = logging.getLogger(__name__)`, lazy `%s`
+  formatting, same convention as `notifications/service.py`) naming the payment/clinic/refund ids
+  whenever `_lock_funding_sources` returns empty — **never raises**: a payment genuinely predating
+  treasury installation is a legitimate, non-exceptional case, and blocking the refund would be
+  worse than paying it from the general bank account. Behavior is otherwise unchanged — the refund
+  still completes in full, entirely from tier 3, with no `FundConsumption` row. Tests:
+  `test_a_payment_with_no_treasury_entry_at_all_logs_a_warning_and_still_refunds_from_tier_three`
+  (warning fires, refund still completes correctly) and its negative control,
+  `test_a_payment_with_a_real_treasury_entry_logs_no_warning` (the ordinary case logs nothing at
+  WARNING or above).
+
+  Full module regression after both fixes: 136/136 passed (131 fast + 5 `alembic_roundtrip`),
+  zero regressions.
+
 - fix(financial architecture program, F6, Task 13 — money misattribution, found and fixed within
   the same task): `post_payment_refunded`'s tier 1 matched only
   `source_type='payment' AND status='pending'`, but `post_payment_recorded` posts `pending`

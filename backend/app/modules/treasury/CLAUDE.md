@@ -373,6 +373,62 @@ that's Task 14.
    availability exactly like a settlement's does; only a reversal ever restores, and
    `fund_consumptions.amount` being signed is what makes that distinction expressible.
 
+**Serialization across both resolution paths (task-review finding, Important — fixed).** The
+cascade-vs-cascade race was already closed: two concurrent cascade calls both take `FOR UPDATE`
+on the same payment lineage (`_lock_funding_sources`) before either checks for a replay, so
+whichever goes second genuinely blocks and then sees the first one's committed legs. The
+`explicit_funding` branch took **no lock of any kind** — a real gap, not a theoretical one: an
+operator's `explicit_funding=[(A, 100)]` for `refund_id=R` arriving at the same instant as the
+real cascade (no explicit funding) for that same `R` use different idempotency keys
+(`refund:R:explicit:{A}` vs `refund:R:clearing`), so neither call's uncommitted row is visible to
+the other's own `_existing_refund_legs` replay check — both commit, and `R` ends up funded twice
+(200 posted against a 100 refund).
+
+Fixed with a Postgres advisory transaction lock keyed on `(clinic_id, refund_id)` —
+`func.pg_advisory_xact_lock(func.hashtextextended(f"{clinic_id}:refund:{refund_id}", 0))`, the
+same idiom as `routing._create_default_account` /
+`core.utils.currency.lock_organization_currency_change` (never Python's built-in `hash()`, which
+is per-process-salted and does not agree across connections) — taken at the very top of
+`post_payment_refunded`, **before either branch does anything**. Scoped to this one refund's own
+lineage only, so it never serializes two unrelated refunds against each other. This is
+**additional to**, not a replacement for, the existing `FOR UPDATE` row lock below — that lock
+still does its own real work (letting the cascade's own tier-1/tier-2 availability computation
+see prior consumption correctly); the new advisory lock's only job is closing the gap between the
+explicit path and everything else for the *same* `refund_id`.
+
+Proven with a real two-connection test, same shape as the cascade-vs-cascade concurrency test
+below: one call's transaction is deliberately held open (after posting, before commit) while the
+other starts on its own connection and genuinely blocks —
+`tests/modules/treasury/test_refund_posting.py::
+test_concurrent_explicit_and_cascade_refunds_for_the_same_refund_id_fund_exactly_once`. Asserts
+both calls resolve as `"committed"` (the second as an idempotent replay of the first's legs, not
+a rejection and not a second post), both agree on the exact same persisted leg ids, the refund's
+total posted amount is exactly 100.000 (never 200.000), and the second call's resolution time
+shows it genuinely blocked for roughly the first call's hold duration rather than merely not
+colliding by luck.
+
+**A zero-tier-1-candidate refund now logs a warning instead of funding silently from tier 3
+(task-review finding, Important — fixed).** `post_payment_recorded` guarantees exactly one
+`source_type='payment'` entry per payment. So once tier 1 matches regardless of status (the
+correction below), `_lock_funding_sources` returning **zero** rows for a real `payment_id` is
+itself an anomaly, not a legitimate "nothing to see here" — out-of-order event delivery, a failed
+earlier posting, or a refund of a payment that predates treasury's installation in this clinic.
+Before this fix that case was handled completely silently: the tiered loop did nothing and the
+full refund amount fell through to tier 3 with zero signal — exactly the misattribution class the
+tier-1 correction below exists to eliminate, just with no observability at all.
+
+Fixed by logging `logger.warning(...)` (module-level `logger = logging.getLogger(__name__)`,
+lazy `%s`-style formatting — the same convention `notifications/service.py` uses) naming the
+`payment_id`/`clinic_id`/`refund_id` whenever `_lock_funding_sources` returns empty. **Never
+raises** — a payment genuinely predating treasury installation is a legitimate, non-exceptional
+case, and blocking the refund outright would be worse than paying it from the clinic's general
+bank account. Behavior is otherwise completely unchanged: the refund still completes in full,
+entirely from tier 3, with no `FundConsumption` row. Tests:
+`test_a_payment_with_no_treasury_entry_at_all_logs_a_warning_and_still_refunds_from_tier_three`
+(the warning fires and the refund still completes correctly) and its negative control,
+`test_a_payment_with_a_real_treasury_entry_logs_no_warning` (the ordinary case — a real tier-1
+candidate exists — logs nothing at `WARNING` or above).
+
 ## Tier 1 is the payment's own entry, not just a pending one (bug found and fixed within Task 13)
 
 Worth reading in full before touching `_lock_funding_sources` — this was a real money-misattribution
@@ -473,7 +529,8 @@ full downgrade" — a stale guard, not an uninstall defect (same stale-step-coun
 repaired once in `whatsapp_kapso` after `wak_0011`). Now `range(50)`, with a comment stating it is
 a runaway guard and not a step count.
 
-Tests: `tests/modules/treasury/test_refund_posting.py` (15 + 1 `alembic_roundtrip`) — settlement
+Tests: `tests/modules/treasury/test_refund_posting.py` (18 + 1 `alembic_roundtrip` — the 3 added
+by the task-review findings above are included in the 18) — settlement
 fixtures are built
 **ORM-direct**, since `SettlementService.confirm_settlement` is Task 15 and does not exist yet,
 while what a confirmed settlement leaves behind in the schema (`tre_0008`) does. Plus 2 in
