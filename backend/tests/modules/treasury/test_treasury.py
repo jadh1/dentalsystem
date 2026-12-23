@@ -985,3 +985,84 @@ async def test_statement_pagination_reconciles_with_the_displayed_balance(
     expected = sum((e.amount for e in entries), Decimal("0"))
     assert total_seen == expected
     assert await TreasuryService.balance(db_session, cash) == expected
+
+
+@pytest.mark.asyncio
+async def test_create_account_kwd_opening_balance_keeps_its_third_decimal(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """KWD is a 3-decimal currency. ``create_account`` must round the
+    opening balance to KWD's own minor unit (0.001), not hardcode USD's
+    0.01 — the bug this test guards against would silently discard the
+    third decimal digit even though the column (``Numeric(13, 3)``,
+    widened in ``tre_0006``) can hold it."""
+    account = await TreasuryService.create_account(
+        db_session,
+        test_clinic.id,
+        {
+            "name": "KWD drawer",
+            "kind": "cash",
+            "currency": "KWD",
+            "opening_balance": Decimal("12.345"),
+        },
+    )
+    account_id = account.id
+    clinic_id = test_clinic.id
+    await db_session.commit()
+    db_session.expire_all()
+    reread = await TreasuryService.get_account(db_session, clinic_id, account_id)
+    assert reread.opening_balance == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_create_account_with_unknown_currency_does_not_quantize_at_all(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """``currency`` is nullable (an account created before currency
+    reconciliation may not have one yet). With no currency, there is no
+    correct precision to assume — the value must round-trip exactly as
+    given, not get silently forced to 2 decimals."""
+    account = await TreasuryService.create_account(
+        db_session,
+        test_clinic.id,
+        {"name": "Unknown-currency drawer", "kind": "cash", "opening_balance": Decimal("12.345")},
+    )
+    account_id = account.id
+    clinic_id = test_clinic.id
+    await db_session.commit()
+    db_session.expire_all()
+    reread = await TreasuryService.get_account(db_session, clinic_id, account_id)
+    assert reread.currency is None
+    assert reread.opening_balance == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_create_account_usd_opening_balance_still_rounds_to_cents(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A 2-decimal currency (USD) must still round to its own minor unit
+    (0.01) exactly as before — this is the pre-existing, correct behavior
+    for the common case, not something the fix should regress.
+
+    ``minor_unit("USD")`` is ``Decimal("0.01")``; ``Decimal.quantize``'s
+    default rounding mode is ``ROUND_HALF_EVEN`` (banker's rounding), so
+    12.345 rounds to 12.34 (4, the retained digit, is already even) —
+    confirmed independently via a bare ``Decimal("12.345")
+    .quantize(Decimal("0.01"))`` call, not by trusting this assumption.
+    """
+    account = await TreasuryService.create_account(
+        db_session,
+        test_clinic.id,
+        {
+            "name": "USD drawer",
+            "kind": "cash",
+            "currency": "USD",
+            "opening_balance": Decimal("12.345"),
+        },
+    )
+    account_id = account.id
+    clinic_id = test_clinic.id
+    await db_session.commit()
+    db_session.expire_all()
+    reread = await TreasuryService.get_account(db_session, clinic_id, account_id)
+    assert reread.opening_balance == Decimal("12.34")

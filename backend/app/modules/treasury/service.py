@@ -21,6 +21,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, event_bus
+from app.core.utils.currency import minor_unit
 from app.core.utils.dates import as_utc, clinic_zone_for
 
 from .models import TreasuryAccount, TreasuryEntry
@@ -127,8 +128,15 @@ class TreasuryService:
     @staticmethod
     async def create_account(db: AsyncSession, clinic_id: UUID, data: dict) -> TreasuryAccount:
         row = TreasuryAccount(clinic_id=clinic_id, **data)
-        if row.opening_balance is not None:
-            row.opening_balance = row.opening_balance.quantize(Decimal("0.01"))
+        # tre_0006 widened opening_balance to Numeric(13, 3) specifically so
+        # a 3-decimal currency (KWD/BHD/OMR) doesn't silently round — quantize
+        # to THIS account's own minor unit, never a hardcoded 2 decimals (see
+        # CLAUDE.md's "Currency decimal-precision convention"). currency is
+        # nullable (an account created before currency reconciliation may not
+        # have one yet); with no currency there is no correct precision to
+        # assume, so leave the value exactly as given rather than guessing.
+        if row.opening_balance is not None and row.currency is not None:
+            row.opening_balance = row.opening_balance.quantize(minor_unit(row.currency))
         db.add(row)
         try:
             await db.flush()

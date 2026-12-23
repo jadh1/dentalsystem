@@ -35,6 +35,12 @@ radius until clinics widen grants via roles).
 `card_clearing` added `tre_0007` — opening balance — `Numeric(13, 3)`,
 widened from `(12, 2)` in `tre_0006` so a 3-decimal currency like KWD/BHD/OMR
 doesn't round — active flag) +
+`TreasuryService.create_account` quantizes `opening_balance` to the account's
+own `core.utils.currency.minor_unit(currency)` (not a hardcoded `0.01` — fixed
+as a standalone bug found during F6 Task 9 dispatch, the widening above had
+silently been defeated by exactly that hardcoding) when `currency` is set;
+when `currency` is `None` (an account predating currency reconciliation) the
+value is left unquantized, since there is no correct precision to assume.
 `treasury_entries` (append-only signed legs:
 transfer_out/transfer_in/correction_in/correction_out/opening; `amount` is
 also `Numeric(13, 3)` as of `tre_0006`). Balances are always derived

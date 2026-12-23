@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- fix(financial architecture program, F6, standalone — found during Task 9 dispatch, not a
+  numbered F6 task): `TreasuryService.create_account` hardcoded
+  `opening_balance.quantize(Decimal("0.01"))` — harmless while the column was `Numeric(12, 2)`,
+  but `tre_0006` widened it to `Numeric(13, 3)` specifically so a 3-decimal currency (KWD/BHD/OMR)
+  doesn't round, and this one write path kept silently discarding the third decimal digit before
+  the value ever reached the database, defeating that widening. Fixed per this file's own
+  "Currency decimal-precision convention" rule: quantize to `core/utils/currency.minor_unit
+  (row.currency)` when `currency` is set (`KWD` → `0.001`, `USD` → `0.01`, unchanged); when
+  `currency` is `None` (an account created before currency reconciliation — the column is
+  nullable), don't quantize at all — there is no correct precision to assume, and the raw
+  `Numeric(13, 3)` column holding whatever precision the caller supplied is strictly safer than
+  forcing a wrong one. Tests (`tests/modules/treasury/test_treasury.py`): a KWD account with
+  `opening_balance=Decimal("12.345")` now round-trips exactly (previously silently became
+  `12.340`); a `currency=None` account with the same value also round-trips exactly (previously
+  also silently rounded); a USD account confirms the existing, correct 2-decimal rounding
+  behavior is unchanged (`12.345` → `12.34`, `ROUND_HALF_EVEN`, confirmed independently via a
+  bare `Decimal.quantize` call, not assumed). Full module regression: 77/77 passed (73 + 4
+  `alembic_roundtrip`-marked), zero regressions.
+
 - feat(financial architecture program, F6, Task 9): new `routing.py` —
   `AccountRoutingService`-equivalent module (`list_eligible_accounts`,
   `resolve_account`, `_create_default_account`), the first service-layer
