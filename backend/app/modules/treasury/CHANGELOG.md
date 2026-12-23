@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): `treasuryAccountSwitch.test.ts` was a real, deterministic
+  regression from #197 (cursor-paginated statements), not a flake — `useTreasury().statement()`
+  changed its return shape from a bare array to `{ entries, hasMore }`, but the test's
+  `statementMock` was never updated to match, so `result.entries` in the real page destructured
+  the mock array's own built-in `.entries` iterator method instead of any real data, and every
+  assertion checking for a specific entry's memo text in the rendered output silently failed to
+  find it. Added a `statementResult()` helper matching the real shape and updated every
+  `statementMock`/`deferred` call site to use it. All 3 tests in the file now genuinely pass
+  (previously failing every run, not intermittently — confirmed by reproducing with the old
+  shape before fixing).
+
 - fix(CI repair, #203/#204/#384): `pages/treasury/index.vue`'s two `refresh()`-after-write
   catch blocks declared `catch (e: unknown)` with the body never referencing `e` — a real
   `@typescript-eslint/no-unused-vars` error blocking `frontend-lint` in CI. Switched to the

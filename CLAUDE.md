@@ -1606,6 +1606,14 @@ above:
   expected, not a bug to fix. (Corrected 2026-12-22, direct user instruction — superseding the
   2026-12-17 correction below, which still had other locales "kept in sync" as a should-do. That
   is no longer the policy: translation work is en/ar/fr only, full stop.)
+- **CI repair, 2026-12-23**: `frontend/tests/i18n/locale-parity.test.ts`'s module-layer check
+  ("module layers: every locale matches its module en.json") had no exemption for this policy —
+  it held every module-level locale file to full parity, unconditionally, since before the
+  2026-12-22 correction above landed. Fixed to skip any module-level locale file whose code
+  isn't `en`/`ar`/`fr` (`MAINTAINED_LOCALE_CODES` in that test), matching what the host-level
+  checks already did via their own per-feature exception maps. If you add a host-level locale
+  exemption, check whether the equivalent module-layer gap needs the same treatment — the two
+  checks don't share one mechanism.
 - *(Superseded by the line above — kept for history.)* 2026-12-17 correction: a prior pass on this
   file wrongly said "UI strings in Spanish"; that line reflected neither this project's actual
   default nor the user's explicit instruction at the time.

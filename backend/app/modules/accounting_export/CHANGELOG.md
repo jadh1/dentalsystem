@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): the period-basis feature's own test
+  (`accountingExportPreview.test.ts`, "all time" case) was never updated when the real
+  `preview()` call started sending `period_basis` alongside `date_from`/`date_to` — stale
+  since that field was added. Updated the expected call args to include
+  `period_basis: 'invoice'` (the component's real default). No behavior change.
+
 - feat(GitHub #199): export is invoice-issuance-cohort only — a January invoice paid in
   February and refunded in March only ever appeared when January was queried, and querying
   February or March omitted those cash events entirely, which could silently reopen a

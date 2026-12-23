@@ -23,9 +23,15 @@ import { resolve } from 'node:path'
  * repository tree, so no Nuxt context (and no module-layer bootstrap)
  * is required.
  *
- * When a new locale ships, it joins automatically: drop the file next
- * to the others and this test holds it to full parity. Overlay locales
- * use a region-tagged filename (`xx-YY.json`).
+ * Host locales: when a new one ships, it joins automatically — drop the
+ * file next to the others and this test holds it to full parity (modulo
+ * the named per-feature exceptions below). Overlay locales use a
+ * region-tagged filename (`xx-YY.json`).
+ *
+ * Module layers only actively translate en/ar/fr (root CLAUDE.md's
+ * "Code style" section, corrected 2026-12-22) — every other module-level
+ * locale file is legacy/unmaintained and exempted from this check
+ * (`MAINTAINED_LOCALE_CODES` below), not held to full parity.
  */
 
 const HOST_LOCALES = resolve(__dirname, '../../i18n/locales')
@@ -38,6 +44,23 @@ const MODULES_ROOT = existsSync('/module_layers')
 
 /** Host-only overlay locales. */
 const OVERLAY_LOCALES = new Set(['pt-BR.json'])
+
+/**
+ * The only locales module layers actively translate (root CLAUDE.md's
+ * "Code style" section, corrected 2026-12-22): English, Arabic, French.
+ * Every other module-level locale file (es/de/it/pt/pt-BR/pl/hu/ta/te/hi)
+ * is legacy/unmaintained and allowed to drift — a key missing there falls
+ * back to English (`fallbackLocale: 'en'`) by design, not a bug. Extracted
+ * from a filename in either shape this suite already handles: `xx.json`
+ * or `prefix-xx.json`/`prefix-xx-YY.json`.
+ */
+const MAINTAINED_LOCALE_CODES = new Set(['en', 'ar', 'fr'])
+
+function localeCodeOf(file: string): string {
+  const hyphenated = file.match(/-([a-z]{2})(?:-[A-Z]{2})?\.json$/)
+  if (hyphenated) return hyphenated[1]
+  return file.replace(/\.json$/, '').split('-')[0]
+}
 
 /**
  * Keys shipped in only a subset of locales, pending translator review for
@@ -1031,6 +1054,11 @@ describe('locale key parity', () => {
         if (OVERLAY_LOCALES.has(file)) continue
         // English sources are the reference, not compared against themselves.
         if (file === 'en.json' || file.endsWith('-en.json')) continue
+        // Module layers only actively translate en/ar/fr — a legacy
+        // locale (es/de/it/pt/pt-BR/pl/hu/ta/te/hi) is allowed to drift
+        // and fall back to English, same policy the host-level checks
+        // above already apply via their own per-file exception maps.
+        if (!MAINTAINED_LOCALE_CODES.has(localeCodeOf(file))) continue
         // notifications-pt.json → notifications-en.json; pt.json → en.json
         const resolvedEn = file.includes('-')
           ? file.replace(/-([a-z]{2})(?:-[A-Z]{2})?\.json$/, '-en.json')

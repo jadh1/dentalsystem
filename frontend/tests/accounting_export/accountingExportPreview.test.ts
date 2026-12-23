@@ -152,6 +152,10 @@ describe('accounting-export.vue preview/download binding (GitHub #200)', () => {
     await clickButton(wrapper, 'accountingExport.actions.preview')
     await flushPromises()
 
-    expect(previewMock).toHaveBeenCalledWith({ date_from: undefined, date_to: undefined })
+    expect(previewMock).toHaveBeenCalledWith({
+      date_from: undefined,
+      date_to: undefined,
+      period_basis: 'invoice'
+    })
   })
 })

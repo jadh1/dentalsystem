@@ -24,6 +24,14 @@ function entry(id: string, memo: string) {
   return { id, account_id: id, group_id: 'g', kind: 'correction_in', amount: '10.00', at: '2026-01-01T00:00:00Z', memo }
 }
 
+// GitHub #197: `useTreasury().statement()` returns `{ entries, hasMore }`,
+// not a bare array — statementMock must match that shape, or the page's
+// own `result.entries` destructure silently reads the mock array's own
+// built-in `.entries` iterator method instead of any real data.
+function statementResult(entries: ReturnType<typeof entry>[], hasMore = false) {
+  return { entries, hasMore }
+}
+
 function deferred<T>() {
   let resolve!: (v: T) => void
   const promise = new Promise<T>((res) => {
@@ -103,7 +111,7 @@ describe('treasury/index.vue account switching (GitHub #196)', () => {
   })
 
   it('loads the first account on mount without a duplicate statement call', async () => {
-    statementMock.mockResolvedValueOnce([entry('A', 'opening')])
+    statementMock.mockResolvedValueOnce(statementResult([entry('A', 'opening')]))
     const wrapper = await mountSuspended(TreasuryIndexPage)
     await flushPromises()
 
@@ -114,32 +122,32 @@ describe('treasury/index.vue account switching (GitHub #196)', () => {
   })
 
   it('an older in-flight request never overwrites a newer selection, however it resolves', async () => {
-    statementMock.mockResolvedValueOnce([entry('A', 'a-entry-1')]) // initial load of A
+    statementMock.mockResolvedValueOnce(statementResult([entry('A', 'a-entry-1')])) // initial load of A
     const wrapper = await mountSuspended(TreasuryIndexPage)
     await flushPromises()
     expect(wrapper.text()).toContain('a-entry-1')
 
     // Select B — request #2, left pending.
-    const forB = deferred<ReturnType<typeof entry>[]>()
+    const forB = deferred<ReturnType<typeof statementResult>>()
     statementMock.mockReturnValueOnce(forB.promise)
     await wrapper.findAll('button').find(b => b.text().includes('Caja B'))!.trigger('click')
     await flushPromises()
 
     // Select A again before B resolves — request #3 (the newest), also pending.
-    const forA2 = deferred<ReturnType<typeof entry>[]>()
+    const forA2 = deferred<ReturnType<typeof statementResult>>()
     statementMock.mockReturnValueOnce(forA2.promise)
     await wrapper.findAll('button').find(b => b.text().includes('Caja A'))!.trigger('click')
     await flushPromises()
 
     // The stale #2 (B) resolves AFTER the newer #3 (A) request started —
     // it must be discarded, not shown under A's own heading.
-    forB.resolve([entry('B', 'b-entry')])
+    forB.resolve(statementResult([entry('B', 'b-entry')]))
     await flushPromises()
     expect(wrapper.text()).toContain('Caja A')
     expect(wrapper.text()).not.toContain('b-entry')
 
     // #3 (A) finally resolves and is the one actually displayed.
-    forA2.resolve([entry('A', 'a-entry-2')])
+    forA2.resolve(statementResult([entry('A', 'a-entry-2')]))
     await flushPromises()
     expect(wrapper.text()).toContain('Caja A')
     expect(wrapper.text()).toContain('a-entry-2')
@@ -147,7 +155,7 @@ describe('treasury/index.vue account switching (GitHub #196)', () => {
   })
 
   it('a rejected request for the newly-selected account shows an error, not the previous account\'s stale entries', async () => {
-    statementMock.mockResolvedValueOnce([entry('A', 'a-entry')])
+    statementMock.mockResolvedValueOnce(statementResult([entry('A', 'a-entry')]))
     const wrapper = await mountSuspended(TreasuryIndexPage)
     await flushPromises()
     expect(wrapper.text()).toContain('a-entry')
