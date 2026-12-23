@@ -122,7 +122,8 @@
         "overpaid": "Overpaid",
         "treatment_cancelled": "Treatment cancelled",
         "dispute": "Dispute",
-        "other": "Other"
+        "other": "Other",
+        "payment_returned": "Payment returned"
       }
     },
     "ledger": {

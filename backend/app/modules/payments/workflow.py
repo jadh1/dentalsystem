@@ -604,6 +604,7 @@ async def refund_payment(
             "payment_id": str(payment.id),
             "refund_id": str(refund.id),
             "amount": str(amount),
+            "currency": payment.currency,
             "reason_code": reason_code,
             "refunded_by": str(refunded_by),
             "occurred_at": now.isoformat(),

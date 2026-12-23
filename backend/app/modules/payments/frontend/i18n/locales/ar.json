@@ -122,7 +122,8 @@
         "overpaid": "دفع زائد",
         "treatment_cancelled": "أُلغي العلاج",
         "dispute": "نزاع",
-        "other": "أخرى"
+        "other": "أخرى",
+        "payment_returned": "دفعة مرتجعة"
       }
     },
     "ledger": {

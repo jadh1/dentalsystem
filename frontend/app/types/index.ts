@@ -1392,7 +1392,13 @@ export type PaymentMethod
 // ============================================================================
 
 export type AllocationTarget = 'budget' | 'on_account'
-export type RefundReason = 'duplicate' | 'overpaid' | 'treatment_cancelled' | 'dispute' | 'other'
+export type RefundReason =
+  | 'duplicate'
+  | 'overpaid'
+  | 'treatment_cancelled'
+  | 'dispute'
+  | 'other'
+  | 'payment_returned'
 
 export interface PaymentAllocation {
   id: string

@@ -122,7 +122,8 @@
         "overpaid": "Surpaiement",
         "treatment_cancelled": "Traitement annulé",
         "dispute": "Litige",
-        "other": "Autre"
+        "other": "Autre",
+        "payment_returned": "Paiement rejeté"
       }
     },
     "ledger": {

@@ -53,6 +53,9 @@ REFUND_REASON_CODES = [
     "treatment_cancelled",
     "dispute",
     "other",
+    # F6 (financial architecture program, Task 16): a direct-debit payment
+    # bounced back by the bank after it was already recorded/allocated.
+    "payment_returned",
 ]
 
 

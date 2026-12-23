@@ -11,6 +11,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership
+from app.core.events import EventType, event_bus
 from app.modules.patients.models import Patient
 
 
@@ -147,6 +148,63 @@ async def test_refund_partial_then_full(
         },
     )
     assert r2.status_code == 422, r2.text
+
+
+@pytest.mark.asyncio
+async def test_refund_event_payload_includes_currency_and_accepts_payment_returned_reason(
+    client: AsyncClient,
+    auth_headers: dict,
+    db_session: AsyncSession,
+):
+    """``PAYMENT_REFUNDED`` must carry the refunded payment's own currency
+    (F6 groundwork — a later task needs it to post a treasury-side
+    journal entry without re-querying the payment), and
+    ``"payment_returned"`` must be accepted as a reason code (F6 Task 16's
+    direct-debit-bounce path).
+    """
+    setup = await _setup_clinic(db_session, auth_headers, client)
+
+    captured: list[dict] = []
+
+    def _capture(data: dict) -> None:
+        captured.append(data)
+
+    event_bus.subscribe(EventType.PAYMENT_REFUNDED, _capture)
+    try:
+        create_resp = await client.post(
+            f"/api/v1/payments?clinic_id={setup['clinic_id']}",
+            headers=auth_headers,
+            json={
+                "patient_id": setup["patient_id"],
+                "amount": "80.00",
+                "method": "direct_debit",
+                "payment_date": date.today().isoformat(),
+                "allocations": [{"target_type": "on_account", "amount": "80.00"}],
+            },
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        payment_id = create_resp.json()["data"]["id"]
+
+        refund_resp = await client.post(
+            f"/api/v1/payments/{payment_id}/refunds?clinic_id={setup['clinic_id']}",
+            headers=auth_headers,
+            json={
+                "amount": "80.00",
+                "method": "direct_debit",
+                "reason_code": "payment_returned",
+            },
+        )
+        assert refund_resp.status_code == 201, refund_resp.text
+    finally:
+        event_bus.unsubscribe(EventType.PAYMENT_REFUNDED, _capture)
+
+    assert len(captured) == 1
+    payload = captured[0]
+    assert payload["reason_code"] == "payment_returned"
+    # The clinic in `_setup_clinic` is created with currency="EUR"; the
+    # payload's currency must match the refunded payment's own currency,
+    # not be hardcoded or absent.
+    assert payload["currency"] == "EUR"
 
 
 @pytest.mark.asyncio
