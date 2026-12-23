@@ -270,6 +270,8 @@ class NotificationsModule(BaseModule):
             EventType.APPOINTMENT_SCHEDULED: NotificationHandlers.on_appointment_scheduled,
             EventType.APPOINTMENT_UPDATED: NotificationHandlers.on_appointment_updated,
             EventType.APPOINTMENT_CANCELLED: NotificationHandlers.on_appointment_cancelled,
+            # GitHub #59: staff arrival alert (assigned doctor + reception).
+            EventType.APPOINTMENT_CHECKED_IN: NotificationHandlers.on_appointment_checked_in,
             EventType.PATIENT_CREATED: NotificationHandlers.on_patient_created,
             EventType.BUDGET_SENT: NotificationHandlers.on_budget_sent,
             EventType.BUDGET_ACCEPTED: NotificationHandlers.on_budget_accepted,

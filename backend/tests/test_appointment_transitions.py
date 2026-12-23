@@ -416,3 +416,56 @@ async def test_concurrent_check_ins_record_one_event(db_session: AsyncSession):
             .all()
         )
     assert len(events) == 1
+
+
+@pytest.mark.asyncio
+async def test_checkin_correction_preserves_history_and_allows_re_arrival(
+    db_session: AsyncSession,
+) -> None:
+    """GitHub #58: a receptionist's accidental check-in (mis-click,
+    mis-scanned QR/NFC/kiosk tap) must be correctable without deleting or
+    resetting any audit history, and the appointment must remain usable
+    afterward — the patient genuinely arrives later and checks in again."""
+    world = await _mkworld(db_session)
+    apt = await _mkapt(db_session, world, status="checked_in")
+    first_arrival_at = apt.current_status_since
+    await db_session.commit()
+
+    # Correct the accidental check-in back to "confirmed".
+    await AppointmentService.transition(
+        db_session, apt, "confirmed", changed_by=world["admin_id"], note="corrected mis-check-in"
+    )
+    await db_session.commit()
+    assert apt.status == "confirmed"
+
+    # The patient genuinely arrives later — re-checking in must still work,
+    # proving the correction isn't a dead end.
+    await AppointmentService.transition(db_session, apt, "checked_in", changed_by=world["admin_id"])
+    await db_session.commit()
+    assert apt.status == "checked_in"
+    assert apt.current_status_since > first_arrival_at
+
+    events = (
+        (
+            await db_session.execute(
+                select(AppointmentStatusEvent)
+                .where(AppointmentStatusEvent.appointment_id == apt.id)
+                .order_by(AppointmentStatusEvent.changed_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # Nothing was deleted: the synthetic initial event, the original
+    # arrival, the correction, and the real re-arrival are all still
+    # there, each with its own timestamp.
+    transitions = [(e.from_status, e.to_status) for e in events]
+    assert transitions[-3:] == [
+        ("scheduled", "checked_in"),  # original (accidental) arrival
+        ("checked_in", "confirmed"),  # the correction
+        ("confirmed", "checked_in"),  # the real, later re-arrival
+    ]
+    assert events[-1].note is None  # the real re-arrival carried no note
+    correction_event = next(e for e in events if e.to_status == "confirmed")
+    assert correction_event.note == "corrected mis-check-in"
+    assert correction_event.changed_by == world["admin_id"]

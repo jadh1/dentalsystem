@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- feat(GitHub #59): staff arrival alert. New `on_appointment_checked_in` handler subscribes to
+  `EventType.APPOINTMENT_CHECKED_IN` (transactional, ADR 0019 — fires for every check-in method:
+  manual, QR, reminder, all three converging on `AppointmentService.transition`). Alerts the
+  appointment's assigned professional plus every active `receptionist`/`admin` member of the
+  clinic, excluding whoever actually performed the check-in (no redundant alert for your own
+  action). New `notification_type` `"appointment_checked_in"` (added to `STAFF_NOTIFICATION_TYPES`
+  — never a patient-facing type). Delivery is the existing staff PUSH channel
+  (`recipient_user_id` → `notification_push_subscriptions`, B35a-dep.multichannel) — this is its
+  **first real caller**: the channel, the self-service `POST /push/staff-subscriptions`
+  endpoint, and the VAPID key endpoints all already existed with zero consumers before this.
+  Still always produces a persisted, deduplicated `CommunicationMessage` audit row even with no
+  VAPID key configured or no staff subscription yet (an honest `skipped`/`no_viable_channel`
+  row, not a bug). Push `body_text` is composed directly in the handler (en/ar/fr, picked by the
+  clinic's communication locale) rather than through a stored `NotificationTemplate` — the push
+  adapter never renders Jinja on `body_text` regardless of source (`notif_0008`'s own "literal
+  text, no placeholders" contract), so a per-arrival dynamic message (patient name, time, clinic)
+  cannot come from a template the way email copy does.
+
+  **Known, explicitly scoped-out gap**: no frontend anywhere in this app registers a staff push
+  subscription yet (no service worker, no subscribe-prompt UI) — confirmed before building this,
+  not discovered after. Building that is a materially larger, cross-cutting frontend capability
+  (service worker + permission UX + an "ack"/read-state callback) than "wire an existing
+  handler," and VAPID isn't configured in this environment either, so it couldn't be verified
+  live here. Until it's built, every alert this handler enqueues resolves through the same
+  honest `skipped` path. The right-now, zero-new-infra substitute is `agenda`'s own
+  poll-driven arrival toast (see that module's CHANGELOG, same ticket) — not a replacement for
+  real push, but the "smallest compatible solution" available today. See
+  `tests/modules/notifications/test_appointment_checked_in_alert.py`.
+
 - fix(2026-12-23, second B34-TX-class fix — GitHub #29's sibling): `on_payment_recorded` was
   still genuinely own-session (opened its own `async_session_maker()` connection, called
   `await db.commit()` directly) even after `payments/workflow.py`'s `record_payment` gained a

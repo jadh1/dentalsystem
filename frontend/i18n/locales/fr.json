@@ -1097,11 +1097,14 @@
     "transitions": {
       "confirmed": "Marquer comme confirmé",
       "checked_in": "Enregistrer l'arrivée",
+      "undoCheckedIn": "Annuler l'arrivée",
       "in_treatment": "Placer en fauteuil",
       "completed": "Terminer le rendez-vous",
       "cancelled": "Annuler le rendez-vous",
       "no_show": "Marquer comme absence"
     },
+    "arrivalToast": "{name} est arrivé(e)",
+    "arrivalToastUnknownPatient": "Un patient",
     "timer": {
       "startsIn": "commence dans {minutes} min",
       "startsInOverdue": "{minutes} min de retard",

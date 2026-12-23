@@ -34,7 +34,15 @@ from .tz import as_utc, get_clinic_tz
 VALID_TRANSITIONS: dict[str, set[str]] = {
     "scheduled": {"confirmed", "checked_in", "cancelled", "no_show"},
     "confirmed": {"checked_in", "cancelled", "no_show"},
-    "checked_in": {"in_treatment", "cancelled"},
+    # GitHub #58: "confirmed" is also reachable FROM checked_in — the
+    # accidental-check-in correction (a receptionist's mis-click, or a
+    # mis-scanned QR/NFC/kiosk tap). Deliberately not a revert to
+    # whichever status preceded it (scheduled OR confirmed, depending on
+    # the visit) — "confirmed" is the one safe, non-destructive landing
+    # state every checked_in appointment can correctly be described by
+    # (the patient is still coming), keeping this a static table entry
+    # like every other row instead of a dynamic history lookup.
+    "checked_in": {"in_treatment", "cancelled", "confirmed"},
     "in_treatment": {"completed", "cancelled"},
     "completed": set(),
     "cancelled": set(),

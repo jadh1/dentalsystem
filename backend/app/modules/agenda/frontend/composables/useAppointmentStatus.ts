@@ -22,7 +22,7 @@ export const APPOINTMENT_STATUSES: readonly AppointmentStatus[] = [
 export const VALID_TRANSITIONS: Record<AppointmentStatus, readonly AppointmentStatus[]> = {
   scheduled: ['confirmed', 'checked_in', 'cancelled', 'no_show'],
   confirmed: ['checked_in', 'cancelled', 'no_show'],
-  checked_in: ['in_treatment', 'cancelled'],
+  checked_in: ['in_treatment', 'cancelled', 'confirmed'],
   in_treatment: ['completed', 'cancelled'],
   completed: [],
   cancelled: [],
@@ -61,6 +61,10 @@ export const NEXT_TRANSITIONS: Record<AppointmentStatus, readonly TransitionDesc
   ],
   checked_in: [
     { to: 'in_treatment', labelKey: 'appointments.transitions.in_treatment', icon: 'i-lucide-stethoscope' },
+    // GitHub #58: undo an accidental check-in (mis-click, mis-scanned
+    // QR/NFC/kiosk tap). Not destructive — it corrects a mistake, it
+    // doesn't cancel the visit.
+    { to: 'confirmed', labelKey: 'appointments.transitions.undoCheckedIn', icon: 'i-lucide-undo-2' },
     { to: 'cancelled', labelKey: 'appointments.transitions.cancelled', icon: 'i-lucide-x', destructive: true }
   ],
   in_treatment: [

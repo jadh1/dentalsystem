@@ -63,6 +63,7 @@ NotificationType = Literal[
     "copilot_morning_digest",
     "verifactu_record_rejected",
     "verifactu_cert_expiry",
+    "appointment_checked_in",
 ]
 NOTIFICATION_TYPES: tuple[str, ...] = get_args(NotificationType)
 
@@ -86,6 +87,10 @@ STAFF_NOTIFICATION_TYPES: tuple[str, ...] = (
     # three above — never a patient.
     "verifactu_record_rejected",
     "verifactu_cert_expiry",
+    # GitHub #59: the assigned doctor + reception staff, addressed by
+    # recipient_user_id via the staff PUSH channel (B35a-dep.multichannel)
+    # — never the patient who just arrived.
+    "appointment_checked_in",
 )
 
 PATIENT_NOTIFICATION_TYPES: tuple[str, ...] = tuple(

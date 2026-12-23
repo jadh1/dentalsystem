@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- feat(GitHub #58): accidental check-in correction. `VALID_TRANSITIONS["checked_in"]` gains
+  `"confirmed"` — a receptionist's mis-click, or a mis-scanned QR/NFC/kiosk tap, can now be
+  corrected through the existing generic `/transitions` endpoint (`AppointmentService
+  .transition`, no new endpoint or permission) instead of being a dead end (previously only
+  `in_treatment`/`cancelled` were reachable from `checked_in`). Nothing is deleted or reset —
+  the correction is a normal new `AppointmentStatusEvent` row, and the appointment remains
+  fully usable afterward (a genuine later arrival can check in again). Frontend:
+  `useAppointmentStatus.ts`'s mirrored `VALID_TRANSITIONS`/`NEXT_TRANSITIONS` updated in
+  lockstep (parity enforced by `tests/test_state_machine_parity.py`) with a new, non-destructive
+  "Undo check-in" quick action.
+
+- feat(GitHub #59): frontend arrival toast. `useAppointments.ts`'s `fetchAppointments` now diffs
+  the previous vs. newly-fetched appointment list and toasts anyone viewing an agenda view the
+  instant a poll (the existing 30s `AppointmentKanbanView.vue` cycle) notices a transition into
+  `checked_in` — relevant to the assigned professional always, or to any receptionist/admin
+  regardless of whose patient it is. Pure diff/relevance logic lives in `arrivalAlerts.ts`
+  (`detectNewArrivals`/`isArrivalRelevantTo`, unit-tested independently of the composable stack,
+  same pattern as `countAppointmentOverlaps.ts`). Deliberately scoped to `fetchAppointments`
+  only, not a generic `watch` on the shared `appointments` ref — `transition()`'s own optimistic
+  + confirmed updates also reassign that ref, and the actor who just clicked "mark as arrived"
+  must not get a redundant toast for their own action; a poll never runs from `transition()`, so
+  this is naturally excluded without extra bookkeeping. This is the "smallest compatible
+  solution" stopgap, not real push — see `notifications/CHANGELOG.md`'s matching #59 entry for
+  why native OS push (the architecturally "real" answer) is backend-ready but not wired to any
+  frontend subscribe flow yet, anywhere in this app.
+
+  Verification found the live waiting-room queue itself
+  (`AppointmentKanbanView.vue`'s "waiting" column — longest-wait-first sort, live avg-wait
+  counter, 30s polling) already existed and needed no new work; this correction mechanism was
+  the one genuine gap in the GitHub #58 finding. See `tests/test_appointment_transitions.py
+  ::test_checkin_correction_preserves_history_and_allows_re_arrival`.
+
 - fix(QA-60 agenda): three sites in `service.py` (`create_appointment`, `update_appointment`,
   `assign_cabinet`) caught a slot-conflict `IntegrityError` from `db.flush()` and recovered with
   a plain `await db.rollback()` — a bug of the same class CLAUDE.md's "Optimistic insert-or-
