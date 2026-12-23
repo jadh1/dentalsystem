@@ -8,8 +8,8 @@ plain, payload-only functions in ``posting.py``
 :func:`~app.modules.treasury.posting.post_payment_refunded`). Payload
 only, same as ``posting.py`` itself: ``treasury`` stays
 ``manifest.depends = []`` and never imports ``payments.models`` — the
-real event payload's shape (``payments/workflow.py:336-350`` for
-``PAYMENT_RECORDED``, ``payments/workflow.py:600-613`` for
+real event payload's shape (``payments/workflow.py:336-362`` for
+``PAYMENT_RECORDED``, ``payments/workflow.py:613-627`` for
 ``PAYMENT_REFUNDED``) is the only contract.
 
 Registered in
@@ -23,11 +23,17 @@ all, matching ``posting.py``'s own "raise-not-swallow" module
 docstring. ``payments/workflow.py``'s ``PAYMENT_RECORDED`` publish call
 had to gain ``db=db`` as a prerequisite for this (it previously
 published with no ``db=`` at all, since its only prior subscriber —
-``notifications.on_payment_recorded`` — is deliberately own-session);
+``notifications.on_payment_recorded`` — was own-session at the time);
 ``PAYMENT_REFUNDED`` already passed ``db=db`` and needed no change.
-See ``app/modules/payments/workflow.py:336-354`` and
+That pre-existing subscriber turned out to be the second instance of
+the B34-TX bug class once this task made it concretely reachable
+(registered before treasury, so its independent commit of a "payment
+received" notification could survive a treasury posting failure that
+rolled the payment itself back) — converted to transactional
+(``begin_nested`` on this same session) the same day. See
+``app/modules/payments/workflow.py:336-362`` and
 ``app/modules/notifications/handlers.py``'s ``on_payment_recorded``
-docstring for the corresponding fix/correction.
+docstring for the corresponding fix.
 
 Neither handler catches anything: ``post_payment_recorded`` /
 ``post_payment_refunded``'s own exceptions (a routing failure, a
