@@ -274,7 +274,17 @@ async def setup(
     # requirement that a single-location organization must work without
     # unnecessary configuration. An administrator can rename it, or add a
     # second location to it, independently afterward.
-    organization = Organization(name=data.clinic_name)
+    #
+    # base_currency must agree with the clinic's own `currency` below
+    # (same bug class as the demo-seed fix in scripts/seed_demo.py,
+    # test_seed_demo.py): leaving it unset falls back to the column's own
+    # "USD" server default, which only coincidentally matches the default
+    # country preset (LB → USD) — nearly every other country preset
+    # resolves to a non-USD currency (country_presets.py), so a real
+    # signup for e.g. Spain would seed an organization/clinic pair whose
+    # currencies disagree, 422ing the very first payment with no explicit
+    # currency.
+    organization = Organization(name=data.clinic_name, base_currency=currency)
     db.add(organization)
     await db.flush()
 

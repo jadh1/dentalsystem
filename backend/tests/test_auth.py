@@ -100,6 +100,44 @@ async def test_setup_creates_admin_and_clinic(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
+async def test_setup_seeds_an_organization_whose_base_currency_agrees_with_the_clinic(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """CI repair #203/#204/#384, same bug class as GitHub's e2e-payments
+    regression (`tests/test_seed_demo.py`): `setup_system` builds
+    `Organization(name=...)` with no `base_currency`, falling back to the
+    column's own `"USD"` server default, while the clinic's own `currency`
+    is resolved from the signup's country preset
+    (`currency = data.currency or preset.currency`) — non-USD for nearly
+    every country preset except US/LB/EC (`app/core/auth/country_presets.py`).
+    A real self-service signup for e.g. Spain (`country="ES"`, `EUR`) seeds
+    an organization/clinic pair whose currencies disagree, so the very
+    first payment with no explicit currency 422s against this clinic — the
+    exact failure mode `test_seed_demo.py`'s own docstring describes for the
+    demo-seeding script, but here in the real, reachable production
+    first-run setup endpoint, not a demo script.
+    """
+    payload = {**_SETUP_PAYLOAD, "country": "ES", "clinic_tax_id": "B12345678"}
+    response = await client.post("/api/v1/auth/setup", json=payload)
+    assert response.status_code == 201, response.text
+
+    clinic = (await db_session.execute(select(Clinic))).scalar_one()
+    organization = await db_session.get(Organization, clinic.organization_id)
+    assert organization is not None
+    effective_clinic_currency = clinic.currency or organization.base_currency
+    assert effective_clinic_currency == organization.base_currency, (
+        f"clinic.currency={clinic.currency!r} (org base_currency="
+        f"{organization.base_currency!r}) disagrees — the very first payment with no "
+        f"explicit currency would 422 against this freshly set-up clinic"
+    )
+    assert organization.base_currency == "EUR", (
+        f"Spain's country preset resolves to EUR; the organization's base_currency "
+        f"must actually carry it, not silently fall back to the column default "
+        f"(got {organization.base_currency!r})"
+    )
+
+
+@pytest.mark.asyncio
 async def test_setup_rejected_when_initialized(client: AsyncClient) -> None:
     """Once the system has an account, setup is closed (409)."""
     first = await client.post("/api/v1/auth/setup", json=_SETUP_PAYLOAD)

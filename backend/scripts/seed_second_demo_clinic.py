@@ -73,7 +73,13 @@ async def main() -> None:
             ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=first_clinic.id, role="admin")
         )
 
-        org = Organization(id=uuid4(), name=f"{SECOND_CLINIC_NAME} Org")
+        # base_currency must agree with the clinic's own currency="EUR"
+        # below (same bug class as scripts/seed_demo.py's fix,
+        # test_seed_demo.py / test_auth.py's setup_system regression
+        # test) — left unset, it falls back to the column's own "USD"
+        # server default, and the very first payment with no explicit
+        # currency 422s against this clinic.
+        org = Organization(id=uuid4(), name=f"{SECOND_CLINIC_NAME} Org", base_currency="EUR")
         db.add(org)
         await db.flush()
 
