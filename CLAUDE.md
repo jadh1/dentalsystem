@@ -321,6 +321,18 @@ sibling `UInput`s in a form grid.
   selecting a value). Adding a new form-row `USelect`/`USelectMenu`?
   Add `class="w-full"` at the call site and a line to both tests —
   don't extend the global override.
+- **A live-browser "width before/after selecting" check must wait for the
+  select's own 100ms close animation before re-measuring (found twice:
+  the Discount Type case, then the Gender select case, CI repair
+  2026-12-23).** Nuxt UI's select popover closes via a CSS transition
+  (`.nuxt/ui/select.ts`'s `data-[state=closed]:animate-[scale-out_
+  100ms_ease-in]`); `option.click()` only waits for the click to
+  dispatch, not for that transition to finish. Measuring immediately
+  after can catch a transient mid-animation frame and report a
+  spurious width diff — not a real app defect, a test-timing gap. Fix:
+  `await expect(option).toBeHidden({ timeout: 5_000 })` between the
+  click and the second measurement, same shape both fixes use. Any new
+  "width stable across selection" e2e check needs this wait too.
 - **`UInput` closed out, 2026-12-07 (Stage A, master ledger §Q.46/§Q.47):**
   the full codebase audit found 163 genuinely broken form-row `UInput`
   sites (not just the 12 `type="email"` ones that first surfaced the

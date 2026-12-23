@@ -107,7 +107,17 @@ test.describe('dropdown width — form-grid USelect/USelectMenu consumers fill t
     await genderTrigger.click()
     const option = loggedIn.getByRole('option').first()
     await expect(option).toBeVisible({ timeout: 5_000 })
+    // Same race already found and fixed for the sibling Discount Type
+    // select below: Nuxt UI's select popover closes via a 100ms CSS
+    // animation (`.nuxt/ui/select.ts`'s
+    // `data-[state=closed]:animate-[scale-out_100ms_ease-in]`).
+    // `option.click()` only waits for the click to dispatch, not for
+    // that close transition to finish — measuring immediately after can
+    // catch a transient mid-animation frame and report a spurious width
+    // diff. Waiting for the clicked option to actually become hidden
+    // closes that race.
     await option.click()
+    await expect(option).toBeHidden({ timeout: 5_000 })
 
     const widthAfter = await widthOf(await fieldControl(dialog, /^gender$/i))
     expect(Math.abs(widthAfter - widthBefore)).toBeLessThanOrEqual(2)
