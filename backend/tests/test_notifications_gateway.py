@@ -2617,3 +2617,93 @@ async def test_enqueue_with_explicit_channels_param_ignores_any_per_type_overrid
     )
     assert msg is not None
     assert msg.channel == "email"
+
+
+@pytest.mark.asyncio
+async def test_cancel_scheduled_sees_a_concurrent_dispatch_not_a_stale_cached_row(
+    db_session, test_clinic
+):
+    """GitHub #52/#122-class regression test, using two genuinely independent
+    sessions (not a single-session simulation): `cancel_scheduled`'s
+    ``populate_existing=True`` must make its lock-acquiring SELECT return the
+    row's *current* database state even when this exact session already has
+    a stale copy of the same row cached in its identity map from an earlier
+    read -- not the stale cached instance. Without the fix, a caller who reads
+    a message earlier in the same request/session (exactly the scenario the
+    fix's own docstring calls out) and then races a concurrent dispatch tick
+    would have `cancel_scheduled` act on stale ``status='queued'`` data and
+    incorrectly overwrite an already-*sent* message back to ``'skipped'`` --
+    silently corrupting a message that had already gone out.
+
+    Sequence, with real cross-session visibility (the row is committed, not
+    just flushed, before the second session touches it -- otherwise the
+    second session could never see it under normal READ COMMITTED
+    isolation):
+      1. Insert and commit a `queued` message.
+      2. `db_session` reads it once -- this is what populates its identity
+         map with a `queued`-status instance, the precondition for the bug.
+      3. A second, independent session (`async_session_maker()`) updates the
+         same row to `sent` and commits -- simulating `dispatch_outbox`
+         completing the send concurrently.
+      4. `db_session` calls `cancel_scheduled` on the same message id.
+
+    Two assertions prove the fix is actually what's being exercised, not
+    coincidence:
+      - `cancel_scheduled` must raise referencing status `'sent'` (the FRESH
+        value), proving its own query re-read the row rather than trusting
+        the identity map.
+      - A parallel, manually-built query against the *same* session that
+        deliberately omits `populate_existing=True` is shown, in the same
+        test, to return the STALE cached `queued` instance for the identical
+        row -- the exact bug this fix prevents, reproduced side-by-side
+        rather than asserted abstractly.
+    """
+    from app.database import async_session_maker
+    from app.modules.notifications.models import CommunicationMessage
+
+    msg = CommunicationMessage(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        channel="email",
+        to_address="patient@example.com",
+        template_key="appointment_reminder",
+        status="queued",
+    )
+    db_session.add(msg)
+    await db_session.commit()  # must be committed: the 2nd session needs to see it
+
+    # Step 2: db_session reads it once now, populating its identity map.
+    preload = await db_session.execute(
+        select(CommunicationMessage).where(CommunicationMessage.id == msg.id)
+    )
+    cached = preload.scalar_one()
+    assert cached.status == "queued"
+    assert cached is msg or cached.id == msg.id  # same identity-mapped row
+
+    # Step 3: a genuinely independent session dispatches it concurrently.
+    async with async_session_maker() as other_session:
+        other_row = (
+            await other_session.execute(
+                select(CommunicationMessage).where(CommunicationMessage.id == msg.id)
+            )
+        ).scalar_one()
+        other_row.status = "sent"
+        await other_session.commit()
+
+    # Counterfactual, same session, same row, no populate_existing: this is
+    # exactly what `cancel_scheduled`'s query would return WITHOUT its fix --
+    # the stale, pre-dispatch identity-mapped instance, not the real
+    # post-dispatch database state.
+    stale = (
+        await db_session.execute(
+            select(CommunicationMessage).where(CommunicationMessage.id == msg.id)
+        )
+    ).scalar_one()
+    assert stale.status == "queued", (
+        "sanity check: without populate_existing, the identity map masks the "
+        "concurrent update -- this is the bug cancel_scheduled's fix prevents"
+    )
+
+    # Step 4: the real fixed code path must see the FRESH state instead.
+    with pytest.raises(ValueError, match="status 'sent'"):
+        await NotificationGateway.cancel_scheduled(db_session, test_clinic.id, msg.id)

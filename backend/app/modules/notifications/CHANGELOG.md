@@ -11,6 +11,22 @@
   values. Added the missing option, matching the existing convention
   (`prescriptions/service.py`).
 
+  **Verification follow-up, 2026-12-23 (CI repair #203/#204/#384):** the structural guard
+  proves the line is present; it says nothing about whether it actually changes `cancel_scheduled`'s
+  observed behavior under a genuine race. Added
+  `tests/test_notifications_gateway.py::test_cancel_scheduled_sees_a_concurrent_dispatch_not_a_stale_cached_row`,
+  using two real, independent `AsyncSession`s (`async_session_maker()`, same pattern as
+  `test_concurrent_settings_creation_never_rolls_back_the_callers_earlier_work`): `db_session`
+  pre-loads a `queued` message (populating its identity map), a second session concurrently
+  flips it to `sent` and commits, then `cancel_scheduled` is called on the first session.
+  Verified both directions, not assumed: with the fix removed (`.execution_options
+  (populate_existing=True)` deleted locally, never committed), the test fails with `DID NOT
+  RAISE ValueError` — the stale cached `queued` row let the cancel silently proceed exactly as
+  the bug describes; restored, it passes. A same-test counterfactual query (same row, same
+  session, deliberately omitting `populate_existing`) is asserted to still read the stale
+  `queued` value side-by-side with the real call correctly reading `sent`, so the test
+  demonstrates the actual mechanism rather than only its absence of a symptom.
+
 - fix(CI repair, #203/#204/#384): `EmailTemplatesPage.vue`'s `sorted` computed spread
   `templates.value` (a `readonly(...)`-wrapped `Ref<EmailTemplate[]>`), so every row handed to
   `openEdit`/`openDuplicate`/`doPublish`/etc. was deeply readonly — `frontend-typecheck` failed
