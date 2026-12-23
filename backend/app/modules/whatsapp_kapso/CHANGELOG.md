@@ -2,17 +2,24 @@
 
 ## Unreleased
 
-- fix(CI repair, #203/#204/#384): `test_whatsapp_kapso_uninstall_roundtrip_is_branch_scoped`'s
-  hardcoded downgrade step count was stale at `-10` after `wak_0011` (provider-usage
-  tracking, 2026-12-22) landed without bumping it — the comment's own prior history already
-  records this exact class of staleness (`-4` → `-10`). A `-10` step from head only reaches
-  `wak_0001` (still applied), one short of actually downgrading past it, so
-  `whatsapp_kapso_settings`/`whatsapp_kapso_templates` (created by `wak_0001`) survived the
-  "uninstall" the test was supposed to prove complete. Bumped to `-11`. Verified by direct
-  inspection of the migration chain (11 files, linear `down_revision` chain wak_0001..wak_0011)
-  rather than a live run — this test drives real `alembic downgrade`/`upgrade` against
-  whatever `DATABASE_URL` resolves to, which in this shared sandbox is the live dev database,
-  not an isolated one; CI's own isolated run is the authoritative execution.
+- fix(CI repair #203/#204/#384, architectural, 2026-12-23): superseded the `-11` literal bump
+  below with a real fix. A hardcoded downgrade step count can only ever go stale the moment a
+  new revision lands — by construction, nothing re-derives it — and it already went stale
+  twice (`-4` → `-10` → `-11`, each bump just chasing the next migration). Five sibling
+  modules (`calendar_sync`, `patient_relationships`, `sdi_it`, `leads`, `integrations`) already
+  call the real production resolver, `app.core.plugins.processor._downgrade_target_for`, which
+  counts this branch's own migration files at call time (`_count_owned_revisions`) — the exact
+  mechanism the real uninstall endpoint uses, and the reason those five have never gone stale.
+  Switched this test to the same call instead of a fourth literal bump. A repo-wide audit of
+  every module's own `test_uninstall_roundtrip.py` found the identical bare-hardcoded pattern
+  in 25 other modules (currently correct, equally fragile) and a loop-until-gone workaround in
+  12 more — documented in the test's own module docstring as a known latent-risk inventory, not
+  fixed in bulk (out of this fix's scope; only whatsapp_kapso was ever actually broken).
+  Verified against a genuinely isolated, disposable PostgreSQL instance (not the shared dev/test
+  database, and with a real `pg_dump` available) both standalone and as part of the full
+  `-m alembic_roundtrip` suite: **70 passed, 0 failed** (1214s). This is the first time this
+  specific test has been verified against an isolated instance rather than by chain inspection
+  alone — the live dev-database caveat in the superseded entry below no longer applies.
 
 - feat(GitHub #38, DF-37): Kapso-reported WABA usage reconciliation — **corrects this
   module's own earlier "Known gaps" claim** ("Kapso's managed billing doesn't expose

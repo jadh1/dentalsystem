@@ -1,8 +1,28 @@
 """whatsapp_kapso round-trip uninstall test.
 
-Mirrors recalls/schedules: install → uninstall → reinstall must drop ONLY the
-whatsapp_kapso tables and leave every other module untouched. Marked
-``alembic_roundtrip`` and excluded from the default pytest run.
+Mirrors calendar_sync/patient_relationships/sdi_it/leads/integrations: install
+-> uninstall -> reinstall must drop ONLY the whatsapp_kapso tables and leave
+every other module untouched. Marked ``alembic_roundtrip`` and excluded from
+the default pytest run.
+
+**Architectural fix, 2026-12-23 (CI repair #203/#204/#384):** this test used
+to hardcode its own downgrade step count (``whatsapp_kapso@-N``) directly,
+duplicating logic the real uninstall path
+(``app.core.plugins.processor._downgrade_target_for``) already computes
+dynamically by counting the module's own migration files
+(``_count_owned_revisions``). That duplication is exactly what went stale
+twice (``-4`` during the platform administration foundation's Stage 5
+verification, then ``-10`` once ``wak_0011`` landed) — a hardcoded count
+can ONLY go stale the moment a new revision is added, by construction, and
+nothing re-derives it automatically. A repo-wide audit of every module's
+own ``test_uninstall_roundtrip.py`` (2026-12-23) found the exact same
+hardcoded-literal pattern in 25 other modules (currently correct, but
+equally fragile) and a loop-until-gone workaround in 12 more — but 5
+modules (``calendar_sync``, ``patient_relationships``, ``sdi_it``,
+``leads``, ``integrations``) already call the production resolver
+directly, which can never go stale since it reads the real file count
+every time. Switched to that same, already-proven pattern instead of
+bumping the number a third time.
 """
 
 from __future__ import annotations
@@ -15,6 +35,7 @@ import asyncpg
 import pytest
 
 from app.config import settings
+from app.core.plugins.processor import _downgrade_target_for
 
 pytestmark = pytest.mark.alembic_roundtrip
 
@@ -64,24 +85,19 @@ def test_whatsapp_kapso_uninstall_roundtrip_is_branch_scoped() -> None:
     )
     baseline_other = before - KAPSO_TABLES
 
-    # `-11`, not `-1` — the branch now has eleven revisions
-    # (wak_0001..wak_0011, the last one added by the provider-usage
-    # tracking work, 2026-12-22), so clearing it needs eleven steps.
-    # `@base` looks more correct on paper, but in this codebase it isn't
-    # viable: Alembic's branch-qualified `@base` resolves against the
-    # full revision graph, which drags in clinical_notes' `cn_0002` — a
+    # Dynamic, not hardcoded: `_downgrade_target_for` counts this
+    # branch's own migration files at call time
+    # (`_count_owned_revisions`), the same mechanism the real uninstall
+    # endpoint uses — this can never go stale when a new revision is
+    # added to this branch, unlike a literal step count. `@base` looks
+    # more correct on paper, but in this codebase it isn't viable:
+    # Alembic's branch-qualified `@base` resolves against the full
+    # revision graph, which drags in clinical_notes' `cn_0002` — a
     # migration that deliberately raises `NotImplementedError` on
     # downgrade (pre-prod, no rollback path provided) — and aborts the
-    # whole command. Stepping back by exactly this branch's own revision
-    # count avoids that unrelated branch entirely. Bump this number again
-    # the next time a revision is added to this branch — confirmed stale
-    # at `-4` during the platform administration foundation's Stage 5
-    # verification (2026-12-10), and again at `-10` once `wak_0011`
-    # landed without updating this count (CI repair #203/#204/#384,
-    # 2026-12-23): this test is excluded from the default run
-    # (alembic_roundtrip marker), so a stale count here goes undetected
-    # until someone runs it explicitly, not on every regular test run.
-    _alembic("downgrade", "whatsapp_kapso@-11")
+    # whole command. `_downgrade_target_for` already avoids that
+    # (`<label>@-<count>`, branch-scoped, never `@base`).
+    _alembic("downgrade", _downgrade_target_for("whatsapp_kapso", "wak_0001"))
     after_down = _list_tables()
     assert KAPSO_TABLES.isdisjoint(after_down), (
         f"whatsapp_kapso tables survived downgrade: {KAPSO_TABLES & after_down}"
