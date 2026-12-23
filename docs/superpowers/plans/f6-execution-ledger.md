@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-19 complete, Task 20 next
+## Status: IN PROGRESS — Tasks 0-20 complete, Task 21 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -117,7 +117,9 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 17 | **COMPLETE** | Verification-only, zero new production code: a `direct_debit` payment that later "returns" (bank bounce) is reversible via the existing `refund_payment` with `reason_code="payment_returned"` (added Task 3), with zero direct-debit-specific branching anywhere — confirmed by two genuinely discriminating end-to-end tests (full refund + partial/cap-enforcement), each with a same-amount cash payment+refund built alongside as a concrete control and explicit tier-1-not-tier-3 treasury-account verification (7d9b4836). Verified directly by controller (small, low-risk, no separate reviewer dispatch). |
 | 18 | **COMPLETE** | `SettlementService.reverse_settlement` — type-distinguished (`correction`/`processor_reversal`), fee-reversibility table, positive `FundConsumption` sign (independently hand-traced against two concrete scenarios and confirmed correct), the double-counting fix (`outstanding_clearing_balance` formalized with zero special-case term), new `tre_0013` migration (`reversal_out`/`reversal_in` kinds, correctly added to `_SIGN`). 12 tests including a direct proof the persisted sign is positive and a direct numeric proof the double-counting defect can't recur (deba1c17). **Verified entirely directly by the controller — no reviewer agent dispatched**, per the new one-task-at-a-time-no-agents instruction: full code read, independent hand-trace of the signed equation against real numbers, and an independent full test-suite re-run (174/174, matching the implementer's claim exactly). |
 | 19 | **COMPLETE** | Settlement API — `POST /settlements` (`treasury.confirm`), `POST /settlements/{id}/reverse` (`treasury.reverse`), `GET /settlements` (`treasury.read`); thin wrappers over Tasks 15/18, new `SettlementService.list_settlements`. Added `except ValueError` → 422 and `SettlementFullyConsumedError` → 409 mappings (no global `ValueError` handler exists — confirmed by reading `app/main.py` directly; an uncaught one would have been a raw 500). Fixed a second stale-doc gap in `docs/technical/treasury/permissions.md` (a Task-10-era guessed endpoint path that turned out wrong once Task 19 actually built it). 8 new HTTP tests (0b11b017). **Implemented, tested, and verified entirely directly by the controller — the first F6 task with no agent dispatch at all**, per the explicit no-more-agents instruction. Full regression: 177 passed (169+8), 5 deselected, zero regressions; ruff clean. |
-| 20–51 | not started | |
+| 20 | **COMPLETE** | Structural regression guard — new `test_settlement_no_expenses_import.py`, AST-parses `settlement.py`/`posting.py` for any `app.modules.expenses` import, passed clean on the first run (no production code changed, Tasks 15/18's zero-cross-module-call property already held). Found and fixed two real catalog-drift gaps while documenting (`treasury.fee_reversed` missing as a detected publisher — confirmed by running the real `generate_catalogs.py` via `uv run` from the host, discovering a genuine scanner limitation: a ternary picking between two `EventType` constants in one `publish()` call makes the second one permanently invisible to the grep-based scanner). Full regression: 179 passed (177+2), zero regressions. **Implemented entirely directly by the controller — no agent dispatch.** Commit `f3fb61ec` on `main`. |
+|  | **Process incident (fully resolved, zero data loss)** | This commit was first made while a different concurrent session's `git checkout` on this shared working tree had silently switched the branch to `feat/patient-arrival-v1-checkin-notify` (between Task 19 and Task 20) — caught immediately by reading `git commit`'s own echoed branch name, fixed via `git cherry-pick` onto `main` (confirmed byte-identical by diffing each commit against its own parent) plus `git branch -f` to restore the other session's branch pointer without ever checking it out. **Lesson, now standing practice**: check `git branch --show-current` immediately before every commit in this shared sandbox. |
+| 21–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -134,18 +136,23 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-19 complete. Proceed to Task 20: structural regression guard — new
-`backend/tests/modules/treasury/test_settlement_no_expenses_import.py` with two tests
-(`test_settlement_module_never_imports_expenses`, `test_posting_module_never_imports_expenses`)
-that grep/AST-parse `treasury/settlement.py` and `treasury/posting.py` for any import of
-`app.modules.expenses` and fail if one is found — same convention as this codebase's other
-structural guards (e.g. billing's off-books-boundary tool test). This should pass clean on the
-first run (Tasks 15/18 already keep this property true; the task's own job is to make it
-*permanent*, not to fix anything) — if it doesn't pass clean, that's a real, unexpected regression
-worth investigating carefully before just making the test pass. Also: add the three fee events
-(`TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED`) to `treasury/CLAUDE.md`'s "Events published"
-table if they aren't already listed there (check first — Task 18's own documentation pass may have
-already added this).
+Tasks 0-20 complete. Proceed to Task 21: expense migrations — currency/method/payment_status/
+source_ref, precision, corrections (posting *reference*, not account — `expenses` structurally
+cannot know the account without violating the zero-`depends` architecture, per this file's own
+corrected-defects item 8). Then Task 22 (expense lifecycle service: mark-paid, correct, paid↔unpaid
+via reversal reuse, delete) and Task 23 (treasury subscribes to expense **and** fee events, now
+that both sides exist — this is where `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` finally get
+a real subscriber turning them into reportable `Expense` rows). Read the plan file's own Task 21
+brief text in full before writing any code (`task-brief` script) — this is a new module
+(`expenses`, currently schema-less/service-less, `auto_install=False`) rather than an extension of
+`treasury`, so check its current empty/near-empty state directly first, don't assume anything
+about it from treasury's own conventions.
+
+**Before touching anything else in this shared sandbox**: run `git branch --show-current` and
+confirm it says `main` — Task 20 landed on the wrong branch once already (a concurrent session's
+own `git checkout` on this shared working tree silently switched it), caught only by reading
+`git commit`'s own echoed branch name after the fact. Check the branch explicitly before every
+future commit, not just when something looks wrong.
 
 **Process rule, effective 2026-12-24 (explicit user instruction, superseding the one below it)**:
 **no more agent dispatches at all.** Every task from Task 19 onward is implemented, verified, and
