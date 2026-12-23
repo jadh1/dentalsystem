@@ -110,8 +110,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `patient.restored` | `EventType.PATIENT_RESTORED` | `patients` | `media` |
 | `patient.updated` | `EventType.PATIENT_UPDATED` | `patients` | — |
 | `payment.allocated` | `EventType.PAYMENT_ALLOCATED` | `payments` | `activity_journal`, `billing` |
-| `payment.recorded` | `EventType.PAYMENT_RECORDED` | `payments` | `notifications` |
-| `payment.refunded` | `EventType.PAYMENT_REFUNDED` | `payments` | `activity_journal`, `billing` |
+| `payment.recorded` | `EventType.PAYMENT_RECORDED` | `payments` | `notifications`, `treasury` |
+| `payment.refunded` | `EventType.PAYMENT_REFUNDED` | `payments` | `activity_journal`, `billing`, `treasury` |
 | `payment.voided` | `EventType.PAYMENT_VOIDED` | — | — |
 | `payroll.period.status_changed` | `EventType.PAYROLL_PERIOD_STATUS_CHANGED` | `payroll` | — |
 | `payroll.profile.updated` | `EventType.PAYROLL_PROFILE_UPDATED` | `payroll` | — |
@@ -132,7 +132,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `tenant.resolved` | `EventType.TENANT_RESOLVED` | — | — |
 | `treasury.corrected` | `EventType.TREASURY_CORRECTED` | `treasury` | `activity_journal` |
 | `treasury.fee_adjusted` | `EventType.TREASURY_FEE_ADJUSTED` | — | — |
-| `treasury.fee_recorded` | `EventType.TREASURY_FEE_RECORDED` | — | — |
+| `treasury.fee_recorded` | `EventType.TREASURY_FEE_RECORDED` | `treasury` | — |
 | `treasury.fee_reversed` | `EventType.TREASURY_FEE_REVERSED` | — | — |
 | `treasury.transferred` | `EventType.TREASURY_TRANSFERRED` | `treasury` | `activity_journal` |
 | `treatment.completed` | `EventType.TREATMENT_COMPLETED` | — | — |
@@ -966,6 +966,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
   - `payments` — `backend/app/modules/payments/workflow.py`
 - **Subscribers:**
   - `notifications`
+  - `treasury`
 
 ### `payment.refunded`
 
@@ -975,6 +976,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Subscribers:**
   - `activity_journal`
   - `billing`
+  - `treasury`
 
 ### `payment.voided`
 
@@ -1125,7 +1127,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 ### `treasury.fee_recorded`
 
 - **Constant:** `EventType.TREASURY_FEE_RECORDED`
-- **Publishers:** _none in tree — declared but unused_
+- **Publishers:**
+  - `treasury` — `backend/app/modules/treasury/settlement.py`
 - **Subscribers:** —
 
 ### `treasury.fee_reversed`

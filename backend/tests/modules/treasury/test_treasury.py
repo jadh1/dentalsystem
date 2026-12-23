@@ -1775,7 +1775,7 @@ async def test_require_permission_treasury_confirm_rejects_write_only(
 ):
     """A user with only treasury.write should not access treasury.confirm endpoints."""
     from app.core.auth.models import ClinicMembership, User
-    from app.core.auth.service import create_access_token, hash_password
+    from app.core.auth.service import hash_password
 
     # Create a user with only treasury.write permission
     user = User(
