@@ -106,6 +106,56 @@ export const FAMILIES = {
       'Requires `vitest` 5.x (needs a `@nuxt/kit` version this pin cannot provide) — '
       + 'blocked on lifting the `nuxt@4.4.2` pin. See ADR 0054.'
   },
+  'domutils-dos-functions': {
+    // Same shared 2027-03-13 date as every other family in this registry
+    // (ADR 0054's own "Review date:" line, enforced by the anti-drift
+    // guard in npm-audit-exceptions-data.test.ts) — added to this
+    // registry 2026-12-23, after ADR 0054's original authorization, but
+    // per that ADR's own established pattern ("Addition: X" sections for
+    // @vitest/coverage-v8 and GHSA-7356-3q55-jvxm), a later addition does
+    // not get its own independent clock; it joins the existing one.
+    reviewDate: '2027-03-13',
+    justification:
+      'Six DoS advisories in domutils (all fixed together in domutils v4.1.0, released '
+      + '2026-12-03), every one reached through the identical chain: nuxt@4.4.2 -> '
+      + '@nuxt/vite-builder -> cssnano -> cssnano-preset-default -> postcss-svgo -> '
+      + 'svgo@4.0.1 -> css-select@5.2.2 -> domutils@3.2.2, Vite\'s CSS-minification pass '
+      + 'over this repo\'s own authored CSS/SVG assets at `vite build` time — never user-'
+      + 'submitted or externally sourced markup: GHSA-42h4-gpjh-8xhf (removeSubsets(), '
+      + 'call-stack overflow on an array of untrusted root nodes), GHSA-qx47-vpjg-465w '
+      + '(find()/findAll() — the traversal primitives css-select\'s own selector matching '
+      + 'is built on — quadratic time on deep nesting), GHSA-f3vc-4w2g-4762 (getText()/'
+      + 'textContent()/innerText(), call-stack overflow on deep nesting), '
+      + 'GHSA-5pwf-qwq7-cwxj (findOne()/existsOne()/getElementById(), same call-stack '
+      + 'overflow class), GHSA-pvqx-4ghw-x6gp (compareDocumentPosition()/uniqueSort(), '
+      + 'quadratic time on deep nesting), GHSA-67qx-9g9r-35qr (getFeed(), exponential '
+      + 'media-object multiplication on nested RSS/Atom feed items — this app has no '
+      + 'RSS/Atom feed-parsing feature at all, making this one even less reachable than '
+      + 'the other five). Every one of the six requires untrusted, attacker-shaped HTML/'
+      + 'XML/feed input as its precondition. Confirmed by direct grep: no application code '
+      + 'under frontend/app or frontend/server imports svgo/cssnano/postcss-svgo at all; '
+      + 'the backend has zero SVG-upload, SVG-processing, or feed-parsing endpoints. There '
+      + 'is no untrusted-input path into any of the six vulnerable functions in this '
+      + 'application, at build time or otherwise.',
+    riskAssessment:
+      'No reachable attack surface for any of the six: build-time-only (confirmed — this '
+      + 'chain runs exclusively during `vite build`\'s CSS-minification pass, never in the '
+      + 'deployed Nitro server or any request path), and the shared precondition (untrusted '
+      + 'HTML/XML/feed input) never occurs in this codebase\'s actual usage. Accepted as '
+      + 'temporary not because risk is negligible in the abstract, but because these were '
+      + 'newly-published advisories (2026-12-22, discovered during this review) without '
+      + 'yet a non-forced upgrade path.',
+    permanentRemediation:
+      'No non-forced upgrade exists today for any of the six: domutils@4.1.0+ fixes all '
+      + 'of them in one release, but css-select@5.2.2 (svgo\'s own dependency) only '
+      + 'accepts domutils@^3.2.2; css-select@7.0.0 does depend on the fixed '
+      + 'domutils@^4.0.2 but is ESM-only (breaking change, Node >=20.19.0); svgo@latest '
+      + '(4.1.0) still depends on css-select@^6.0.0, which itself still depends on the '
+      + 'unfixed domutils@^3.2.2. Resolves automatically once EITHER svgo bumps its own '
+      + 'css-select floor past the ESM break, OR a css-select@6.x patch backports the '
+      + 'domutils-4 fix, OR (same as every other family here) the nuxt@4.4.2 pin lifts '
+      + 'and brings a newer cssnano/postcss-svgo/svgo chain with it. See ADR 0054.'
+  },
   'nuxt-ui': {
     reviewDate: '2027-03-13',
     justification:
@@ -176,5 +226,12 @@ export const ADVISORIES = {
   'GHSA-5gmw-xhrv-c9v3': { family: 'vitest', title: 'Tinypool: Prototype Pollution gadget in worker options leads to Remote Code Execution', severity: 'critical', cwe: ['CWE-1321'], originPackage: 'tinypool', range: '<=2.1.0' },
   'GHSA-85c8-ppgw-ccpr': { family: 'vitest', title: 'Tinypool: Prototype Pollution Gadget to RCE in run() options', severity: 'critical', cwe: ['CWE-94', 'CWE-1321'], originPackage: 'tinypool', range: '<2.1.2' },
 
-  'GHSA-gj2h-2fpw-fhv9': { family: 'nuxt-ui', title: '@nuxt/ui: UAuthForm / UForm SSR markup omits method, leaking credentials via GET if submitted before hydration', severity: 'moderate', cwe: ['CWE-200', 'CWE-598'], originPackage: '@nuxt/ui', range: '<4.8.1' }
+  'GHSA-gj2h-2fpw-fhv9': { family: 'nuxt-ui', title: '@nuxt/ui: UAuthForm / UForm SSR markup omits method, leaking credentials via GET if submitted before hydration', severity: 'moderate', cwe: ['CWE-200', 'CWE-598'], originPackage: '@nuxt/ui', range: '<4.8.1' },
+
+  'GHSA-42h4-gpjh-8xhf': { family: 'domutils-dos-functions', title: 'domutils: removeSubsets() is vulnerable to a call-stack-overflow DoS on untrusted multi-root HTML/XML input', severity: 'high', cwe: ['CWE-674'], originPackage: 'domutils', range: '>=1.3.0 <4.1.0' },
+  'GHSA-qx47-vpjg-465w': { family: 'domutils-dos-functions', title: 'domutils: find()/findAll() take quadratic time on deeply nested untrusted documents', severity: 'medium', cwe: ['CWE-407', 'CWE-1333'], originPackage: 'domutils', range: '>=3.1.0 <4.1.0' },
+  'GHSA-f3vc-4w2g-4762': { family: 'domutils-dos-functions', title: 'domutils: getText()/textContent()/innerText() overflow the call stack on deeply nested untrusted documents', severity: 'medium', cwe: ['CWE-674'], originPackage: 'domutils', range: '>=1.1.0 <4.1.0' },
+  'GHSA-5pwf-qwq7-cwxj': { family: 'domutils-dos-functions', title: 'domutils: findOne()/existsOne()/getElementById() overflow the call stack on deeply nested untrusted documents', severity: 'medium', cwe: ['CWE-674'], originPackage: 'domutils', range: '>=1.0.0 <4.1.0' },
+  'GHSA-pvqx-4ghw-x6gp': { family: 'domutils-dos-functions', title: 'domutils: compareDocumentPosition()/uniqueSort() take quadratic time on deeply nested untrusted documents', severity: 'medium', cwe: ['CWE-407', 'CWE-1333'], originPackage: 'domutils', range: '>=1.5.0 <4.1.0' },
+  'GHSA-67qx-9g9r-35qr': { family: 'domutils-dos-functions', title: 'domutils: getFeed() multiplies media objects exponentially on nested RSS/Atom feed items', severity: 'high', cwe: ['CWE-400', 'CWE-1333'], originPackage: 'domutils', range: '>=2.8.0 <4.1.0' }
 }
