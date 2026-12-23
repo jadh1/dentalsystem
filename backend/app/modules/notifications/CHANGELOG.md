@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- fix(CI repair #203/#204/#384, database-migration-integrity item, 2026-12-23): the shared
+  dev database's `alembic_version` was stamped at `notif_0023`, one revision behind
+  `notif_0024` — whose own DDL (`email_suppressions.active`/`last_event_at`) had already been
+  physically applied to that database at some earlier point, by some mechanism that cannot be
+  forensically reconstructed from available logs. Every subsequent `alembic upgrade`/
+  `db upgrade` correctly tried to re-run `notif_0024` and hit a `DuplicateColumnError` on the
+  column that already existed, which blocked `notif_0025`/`notif_0026` behind it too (neither
+  had ever actually applied) — the root cause of the empty-templates-list/500 symptom Task #7's
+  `EmailTemplatesPage` `readonly()` verification hit earlier in this session. Verified,
+  column-by-column, that the live schema for `notif_0024`'s two added columns exactly matches
+  what that migration's own `upgrade()` produces (nullability, defaults) before repairing —
+  not a blind stamp. Repair: `alembic stamp notif_0024` (informed, not blind) followed by a
+  normal `db upgrade`, which cleanly applied the genuinely-pending `notif_0025`/`notif_0026`.
+  Took a `pg_dump` safety snapshot of the affected tables before touching anything. Re-ran the
+  original failing endpoint (`GET /notifications/templates?locale=en`) directly afterward —
+  real template data, no error. Completed the previously-blocked `EmailTemplatesPage`
+  `readonly()` live verification immediately after: zero Vue `readonly` warnings captured
+  (confirming the earlier static analysis), though getting there also surfaced and fixed two
+  unrelated test-script issues (a stale UI-copy assumption — the button reads "Customize" now,
+  not "Override" — and a genuine SSR/hydration-mismatch-driven permission-gate race on first
+  paint of that page, worked around with an explicit reload matching this suite's own
+  established pattern for the same race class).
+
+  **Regression prevention**: this exact class of drift (a persistent database's
+  `alembic_version` disagreeing with its own physical schema) can never be caught by the
+  existing `test_alembic_model_parity.py` — it always starts from an empty scratch database,
+  with no out-of-band state to drift from by construction. Added `python -m app.cli db
+  check-drift`, a new CLI subcommand that runs the identical `compare_metadata` comparison
+  against whatever `DATABASE_URL` actually points at (factored the shared comparison logic out
+  of the parity test into `app/core/utils/schema_drift.py` so the CLI command and that test can
+  never silently diverge on what counts as drift). Tests:
+  `tests/test_cli_db_check_drift.py` — deliberately reproduces the exact shape of this incident
+  (drop a column from an otherwise fully-migrated database) and confirms the command reports it
+  (exit 1) instead of passing silently; confirmed clean (exit 0) right after a real
+  `alembic upgrade heads` first, as the baseline claim.
+
 - fix(CI repair, #203/#204/#384): `NotificationGateway.cancel_scheduled`'s `SELECT … FOR
   UPDATE` had no `.execution_options(populate_existing=True)` — flagged by
   `tests/test_row_lock_populate_existing.py`'s repo-wide structural guard (the same #122-class

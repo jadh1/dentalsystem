@@ -81,6 +81,16 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     p_backup.set_defaults(func=_cmd_backup)
 
+    p_drift = db_sub.add_parser(
+        "check-drift",
+        help=(
+            "Compare the live schema DATABASE_URL points at against the ORM models — "
+            "catches a persistent database whose alembic_version is stamped behind "
+            "(or disagrees with) what its own columns/tables actually are"
+        ),
+    )
+    p_drift.set_defaults(func=_cmd_check_drift)
+
 
 def _cmd_upgrade(args: argparse.Namespace) -> int:
     modules = register_discovered()
@@ -110,6 +120,71 @@ def _cmd_upgrade(args: argparse.Namespace) -> int:
         command.upgrade(cfg, target)
     print(f"db upgrade: applied {len(targets)} target(s)")
     return 0
+
+
+def _cmd_check_drift(args: argparse.Namespace) -> int:
+    """Exit 0 if the live schema at DATABASE_URL matches the models,
+    non-zero (with the real diff printed) otherwise.
+
+    Deliberately reuses app.core.utils.schema_drift — the exact same
+    comparison tests/test_alembic_model_parity.py runs against a fresh
+    scratch database — so this and that test can never silently diverge
+    on what counts as drift. The difference is only which database:
+    that test always starts empty; this command runs against whatever
+    persistent database is actually configured, which is the only way
+    to catch the class of drift found during the CI repair #203/#204/
+    #384 database-migration-integrity investigation (notifications'
+    notif_0024: a migration's DDL had been applied to the shared dev
+    database without its own alembic_version stamp ever committing, so
+    every later upgrade attempt failed with a cryptic
+    DuplicateColumnError instead of a clear diagnosis).
+    """
+    return asyncio.run(_check_drift_async())
+
+
+async def _check_drift_async() -> int:
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.core.utils.schema_drift import app_tables, column_level_drift, compare_live_connection
+
+    # register_discovered() (same call _cmd_upgrade already makes) is what
+    # actually maps every module's models onto Base.registry in a bare CLI
+    # process — a plain `importlib.import_module(".models")` loop alone
+    # leaves most modules unmapped here (confirmed directly: without this,
+    # compare_metadata reported ~20 real, legitimate tables as "remove_table"
+    # simply because nothing had registered them yet). The test-suite
+    # equivalent of this check never needed it explicitly because
+    # conftest.py's own session-wide imports + register_discovered() call
+    # already ran before any test function executes.
+    register_discovered()
+
+    engine = create_async_engine(settings.DATABASE_URL)
+    try:
+        async with engine.connect() as conn:
+            diffs = await compare_live_connection(conn)
+    finally:
+        await engine.dispose()
+
+    owned_tables = app_tables()
+    drift = column_level_drift(diffs, owned_tables)
+    if not drift:
+        print("db check-drift: schema matches the models, no drift found")
+        return 0
+
+    print("db check-drift: the live schema disagrees with the models:")
+    for entry in drift:
+        print(f"  entry: {entry}")
+    print()
+    print(
+        "If this is a column/table a migration genuinely never created, add the "
+        "missing migration. If the column already exists physically but "
+        "alembic_version is stamped behind the revision that creates it (verify the "
+        "shape matches that migration's own op.add_column/create_table exactly before "
+        "trusting this), the safe repair is `alembic stamp <that revision>` followed "
+        "by a normal `db upgrade` — never a blind stamp to heads, and never on a "
+        "production database without the same column-by-column verification done here."
+    )
+    return 1
 
 
 async def _load_states() -> dict[str, str]:

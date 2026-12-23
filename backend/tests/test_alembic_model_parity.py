@@ -35,33 +35,27 @@ check into six unrelated failures (measured — it did).
 from __future__ import annotations
 
 import asyncio
-import importlib
 import os
-import pkgutil
 import subprocess
 from pathlib import Path
 
 import asyncpg
 import pytest
-from alembic.autogenerate import compare_metadata
-from alembic.migration import MigrationContext
 from sqlalchemy.ext.asyncio import create_async_engine
 
-import app.modules as modules_pkg
 from app.config import settings
-from app.database import Base
+from app.core.utils.schema_drift import (
+    app_tables as _app_tables,
+)
+from app.core.utils.schema_drift import (
+    column_level_drift,
+    compare_live_connection,
+)
 
 pytestmark = pytest.mark.alembic_roundtrip
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
-
-# Diff kinds that mean the migrations and the models disagree about the
-# shape of a row. Everything else autogenerate reports is index or
-# constraint spelling — see the module docstring.
-COLUMN_LEVEL = frozenset(
-    {"add_table", "remove_table", "add_column", "remove_column", "modify_type", "modify_nullable"}
-)
 
 
 def _sync_dsn() -> str:
@@ -95,100 +89,13 @@ async def _drop_scratch_db() -> None:
         await conn.close()
 
 
-def _app_tables() -> set[str]:
-    """Import every model and return the tables **the app** declares.
-
-    ``Base.metadata`` is global, so a test module that declares a fixture
-    model (``test_module_uninstall_data_roundtrip`` has
-    ``seed_demo_items``) adds a table no migration should create. Keeping
-    the comparison to tables owned by a class under ``app.`` is what makes
-    this test independent of what else the session imported.
-    """
-    modules = [importlib.import_module("app.core.auth.models")]
-    for name in sorted(mod.name for mod in pkgutil.iter_modules(modules_pkg.__path__)):
-        try:
-            modules.append(importlib.import_module(f"app.modules.{name}.models"))
-        except ModuleNotFoundError:
-            continue
-
-    owned: set[str] = set()
-    for mapper in Base.registry.mappers:
-        cls = mapper.class_
-        if cls.__module__.startswith("app."):
-            owned.add(cls.__table__.name)
-    return owned
-
-
 async def _compare(url: str) -> list:
     engine = create_async_engine(url)
     try:
         async with engine.connect() as conn:
-            return await conn.run_sync(
-                lambda sync_conn: compare_metadata(
-                    MigrationContext.configure(sync_conn), Base.metadata
-                )
-            )
+            return await compare_live_connection(conn)
     finally:
         await engine.dispose()
-
-
-def _table_of(entry: object) -> str | None:
-    """Table name an entry is about, whatever shape alembic reported it in."""
-    if isinstance(entry, list):
-        return _table_of(entry[0]) if entry else None
-    if not isinstance(entry, tuple) or not entry:
-        return None
-    for item in entry[1:]:
-        if isinstance(item, str):
-            return item
-        name = getattr(item, "name", None)
-        table = getattr(item, "table", None)
-        if table is not None:
-            return getattr(table, "name", None)
-        if isinstance(name, str):
-            return name
-    return None
-
-
-def _kind(entry: object) -> str:
-    """Diff entries are either a tuple or a list of tuples (per-column)."""
-    if isinstance(entry, list):
-        return _kind(entry[0]) if entry else "empty"
-    if isinstance(entry, tuple) and entry and isinstance(entry[0], str):
-        return entry[0]
-    return "unknown"
-
-
-# Deliberate, documented model/schema disagreements -- not drift to fix.
-# Each entry here is a (kind, table, column) triple with its own reason;
-# this is NOT a general-purpose exemption list (see the module docstring's
-# "every entry is a real finding" rule) -- every addition must be a case
-# where the *model* is intentionally looser than the database, never the
-# reverse, and the reason must be independently verifiable in the model's
-# own source comment, not just asserted here.
-ALLOWED: frozenset[tuple[str, str, str]] = frozenset(
-    {
-        # core/auth/models.py: Clinic.organization_id is Mapped[UUID | None]
-        # on purpose -- real application code (core/auth/router.py:setup())
-        # always creates the Organization first and links it in the same
-        # flow, so the column is correctly NOT NULL at the database (set by
-        # migration 0011's backfill). The ORM-level nullable=True exists
-        # only so the ~110 test files across this suite that construct
-        # Clinic(...) directly (bypassing setup()) don't all need updating
-        # to also create and pass an Organization -- a real, worthwhile
-        # follow-up, but out of scope for a Phase 1 regression-closure fix.
-        ("modify_nullable", "clinics", "organization_id"),
-    }
-)
-
-
-def _is_allowed(entry: object) -> bool:
-    if isinstance(entry, list):
-        return bool(entry) and all(_is_allowed(e) for e in entry)
-    if not isinstance(entry, tuple) or len(entry) < 4:
-        return False
-    kind, _schema, table, column = entry[0], entry[1], entry[2], entry[3]
-    return (kind, table, column) in ALLOWED
 
 
 def test_migrated_schema_matches_the_models() -> None:
@@ -206,8 +113,8 @@ def test_migrated_schema_matches_the_models() -> None:
             env={**os.environ, "DATABASE_URL": scratch_url},
         )
 
-        app_tables = _app_tables()
-        assert len(app_tables) > 150, f"model metadata looks wrong: {len(app_tables)} tables"
+        owned_tables = _app_tables()
+        assert len(owned_tables) > 150, f"model metadata looks wrong: {len(owned_tables)} tables"
 
         # No synchronous driver is installed (asyncpg only), and
         # ``compare_metadata`` wants a sync connection — so run it inside
@@ -217,17 +124,11 @@ def test_migrated_schema_matches_the_models() -> None:
     finally:
         asyncio.run(_drop_scratch_db())
 
-    drift = [
-        entry
-        for entry in diffs
-        if _kind(entry) in COLUMN_LEVEL
-        and _table_of(entry) in app_tables
-        and not _is_allowed(entry)
-    ]
+    drift = column_level_drift(diffs, owned_tables)
     assert not drift, "\n".join(
         [
             "`alembic upgrade heads` does not produce the schema the models declare:",
-            *(f"  {_kind(entry)}: {entry}" for entry in drift),
+            *(f"  entry: {entry}" for entry in drift),
             "",
             "Add the migration the model is missing (or fix the model). "
             "Index and constraint spelling is out of scope here — see the "
