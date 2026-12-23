@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 9): new `routing.py` —
+  `AccountRoutingService`-equivalent module (`list_eligible_accounts`,
+  `resolve_account`, `_create_default_account`), the first service-layer
+  code of this program's F6 phase (every prior F6 task was schema-only).
+  `METHOD_TO_KIND` is the complete `payments.PAYMENT_METHODS` → `kind`
+  routing table, documented per-method in the module's own docstring:
+  `cash`→`cash`; `card`→`card_clearing` (a card payment is pending-
+  settlement money, not straight-to-bank, until a later settlement task
+  confirms the payout); `bank_transfer`/`direct_debit`→`bank` but not
+  directly reachable through this table today — both route through the
+  staged-collection mechanism a later F6 task builds, and this is only
+  what they resolve to *once confirmed*; `insurance`/`upi`/
+  `netbanking`→`bank`, confirmed immediately but only when recording an
+  actual, verified receipt (explicitly not a claims-tracking feature —
+  this system has none); `other`→`bank`, confirmed immediately, with its
+  risk profile stated plainly as unknowable rather than silently
+  defaulted. `resolve_account` honors an explicit `override_account_id`
+  only from an authorized caller (`caller_can_override=True`), and even
+  then only for an active account in the same clinic matching both
+  `kind` and `currency` — any mismatch raises `ValueError`, never a
+  silent fallback. Without an override: one eligible account is used
+  as-is; zero triggers just-in-time default creation; more than one
+  requires exactly one to be flagged `is_default` (anything else is a
+  defended-against data-integrity state, also `ValueError`).
+  `_create_default_account` takes a deterministic Postgres advisory
+  transaction lock (`func.hashtextextended(f"{clinic_id}:{kind}:
+  {currency}", 0)` — the same idiom as `core/utils/currency.py`'s
+  `lock_organization_currency_change`, never Python's built-in `hash()`,
+  which is per-process-salted) *before* re-checking eligibility, closing
+  the race where two concurrent callers both see zero eligible accounts
+  and both try to create one. Tests: `tests/modules/treasury/
+  test_routing.py` (10 cases) — all eight `resolve_account`/override
+  scenarios, the method-routing-table structural check (every
+  `PAYMENT_METHODS` value has an explicit `METHOD_TO_KIND` entry), and a
+  **real two-connection** concurrency proof
+  (`test_concurrent_default_creation_yields_exactly_one_account`, same
+  shape as `tests/test_budget_number_lock.py`: a session's write is left
+  uncommitted so the second session's call genuinely blocks on the held
+  advisory lock rather than merely racing it). Verified the concurrency
+  test actually depends on the lock, not just that it passes: commented
+  out the `pg_advisory_xact_lock` call and re-ran — both sessions
+  inserted a duplicate `"Default cash (USD)"` account, confirming the
+  test catches the regression; restored the lock and confirmed the test
+  passes again. Full module regression (excluding `alembic_roundtrip`):
+  70/70 passed, zero regressions.
+
 - feat(financial architecture program, F6), migration `tre_0009`: `TreasuryEntry` gains three
   nullable columns so a cross-currency transfer's two legs (`transfer_out`/`transfer_in`) can
   each record the *other* currency's own rate/amount on themselves — `fx_rate` (`Numeric(18, 6)`,

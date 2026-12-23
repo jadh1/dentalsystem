@@ -164,6 +164,46 @@ A violation surfaces to SQLAlchemy as a plain `sqlalchemy.exc.DBAPIError` wrappi
 raises), so a test or service distinguishing the two must match on the message text
 (`over-consumption`, `over-restoration`, `not consumable`, `does not match`).
 
+## Account routing (`routing.py`, financial architecture program F6, Task 9)
+
+The first service-layer code of this program's F6 phase (every prior F6 task was schema-only).
+`METHOD_TO_KIND: dict[str, str]` is the complete, explicit routing table from a
+`payments.PAYMENT_METHODS` value to a `TreasuryAccount.kind` — see the module's own docstring for
+the full per-method reasoning: `cash`→`cash`; `card`→`card_clearing` (pending-settlement money,
+not straight-to-bank, until a later settlement task confirms the payout); `bank_transfer`/
+`direct_debit`→`bank` but not directly reachable through this table *today* — both route through
+a later F6 task's staged-collection mechanism first, and this is only what they resolve to once
+confirmed; `insurance`/`upi`/`netbanking`→`bank`, confirmed immediately but only when recording an
+actual, verified receipt (not a claims-tracking feature — this system has none); `other`→`bank`,
+confirmed immediately, with its risk profile stated plainly as unknowable rather than silently
+glossed over. This dict is a plain literal in `treasury`, never an import of `payments
+.PAYMENT_METHODS` itself — `treasury` stays `depends=[]` (see Dependencies below); only the test
+file imports `PAYMENT_METHODS` (test code, not scanned by the module-isolation guard) to assert
+every payment method has an explicit entry.
+
+`list_eligible_accounts(db, clinic_id, kind, currency)` — active accounts matching all three.
+
+`resolve_account(db, clinic_id, kind, currency, override_account_id=None,
+caller_can_override=False)` — the entry point. An explicit `override_account_id` is honored only
+from an authorized caller, and even then only for an active account in the same clinic matching
+both `kind` and `currency` — any mismatch raises `ValueError`, never a silent fallback to
+automatic routing. Without an override: exactly one eligible account is returned as-is; zero
+triggers just-in-time default creation via `_create_default_account`; more than one requires
+exactly one to be flagged `is_default` (anything else is a defended-against data-integrity state,
+also `ValueError` — not expected to occur given the partial unique index documented above).
+
+`_create_default_account` takes a deterministic Postgres advisory transaction lock —
+`func.pg_advisory_xact_lock(func.hashtextextended(f"{clinic_id}:{kind}:{currency}", 0))`, the
+same idiom as `core/utils/currency.py`'s `lock_organization_currency_change` (never Python's
+built-in `hash()`, which is per-process-salted and does not agree across connections) — *before*
+re-checking eligibility, so two concurrent callers that both observe zero eligible accounts can
+never create two competing defaults; the loser's re-check (after the winner commits) finds the
+account the winner just created and returns it instead. Proven with a real two-connection test,
+not just asserted: `tests/modules/treasury/test_routing.py::
+test_concurrent_default_creation_yields_exactly_one_account` (same shape as
+`tests/test_budget_number_lock.py`), and confirmed to actually depend on the lock by temporarily
+removing it and observing both sessions insert a duplicate default account.
+
 ## Dependencies
 
 None (core only). Payment/expense auto-posting explicitly Later.
