@@ -20,9 +20,25 @@ import { test, expect } from './_fixtures'
  */
 
 const PAGE_PATH = '/settings/integrations/whatsapp-kapso'
-const CONNECTION_URL = '**/api/v1/whatsapp_kapso/connection'
-const ONBOARD_URL = '**/api/v1/whatsapp_kapso/onboard'
-const DISCONNECT_URL = '**/api/v1/whatsapp_kapso/onboard/disconnect'
+
+// Root cause of every prior interception failure (confirmed via two real
+// CI runs' network traces, not assumed): Playwright string/glob patterns
+// passed to `route()` are fully anchored start-to-end. A bare
+// `'**/.../connection'` glob with no trailing wildcard only matches a URL
+// that ends EXACTLY at "connection" — the real request is
+// `.../connection?clinic_id=<uuid>`, so the trailing query string broke
+// the match every single time, independent of page- vs context-level
+// routing (both used this same broken pattern for the actual mock
+// registration). Regexes built with `.test()` and no `^`/`$` anchors on
+// the LEFT side (only an optional `$` after an optional query group)
+// match anywhere in the string regardless of a trailing query string —
+// used consistently below instead of bare glob strings for every mocked
+// endpoint, including the POST ones (unaffected by this exact bug today
+// since they carry no query string, but consistent/robust against ever
+// gaining one).
+const CONNECTION_URL = /\/api\/v1\/whatsapp_kapso\/connection(\?.*)?$/
+const ONBOARD_URL = /\/api\/v1\/whatsapp_kapso\/onboard$/
+const DISCONNECT_URL = /\/api\/v1\/whatsapp_kapso\/onboard\/disconnect$/
 
 function connectionFixture(overrides: Record<string, unknown> = {}) {
   return {
