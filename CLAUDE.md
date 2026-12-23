@@ -1653,3 +1653,5 @@ above:
 - TypeScript: strict mode, ESLint.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`).
 - No over-engineering. No tech debt. Refactor when it pays off, not preemptively.
+
+# ruleset verification, will remove next line immediately
