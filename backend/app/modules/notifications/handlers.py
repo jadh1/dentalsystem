@@ -1097,23 +1097,47 @@ class NotificationHandlers:
             logger.error(f"Error handling prescription.issued: {e}", exc_info=True)
 
     @staticmethod
-    async def on_payment_recorded(data: dict[str, Any]) -> None:
+    async def on_payment_recorded(data: dict[str, Any], *, db: AsyncSession) -> None:
         """Handle payment.recorded event (B34).
 
-        Own-session **by deliberate choice**, not because it has to be:
-        ``payments/workflow.py`` now publishes this event with ``db=db``
-        (F6 Task 14 — treasury's own transactional subscriber needs the
-        publisher's session to post its matching ``TreasuryEntry`` in
-        the same transaction), so a transactional handler is possible
-        here too. This handler still declares no ``db`` parameter on
-        purpose: a notification send shouldn't hold open the payment's
-        own transaction, and its own failure (an SMTP hiccup, a
-        suppression-list lookup) must never roll back a payment that
-        otherwise succeeded. See ``app/modules/treasury/events.py``'s
-        ``on_payment_recorded`` for the transactional counterpart this
-        same event now also reaches.
+        Transactional (ADR 0019), closed 2026-12-23 (second instance of
+        the B34-TX bug class — see ``on_treatment_plan_treatment_completed``
+        above for the first, GitHub #29/DF-28). Previously own-session,
+        and documented as a *deliberate* choice — that reasoning was
+        wrong. ``payments/workflow.py``'s ``record_payment`` dispatches
+        subscribers to ``PAYMENT_RECORDED`` in registration order, and
+        this module is mounted (hence registered) before ``treasury``.
+        With the old own-session shape: this handler ran first, queued
+        a "payment received" notification on its OWN independent
+        connection, and committed it immediately and irreversibly;
+        ``treasury.events.on_payment_recorded`` then ran second, on the
+        publisher's own session — and since it's transactional
+        (declares ``db``, raises rather than swallows per
+        ``posting.py``'s own module docstring), a posting failure (an
+        unmapped method, a routing failure, a genuine idempotency
+        conflict) propagated out through ``record_payment``, rolling
+        back the *entire* payment, ``Payment`` row included. Net result:
+        the payment never existed, but a "you paid $X" notification had
+        already been durably committed and queued for real delivery —
+        a false payment confirmation for a payment that doesn't exist.
+
+        Fixed the same way ``on_treatment_plan_treatment_completed`` was:
+        this handler now declares ``db`` and runs inside the publisher's
+        own session via ``begin_nested()`` (a SAVEPOINT), same shape as
+        the sibling ``on_credit_note_issued`` below — no independent
+        ``db.commit()`` call anywhere in this function. The notification's
+        fate is now tied to whatever the publisher's own outer transaction
+        ultimately does: if the payment commits, the savepoint's work
+        commits with it; if anything downstream (treasury included)
+        rolls the outer transaction back, this queued notification rolls
+        back too, since it was never independently committed. A
+        notification-side failure (a bad address, a suppression hit, a
+        receipt-PDF render error) still can't block the payment itself —
+        the outer ``try/except Exception: logger.error(...)`` below is
+        unchanged and still swallows everything raised inside this
+        handler before it could ever reach ``event_bus.publish``'s own
+        re-raise path.
         """
-        from app.database import async_session_maker
         from app.modules.notifications.gateway import NotificationGateway
         from app.modules.patients.models import Patient
 
@@ -1126,7 +1150,7 @@ class NotificationHandlers:
             return
 
         try:
-            async with async_session_maker() as db:
+            async with db.begin_nested():
                 result = await db.execute(
                     select(Patient).where(Patient.clinic_id == clinic_id, Patient.id == patient_id)
                 )
@@ -1190,15 +1214,14 @@ class NotificationHandlers:
                     context=context,
                     patient_id=patient.id,
                     triggered_by_event="payment.recorded",
-                    # E4: own-session — a double-submitted "record payment"
-                    # request publishes this event twice for one real
-                    # payment; dedup on the payment's own id (unique by
+                    # E4: a double-submitted "record payment" request
+                    # publishes this event twice for one real payment;
+                    # dedup on the payment's own id (unique by
                     # construction, one notification per payment ever).
                     dedup_key=f"payment_recorded:{payment_id}",
                 )
-                await db.commit()
 
-        except Exception as e:  # noqa: BLE001 — own-session, never raise
+        except Exception as e:
             logger.error(f"Error handling payment.recorded: {e}", exc_info=True)
 
     @staticmethod

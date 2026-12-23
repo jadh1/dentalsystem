@@ -17,19 +17,24 @@
 
   **Prerequisite fix, found during this task's own investigation, not in the task brief**:
   `payments/workflow.py`'s `record_payment` published `EventType.PAYMENT_RECORDED` with no `db=`
-  at all (`app/modules/payments/workflow.py:336-348`, before this fix) — unlike its own
+  at all (`app/modules/payments/workflow.py:336-357`, before this fix) — unlike its own
   `PAYMENT_REFUNDED` publish call a few hundred lines later (`:600-613`), which already passed
   `db=db`. `EventBus.publish` (`app/core/events/bus.py`) raises `RuntimeError` immediately, for
   *every* event of that type system-wide, the instant any subscriber to an event declares a `db`
   parameter while the publisher offers none — so treasury's new transactional handler could not
   be registered against `PAYMENT_RECORDED` until this was fixed first. Confirmed via
   `grep -rn "PAYMENT_RECORDED" app/modules/*/` that `notifications.on_payment_recorded` was the
-  *only* existing subscriber before this change, and that it declares no `db` parameter (own-
-  session, by design — see its own corrected docstring in `notifications/handlers.py`), so adding
-  `db=db` to the publish call is purely additive: `_wants_db` inspects each handler's own
-  signature, so the notifications handler is still invoked exactly as before (`handler(data)`,
-  no `db` kwarg). See `payments/CHANGELOG.md` and `notifications/CHANGELOG.md` for the
-  corresponding entries in those modules.
+  *only* existing subscriber before this change, and that it declared no `db` parameter (own-
+  session, by design at the time — see its own corrected docstring in `notifications/handlers.py`),
+  so adding `db=db` to the publish call was purely additive at the time: `_wants_db` inspects each
+  handler's own signature, so the notifications handler kept being invoked exactly as before
+  (`handler(data)`, no `db` kwarg). **Stale as of 2026-12-23**: registering `treasury` as a second,
+  transactional (raise-not-swallow) subscriber to the same event, running *after* notifications'
+  own own-session subscriber, is exactly what turned out to make that own-session shape unsafe —
+  see `notifications/handlers.py`'s `on_payment_recorded` docstring and `notifications/CLAUDE.md`
+  for the fix (converted to `begin_nested()` on the publisher's own session; no treasury-side code
+  changed). See `payments/CHANGELOG.md` and `notifications/CHANGELOG.md` for the corresponding
+  entries in those modules.
 
   **Tests** (`tests/modules/treasury/test_events.py`, new file, 5 tests) — deliberately go
   through the real `payments.workflow.record_payment`/`refund_payment` and the real,

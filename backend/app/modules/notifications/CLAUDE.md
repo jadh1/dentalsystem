@@ -91,16 +91,34 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   `assignee_id` / the lab order's `created_by`, resolved to a `User`),
   sent via `to_address` + `force_send=True` + `channels=["email"]`, same
   shape as `copilot_morning_digest` below — `patient_id` stays `None` so
-  the patient consent path never runs. `payment.recorded` is
-  **own-session** (its publisher does not pass `db=`); the other five
-  — including `treatment_plan.treatment_completed`, converted
-  2026-12-20 (GitHub #29, DF-28 · B34-TX) — are transactional
-  (ADR 0019). `on_treatment_plan_treatment_completed` runs inside the
-  publisher's session via `begin_nested()` (same shape as
-  `on_credit_note_issued`): the prior own-session version could commit
-  a "treatment completed" notification that durably survived a later
-  rollback of the actual clinical completion in the same request — see
-  that handler's own docstring and `tests/modules/notifications/
+  the patient consent path never runs. All six of these events are now
+  transactional (ADR 0019) — **`payment.recorded`'s publisher
+  (`payments/workflow.py:336-357`) does pass `db=db`**, since F6 Task
+  14 (that was *required* for `treasury`'s own new transactional
+  subscriber to the same event, not optional — `EventBus.publish`
+  raises `RuntimeError` for every delivery of an event the instant any
+  one subscriber declares `db` while the publisher offers none).
+  `on_payment_recorded` itself was still own-session for a while after
+  that — closed 2026-12-23 as the **second** B34-TX-class fix (GitHub
+  #29's sibling): this module is mounted, and so registered as a
+  subscriber, before `treasury`, so the old own-session version queued
+  and durably committed a "payment received" notification on its own
+  independent connection *before* `treasury.events.on_payment_recorded`
+  ran on the publisher's own session — a posting failure there then
+  rolled back the whole payment, `Payment` row included, while the
+  already-committed notification survived regardless. Converted to the
+  same `begin_nested()` shape as `on_credit_note_issued`; see
+  `on_payment_recorded`'s own docstring in `handlers.py` for the full
+  writeup. `treatment_plan.treatment_completed` was the **first**
+  instance of this same bug class, converted 2026-12-20 (GitHub #29,
+  DF-28 · B34-TX) — the other four (`prescription.issued`,
+  `credit_note.issued`, `staff_task.created`, `lab_order.status_changed`)
+  were transactional from the start. `on_treatment_plan_treatment_completed`
+  runs inside the publisher's session via `begin_nested()` (same shape
+  as `on_credit_note_issued`): the prior own-session version could
+  commit a "treatment completed" notification that durably survived a
+  later rollback of the actual clinical completion in the same request
+  — see that handler's own docstring and `tests/modules/notifications/
   test_b34_handlers.py::test_treatment_plan_treatment_completed_
   notification_never_survives_a_rollback` for the full writeup and
   regression coverage. All three publishers of this event

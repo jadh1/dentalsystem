@@ -208,10 +208,10 @@ async def test_credit_note_issued_persists_and_delivers(
 async def test_payment_recorded_persists_and_delivers(
     db_session: AsyncSession, test_clinic: Clinic, tracking_email_adapter: _TrackingEmailAdapter
 ) -> None:
-    """Own-session handler (payments/workflow.py publishes with no
-    ``db=``) — the committed row is queried back through the test's own
-    session, same cross-session visibility already relied on by
-    ``test_e4_handler_dedup.py``."""
+    """Transactional handler (B34-TX, 2026-12-23): runs inside the
+    test's own ``db_session`` via ``begin_nested()``, so the row is
+    visible on the same session immediately — no separate connection
+    or commit involved, unlike before this fix."""
     patient = await _patient(db_session, test_clinic)
     await db_session.commit()
 
@@ -224,7 +224,8 @@ async def test_payment_recorded_persists_and_delivers(
             "currency": "EUR",
             "method": "card",
             "payment_date": "2026-11-29",
-        }
+        },
+        db=db_session,
     )
 
     msg = await _message_for(db_session, test_clinic.id, "payment_recorded")

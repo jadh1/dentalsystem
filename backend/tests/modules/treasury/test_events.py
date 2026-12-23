@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic, ClinicMembership
 from app.core.events import EventType, event_bus
+from app.modules.notifications.models import CommunicationMessage
 from app.modules.patients.models import Patient
 from app.modules.payments.models import Payment
 from app.modules.payments.workflow import record_payment, refund_payment
@@ -228,6 +229,75 @@ async def test_posting_failure_rolls_back_the_whole_payment(
             )
         ).scalar_one()
         assert treasury_count == 0
+
+
+@pytest.mark.asyncio
+async def test_posting_failure_rolls_back_the_whole_payment_including_the_notification(
+    test_clinic: Clinic, test_patient: Patient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second B34-TX-class fix (GitHub #29's sibling, 2026-12-23):
+    ``notifications.on_payment_recorded`` is registered to run BEFORE
+    ``treasury.events.on_payment_recorded`` (module-mount order — see
+    ``test_e4_handler_dedup.py``'s module docstring for the general
+    shape of this kind of ordering-dependent regression). Before the
+    fix, notifications queued and independently committed a "payment
+    received" message on its OWN connection, durably, before treasury's
+    transactional handler ever got a chance to fail — so the exact same
+    forced posting failure ``test_posting_failure_rolls_back_the_whole_
+    payment`` above exercises left a real, deliverable notification
+    behind for a payment that the rest of this same test proves never
+    existed. That sibling test only ever checked ``Payment``/
+    ``TreasuryEntry`` counts — never ``communication_messages`` — which
+    is exactly why this gap shipped unnoticed. ``test_patient`` (not a
+    locally-built one) is used deliberately: it already has both
+    ``email`` and ``phone`` set, so ``_has_contact`` passes and the
+    notification path is actually exercised rather than short-circuited.
+    """
+    from app.database import async_session_maker
+
+    async def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("simulated treasury posting failure")
+
+    monkeypatch.setattr("app.modules.treasury.events.post_payment_recorded", _boom)
+
+    async with async_session_maker() as db:
+        user_id = await _acting_user_id(db, test_clinic.id)
+        with pytest.raises(RuntimeError, match="simulated treasury posting failure"):
+            await record_payment(
+                db,
+                clinic_id=test_clinic.id,
+                currency="USD",
+                patient_id=test_patient.id,
+                amount=Decimal("65.00"),
+                method="cash",
+                payment_date=date.today(),
+                recorded_by=user_id,
+                allocations=[{"target_type": "on_account", "amount": "65.00"}],
+            )
+        await db.rollback()
+
+    async with async_session_maker() as verify_db:
+        payment_count = (
+            await verify_db.execute(
+                select(func.count()).select_from(Payment).where(Payment.clinic_id == test_clinic.id)
+            )
+        ).scalar_one()
+        assert payment_count == 0, "the Payment row must not survive a rolled-back posting failure"
+
+        message_count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(CommunicationMessage)
+                .where(
+                    CommunicationMessage.clinic_id == test_clinic.id,
+                    CommunicationMessage.template_key == "payment_recorded",
+                )
+            )
+        ).scalar_one()
+        assert message_count == 0, (
+            "a 'payment received' notification must not survive a rolled-back payment — "
+            "it must never have been independently committed in the first place"
+        )
 
 
 @pytest.mark.asyncio

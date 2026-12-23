@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- fix(2026-12-23, second B34-TX-class fix — GitHub #29's sibling): `on_payment_recorded` was
+  still genuinely own-session (opened its own `async_session_maker()` connection, called
+  `await db.commit()` directly) even after `payments/workflow.py`'s `record_payment` gained a
+  second, transactional subscriber to the same event (`treasury.events.on_payment_recorded`,
+  F6 Task 14, registered to run *after* this handler since module-mount order registers
+  `notifications` before `treasury`). That combination reproduced the exact bug class
+  `on_treatment_plan_treatment_completed` was fixed for (GitHub #29, DF-28): this handler ran
+  first, queued and durably committed a "payment received" notification on its own independent
+  connection; `treasury`'s handler then ran second, on the publisher's own session, and — being
+  transactional and raise-not-swallow — a posting failure there (unmapped method, routing
+  failure, idempotency conflict) propagated out through `record_payment` and rolled back the
+  *entire* payment transaction, `Payment` row included. The already-committed notification
+  survived regardless: a patient could receive a "you paid $X" confirmation for a payment that
+  never actually existed. Fixed by converting `on_payment_recorded` to the `on_credit_note_issued`
+  shape: it now declares `db: AsyncSession`, runs its real work inside `async with
+  db.begin_nested():` on the publisher's own session, and no longer calls `db.commit()` anywhere
+  — its fate is now tied to whatever the publisher's own outer transaction does. The outer
+  `try/except Exception: logger.error(...)` is unchanged, so a notification-side failure still
+  can't block the payment itself. Regression:
+  `tests/modules/treasury/test_events.py::test_posting_failure_rolls_back_the_whole_payment_
+  including_the_notification` — forces the same treasury-posting failure the existing
+  `test_posting_failure_rolls_back_the_whole_payment` test does, and additionally asserts zero
+  `CommunicationMessage` rows exist afterward (the existing test only ever checked `Payment`/
+  `TreasuryEntry` counts, which is why this gap shipped unnoticed). Updated every direct-call
+  test site that invoked `on_payment_recorded` without `db=` (`test_b34_handlers.py`,
+  `test_b34_handler_delivery.py`, `test_gap01_payment_receipt.py`, `test_e4_handler_dedup.py`) —
+  the signature change makes `db` a required keyword-only parameter, same as every other
+  transactional handler in this file. See `payments/CHANGELOG.md`, `payments/CLAUDE.md`,
+  `treasury/CLAUDE.md`, and `treasury/CHANGELOG.md` for the cross-module documentation that was
+  also corrected (each previously said this handler was own-session "by deliberate choice,"
+  which the F6 Task 14 entries below are now stale on — kept for history, not rewritten).
 - docs(F6 Task 14, financial-architecture program — no behavior change): `handlers
   .NotificationHandlers.on_payment_recorded`'s docstring corrected. It used to claim
   `payments/workflow.py` published `PAYMENT_RECORDED` with no `db=` *because* a transactional

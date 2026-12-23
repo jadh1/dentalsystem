@@ -338,9 +338,15 @@ async def record_payment(
     # failure aborts the whole payment rather than leaving money
     # recorded with no treasury leg. Offering db= here is additive and
     # backward-compatible — _wants_db inspects each handler's own
-    # signature, so notifications' existing on_payment_recorded (no
-    # db parameter, deliberately own-session) is unaffected and still
-    # runs exactly as before (see its own docstring for why).
+    # signature. notifications' own on_payment_recorded was
+    # deliberately own-session at the time this comment was written;
+    # that turned out to be the second instance of the B34-TX bug
+    # class (registered before treasury, so a treasury posting
+    # failure after this handler's own independent commit left a
+    # durably-queued "payment received" notification for a payment
+    # that got rolled back) and was converted to transactional
+    # (begin_nested on this same session) on 2026-12-23 — see its own
+    # docstring in notifications/handlers.py.
     await event_bus.publish(
         EventType.PAYMENT_RECORDED,
         {

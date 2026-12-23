@@ -1,10 +1,17 @@
-"""E4 (event-handler idempotency sweep) — three own-session handlers in
+"""E4 (event-handler idempotency sweep) — three handlers in
 `notifications/handlers.py` enqueued a patient-facing notification with
 no `dedup_key`, so a double-published event (e.g. a double-submitted
 request) would double-send. Exercises the real
 ``NotificationGateway.enqueue`` (not mocked) — the property under test
 is literally "only one row exists after publishing twice", which a
 mocked enqueue can't observe.
+
+All three handlers exercised here are transactional (declare ``db``)
+as of 2026-12-23 — ``on_payment_recorded`` was the last own-session
+holdout, closed by the second B34-TX fix (see its own docstring in
+``handlers.py``); the module docstring line above used to say "three
+own-session handlers," which was accurate when E4 landed but is no
+longer true of any of them.
 """
 
 from __future__ import annotations
@@ -74,8 +81,8 @@ async def test_payment_recorded_double_publish_enqueues_once(
         "payment_date": datetime.now(UTC).isoformat(),
     }
 
-    await NotificationHandlers.on_payment_recorded(payload)
-    await NotificationHandlers.on_payment_recorded(payload)
+    await NotificationHandlers.on_payment_recorded(payload, db=db_session)
+    await NotificationHandlers.on_payment_recorded(payload, db=db_session)
 
     assert await _message_count(db_session, test_clinic.id, "payment_recorded") == 1
 

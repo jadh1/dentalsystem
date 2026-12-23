@@ -141,7 +141,8 @@ async def test_payment_recorded_enqueues(
             "currency": "EUR",
             "method": "card",
             "payment_date": "2026-11-29",
-        }
+        },
+        db=db_session,
     )
 
     assert len(calls) == 1

@@ -292,7 +292,7 @@ once that service exists. Every other `kind` is unaffected — existing deactiva
 The first payment-posting service code in the F6 program. `post_payment_recorded(db, payload)
 -> TreasuryEntry` is a plain, payload-only, directly-testable function — this task's own tests
 call it directly with a hand-built payload dict shaped exactly like the real `PAYMENT_RECORDED`
-event (`payments/workflow.py:336-350`: every value is a string, even `amount`, parsed here via
+event (`payments/workflow.py:336-357`: every value is a string, even `amount`, parsed here via
 `Decimal(payload["amount"])`). **Wired to the real `payment.recorded` event-bus subscription as
 of Task 14** — see "Event subscriptions" below; `posting.py` itself still never imports
 `app.core.events` or subscribes to anything — that wiring lives entirely in `events.py`.
@@ -577,17 +577,22 @@ task, not a second, duplicate dict.
 
 **Prerequisite fix this task required, in a different module**: `payments/workflow.py`'s
 `record_payment` published `EventType.PAYMENT_RECORDED` with no `db=` at all
-(`app/modules/payments/workflow.py:336-348`, before this task) — `EventType.PAYMENT_REFUNDED`'s
+(`app/modules/payments/workflow.py:336-357`, before this task) — `EventType.PAYMENT_REFUNDED`'s
 own publish call a few hundred lines later already passed `db=db` and needed no change. Since
 `EventBus.publish` (`app/core/events/bus.py:85-90`) raises `RuntimeError` for *every* delivery of
 an event the instant any one of its subscribers declares a `db` parameter while the publisher
 offers none, `on_payment_recorded` above could not have been registered at all until the
 publish call gained `db=db`. Confirmed via `grep -rn "PAYMENT_RECORDED" app/modules/*/` that
-`notifications.on_payment_recorded` was the event's only pre-existing subscriber and that it
-declares no `db` parameter (deliberately own-session — see its own, now-corrected docstring in
-`notifications/handlers.py`), so adding `db=db` at the publish site is purely additive and
-changes nothing about how that handler runs. Full detail in `payments/CHANGELOG.md` and
-`notifications/CHANGELOG.md`.
+`notifications.on_payment_recorded` was the event's only pre-existing subscriber and that, at
+the time, it declared no `db` parameter (own-session), so adding `db=db` at the publish site was
+purely additive and changed nothing about how that handler ran. **Stale as of 2026-12-23**: that
+handler was itself later found to be the second instance of the B34-TX bug class — registered
+before `treasury` (so it ran first, on its own independent connection, and committed a
+notification durably before a later `treasury`-posting failure could roll the whole payment
+back) — and was converted to transactional (`begin_nested()` on the publisher's own session,
+same shape as `on_credit_note_issued`). See `on_payment_recorded`'s own docstring in
+`notifications/handlers.py` for the current, corrected behavior. Full detail in
+`payments/CHANGELOG.md` and `notifications/CHANGELOG.md`.
 
 Tests: `tests/modules/treasury/test_events.py` (5 new) — see that file's own module docstring for
 what each test proves; unlike `test_posting.py`/`test_refund_posting.py` (direct calls with a

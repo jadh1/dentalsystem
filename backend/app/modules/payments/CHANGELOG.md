@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+- docs(2026-12-23, follow-up to F6 Task 14): the entry below is stale in one respect, kept for
+  history rather than rewritten — `notifications.on_payment_recorded` did **not** stay
+  own-session forever. Registering `treasury` as a second, transactional (raise-not-swallow)
+  subscriber to `payment.recorded`, running *after* notifications' own handler (registration
+  order), turned out to make that handler's own-session shape unsafe: a treasury posting
+  failure rolled back the whole `record_payment` transaction while notifications' already-
+  independently-committed "payment received" message survived regardless — a false payment
+  confirmation for a payment that doesn't exist. Fixed in `notifications/handlers.py` (converted
+  to `begin_nested()` on the publisher's own session, the second instance of the B34-TX bug
+  class); nothing in this module changed. See `notifications/CHANGELOG.md` and that handler's
+  own docstring.
 - fix(F6 Task 14, financial-architecture program — prerequisite found while wiring `treasury`):
-  `record_payment`'s `EventType.PAYMENT_RECORDED` publish call (`workflow.py:336-354`) now passes
+  `record_payment`'s `EventType.PAYMENT_RECORDED` publish call (`workflow.py:336-357`) now passes
   `db=db`. It previously published with no `db=` at all, unlike `EventType.PAYMENT_REFUNDED`'s
   own publish call a few hundred lines later (`:598-613`), which already did. The asymmetry
   predates this fix and was never a bug on its own — this event's only subscriber until now,

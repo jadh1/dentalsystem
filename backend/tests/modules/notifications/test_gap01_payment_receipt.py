@@ -84,7 +84,8 @@ async def test_payment_recorded_attaches_a_real_receipt_pdf(
             "currency": "EUR",
             "method": "card",
             "payment_date": "2026-12-18",
-        }
+        },
+        db=db_session,
     )
 
     assert len(calls) == 1
@@ -113,7 +114,8 @@ async def test_payment_recorded_with_no_matching_payment_row_sends_without_attac
             "currency": "EUR",
             "method": "card",
             "payment_date": "2026-12-18",
-        }
+        },
+        db=db_session,
     )
 
     assert len(calls) == 1
