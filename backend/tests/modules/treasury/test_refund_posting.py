@@ -38,6 +38,7 @@ proven separately, against the migrated schema, in
 from __future__ import annotations
 
 import asyncio
+import logging
 import subprocess
 import sys
 import time
@@ -799,17 +800,21 @@ async def _refund_on_its_own_connection(
     hold_after_post: float,
     label: str,
     results: dict[str, dict],
+    explicit_funding: list[tuple[UUID, Decimal]] | None = None,
 ) -> None:
     """One half of the race, on its own real connection and transaction.
     Records what happened and when instead of raising — the assertions
-    live in the test body."""
+    live in the test body. ``explicit_funding`` defaults to ``None`` (the
+    plain cascade) — passed explicitly by the explicit-vs-cascade race
+    test below to drive one side of that race through the explicit path
+    instead."""
     if delay_before_start:
         await asyncio.sleep(delay_before_start)
     maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
     async with maker() as db:
         started_at = time.monotonic()
         try:
-            legs = await post_payment_refunded(db, payload)
+            legs = await post_payment_refunded(db, payload, explicit_funding=explicit_funding)
         except Exception as exc:  # noqa: BLE001 — recorded, asserted on below
             results[label] = {
                 "outcome": "rejected",
@@ -826,6 +831,7 @@ async def _refund_on_its_own_connection(
         results[label] = {
             "outcome": "committed",
             "legs": {leg.idempotency_key: leg.amount for leg in legs},
+            "leg_ids": {leg.id for leg in legs},
             "started_at": started_at,
             "resolved_at": resolved_at,
         }
@@ -1129,6 +1135,211 @@ async def test_a_confirmed_original_entry_funds_tier_one_without_a_fund_consumpt
     await db_session.commit()
 
     assert await _refund_consumptions(db_session, refund_id) == []
+
+
+# --------------------------------------------------------------------------
+# Task review finding (Important) — a zero-tier-1-candidate refund must
+# log a warning, not fall through to tier 3 silently
+# --------------------------------------------------------------------------
+#
+# post_payment_recorded guarantees exactly one source_type='payment' entry
+# per payment (idempotency_key=f"payment:{payment_id}"). So after the tier-1
+# correction above (tier 1 matches regardless of status), _lock_funding_
+# sources returning zero rows for a real payment_id is itself an anomaly —
+# out-of-order event delivery, a failed earlier posting, or a refund of a
+# payment that predates treasury's installation in this clinic. Before this
+# fix that case was handled completely silently: the tiered loop does
+# nothing and the whole refund falls through to tier 3 with zero signal —
+# exactly the misattribution class the tier-1 fix above exists to eliminate.
+# The fix only adds observability (a logged warning); it never raises and
+# never changes where the money actually comes from.
+
+
+@pytest.mark.asyncio
+async def test_a_payment_with_no_treasury_entry_at_all_logs_a_warning_and_still_refunds_from_tier_three(  # noqa: E501
+    db_session: AsyncSession, test_clinic: Clinic, caplog: pytest.LogCaptureFixture
+):
+    """A payment_id with genuinely zero treasury entries (``post_payment_
+    recorded`` was never called for it — simulating out-of-order delivery,
+    a failed earlier posting, or a payment that predates treasury
+    installation in this clinic) must still refund successfully, entirely
+    from tier 3, but with a warning logged naming the anomaly — never
+    silently."""
+    payment_id, refund_id = uuid4(), uuid4()
+    # Deliberately no post_payment_recorded call for this payment_id —
+    # this is the whole premise: zero treasury entries exist for it.
+    main_bank = await _bank_account(db_session, test_clinic, "Main Bank", is_default=True)
+    await db_session.commit()
+
+    with caplog.at_level(logging.WARNING, logger="app.modules.treasury.posting"):
+        legs = await post_payment_refunded(
+            db_session,
+            _refund_payload(
+                test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="40.000"
+            ),
+        )
+    await db_session.commit()
+
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings, "expected a warning logged for a payment with no treasury entry at all"
+    message = warnings[0].getMessage()
+    assert str(payment_id) in message, f"warning should name the payment: {message!r}"
+    assert str(refund_id) in message, f"warning should name the refund: {message!r}"
+
+    # Behaviour is unchanged by the fix: the refund still completes in
+    # full, entirely from tier 3 (the clinic's general bank account), with
+    # no FundConsumption row — only observability was added.
+    assert len(legs) == 1
+    assert legs[0].idempotency_key == f"refund:{refund_id}:bank:general"
+    assert legs[0].amount == Decimal("40.000")
+    assert legs[0].account_id == main_bank.id
+    assert legs[0].kind == "payment_out"
+    assert legs[0].status == "confirmed"
+    assert await _refund_consumptions(db_session, refund_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_payment_with_a_real_treasury_entry_logs_no_warning(
+    db_session: AsyncSession, test_clinic: Clinic, caplog: pytest.LogCaptureFixture
+):
+    """Negative control: the ordinary case (a real tier-1 candidate
+    exists) must log nothing at WARNING or above — the new log line is
+    scoped exactly to the zero-candidate anomaly, not emitted on every
+    refund."""
+    payment_id, refund_id = uuid4(), uuid4()
+    await post_payment_recorded(
+        db_session,
+        _payment_payload(test_clinic.id, payment_id=payment_id, amount="40.000", method="cash"),
+    )
+    await db_session.commit()
+
+    with caplog.at_level(logging.WARNING, logger="app.modules.treasury.posting"):
+        await post_payment_refunded(
+            db_session,
+            _refund_payload(
+                test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="40.000"
+            ),
+        )
+    await db_session.commit()
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# --------------------------------------------------------------------------
+# Task review finding (Important) — the explicit-funding path has no
+# serialization point against the automatic cascade for the same refund_id
+# --------------------------------------------------------------------------
+#
+# The cascade-vs-cascade race is already protected: both calls take
+# FOR UPDATE on the same payment lineage first (_lock_funding_sources), so
+# a second cascade call for the same refund_id genuinely blocks and then
+# sees the first one's committed replay. The explicit-funding branch took
+# no lock at all, and its derived idempotency key
+# (refund:{id}:explicit:{account_id}) never collides with the cascade's
+# own (refund:{id}:clearing / :bank:...), so an explicit-funding call and a
+# cascade call for the *same* refund_id could both commit without ever
+# seeing each other — a real refund funded twice. The fix is a Postgres
+# advisory transaction lock keyed on (clinic_id, refund_id), taken before
+# either resolution path does anything.
+
+
+@pytest.mark.asyncio
+async def test_concurrent_explicit_and_cascade_refunds_for_the_same_refund_id_fund_exactly_once(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Real two-connection race, same shape as ``test_concurrent_refunds_
+    against_the_same_payment_lock_in_deterministic_order_and_cannot_
+    jointly_overdraw`` above: one session's write is left *uncommitted*
+    (holding the new advisory lock) while the other session's call is
+    started on its own connection, so the second genuinely has to block
+    rather than merely not colliding by luck.
+
+    Worked example: a $100.000 cash payment posts one confirmed entry.
+    Two calls for the *same* ``refund_id`` of 100.000 arrive at the same
+    instant: one an authorized caller's
+    ``explicit_funding=[(explicit_account, 100.000)]``, the other the
+    plain automatic cascade (``explicit_funding=None``, which would fund
+    the identical 100.000 from the cash account via tier 1). Without the
+    new lock, neither call's uncommitted row is visible to the other's
+    own ``_existing_refund_legs`` replay check (the two paths use
+    different idempotency keys), so both would commit — refund ``R``
+    funded twice for 200.000 against a 100.000 refund. With the lock,
+    whichever call goes second blocks until the first commits, then finds
+    the refund already fully funded and replays the same legs instead of
+    posting a second, independent outflow.
+    """
+    payment_id, refund_id = uuid4(), uuid4()
+    await post_payment_recorded(
+        db_session,
+        _payment_payload(test_clinic.id, payment_id=payment_id, amount="100.000", method="cash"),
+    )
+    explicit_account = await _bank_account(db_session, test_clinic, "Explicit Funding Bank")
+    explicit_account_id = explicit_account.id
+    # Visible to the two independent connections below.
+    await db_session.commit()
+
+    payload = _refund_payload(
+        test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="100.000"
+    )
+
+    engine_explicit = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    engine_cascade = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    results: dict[str, dict] = {}
+    try:
+        await asyncio.gather(
+            _refund_on_its_own_connection(
+                engine_explicit,
+                payload,
+                delay_before_start=0.0,
+                hold_after_post=_HOLD_SECONDS,
+                label="explicit",
+                results=results,
+                explicit_funding=[(explicit_account_id, Decimal("100.000"))],
+            ),
+            _refund_on_its_own_connection(
+                engine_cascade,
+                payload,
+                delay_before_start=_HEAD_START_SECONDS,
+                hold_after_post=0.0,
+                label="cascade",
+                results=results,
+            ),
+        )
+    finally:
+        await engine_explicit.dispose()
+        await engine_cascade.dispose()
+
+    assert set(results) == {"explicit", "cascade"}
+    assert [r["outcome"] for r in results.values()] == ["committed", "committed"], (
+        f"both calls are a valid resolution of this refund — one funds it, the other "
+        f"replays the same funding — neither should raise: {results}"
+    )
+
+    # The two calls must agree on exactly the same legs (ids), proving the
+    # second one replayed the winner's work rather than posting a second,
+    # independent 100.000 outflow under a different key.
+    assert results["explicit"]["leg_ids"] == results["cascade"]["leg_ids"], (
+        f"the two calls funded this refund with different legs — it was funded twice: {results}"
+    )
+
+    persisted = await _refund_entries(db_session, refund_id)
+    assert sum(entry.amount for entry in persisted) == Decimal("100.000"), (
+        f"refund {refund_id} must be funded exactly once for its own 100.000, not twice: "
+        f"{[(e.idempotency_key, e.amount) for e in persisted]}"
+    )
+
+    # Timing: the call that went second (it started _HEAD_START_SECONDS
+    # after the first, which then holds its transaction open for
+    # _HOLD_SECONDS before committing) must have genuinely blocked on the
+    # winner's advisory lock for roughly the remaining hold time, not
+    # resolved immediately.
+    blocked_for = results["cascade"]["resolved_at"] - results["cascade"]["started_at"]
+    assert blocked_for >= _HOLD_SECONDS - _HEAD_START_SECONDS - 0.15, (
+        f"the second call resolved {blocked_for:.3f}s after it started — expected it to "
+        f"block for ~{_HOLD_SECONDS - _HEAD_START_SECONDS:.1f}s on the first call's "
+        "(clinic_id, refund_id) advisory lock. Resolving immediately means the two were "
+        "never actually serialized and only happened not to collide"
+    )
 
 
 # --------------------------------------------------------------------------

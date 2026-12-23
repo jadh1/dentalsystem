@@ -29,6 +29,7 @@ logged-and-continued on a posting failure.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -40,6 +41,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .models import FundConsumption, TreasuryAccount, TreasuryEntry
 from .routing import METHOD_TO_KIND, resolve_account
 from .service import TreasuryIdempotencyConflictError
+
+logger = logging.getLogger(__name__)
 
 #: Payment methods that land in a pending-settlement (card_clearing)
 #: account rather than confirmed, immediately-settled cash — see
@@ -185,9 +188,29 @@ async def post_payment_refunded(
          would both misstate that inflow's availability and violate the
          bounds trigger's own rules.
 
-    **Locking.** Tier 1's and tier 2's candidate entries are selected and
-    locked ``FOR UPDATE`` in a single statement ordered by ``id``
-    ascending — one deterministic order across both tiers, so a
+    **Serialization across both resolution paths.** Before either branch
+    above does anything, a Postgres advisory transaction lock keyed on
+    ``(clinic_id, refund_id)`` is taken — scoped to this specific refund's
+    own lineage, never a broader lock that would serialize unrelated
+    refunds against each other. This is in addition to, not a replacement
+    for, the ``FOR UPDATE`` row lock below: that row lock only protects
+    two *cascade* calls against each other (both take it on the same
+    lineage rows), but the explicit-funding branch never touched it at
+    all, and its derived idempotency keys
+    (``refund:{id}:explicit:{account_id}``) never collide with the
+    cascade's own (``refund:{id}:clearing`` /
+    ``refund:{id}:bank:{settlement_id}`` / ``refund:{id}:bank:general``).
+    Without this lock, an explicit-funding call and a cascade call for the
+    *same* ``refund_id`` could each run its own ``_existing_refund_legs``
+    replay check before the other's row is visible, and both commit —
+    funding the same refund twice. With the lock, whichever call goes
+    second blocks until the first commits, then its own replay check sees
+    the first one's now-committed legs and returns them unchanged instead
+    of posting a second, independent set.
+
+    **Locking (cascade path).** Tier 1's and tier 2's candidate entries are
+    selected and locked ``FOR UPDATE`` in a single statement ordered by
+    ``id`` ascending — one deterministic order across both tiers, so a
     concurrent refund or settlement touching the same lineage can never
     take them in the opposite order and deadlock. Availability is
     computed only *after* the lock, so a refund that went second
@@ -228,6 +251,19 @@ async def post_payment_refunded(
     if amount <= 0:
         raise ValueError(f"Refund amount must be positive, got {amount}")
 
+    # Advisory lock keyed on (clinic_id, refund_id), taken before either
+    # resolution path below does anything — see the "Serialization across
+    # both resolution paths" section of this function's own docstring.
+    # Same idiom as routing._create_default_account /
+    # core.utils.currency.lock_organization_currency_change: never
+    # Python's built-in hash(), which is per-process-salted and does not
+    # agree across two different connections.
+    await db.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"{clinic_id}:refund:{refund_id}", 0))
+        )
+    )
+
     if explicit_funding is not None:
         validated = await _validated_explicit_funding(
             db, clinic_id, currency, amount, explicit_funding
@@ -253,6 +289,23 @@ async def post_payment_refunded(
         ]
 
     sources = await _lock_funding_sources(db, clinic_id, payment_id)
+    if not sources:
+        # post_payment_recorded guarantees exactly one source_type='payment'
+        # entry per payment, so zero tier-1 candidates for a real
+        # payment_id is itself an anomaly, not a legitimate "nothing to
+        # see here" — out-of-order event delivery, a failed earlier
+        # posting, or a refund of a payment that predates treasury's
+        # installation in this clinic. Never raise for it (that would be
+        # worse than paying the refund from the general bank account),
+        # but it must not fall through to tier 3 with zero signal either.
+        logger.warning(
+            "No treasury entry exists for payment %s (clinic %s) — refund %s is being "
+            "funded entirely from the clinic's general bank account, not the account "
+            "the original payment is tied to",
+            payment_id,
+            clinic_id,
+            refund_id,
+        )
 
     # After the lock, so a concurrent first delivery of this same refund
     # has necessarily committed by now and is visible here.
