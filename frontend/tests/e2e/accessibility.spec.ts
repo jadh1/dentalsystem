@@ -1,6 +1,13 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 import { test, expect, type Page } from './_fixtures'
-import { activeModuleNames, firstId } from './_discovery'
+import {
+  activeModuleNames,
+  fetchJson,
+  firstId,
+  mintCheckinToken,
+  mintPushSubscribeToken
+} from './_discovery'
 import { ROUTE_CATALOG, type RouteEntry } from './route-catalog'
 
 /**
@@ -109,6 +116,77 @@ async function resolveDynamicPath(page: Page, route: RouteEntry): Promise<string
   if (route.path.startsWith('/payroll/periods/')) {
     const id = await firstId(page, API_BASE, '/api/v1/payroll/periods')
     return id && route.path.replace(':id', id)
+  }
+  return undefined
+}
+
+/**
+ * GitHub #45 (DF-44): a clean run of the suites below can leave a
+ * module-not-installed route or a no-seeded-row dynamic route
+ * entirely unexamined, and `test.skip()` alone leaves no trace of
+ * that in the result — a green run and a run that silently scanned
+ * 40 fewer routes than it should have look identical. Every skip in
+ * this file now goes through this wrapper instead of calling
+ * `test.skip` directly, so the full list of what was skipped and why
+ * is written out by the `afterAll` below regardless of whether the
+ * run otherwise looks clean.
+ */
+type SkippedRoute = { suite: string, path: string, reason: string }
+const skippedRoutes: SkippedRoute[] = []
+
+function skipAndRecord(suite: string, path: string, condition: boolean, reason: string): void {
+  if (condition) skippedRoutes.push({ suite, path, reason })
+  test.skip(condition, reason)
+}
+
+/**
+ * GitHub #45 (DF-44): the `public-token` suite below only ever drove
+ * these three pages with a deliberately INVALID token — the real,
+ * populated "successful token" screen an actual patient link lands on
+ * (a patient who scanned a QR, opened a budget link, or opened a push
+ * opt-in link) was never scanned by anything. This mints a real,
+ * live token per route via the same staff-facing mechanism the app
+ * itself uses to generate these links (see `mintCheckinToken`/
+ * `mintPushSubscribeToken` in `_discovery.ts` for the no-side-effect
+ * reasoning), so that state gets coverage too.
+ *
+ * `undefined` means "no seeded fixture to mint from" (e.g. zero
+ * appointments/patients in this environment) — the caller records
+ * and skips exactly like `resolveDynamicPath`'s callers do, rather
+ * than inventing a full synthetic appointment/patient/budget here
+ * (that would duplicate business rules this file has no business
+ * owning — CLAUDE.md's "reuse the canonical service" rule).
+ */
+async function resolvePopulatedPublicTokenPath(page: Page, route: RouteEntry): Promise<string | undefined> {
+  if (route.path.startsWith('/p/check-in/')) {
+    const appointmentId = await firstId(page, API_BASE, '/api/v1/agenda/appointments')
+    if (!appointmentId) return undefined
+    const token = await mintCheckinToken(page, API_BASE, appointmentId)
+    return route.path.replace(':token', token)
+  }
+  if (route.path.startsWith('/p/budget/')) {
+    // No minting needed: every budget gets a permanent `public_token`
+    // at creation (budget/CLAUDE.md, ADR 0006) — just read an existing
+    // one's. The list endpoint's own `BudgetListResponse` doesn't carry
+    // `public_token` (only the detail `BudgetResponse`/
+    // `BudgetDetailResponse` does), so this resolves an id first, then
+    // fetches the detail. Note: with the default `public_auth_method`
+    // of "phone_last4", this real token lands on the verification-code
+    // screen, not the full budget detail — still a materially
+    // different, real populated state than the invalid-token 404.
+    const budgetId = await firstId(page, API_BASE, '/api/v1/budget/budgets')
+    if (!budgetId) return undefined
+    const budget = await fetchJson<{ public_token?: string }>(
+      page,
+      `${API_BASE}/api/v1/budget/budgets/${budgetId}`
+    )
+    return budget.public_token ? route.path.replace(':token', budget.public_token) : undefined
+  }
+  if (route.path.startsWith('/p/push/')) {
+    const patientId = await firstId(page, API_BASE, '/api/v1/patients')
+    if (!patientId) return undefined
+    const token = await mintPushSubscribeToken(page, API_BASE, patientId)
+    return route.path.replace(':token', token)
   }
   return undefined
 }
@@ -231,7 +309,10 @@ test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
   test.describe('public', () => {
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'public')) {
       test(`${route.module} ${route.path}`, async ({ page }) => {
-        test.skip(!(await isReachable(route, page)), `${route.module} is not installed in this environment`)
+        skipAndRecord(
+          'public', route.path,
+          !(await isReachable(route, page)), `${route.module} is not installed in this environment`
+        )
         await runScan(page, route.path)
       })
     }
@@ -240,8 +321,47 @@ test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
   test.describe('public token (invalid token — the graceful error state is a real screen too)', () => {
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'public-token')) {
       test(`${route.module} ${route.path}`, async ({ page }) => {
-        test.skip(!(await isReachable(route, page)), `${route.module} is not installed in this environment`)
+        skipAndRecord(
+          'public-token-invalid', route.path,
+          !(await isReachable(route, page)), `${route.module} is not installed in this environment`
+        )
         await runScan(page, route.path.replace(':token', 'e2e-invalid-token'))
+      })
+    }
+  })
+
+  test.describe('public token (valid — minted live by the test, the populated/successful state)', () => {
+    test.use({ role: 'admin' })
+
+    for (const route of ROUTE_CATALOG.filter(r => r.kind === 'public-token')) {
+      test(`${route.module} ${route.path}`, async ({ loggedIn, browser }) => {
+        // Unlike `isReachable` (which treats every `public-token` route as
+        // always reachable — true for the error-state scan above, since it
+        // needs no backend state at all), minting a real token DOES require
+        // the owning module to actually be installed, so this checks the
+        // real active-module list directly instead.
+        const active = await activeModuleNames(loggedIn, API_BASE)
+        skipAndRecord(
+          'public-token-valid', route.path,
+          !active.has(route.module), `${route.module} is not installed in this environment`
+        )
+        const resolved = await resolvePopulatedPublicTokenPath(loggedIn, route)
+        skipAndRecord(
+          'public-token-valid', route.path,
+          !resolved, `no seeded row available to mint a real token for ${route.path}`
+        )
+        // axe-core's own Playwright integration requires a page created
+        // from an explicit `browser.newContext()` (`browser.newPage()`
+        // alone throws "Please use browser.newContext()") — and a fresh
+        // context is what we want anyway: scanning with no admin
+        // session, like a real patient opening the link.
+        const anonContext = await browser.newContext()
+        try {
+          const anonPage = await anonContext.newPage()
+          await runScan(anonPage, resolved!)
+        } finally {
+          await anonContext.close()
+        }
       })
     }
   })
@@ -251,18 +371,36 @@ test.describe('accessibility (axe-core, WCAG 2.1 A/AA) @a11y', () => {
 
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'authenticated')) {
       test(`${route.module} ${route.path}`, async ({ loggedIn }) => {
-        test.skip(!(await isReachable(route, loggedIn)), `${route.module} is not installed in this environment`)
+        skipAndRecord(
+          'authenticated', route.path,
+          !(await isReachable(route, loggedIn)), `${route.module} is not installed in this environment`
+        )
         await runScan(loggedIn, route.path)
       })
     }
 
     for (const route of ROUTE_CATALOG.filter(r => r.kind === 'dynamic')) {
       test(`${route.module} ${route.path}`, async ({ loggedIn }) => {
-        test.skip(!(await isReachable(route, loggedIn)), `${route.module} is not installed in this environment`)
+        skipAndRecord(
+          'dynamic', route.path,
+          !(await isReachable(route, loggedIn)), `${route.module} is not installed in this environment`
+        )
         const resolved = await resolveDynamicPath(loggedIn, route)
-        test.skip(!resolved, `no seeded row available to resolve ${route.path}`)
+        skipAndRecord('dynamic', route.path, !resolved, `no seeded row available to resolve ${route.path}`)
         await runScan(loggedIn, resolved!)
       })
     }
+  })
+
+  test.afterAll(() => {
+    // GitHub #45 (DF-44): make every skip in this run auditable instead
+    // of invisible — written unconditionally (even an empty list) so a
+    // missing file always means the suite never got this far, never
+    // "there happened to be nothing to report."
+    mkdirSync('test-results', { recursive: true })
+    writeFileSync(
+      'test-results/a11y-skipped-routes.json',
+      JSON.stringify({ generatedAt: new Date().toISOString(), skipped: skippedRoutes }, null, 2)
+    )
   })
 })

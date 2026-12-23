@@ -48,6 +48,37 @@ async function getWithRetries(page: Page, url: string) {
   return res
 }
 
+/**
+ * ADR 0023/#353: auth is an HttpOnly session cookie, so an unsafe
+ * (`POST`/`PUT`/`PATCH`/`DELETE`) request also needs the double-submit
+ * `X-CSRF-Token` header echoing the JS-readable `dp_csrf` cookie the
+ * login response set — `useSessionRequest.ts`'s `csrfHeaders`, done by
+ * hand here since this file drives the backend directly rather than
+ * going through `useApi`. Read fresh on every attempt: a forced
+ * re-login can rotate the cookie.
+ */
+async function csrfHeaders(page: Page): Promise<Record<string, string>> {
+  const csrf = (await page.context().cookies()).find(c => c.name === 'dp_csrf')?.value
+  return csrf ? { 'X-CSRF-Token': csrf } : {}
+}
+
+async function postWithRetries(page: Page, url: string, data?: unknown) {
+  const buildOpts = async () => ({
+    headers: await csrfHeaders(page),
+    ...(data === undefined ? {} : { data })
+  })
+  let res = await page.context().request.post(url, await buildOpts())
+  if (res.status() === 401) {
+    await login(page, 'admin', true)
+    res = await page.context().request.post(url, await buildOpts())
+  }
+  for (let attempt = 1; res.status() === 429 && attempt <= MAX_RATE_LIMIT_RETRIES; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, RATE_LIMIT_BACKOFF_MS * attempt))
+    res = await page.context().request.post(url, await buildOpts())
+  }
+  return res
+}
+
 /** Fetches `{ <arrayKey>: T[] }` from `url`, throwing `DiscoveryError` for
  * anything that isn't a genuinely successful response with that shape —
  * never silently coercing a failure into an empty array. */
@@ -68,6 +99,28 @@ export async function fetchJsonArray<T>(page: Page, url: string, arrayKey = 'dat
     throw new DiscoveryError(`GET ${url} returned a 2xx body with no "${arrayKey}" array — malformed payload`)
   }
   return arr as T[]
+}
+
+/** Fetches `{ data: T }` (a single-object `ApiResponse[T]`) from `url` —
+ * the GET counterpart to `postJson` below, same failure contract as
+ * `fetchJsonArray`. */
+export async function fetchJson<T>(page: Page, url: string): Promise<T> {
+  const res = await getWithRetries(page, url)
+  if (!res.ok()) {
+    const body = await res.text().catch(() => '<unreadable body>')
+    throw new DiscoveryError(`GET ${url} returned HTTP ${res.status()} — ${body.slice(0, 300)}`)
+  }
+  let parsed: unknown
+  try {
+    parsed = await res.json()
+  } catch (e) {
+    throw new DiscoveryError(`GET ${url} returned a 2xx with a non-JSON body: ${String(e)}`)
+  }
+  const value = (parsed as Record<string, unknown> | null)?.data
+  if (value === undefined) {
+    throw new DiscoveryError(`GET ${url} returned a 2xx body with no "data" key — malformed payload`)
+  }
+  return value as T
 }
 
 let activeModuleNamesPromise: Promise<Set<string>> | null = null
@@ -121,4 +174,74 @@ export function resetActiveModuleNamesCache(): void {
 export async function firstId(page: Page, apiBase: string, path: string): Promise<string | undefined> {
   const items = await fetchJsonArray<{ id: string }>(page, `${apiBase}${path}?page=1&page_size=1`)
   return items[0]?.id
+}
+
+/** Posts `data` to `url` and returns the parsed `{data: T}` envelope's `data`,
+ * throwing `DiscoveryError` for anything that isn't a genuinely successful
+ * response with that shape — same contract as `fetchJsonArray`, for the
+ * single-object `ApiResponse[T]` shape instead of the paginated one. */
+export async function postJson<T>(page: Page, url: string, data?: unknown): Promise<T> {
+  const res = await postWithRetries(page, url, data)
+  if (!res.ok()) {
+    const body = await res.text().catch(() => '<unreadable body>')
+    throw new DiscoveryError(`POST ${url} returned HTTP ${res.status()} — ${body.slice(0, 300)}`)
+  }
+  let parsed: unknown
+  try {
+    parsed = await res.json()
+  } catch (e) {
+    throw new DiscoveryError(`POST ${url} returned a 2xx with a non-JSON body: ${String(e)}`)
+  }
+  const value = (parsed as Record<string, unknown> | null)?.data
+  if (value === undefined) {
+    throw new DiscoveryError(`POST ${url} returned a 2xx body with no "data" key — malformed payload`)
+  }
+  return value as T
+}
+
+/**
+ * GitHub #45 (DF-44): mints a real, live check-in token for a seeded
+ * appointment via the same staff endpoint the app itself uses
+ * (`agenda/CLAUDE.md`'s "QR check-in"), so the accessibility suite can
+ * scan the public check-in page's actual populated/successful state —
+ * previously only ever exercised with a deliberately invalid token.
+ *
+ * Minted with `source=reminder`, not the staff-mint default
+ * (`counter`): a `counter` token auto-submits the real check-in POST
+ * the instant `/p/check-in/<token>` loads (ADR 0037), which would
+ * mutate a shared seeded appointment's status as a side effect of
+ * running an accessibility scan. `reminder` renders the same real
+ * page in its "press to confirm" state instead, with no write.
+ */
+export async function mintCheckinToken(
+  page: Page,
+  apiBase: string,
+  appointmentId: string
+): Promise<string> {
+  const { token } = await postJson<{ token: string }>(
+    page,
+    `${apiBase}/api/v1/agenda/appointments/${appointmentId}/check-in-token?source=reminder`
+  )
+  return token
+}
+
+/**
+ * GitHub #45 (DF-44): mints a real, single-use push-subscribe token
+ * for a seeded patient via the staff endpoint
+ * (`notifications.router.mint_push_subscribe_token`), so the
+ * accessibility suite can scan `/p/push/<token>`'s real populated
+ * state. The scan only ever GETs the validate endpoint (never redeems
+ * it), so minting here has no side effect beyond the token row itself.
+ */
+export async function mintPushSubscribeToken(
+  page: Page,
+  apiBase: string,
+  patientId: string
+): Promise<string> {
+  const { token } = await postJson<{ token: string }>(
+    page,
+    `${apiBase}/api/v1/notifications/push/subscribe-tokens`,
+    { patient_id: patientId }
+  )
+  return token
 }
