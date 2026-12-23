@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-15 complete, Task 16 next
+## Status: IN PROGRESS — Tasks 0-16 complete, Task 17 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -113,7 +113,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 13 | **COMPLETE** | Refund funding (`post_payment_refunded`, `tre_0011` adding `payment_out`) — three-tier cascade (unsettled clearing → this payment's settled bank leg(s) FIFO → ordinary bank balance), `explicit_funding` override, single `FOR UPDATE ... ORDER BY id` lock across tier 1+2, whole-unit idempotency (acf26b27). **Fix round 1** (controller-found Critical bug, not the reviewer's): tier 1's original `status='pending'` filter excluded every non-card method, misrouting a cash/insurance/upi/netbanking/other refund to the generic bank account instead of its own origin account; fixing it surfaced a second issue the implementer found independently — a confirmed/non-settlement entry is correctly REJECTED by the Task 6 trigger, closed via new `_is_consumable_fund` mirroring the trigger's own rule exactly (55ed6f18). **Review round 1** (opus, highest-risk task): Approved, 0 Critical, `_is_consumable_fund` independently re-verified against the real trigger SQL; 2 Important findings (explicit-funding path had no lock, could double-fund concurrently with a cascade delivery; zero-tier-1-candidates silently fell through to tier 3 with no signal). **Fix round 2**: advisory lock keyed `(clinic_id, refund_id)` ahead of both resolution paths; warning (never raise) on the zero-candidate anomaly (589b850a + docs 47fda9f8). **Review round 2** (scoped, sonnet): Approved, both fixes independently re-run live, 136/136 full module suite. 8 minors deferred to final whole-branch triage (see `.superpowers/sdd/.../progress.md` for the full list). |
 | 14 | **COMPLETE** | New `treasury/events.py` (free-function pattern, matching `recalls/events.py`) wires `post_payment_recorded`/`post_payment_refunded` to `payment.recorded`/`payment.refunded`, both transactional, raise-not-swallow; `TreasuryModule.get_event_handlers()` registers both, deliberately excludes expense/fee events (no publisher until Task 23) (e1427c23 prereq fix + 9d9438cd wiring + 9ed75618 docs). **Controller-found prerequisite gap** (reading `core/events/bus.py` directly before dispatch, not in the plan): `payments/workflow.py`'s `PAYMENT_RECORDED` publish call had no `db=db` at all — registering treasury's transactional handler against it would have raised `RuntimeError` for every payment recorded in production. Fixed additively. **Review round 1**: Needs fixes — one Critical finding, independently confirmed by the controller before dispatching the fix: `notifications.on_payment_recorded` (the event's other, pre-existing subscriber, registered before treasury) committed its "payment received" notification on its own independent session — a treasury posting failure afterward rolled back the whole payment but left that notification durably committed, a real false-confirmation defect (the second instance of a previously-fixed bug class, GitHub #29/DF-28 "B34-TX"). **Fix round**: converted the handler to the established `begin_nested()`-on-shared-session shape (b76550b8); a small controller doc fix for one self-flagged leftover (8f692044). **Review round 2**: Approved — the fix verified empirically (reviewer reverted it, watched the new regression test fail for the exact claimed reason, restored it, confirmed green). One Minor (citation numbers disagreed across two commits) fixed directly by the controller post-review (1aa91b09), unifying every doc citation to the real, verified line spans. |
 | 15 | **COMPLETE** | New `treasury/settlement.py` (`SettlementService.confirm_settlement`) — 3-leg accounting model derived from `CardSettlement`'s own conservation CHECK (`clearing_net`/`clearing_fee` outflows from card_clearing summing to `gross_amount`, one `bank_net` inflow to bank carrying the `source_type`/`status`/`origin_payment_id` Task 13's tier 2 depends on); new `tre_0012` migration (`settlement_out`/`settlement_in` kinds); CardSettlement-level idempotency + 3 derived leg keys; `TREASURY_FEE_RECORDED` payload-only, zero `expenses` import (beb7ba01). Proven against the real tier-2 consumer, not just in isolation: a genuine `posting.post_payment_refunded` call after a real settlement correctly draws from the new `bank_net` leg (single-payment case) and correctly falls through to tier 1 + tier 3 without touching the NULL `bank_net` leg (batch case, two different payments). **Review round 1**: Needs fixes — 2 real, live-reproduced findings exactly matching what the review brief asked to check: Critical, no validation that a selected source entry's own account matches the declared `card_clearing_account_id` (reproduced: an unbacked -50.000 balance on the wrong account, zero error); Important, a duplicate `source_entry_id` in one selections list crashed with an unhandled `NoResultFound` instead of a clean `ValueError` (the `consumptions` list used raw `selections` instead of the already-deduplicated `allocated` dict, colliding on `uq_fund_consumptions_source_consumer`). **Fix round**: account-membership check + kind checks + dedup fix, each with a test independently querying DB state rather than just catching the exception (97718c6d). **Review round 2**: Approved — all three fixes independently re-verified live, including re-running the full 20-test file. |
-| 16–51 | not started | |
+| 16 | **COMPLETE** | `bank_transfer`/`direct_debit` can no longer be recorded directly — new `StagedCollection` model + `claim`/`cancel` (`payments/staged_collection.py`), `record_payment(..., pending_collection_id=None)` as the chokepoint: 4-field validation (clinic_id, patient_id, amount, currency, each with its own error), atomic confirm-flip inside the same transaction as the `Payment` insert, a stray id rejected for any non-staged method. New `payments/exceptions.py` resolving a real import-cycle. 6 required tests including a genuine 3-session atomicity/rollback proof and a real 2-connection concurrency proof (b5ced37e). One interrupted dispatch mid-task (an agent's own API session-usage limit, not a defect) and one process incident (an unintentional parallel-agent overlap, resolved without harm — both converged on identical work, independently re-verified) — both recorded in the SDD ledger for process learning. **Review**: Approved, 0 Critical, 0 Important — every spec element and both highest-risk tests independently re-verified live. 2 Minors deferred (pre-existing-pattern inheritances, not new gaps). |
+| 17–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -130,28 +131,24 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-15 complete. Proceed to Task 16: generalized staged collection for `bank_transfer`/
-`direct_debit` — `StagedCollection(id, clinic_id, patient_id, method CHECK IN ('bank_transfer',
-'direct_debit'), amount, currency, allocations JSONB, status CHECK IN ('pending','confirmed',
-'cancelled'), claimed_at, claimed_by, confirmed_payment_id, confirmed_at, idempotency_key UNIQUE)`;
-`claim(...)`; `record_payment(..., pending_collection_id: UUID | None = None)` on the existing
-function — loads+locks the row `FOR UPDATE`, validates clinic/patient/amount/currency/status
-match, flips to `confirmed`, creates the real `Payment` — all in `record_payment`'s own existing
-transaction; rejects `method IN ("bank_transfer","direct_debit")` with no/invalid
-`pending_collection_id` (the chokepoint — replaces a bare boolean with a real, validated row id);
-`cancel(...)`. Check the plan file's own Task 16 brief text before dispatching (`task-brief`
-script) — read it in full, this one touches `payments/workflow.py`'s `record_payment` directly
-(the same function Task 14 already modified), so re-verify current line numbers/structure there
-rather than trusting this ledger's Task 14 citations to still be accurate after this task's own
-changes.
+Tasks 0-16 complete. Proceed to Task 17: "Direct-debit post-confirmation return via the existing
+refund mechanism" — check the plan file's own Task 17 brief text before dispatching (`task-brief`
+script); read it in full before writing a dispatch.
 
-**Pattern established across Tasks 13-15, worth repeating**: read the actual framework/precedent
+**Process rule, effective 2026-12-24 (explicit user instruction)**: dispatch ONE agent at a time,
+never in parallel — wait for a dispatched agent's completion notification (and verify it's
+genuinely done, not just narrating a mid-task pause — confirm via `git log`/`git status` if a
+notification's own text is ambiguous, as happened once during Task 16) before dispatching the
+next. Task 16 had one incident where a second dispatch was mistakenly believed dead and a third
+was launched while the second was actually still running — both converged on identical work with
+no harm done, but this must not happen again.
+
+**Pattern established across Tasks 13-16, worth repeating**: read the actual framework/precedent
 code directly before dispatching (not just the plan's prose) — this caught a real prerequisite gap
 in Task 14 (`db=db` missing on `PAYMENT_RECORDED`), a real production defect in Task 14's review
-the implementer's own tests didn't catch (the B34-TX-class notification-rollback bug), and shaped
+the implementer's own tests didn't catch (the B34-TX-class notification-rollback bug), shaped
 Task 15's dispatch with exact leg semantics derived from `CardSettlement`'s own CHECK constraint
-rather than left to the implementer to guess (which a review then still caught 2 real edge-case
-gaps in, both exactly the scenarios flagged for scrutiny in the dispatch). Keep doing this for
-Task 16's locking/validation claims on the `StagedCollection` row before trusting an implementer's
-report — in particular, re-verify `payments/workflow.py`'s real current structure around
-`record_payment` before specifying exactly where the staged-collection check must sit.
+(a review still caught 2 real edge-case gaps in it, both exactly the scenarios flagged for
+scrutiny), and Task 16 landed clean on its first review specifically because the dispatch named
+the two defect classes (missing patient_id/currency check; stale in-memory read instead of a fresh
+DB query) to check for up front. Keep doing this for Task 17's refund-mechanism reuse claims.
