@@ -122,6 +122,7 @@ async def _lock_selected_sources(
         .where(TreasuryEntry.clinic_id == clinic_id, TreasuryEntry.id.in_(entry_ids))
         .order_by(TreasuryEntry.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     rows = (await db.execute(stmt)).scalars().all()
     return {row.id: row for row in rows}

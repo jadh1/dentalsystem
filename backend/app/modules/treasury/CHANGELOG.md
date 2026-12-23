@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- fix(CI repair, 2026-12-24): three `SELECT ... FOR UPDATE` sites on `TreasuryEntry`
+  (`posting._lock_funding_sources`, `settlement._lock_selected_sources`) were missing
+  `.execution_options(populate_existing=True)` — the lock was taken, but a later branch on that
+  row's attributes could still read the pre-lock cached values instead of the actually-locked
+  row (caught by `test_row_lock_populate_existing.py`). Also closed a currency-resolver-
+  convention allowlist gap: every `TreasuryAccount.currency`/`CardSettlement.currency` read in
+  `router._with_balance`, `routing.list_eligible_accounts`/`resolve_account`,
+  `service.create_account`/`set_default_account`/`_transfer_quantized_amount`/
+  `_correction_quantized_amount`, and `settlement._settlement_matches`/`confirm_settlement` is
+  an account's own denomination field, not a Clinic/Organization read — same category this
+  module's `posting._validated_explicit_funding` entry already documents; allowlisted in
+  `tests/test_currency_resolver_convention.py`.
+
 - fix(financial architecture program, F6, Task 15 review follow-up — two real bugs, Critical +
   Important, plus a secondary finding): `SettlementService.confirm_settlement` had three gaps a
   reviewer found and reproduced live after the initial Task 15 commit above.

@@ -7,8 +7,10 @@ once the money is actually verified received
 (``workflow.record_payment(pending_collection_id=...)``), or cancelled
 (``staged_collection.cancel()``) if the transfer never arrives.
 
-No cross-module FK beyond this module's own existing targets
-(clinics, patients, users, payments) — no new ``depends_on`` needed.
+Correction: ``patient_id`` is a real FK into ``patients.id`` — ``patients``
+is its own module, not a core table, so this revision must declare
+``depends_on`` after all (caught by ``test_migration_depends_on.py``,
+CI repair 2026-12-24).
 
 Revision ID: pay_0014
 Revises: pay_0013
@@ -24,7 +26,7 @@ from alembic import op
 revision: str = "pay_0014"
 down_revision: str | None = "pay_0013"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = ("pat_0001",)
 
 
 def upgrade() -> None:

@@ -68,6 +68,7 @@ def test_strong_key_in_production_boots_clean():
             ENVIRONMENT="production",
             BUDGET_PUBLIC_SECRET_KEY=STRONG_KEY,
             AGENDA_PUBLIC_SECRET_KEY=STRONG_KEY,
+            WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY=STRONG_KEY,
         )
     assert settings.SECRET_KEY == STRONG_KEY
 
@@ -172,4 +173,28 @@ def test_agenda_key_padded_in_production_raises(value: str):
             ENVIRONMENT="production",
             BUDGET_PUBLIC_SECRET_KEY=STRONG_KEY,
             AGENDA_PUBLIC_SECRET_KEY=value,
+        )
+
+
+def test_whatsapp_kapso_key_missing_in_production_raises():
+    """Production refuses to boot without the shared-sender action key (#389/#538)."""
+    with pytest.raises(ValueError, match="WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY is required"):
+        _make_settings(
+            SECRET_KEY=STRONG_KEY,
+            ENVIRONMENT="production",
+            BUDGET_PUBLIC_SECRET_KEY=STRONG_KEY,
+            AGENDA_PUBLIC_SECRET_KEY=STRONG_KEY,
+        )
+
+
+def test_whatsapp_kapso_key_short_in_production_raises():
+    with pytest.raises(
+        ValueError, match="WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY must be at least"
+    ):
+        _make_settings(
+            SECRET_KEY=STRONG_KEY,
+            ENVIRONMENT="production",
+            BUDGET_PUBLIC_SECRET_KEY=STRONG_KEY,
+            AGENDA_PUBLIC_SECRET_KEY=STRONG_KEY,
+            WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY=SHORT_KEY,
         )

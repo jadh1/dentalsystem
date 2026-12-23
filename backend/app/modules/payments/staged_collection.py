@@ -311,6 +311,7 @@ async def cancel(
             select(StagedCollection)
             .where(StagedCollection.id == staged_id, StagedCollection.clinic_id == clinic_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if staged is None:

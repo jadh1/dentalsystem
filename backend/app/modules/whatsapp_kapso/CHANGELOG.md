@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- fix(CI repair, 2026-12-24): `wak_0012`'s `depends_on` was wrong — its docstring claimed no
+  new cross-module dependency was needed, but `whatsapp_kapso_inbound_events.resolved_patient_id`
+  is a real FK into `patients.id` (`patients` is already in this module's `manifest.depends`,
+  just not declared on this specific revision). Added `depends_on=("pat_0001",)` (caught by
+  `test_migration_depends_on.py`).
+
 - fix(GitHub #389 reconciliation, 2026-12-24): corrected an imprecise design decision from the
   initial shared-sender pass (below) — template-kind sends were unconditionally refused on the
   theory that Meta's template-fidelity rule blocked the mandatory disclosure. That reasoning was

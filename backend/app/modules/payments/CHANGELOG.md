@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(CI repair, 2026-12-24): `staged_collection.cancel()`/`workflow.record_payment()` lock
+  `StagedCollection` `FOR UPDATE` and then branch on the locked row's `status`/`amount`/
+  `currency` — added the missing `.execution_options(populate_existing=True)` so the lock
+  actually re-reads the row instead of returning a possibly-stale cached instance (same risk
+  category CLAUDE.md's "Database conventions" section already documents for other row locks;
+  caught by `test_row_lock_populate_existing.py`). `pay_0014`'s own `depends_on` was also wrong
+  — its docstring claimed no cross-module FK existed, but `staged_collections.patient_id` is a
+  real FK into `patients.id`; added `depends_on=("pat_0001",)` (caught by
+  `test_migration_depends_on.py`). Also closed a currency-resolver-convention allowlist gap:
+  `StagedCollection.currency`/`Payment.currency` reads in `router.create_staged_collection`,
+  `staged_collection.claim`, `workflow.record_payment`/`refund_payment` are frozen-snapshot
+  fields, not Clinic/Organization reads — allowlisted in
+  `tests/test_currency_resolver_convention.py`, same shape as the module's existing
+  `payments/schemas.py` entry.
 - feat(F6 Task 16, financial architecture program): `bank_transfer`/`direct_debit` can no longer
   be recorded directly — a new `staged_collection.py` (`StagedCollection` model +
   `claim()`/`cancel()`) requires staff to `claim()` the collection as `pending` first, then

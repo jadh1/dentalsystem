@@ -9,6 +9,11 @@ design rationale — this migration only creates the schema; nothing here
 activates shared-sender messaging (``WhatsappKapsoPlatformNumber
 .is_enabled`` defaults false, and no row is inserted by this migration).
 
+``whatsapp_kapso_inbound_events``'s own ``resolved_patient_id`` is a real FK
+into ``patients.id`` -- ``patients`` is its own module (already in this
+module's ``manifest.depends``), so ``depends_on`` is required (caught by
+``test_migration_depends_on.py``, CI repair 2026-12-24).
+
 Revision ID: wak_0012
 Revises: wak_0011
 Create Date: 2026-12-23
@@ -24,7 +29,7 @@ from alembic import op
 revision: str = "wak_0012"
 down_revision: str | None = "wak_0011"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = ("pat_0001",)
 
 
 def upgrade() -> None:

@@ -215,6 +215,65 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ): "currency_col = func.coalesce(Invoice.currency, default_currency) and the row.currency "
     "that consumes it — default_currency is itself effective_clinic_currency()'s output, so "
     "this mirrors the resolver for one query rather than bypassing it",
+    # -- F6 (financial architecture program, treasury): StagedCollection.currency /
+    #    Payment.currency frozen snapshots, and TreasuryAccount.currency / CardSettlement
+    #    .currency denomination fields -- the same two unrelated-field-name categories
+    #    already allowlisted above (payments/schemas.py's from_model, treasury/posting.py's
+    #    _validated_explicit_funding), just missing from this allowlist until now. Found
+    #    while repairing the CI baseline, 2026-12-24 — not a new bypass, a pre-existing gap
+    #    in this allowlist's own coverage.
+    (
+        "modules/payments/router.py",
+        "create_staged_collection",
+    ): "payload.currency — StagedCollectionCreate's own request field (same shape as create_payment's payload.currency above), not a Clinic/Organization read",
+    (
+        "modules/payments/staged_collection.py",
+        "claim",
+    ): "existing.currency / currency — StagedCollection.currency, the caller-supplied collection currency compared for idempotency-replay matching (same shape as workflow.record_mixed_currency_checkout's existing.currency above), not a Clinic/Organization read",
+    (
+        "modules/payments/workflow.py",
+        "record_payment",
+    ): "staged.currency — StagedCollection.currency, the same frozen snapshot field as above, compared against the confirming payment's own currency; not a Clinic/Organization read",
+    (
+        "modules/payments/workflow.py",
+        "refund_payment",
+    ): "payment.currency — the refunded Payment's own frozen snapshot currency (see payments/schemas.py's from_model above), not a Clinic/Organization read",
+    (
+        "modules/treasury/router.py",
+        "_with_balance",
+    ): "row.currency — TreasuryAccount.currency, the account's own denomination (same concept as posting.py's _validated_explicit_funding above), not a Clinic/Organization read",
+    (
+        "modules/treasury/routing.py",
+        "list_eligible_accounts",
+    ): "TreasuryAccount.currency — the account's own denomination, matched against the caller's requested kind/currency, not a Clinic/Organization read",
+    (
+        "modules/treasury/routing.py",
+        "resolve_account",
+    ): "account.currency — TreasuryAccount.currency, validated against an explicit override's kind/currency match, same concept as posting.py's _validated_explicit_funding above",
+    (
+        "modules/treasury/service.py",
+        "create_account",
+    ): "row.currency — the new TreasuryAccount's own denomination, used only to quantize opening_balance to its minor unit, not a Clinic/Organization read",
+    (
+        "modules/treasury/service.py",
+        "set_default_account",
+    ): "account.currency — TreasuryAccount.currency, scoping the routing-default uniqueness lock/update to accounts sharing this account's own denomination",
+    (
+        "modules/treasury/service.py",
+        "_transfer_quantized_amount",
+    ): "from_account.currency / to_account.currency — both transfer legs' own denominations, quantized to their shared minor unit",
+    (
+        "modules/treasury/service.py",
+        "_correction_quantized_amount",
+    ): "account.currency — the account's own denomination, same quantization use as _transfer_quantized_amount above",
+    (
+        "modules/treasury/settlement.py",
+        "_settlement_matches",
+    ): "existing.currency — CardSettlement.currency, a frozen idempotency-replay comparison field (same shape as workflow.record_mixed_currency_checkout's existing.currency above)",
+    (
+        "modules/treasury/settlement.py",
+        "confirm_settlement",
+    ): "clearing_account.currency / bank_account.currency — both TreasuryAccount legs' own denominations, validated to agree before posting the settlement",
 }
 
 
