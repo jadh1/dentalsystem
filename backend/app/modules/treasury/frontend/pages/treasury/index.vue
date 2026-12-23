@@ -211,7 +211,7 @@ async function doTransfer() {
   isSubmittingTransfer.value = false
   try {
     await refresh()
-  } catch (e: unknown) {
+  } catch {
     toast.add({ title: t('treasury.transfer'), description: t('treasury.refreshFailedAfterWrite'), color: 'warning' })
   }
 }
@@ -238,7 +238,7 @@ async function doCorrect() {
   isSubmittingCorrect.value = false
   try {
     await refresh()
-  } catch (e: unknown) {
+  } catch {
     toast.add({ title: t('treasury.correct'), description: t('treasury.refreshFailedAfterWrite'), color: 'warning' })
   }
 }

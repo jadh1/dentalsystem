@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): `pages/treasury/index.vue`'s two `refresh()`-after-write
+  catch blocks declared `catch (e: unknown)` with the body never referencing `e` — a real
+  `@typescript-eslint/no-unused-vars` error blocking `frontend-lint` in CI. Switched to the
+  bindingless `catch {}` already used elsewhere in this codebase (`app/utils/wallClock.ts`,
+  `app/middleware/auth.global.ts`, etc.) rather than an ignore-pattern workaround. No behavior
+  change — confirmed `tests/treasury/treasuryAccountSwitch.test.ts`'s 3 failures reproduce
+  identically with and without this edit (pre-existing, unrelated to this fix; tracked
+  separately as part of the `frontend-test`/`e2e` CI repair).
+
 - fix(GitHub #197): `account_statement`'s `ORDER BY ... LIMIT` had no secondary tie-break (two
   entries sharing the same `at` had no deterministic order) and no way to page past the 500-row
   cap — a statement longer than that could never retrieve its oldest entries through this
