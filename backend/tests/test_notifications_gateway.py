@@ -2389,7 +2389,9 @@ async def test_cancel_scheduled_marks_a_queued_message_skipped(db_session, test_
     assert msg is not None
     await db_session.commit()
 
-    cancelled = await NotificationGateway.cancel_scheduled(db_session, test_patient.clinic_id, msg.id)
+    cancelled = await NotificationGateway.cancel_scheduled(
+        db_session, test_patient.clinic_id, msg.id
+    )
     await db_session.commit()
 
     assert cancelled.status == "skipped"
@@ -2481,7 +2483,10 @@ async def test_cancel_scheduled_enforces_tenant_isolation(db_session, test_patie
 async def _set_channel_order(db, clinic_id, notification_type: str, channel_order: list[str]):
     settings = await NotificationService.get_or_create_clinic_settings(db, clinic_id)
     current = dict(settings.settings) if settings.settings else {}
-    current[notification_type] = {**current.get(notification_type, {}), "channel_order": channel_order}
+    current[notification_type] = {
+        **current.get(notification_type, {}),
+        "channel_order": channel_order,
+    }
     settings.settings = current
     await db.commit()
     return settings
@@ -2595,7 +2600,9 @@ async def test_enqueue_with_explicit_channels_param_ignores_any_per_type_overrid
     _clinic_channels(...)` short-circuit already guarantees this; this
     test pins it down as a behavioral contract, not an implementation
     detail someone could accidentally invert later."""
-    await _channel_settings(db_session, test_patient.clinic_id, preferred="whatsapp", fallback=False)
+    await _channel_settings(
+        db_session, test_patient.clinic_id, preferred="whatsapp", fallback=False
+    )
     await _approved_hsm(db_session, test_patient.clinic_id, key="invoice_sent")
     await _set_channel_order(db_session, test_patient.clinic_id, "invoice_sent", ["whatsapp"])
 

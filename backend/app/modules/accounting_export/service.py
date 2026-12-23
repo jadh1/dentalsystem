@@ -351,8 +351,8 @@ class AccountingExportService:
                     )
 
                 for refund in p.refunds:
-                    share = allocations[ip.payment_id].get(refund.id, {}).get(
-                        ip.id, Decimal("0.00")
+                    share = (
+                        allocations[ip.payment_id].get(refund.id, {}).get(ip.id, Decimal("0.00"))
                     )
                     if share <= 0:
                         continue
@@ -363,7 +363,9 @@ class AccountingExportService:
                         continue
                     rows.append(
                         {
-                            "fecha_pago": refund_local_date.isoformat() if refund_local_date else "",
+                            "fecha_pago": refund_local_date.isoformat()
+                            if refund_local_date
+                            else "",
                             "factura": inv.invoice_number or "",
                             "importe": -share,
                             "metodo": refund.method,

@@ -52,9 +52,7 @@ async def _clinic(db: AsyncSession, organization_id, name: str, tax_id: str) -> 
 async def test_self_managed_clinic_reports_a_clear_not_applicable_error(db_session: AsyncSession):
     org = await _org(db_session)
     clinic = await _clinic(db_session, org.id, "Self-managed clinic", "SM-USG-1")
-    row = WhatsappKapsoSettings(
-        id=uuid4(), clinic_id=clinic.id, api_key_encrypted="enc:own-key"
-    )
+    row = WhatsappKapsoSettings(id=uuid4(), clinic_id=clinic.id, api_key_encrypted="enc:own-key")
     db_session.add(row)
     await db_session.flush()
 

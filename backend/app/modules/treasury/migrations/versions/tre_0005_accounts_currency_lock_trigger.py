@@ -36,6 +36,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(
-        "DROP TRIGGER IF EXISTS trg_lock_currency_treasury_accounts ON treasury_accounts"
-    )
+    op.execute("DROP TRIGGER IF EXISTS trg_lock_currency_treasury_accounts ON treasury_accounts")

@@ -448,8 +448,12 @@ async def test_two_equal_one_cent_refunds_fully_reverse_to_zero_each_link(
         Decimal("0.02"),
         [(inv_a.id, Decimal("0.01")), (inv_b.id, Decimal("0.01"))],
     )
-    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("0.01"), date(2026, 5, 20))
-    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("0.01"), date(2026, 5, 21))
+    await _refund(
+        db_session, test_clinic.id, payment.id, user_id, Decimal("0.01"), date(2026, 5, 20)
+    )
+    await _refund(
+        db_session, test_clinic.id, payment.id, user_id, Decimal("0.01"), date(2026, 5, 21)
+    )
     await db_session.commit()
 
     invoices = await AccountingExportService.fetch(db_session, test_clinic.id, None, None, None)
@@ -457,9 +461,9 @@ async def test_two_equal_one_cent_refunds_fully_reverse_to_zero_each_link(
 
     net_by_invoice: dict[str, Decimal] = {}
     for row in pay_rows:
-        net_by_invoice[row["factura"]] = net_by_invoice.get(row["factura"], Decimal("0")) + row[
-            "importe"
-        ]
+        net_by_invoice[row["factura"]] = (
+            net_by_invoice.get(row["factura"], Decimal("0")) + row["importe"]
+        )
 
     assert net_by_invoice == {"FAC-2C-A": Decimal("0.00"), "FAC-2C-B": Decimal("0.00")}, (
         "a fully-refunded payment must leave exactly zero net on every link it funded, "
@@ -955,7 +959,9 @@ async def test_transaction_period_basis_splits_payment_and_refund_rows_by_their_
         [(inv.id, Decimal("100.00"))],
         payment_date_=date(2026, 2, 10),
     )
-    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"), date(2026, 3, 5))
+    await _refund(
+        db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"), date(2026, 3, 5)
+    )
     await db_session.commit()
 
     async def _txn_rows(date_from: date, date_to: date) -> list[dict]:
@@ -1009,7 +1015,9 @@ async def test_invoice_period_basis_still_prints_every_row_regardless_of_cash_da
         [(inv.id, Decimal("100.00"))],
         payment_date_=date(2026, 2, 10),
     )
-    await _refund(db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"), date(2026, 3, 5))
+    await _refund(
+        db_session, test_clinic.id, payment.id, user_id, Decimal("30.00"), date(2026, 3, 5)
+    )
     await db_session.commit()
 
     invoices = await AccountingExportService.fetch(

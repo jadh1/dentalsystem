@@ -26,9 +26,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.drop_constraint(
-        "treasury_entries_account_id_fkey", "treasury_entries", type_="foreignkey"
-    )
+    op.drop_constraint("treasury_entries_account_id_fkey", "treasury_entries", type_="foreignkey")
     op.create_foreign_key(
         "treasury_entries_account_id_fkey",
         "treasury_entries",
@@ -40,9 +38,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        "treasury_entries_account_id_fkey", "treasury_entries", type_="foreignkey"
-    )
+    op.drop_constraint("treasury_entries_account_id_fkey", "treasury_entries", type_="foreignkey")
     op.create_foreign_key(
         "treasury_entries_account_id_fkey",
         "treasury_entries",

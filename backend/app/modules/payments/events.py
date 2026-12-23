@@ -469,7 +469,5 @@ async def on_budget_expired(data: dict[str, Any]) -> None:
             )
             await db.commit()
         except Exception:
-            logger.exception(
-                "budget.expired reservation release failed for budget %s", budget_id
-            )
+            logger.exception("budget.expired reservation release failed for budget %s", budget_id)
             await db.rollback()

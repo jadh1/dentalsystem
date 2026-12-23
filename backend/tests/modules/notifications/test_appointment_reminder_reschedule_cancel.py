@@ -576,7 +576,9 @@ async def test_reassignment_mid_sweep_skips_the_stale_pre_reschedule_slot(
 # ============================================================================
 
 
-async def _clinic_settings_with_offsets(db: AsyncSession, clinic: Clinic, offsets: list[int]) -> None:
+async def _clinic_settings_with_offsets(
+    db: AsyncSession, clinic: Clinic, offsets: list[int]
+) -> None:
     db.add(
         ClinicNotificationSettings(
             clinic_id=clinic.id,

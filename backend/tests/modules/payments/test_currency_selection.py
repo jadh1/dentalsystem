@@ -634,9 +634,11 @@ async def test_checkout_idempotency_key_changed_payload_is_rejected(
     assert first.status_code == 201, first.text
 
     changed_portions = [
-        {**_CHECKOUT_PORTIONS[0], "amount": "75.00", "allocations": [
-            {"target_type": "on_account", "amount": "75.00"}
-        ]},
+        {
+            **_CHECKOUT_PORTIONS[0],
+            "amount": "75.00",
+            "allocations": [{"target_type": "on_account", "amount": "75.00"}],
+        },
         _CHECKOUT_PORTIONS[1],
     ]
     second = await _checkout(client, ctx, changed_portions, idempotency_key="co-0002")
@@ -666,8 +668,7 @@ async def test_checkout_distinct_keys_are_two_independent_batches(
     assert first.status_code == 201, first.text
     assert second.status_code == 201, second.text
     assert (
-        first.json()["data"]["collection_batch_id"]
-        != second.json()["data"]["collection_batch_id"]
+        first.json()["data"]["collection_batch_id"] != second.json()["data"]["collection_batch_id"]
     )
 
     from app.modules.payments.models import Payment

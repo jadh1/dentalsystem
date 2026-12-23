@@ -66,9 +66,7 @@ async def test_never_refreshes_a_managed_clinic_with_no_own_key(db_session, test
     assert row.api_key_encrypted is None
     await db_session.commit()
 
-    with patch(
-        "app.modules.copilot.service.fetch_key_info", new=AsyncMock()
-    ) as mock_fetch:
+    with patch("app.modules.copilot.service.fetch_key_info", new=AsyncMock()) as mock_fetch:
         await refresh_all_provider_usage()
 
     mock_fetch.assert_not_awaited()

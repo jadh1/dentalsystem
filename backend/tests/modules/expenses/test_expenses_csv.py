@@ -184,8 +184,10 @@ async def test_commit_sequential_retry_with_same_key_is_idempotent(
     assert second.json()["data"]["created"] == 2
 
     rows = (
-        await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id))
-    ).scalars().all()
+        (await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id)))
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2, "the retry must not create a second batch"
 
 
@@ -213,8 +215,10 @@ async def test_commit_same_key_different_content_is_rejected(
     assert second.status_code == 409, second.text
 
     rows = (
-        await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id))
-    ).scalars().all()
+        (await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id)))
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2
     assert {r.amount for r in rows} == {Decimal("1200.00"), Decimal("45.50")}, (
         "the rejected retry must not have mutated the original batch"
@@ -241,6 +245,8 @@ async def test_commit_distinct_keys_both_create_genuinely_separate_purchases(
     assert second.status_code == 200, second.text
 
     rows = (
-        await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id))
-    ).scalars().all()
+        (await db_session.execute(select(Expense).where(Expense.clinic_id == test_clinic.id)))
+        .scalars()
+        .all()
+    )
     assert len(rows) == 4

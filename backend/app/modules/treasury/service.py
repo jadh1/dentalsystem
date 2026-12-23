@@ -47,6 +47,7 @@ def _is_duplicate_name_violation(exc: IntegrityError) -> bool:
     sqlstate = getattr(orig, "sqlstate", None)
     return sqlstate == "23505" and "uq_treasury_accounts_clinic_name" in str(orig)
 
+
 _SIGN = {
     "transfer_out": Decimal("-1"),
     "transfer_in": Decimal("1"),

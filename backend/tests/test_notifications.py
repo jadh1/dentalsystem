@@ -1237,7 +1237,9 @@ async def test_cancel_scheduled_endpoint_409s_for_an_already_sent_message(
     from app.modules.notifications.models import CommunicationMessage
 
     row = (
-        await db_session.execute(select(CommunicationMessage).where(CommunicationMessage.id == log_id))
+        await db_session.execute(
+            select(CommunicationMessage).where(CommunicationMessage.id == log_id)
+        )
     ).scalar_one()
     row.status = "sent"
     await db_session.commit()

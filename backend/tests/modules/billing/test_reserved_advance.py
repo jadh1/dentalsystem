@@ -470,12 +470,16 @@ async def _history(db: AsyncSession, payment_id) -> list:
     from app.modules.payments.models import PaymentHistory
 
     rows = (
-        await db.execute(
-            select(PaymentHistory)
-            .where(PaymentHistory.payment_id == payment_id)
-            .order_by(PaymentHistory.changed_at)
+        (
+            await db.execute(
+                select(PaymentHistory)
+                .where(PaymentHistory.payment_id == payment_id)
+                .order_by(PaymentHistory.changed_at)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return list(rows)
 
 
@@ -492,7 +496,13 @@ async def test_history_records_reserved_for_budget_id_on_creation(
         client,
         auth_headers,
         test_patient.id,
-        [{"target_type": "on_account", "amount": "150.00", "reserved_for_budget_id": str(budget.id)}],
+        [
+            {
+                "target_type": "on_account",
+                "amount": "150.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
     )
 
     rows = await _history(db_session, payment["id"])
@@ -567,7 +577,13 @@ async def test_history_records_unreserve_to_plain_on_account(
         client,
         auth_headers,
         test_patient.id,
-        [{"target_type": "on_account", "amount": "100.00", "reserved_for_budget_id": str(budget.id)}],
+        [
+            {
+                "target_type": "on_account",
+                "amount": "100.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
     )
 
     resp = await client.post(
@@ -596,7 +612,13 @@ async def test_history_records_split_across_two_targets(
         client,
         auth_headers,
         test_patient.id,
-        [{"target_type": "on_account", "amount": "100.00", "reserved_for_budget_id": str(budget_a.id)}],
+        [
+            {
+                "target_type": "on_account",
+                "amount": "100.00",
+                "reserved_for_budget_id": str(budget_a.id),
+            }
+        ],
     )
 
     resp = await client.post(
@@ -640,7 +662,13 @@ async def test_history_records_automatic_release_with_allocation_id_and_amount(
         client,
         auth_headers,
         test_patient.id,
-        [{"target_type": "on_account", "amount": "150.00", "reserved_for_budget_id": str(budget.id)}],
+        [
+            {
+                "target_type": "on_account",
+                "amount": "150.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
     )
     allocation_id = payment["allocations"][0]["id"]
 
@@ -670,7 +698,13 @@ async def test_rolled_back_reallocation_creates_no_history_entry(
         client,
         auth_headers,
         test_patient.id,
-        [{"target_type": "on_account", "amount": "100.00", "reserved_for_budget_id": str(budget.id)}],
+        [
+            {
+                "target_type": "on_account",
+                "amount": "100.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
     )
 
     resp = await client.post(
@@ -705,7 +739,13 @@ async def test_ledger_payment_row_surfaces_reservation_for_inspect_ui(
         client,
         auth_headers,
         test_patient.id,
-        [{"target_type": "on_account", "amount": "150.00", "reserved_for_budget_id": str(budget.id)}],
+        [
+            {
+                "target_type": "on_account",
+                "amount": "150.00",
+                "reserved_for_budget_id": str(budget.id),
+            }
+        ],
     )
 
     ledger = (

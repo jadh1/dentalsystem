@@ -158,9 +158,7 @@ class TestPrescriptionsPdf:
         pdf = render_pdf_bytes(self._minimal_data())
         assert pdf[:5] == b"%PDF-"
 
-    def test_failed_render_raises_instead_of_returning_html(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
+    def test_failed_render_raises_instead_of_returning_html(self, monkeypatch: pytest.MonkeyPatch):
         from app.modules.prescriptions.pdf import render_pdf_bytes
 
         _block_weasyprint_import(monkeypatch)

@@ -479,9 +479,7 @@ async def test_patch_rename_and_deactivate_still_work(client, auth_headers, test
 
 
 @pytest.mark.asyncio
-async def test_patch_genuine_duplicate_name_is_still_409(
-    client, auth_headers, test_clinic: Clinic
-):
+async def test_patch_genuine_duplicate_name_is_still_409(client, auth_headers, test_clinic: Clinic):
     await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
     other = await client.post(
         "/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers
@@ -519,8 +517,12 @@ def test_account_update_schema_rejects_explicit_null_directly() -> None:
 async def test_transfer_sequential_retry_with_same_key_is_idempotent(
     client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
 ):
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
-    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
+    bank = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers
+    )
     cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
 
     body = {
@@ -541,10 +543,14 @@ async def test_transfer_sequential_retry_with_same_key_is_idempotent(
     from app.modules.treasury.models import TreasuryEntry
 
     rows = (
-        await db_session.execute(
-            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2, "the retry must not post the movement a second time"
 
 
@@ -552,8 +558,12 @@ async def test_transfer_sequential_retry_with_same_key_is_idempotent(
 async def test_transfer_same_key_different_amount_is_rejected(
     client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
 ):
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
-    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
+    bank = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers
+    )
     cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
 
     first = await client.post(
@@ -583,10 +593,14 @@ async def test_transfer_same_key_different_amount_is_rejected(
     from app.modules.treasury.models import TreasuryEntry
 
     rows = (
-        await db_session.execute(
-            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2
     assert {r.amount for r in rows} == {Decimal("30.00")}
 
@@ -595,8 +609,12 @@ async def test_transfer_same_key_different_amount_is_rejected(
 async def test_transfer_distinct_keys_both_post_genuinely_separate_transfers(
     client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
 ):
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
-    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
+    bank = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers
+    )
     cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
 
     for key in ("tr-0003a", "tr-0003b"):
@@ -615,10 +633,14 @@ async def test_transfer_distinct_keys_both_post_genuinely_separate_transfers(
     from app.modules.treasury.models import TreasuryEntry
 
     rows = (
-        await db_session.execute(
-            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 4
 
 
@@ -626,7 +648,9 @@ async def test_transfer_distinct_keys_both_post_genuinely_separate_transfers(
 async def test_correction_sequential_retry_with_same_key_is_idempotent(
     client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
 ):
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
     cash_id = cash.json()["data"]["id"]
 
     body = {"amount": "5.00", "direction": "out", "memo": "fee", "idempotency_key": "co-0001"}
@@ -644,10 +668,14 @@ async def test_correction_sequential_retry_with_same_key_is_idempotent(
     from app.modules.treasury.models import TreasuryEntry
 
     rows = (
-        await db_session.execute(
-            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1, "the combined ledger must not be reduced twice"
 
 
@@ -655,7 +683,9 @@ async def test_correction_sequential_retry_with_same_key_is_idempotent(
 async def test_correction_same_key_different_direction_is_rejected(
     client, auth_headers, test_clinic: Clinic
 ):
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
     cash_id = cash.json()["data"]["id"]
 
     first = await client.post(
@@ -685,8 +715,12 @@ async def test_transfer_idempotency_concurrent_race_adopts_winner(
 
     from app.modules.treasury import service as treasury_service
 
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
-    bank = await client.post("/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
+    )
+    bank = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Banco"}, headers=auth_headers
+    )
     cash_id, bank_id = cash.json()["data"]["id"], bank.json()["data"]["id"]
 
     original = treasury_service.TreasuryService._clinic_zone
@@ -723,10 +757,14 @@ async def test_transfer_idempotency_concurrent_race_adopts_winner(
     from app.modules.treasury.models import TreasuryEntry
 
     rows = (
-        await db_session.execute(
-            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2, "the race must converge on one pair of legs, not create a duplicate"
 
 
@@ -801,16 +839,18 @@ async def test_delete_races_with_concurrent_posting_is_rejected_not_silent(
     from app.modules.treasury.models import TreasuryAccount, TreasuryEntry
 
     rows = (
-        await db_session.execute(
-            select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(rows) == 2, "the concurrently-posted transfer's legs must survive intact"
 
     assert (
-        await db_session.execute(
-            select(TreasuryAccount).where(TreasuryAccount.id == cash.id)
-        )
+        await db_session.execute(select(TreasuryAccount).where(TreasuryAccount.id == cash.id))
     ).scalar_one_or_none() is not None, "the account must not have been deleted either"
 
 
@@ -819,9 +859,7 @@ async def test_delete_races_with_concurrent_posting_is_rejected_not_silent(
 # cap, with a deterministic order even when entries share a timestamp.
 
 
-async def _bulk_entries(
-    db_session: AsyncSession, clinic_id, account_id, count: int, *, at_base
-):
+async def _bulk_entries(db_session: AsyncSession, clinic_id, account_id, count: int, *, at_base):
     """Insert ``count`` correction-shaped entries directly (bypassing the
     service layer — purely a read-path test, and 100+ sequential service
     calls would make this unnecessarily slow)."""
@@ -849,11 +887,11 @@ async def _bulk_entries(
 async def test_statement_pages_past_the_default_page_size_with_no_duplicates(
     client, auth_headers, test_clinic: Clinic, db_session: AsyncSession
 ):
-    cash = await client.post("/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers)
-    cash_id = cash.json()["data"]["id"]
-    await _bulk_entries(
-        db_session, test_clinic.id, cash_id, 101, at_base=datetime.now(UTC)
+    cash = await client.post(
+        "/api/v1/treasury/accounts", json={"name": "Caja"}, headers=auth_headers
     )
+    cash_id = cash.json()["data"]["id"]
+    await _bulk_entries(db_session, test_clinic.id, cash_id, 101, at_base=datetime.now(UTC))
 
     seen_ids: list[str] = []
     before_id = None
@@ -892,9 +930,7 @@ async def test_statement_pagination_handles_tied_timestamps_and_backdated_entrie
     tied = await _bulk_entries(db_session, test_clinic.id, cash.id, 5, at_base=now)
     # A correction recorded today but backdated to a week ago.
     backdated = (
-        await _bulk_entries(
-            db_session, test_clinic.id, cash.id, 1, at_base=now - timedelta(days=7)
-        )
+        await _bulk_entries(db_session, test_clinic.id, cash.id, 1, at_base=now - timedelta(days=7))
     )[0]
 
     seen_ids: list[str] = []
