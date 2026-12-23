@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
-import io
 import json
 import shutil
 import subprocess
@@ -312,6 +311,16 @@ def snapshot_s3_storage(
     may never act on, not a backup this tool can verify. Portable
     across providers (plain GET per object), so it needs no
     provider-specific replication/versioning feature to be enabled.
+
+    Each object is streamed straight from the S3 response body into the
+    tar entry (GitHub #41, DF-40 · B13-B) — never buffered whole in
+    memory first. ``info.size`` comes from the listing's own ``Size``
+    field (already known from ``list_objects_v2``, no extra API call),
+    and ``tarfile.addfile`` copies the body in small fixed-size chunks
+    regardless of the object's real size, so memory use does not scale
+    with the largest object in the bucket. The body is always closed,
+    success or failure.
+
     None on success, else a human-readable error; never leaves a
     partial file behind, same contract as :func:`snapshot_storage`."""
     try:
@@ -342,11 +351,14 @@ def snapshot_s3_storage(
             for page in paginator.paginate(Bucket=bucket):
                 for obj in page.get("Contents", []):
                     key = obj["Key"]
-                    body = client.get_object(Bucket=bucket, Key=key)["Body"].read()
-                    info = tarfile.TarInfo(name=key)
-                    info.size = len(body)
-                    info.mtime = int(obj["LastModified"].timestamp())
-                    tar.addfile(info, io.BytesIO(body))
+                    body = client.get_object(Bucket=bucket, Key=key)["Body"]
+                    try:
+                        info = tarfile.TarInfo(name=key)
+                        info.size = obj["Size"]
+                        info.mtime = int(obj["LastModified"].timestamp())
+                        tar.addfile(info, fileobj=body)
+                    finally:
+                        body.close()
                     object_count += 1
     except (ClientError, BotoCoreError) as exc:
         target.unlink(missing_ok=True)

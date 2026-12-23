@@ -236,7 +236,10 @@ class _FakeS3Client:
         from datetime import UTC, datetime
 
         yield {
-            "Contents": [{"Key": key, "LastModified": datetime.now(UTC)} for key in self._objects]
+            "Contents": [
+                {"Key": key, "LastModified": datetime.now(UTC), "Size": len(value)}
+                for key, value in self._objects.items()
+            ]
         }
 
     def get_object(self, Bucket, Key):  # noqa: N803 - mirrors boto3's own param casing
@@ -250,6 +253,305 @@ def _patch_boto3_session(monkeypatch, objects: dict[str, bytes]):
     monkeypatch.setattr(
         boto3, "Session", lambda **_kw: type("S", (), {"client": lambda self, *a, **k: client})()
     )
+
+
+class _FakeS3ClientWithBodies:
+    """Like ``_FakeS3Client`` but lets a test hand in arbitrary body
+    objects (not just raw ``bytes``), so it can exercise the streaming
+    contract of ``snapshot_s3_storage`` directly: how it calls
+    ``.read()``, whether it closes the body, and how it behaves when a
+    body raises or under-delivers mid-stream."""
+
+    def __init__(self, entries: dict[str, tuple[object, int]]):
+        self._entries = entries
+
+    def get_paginator(self, _name):
+        return self
+
+    def paginate(self, **_kw):
+        from datetime import UTC, datetime
+
+        yield {
+            "Contents": [
+                {"Key": key, "LastModified": datetime.now(UTC), "Size": size}
+                for key, (_, size) in self._entries.items()
+            ]
+        }
+
+    def get_object(self, Bucket, Key):  # noqa: N803 - mirrors boto3's own param casing
+        body, _ = self._entries[Key]
+        return {"Body": body}
+
+
+def _patch_boto3_session_with_client(monkeypatch, client) -> None:
+    import boto3
+
+    monkeypatch.setattr(
+        boto3, "Session", lambda **_kw: type("S", (), {"client": lambda self, *a, **k: client})()
+    )
+
+
+class _ReadableBody:
+    """A well-behaved fake StreamingBody: reads whatever is asked for,
+    tracks whether it was closed."""
+
+    def __init__(self, data: bytes):
+        self._buf = io.BytesIO(data)
+        self.closed = False
+
+    def read(self, amt=None):
+        return self._buf.read(amt)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _StrictBoundedReadBody:
+    """Raises if ever asked to read without a bound — the exact shape of
+    the unbounded ``Body.read()`` call GitHub #41 (DF-40 · B13-B) flags:
+    buffering the entire object in memory before it reaches the tar
+    stream. A production-correct caller only ever calls ``read(n)``."""
+
+    def __init__(self, data: bytes):
+        self._buf = io.BytesIO(data)
+        self.closed = False
+
+    def read(self, amt=None):
+        if amt is None:
+            raise AssertionError(
+                "snapshot_s3_storage must never call Body.read() unbounded "
+                "— that re-introduces GitHub #41's whole-object memory buffering"
+            )
+        return self._buf.read(amt)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _SyntheticBody:
+    """Produces ``total`` bytes on demand without ever materializing them
+    all at once, so a test can assert bounded memory use against an
+    object sized in the hundreds of megabytes without actually
+    allocating that much. Tracks the largest single ``read(amt)``
+    request it ever received."""
+
+    def __init__(self, total: int):
+        self.remaining = total
+        self.max_chunk_requested = 0
+        self.closed = False
+
+    def read(self, amt=None):
+        if amt is None:
+            raise AssertionError("unbounded read() would materialize the whole object")
+        self.max_chunk_requested = max(self.max_chunk_requested, amt)
+        n = min(amt, self.remaining)
+        self.remaining -= n
+        return b"\0" * n
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _TruncatingBody:
+    """Simulates a connection that drops mid-transfer: the object
+    listing claims ``total`` bytes, but reads stop producing data after
+    ``cutoff`` bytes — the "corrupted/interrupted response" shape, as
+    opposed to a clean exception."""
+
+    def __init__(self, total: int, cutoff: int):
+        self.total = total
+        self.cutoff = cutoff
+        self.sent = 0
+        self.closed = False
+
+    def read(self, amt=None):
+        if amt is None:
+            raise AssertionError("unbounded read")
+        if self.sent >= self.cutoff:
+            return b""
+        n = min(amt, self.cutoff - self.sent)
+        self.sent += n
+        return b"\0" * n
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _DroppedConnectionBody:
+    """Simulates a network error raised mid-read (e.g. the TLS
+    connection closing), as opposed to a silent truncation."""
+
+    def __init__(self):
+        self.closed = False
+        self.read_attempts = 0
+
+    def read(self, amt=None):
+        if amt is None:
+            raise AssertionError("unbounded read")
+        self.read_attempts += 1
+        from botocore.exceptions import ConnectionClosedError
+
+        raise ConnectionClosedError(endpoint_url="https://s3.example.com")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_snapshot_s3_storage_never_reads_the_whole_object_into_memory(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """GitHub #41 (DF-40 · B13-B): the old implementation called
+    ``Body.read()`` with no bound, buffering the whole object before
+    handing it to the tar stream. A fixed implementation only ever
+    reads bounded chunks — proven here by a fake body that raises if
+    asked to read unbounded. Also proves round-trip content integrity
+    for a size that isn't a multiple of the internal copy buffer."""
+    data = bytes((i % 251) for i in range(2 * 1024 * 1024 + 7))  # odd, non-aligned size
+    body = _StrictBoundedReadBody(data)
+    client = _FakeS3ClientWithBodies({"patients/1/xray.jpg": (body, len(data))})
+    _patch_boto3_session_with_client(monkeypatch, client)
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is None
+    assert body.closed is True
+    with tarfile.open(target) as tar:
+        member = tar.extractfile("patients/1/xray.jpg")
+        assert member is not None
+        assert member.read() == data
+
+
+def test_snapshot_s3_storage_handles_empty_object(monkeypatch, tmp_path: Path) -> None:
+    body = _ReadableBody(b"")
+    client = _FakeS3ClientWithBodies({"patients/2/empty.txt": (body, 0)})
+    _patch_boto3_session_with_client(monkeypatch, client)
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is None
+    assert body.closed is True
+    with tarfile.open(target) as tar:
+        member = tar.getmember("patients/2/empty.txt")
+        assert member.size == 0
+        extracted = tar.extractfile(member)
+        assert extracted is not None
+        assert extracted.read() == b""
+
+
+def test_snapshot_s3_storage_multi_object_backup_preserves_each_file_exactly(
+    monkeypatch, tmp_path: Path
+) -> None:
+    payloads = {
+        "patients/1/xray.jpg": bytes((i % 199) for i in range(3 * 1024 * 1024 + 123)),
+        "patients/2/note.txt": b"short note",
+        "patients/3/empty.bin": b"",
+    }
+    bodies = {key: _ReadableBody(data) for key, data in payloads.items()}
+    client = _FakeS3ClientWithBodies(
+        {key: (bodies[key], len(data)) for key, data in payloads.items()}
+    )
+    _patch_boto3_session_with_client(monkeypatch, client)
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is None
+    with tarfile.open(target) as tar:
+        assert set(tar.getnames()) == set(payloads)
+        for key, data in payloads.items():
+            extracted = tar.extractfile(key)
+            assert extracted is not None
+            assert extracted.read() == data
+    assert all(body.closed for body in bodies.values())
+
+
+def test_snapshot_s3_storage_memory_use_does_not_scale_with_object_size(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Direct evidence for the acceptance criterion: the largest single
+    chunk ever requested from the object body must stay the same
+    whether the object is 500 MiB or 2 GiB — i.e. bounded, not
+    proportional to the object's own size. Neither body ever actually
+    allocates its full virtual size (see ``_SyntheticBody``), so this
+    runs fast regardless."""
+    half_gig = _SyntheticBody(500 * 1024 * 1024)
+    two_gig = _SyntheticBody(2 * 1024 * 1024 * 1024)
+    client = _FakeS3ClientWithBodies(
+        {
+            "huge/scan-a.dcm": (half_gig, half_gig.remaining),
+            "huge/scan-b.dcm": (two_gig, two_gig.remaining),
+        }
+    )
+    _patch_boto3_session_with_client(monkeypatch, client)
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is None
+    assert half_gig.max_chunk_requested == two_gig.max_chunk_requested
+    # Bounded to a small, fixed copy-buffer size — nowhere near either
+    # object's real size.
+    assert half_gig.max_chunk_requested <= 1024 * 1024
+    assert half_gig.closed is True
+    assert two_gig.closed is True
+
+
+def test_snapshot_s3_storage_corrupted_response_cleans_up(monkeypatch, tmp_path: Path) -> None:
+    """A stream that silently stops delivering data partway through
+    (truncated/corrupted response) must fail cleanly: no partial
+    archive left on disk, body still released, and a human-readable
+    error returned."""
+    body = _TruncatingBody(total=10_000, cutoff=100)
+    client = _FakeS3ClientWithBodies({"broken.bin": (body, 10_000)})
+    _patch_boto3_session_with_client(monkeypatch, client)
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is not None and "snapshot failed" in error.lower()
+    assert not target.exists()
+    assert body.closed is True
+
+
+def test_snapshot_s3_storage_interrupted_transfer_cleans_up(monkeypatch, tmp_path: Path) -> None:
+    """A network error raised mid-read (connection dropped) must also
+    fail cleanly, same contract as the corrupted-response case."""
+    body = _DroppedConnectionBody()
+    client = _FakeS3ClientWithBodies({"patients/3/scan.dcm": (body, 4096)})
+    _patch_boto3_session_with_client(monkeypatch, client)
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is not None and "snapshot failed" in error.lower()
+    assert not target.exists()
+    assert body.closed is True
+    assert body.read_attempts >= 1
+
+
+def test_snapshot_s3_storage_still_handles_client_construction_failure(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Regression guard for GitHub #42 (DF-41, B13-T): a BotoCoreError
+    raised while constructing the session/client (e.g. missing
+    credentials) must still degrade to a clean error string, not an
+    unhandled exception — unaffected by the #41 streaming fix."""
+    import boto3
+    from botocore.exceptions import NoCredentialsError
+
+    class _BrokenSession:
+        def client(self, *_a, **_k):
+            raise NoCredentialsError()
+
+    monkeypatch.setattr(boto3, "Session", lambda **_kw: _BrokenSession())
+    target = tmp_path / "s3.tar.gz"
+
+    error = db_cli.snapshot_s3_storage("bucket", "", "", "key", "secret", target)
+
+    assert error is not None and "credentials" in error.lower()
+    assert not target.exists()
 
 
 def test_cmd_backup_s3_mode_actually_backs_up_the_bucket(
