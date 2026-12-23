@@ -1100,11 +1100,18 @@ class NotificationHandlers:
     async def on_payment_recorded(data: dict[str, Any]) -> None:
         """Handle payment.recorded event (B34).
 
-        Own-session (ADR 0019): ``payments/workflow.py`` publishes this
-        without ``db=`` — a handler declaring a ``db`` keyword parameter
-        would make the event bus raise ``RuntimeError`` at publish time
-        for every payment recorded in the system, same reasoning as
-        `on_appointment_updated` above.
+        Own-session **by deliberate choice**, not because it has to be:
+        ``payments/workflow.py`` now publishes this event with ``db=db``
+        (F6 Task 14 — treasury's own transactional subscriber needs the
+        publisher's session to post its matching ``TreasuryEntry`` in
+        the same transaction), so a transactional handler is possible
+        here too. This handler still declares no ``db`` parameter on
+        purpose: a notification send shouldn't hold open the payment's
+        own transaction, and its own failure (an SMTP hiccup, a
+        suppression-list lookup) must never roll back a payment that
+        otherwise succeeded. See ``app/modules/treasury/events.py``'s
+        ``on_payment_recorded`` for the transactional counterpart this
+        same event now also reaches.
         """
         from app.database import async_session_maker
         from app.modules.notifications.gateway import NotificationGateway

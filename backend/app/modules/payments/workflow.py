@@ -333,6 +333,14 @@ async def record_payment(
 
     await db.flush()
 
+    # Transactional publish (ADR 0019, F6 Task 14): treasury posts the
+    # matching TreasuryEntry inside this same session, so a posting
+    # failure aborts the whole payment rather than leaving money
+    # recorded with no treasury leg. Offering db= here is additive and
+    # backward-compatible — _wants_db inspects each handler's own
+    # signature, so notifications' existing on_payment_recorded (no
+    # db parameter, deliberately own-session) is unaffected and still
+    # runs exactly as before (see its own docstring for why).
     await event_bus.publish(
         EventType.PAYMENT_RECORDED,
         {
@@ -345,6 +353,7 @@ async def record_payment(
             "payment_date": payment_date.isoformat(),
             "occurred_at": _now().isoformat(),
         },
+        db=db,
     )
     for alloc in created_allocations:
         await _publish_allocated(
