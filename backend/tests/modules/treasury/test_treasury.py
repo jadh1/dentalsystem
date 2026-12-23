@@ -1547,12 +1547,22 @@ async def test_transfer_http_accepts_three_decimal_kwd_amount(
     cash = await TreasuryService.create_account(
         db_session,
         clinic_id,
-        {"name": "KWD http cash", "kind": "cash", "currency": "KWD", "opening_balance": Decimal("100")},
+        {
+            "name": "KWD http cash",
+            "kind": "cash",
+            "currency": "KWD",
+            "opening_balance": Decimal("100"),
+        },
     )
     bank = await TreasuryService.create_account(
         db_session,
         clinic_id,
-        {"name": "KWD http bank", "kind": "bank", "currency": "KWD", "opening_balance": Decimal("0")},
+        {
+            "name": "KWD http bank",
+            "kind": "bank",
+            "currency": "KWD",
+            "opening_balance": Decimal("0"),
+        },
     )
     await db_session.commit()
 
@@ -1580,12 +1590,22 @@ async def test_transfer_http_rounds_three_decimal_usd_amount(
     cash = await TreasuryService.create_account(
         db_session,
         clinic_id,
-        {"name": "USD http cash", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+        {
+            "name": "USD http cash",
+            "kind": "cash",
+            "currency": "USD",
+            "opening_balance": Decimal("100"),
+        },
     )
     bank = await TreasuryService.create_account(
         db_session,
         clinic_id,
-        {"name": "USD http bank", "kind": "bank", "currency": "USD", "opening_balance": Decimal("0")},
+        {
+            "name": "USD http bank",
+            "kind": "bank",
+            "currency": "USD",
+            "opening_balance": Decimal("0"),
+        },
     )
     await db_session.commit()
 
@@ -1626,7 +1646,9 @@ async def test_transfer_http_rejects_four_decimal_amount(client, auth_headers, t
 
 
 @pytest.mark.asyncio
-async def test_transfer_http_rejects_amount_over_new_bound(client, auth_headers, test_clinic: Clinic):
+async def test_transfer_http_rejects_amount_over_new_bound(
+    client, auth_headers, test_clinic: Clinic
+):
     cash = (
         await client.post(
             "/api/v1/treasury/accounts",
@@ -1674,7 +1696,12 @@ async def test_correction_http_accepts_three_decimal_kwd_amount(
     account = await TreasuryService.create_account(
         db_session,
         clinic_id,
-        {"name": "KWD http drawer 2", "kind": "cash", "currency": "KWD", "opening_balance": Decimal("100")},
+        {
+            "name": "KWD http drawer 2",
+            "kind": "cash",
+            "currency": "KWD",
+            "opening_balance": Decimal("100"),
+        },
     )
     await db_session.commit()
 
@@ -1700,7 +1727,12 @@ async def test_correction_http_rounds_three_decimal_usd_amount(
     account = await TreasuryService.create_account(
         db_session,
         clinic_id,
-        {"name": "USD http drawer 2", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+        {
+            "name": "USD http drawer 2",
+            "kind": "cash",
+            "currency": "USD",
+            "opening_balance": Decimal("100"),
+        },
     )
     await db_session.commit()
 

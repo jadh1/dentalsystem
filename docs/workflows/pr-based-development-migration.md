@@ -11,8 +11,8 @@ Authorized 2026-12-23 (product owner, consolidated engineering-governance
 mandate) as part of CI/CD enforcement. The repo's actual working pattern —
 confirmed by investigation, not assumed — is several concurrent Claude Code
 sessions committing directly to `main` in the same shared working directory
-(`/home/jad/dev/dentalpin/dentalpin`, not separate clones) throughout the
-day. A naive "require a PR, require status checks" ruleset change breaks
+on the host machine (not separate clones) throughout the day. A naive
+"require a PR, require status checks" ruleset change breaks
 that pattern immediately and irreversibly for whichever session is mid-push
 when it flips — this plan exists specifically to avoid repeating the mistake
 already made and reverted once during this investigation (see §5).
