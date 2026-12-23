@@ -49,6 +49,21 @@ radius until clinics widen grants via roles).
   `clinic_id`, `account_id`, `entry_id`, `amount`, `direction`
   (`in`/`out`), `memo`, `created_by` (nullable). Consumed by
   `activity_journal`.
+- `treasury.fee_recorded` (`EventType.TREASURY_FEE_RECORDED`) — on every `confirm_settlement`
+  (Task 15), as its own last transactional step. Payload: `clinic_id`, `settlement_id`,
+  `fee_amount`, `currency`, `settled_at`. Payload-only, zero import of or call into `expenses` —
+  `expenses`' own subscriber (Task 23, not yet built) is what turns this into a reportable
+  `Expense` row, if that module happens to be installed. Task 20's own structural guard
+  (`test_settlement_no_expenses_import.py`) makes the zero-import property permanent.
+- `treasury.fee_adjusted` (`EventType.TREASURY_FEE_ADJUSTED`) — on `reverse_settlement` (Task 18)
+  whenever `fee_to_reverse > 0` and is less than the settlement's full `fee_amount` (a partial fee
+  waiver). Same payload shape as `treasury.fee_recorded` — `fee_amount` here is the
+  *reversed/adjusted* amount, not the settlement's original fee, and `settled_at` carries the
+  reversal's own timestamp (deliberately the same key, not a new `reversed_at` field, so a future
+  subscriber can handle all three fee events generically).
+- `treasury.fee_reversed` (`EventType.TREASURY_FEE_REVERSED`) — same trigger and payload shape as
+  `treasury.fee_adjusted` above, fired instead of it when `fee_to_reverse` equals the settlement's
+  full `fee_amount` (the whole fee was undone, not just partially waived).
 
 ## Data model
 

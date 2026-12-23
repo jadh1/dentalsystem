@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- test(financial architecture program, F6, Task 20): structural regression guard — new
+  `test_settlement_no_expenses_import.py` (`test_settlement_module_never_imports_expenses`,
+  `test_posting_module_never_imports_expenses`) AST-parses `settlement.py`/`posting.py` for any
+  `app.modules.expenses` import and fails if one is found, making the "settlement/fee events stay
+  payload-only, zero cross-module call" property (Tasks 15/18) a permanent, structural guarantee
+  rather than something that merely happens to be true today. Passed clean on the first run — no
+  production code changed, proving the property already held. Narrower companion to the existing
+  generic `tests/test_module_isolation.py` guard (which `treasury.manifest.depends == []` already
+  makes apply here too) — this one names the specific property explicitly rather than relying on
+  inference from a generic whole-module rule. Also closed two real, independently-confirmed
+  catalog-drift gaps found while documenting this (not retrofitted to look complete — confirmed
+  via the real `generate_catalogs.py` run, then hand-applied only the treasury-scoped lines to
+  avoid sweeping in an unrelated concurrent session's own uncommitted drift): `docs/events-
+  catalog.md`/`docs/modules-catalog.md` never picked up `treasury.fee_reversed` as a real
+  publisher (confirmed live: the scanner's grep only sees the first `EventType.X` token near an
+  `event_bus.publish(` call, so the `EventType.TREASURY_FEE_REVERSED if is_full else EventType
+  .TREASURY_FEE_ADJUSTED` ternary in `reverse_settlement` makes `treasury.fee_adjusted`
+  permanently invisible to it — a static-scanner false negative, not a code defect; documented in
+  `docs/technical/treasury/events.md` rather than "fixed" by splitting the ternary into two
+  literal publish calls just to satisfy the scanner).
+
 - feat(financial architecture program, F6, Task 19): Settlement API — `POST /settlements`
   (`treasury.confirm`), `POST /settlements/{id}/reverse` (`treasury.reverse`), `GET /settlements`
   (`treasury.read`); new `treasury/schemas.py` request/response models

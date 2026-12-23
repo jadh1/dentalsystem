@@ -133,7 +133,7 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `treasury.corrected` | `EventType.TREASURY_CORRECTED` | `treasury` | `activity_journal` |
 | `treasury.fee_adjusted` | `EventType.TREASURY_FEE_ADJUSTED` | — | — |
 | `treasury.fee_recorded` | `EventType.TREASURY_FEE_RECORDED` | `treasury` | — |
-| `treasury.fee_reversed` | `EventType.TREASURY_FEE_REVERSED` | — | — |
+| `treasury.fee_reversed` | `EventType.TREASURY_FEE_REVERSED` | `treasury` | — |
 | `treasury.transferred` | `EventType.TREASURY_TRANSFERRED` | `treasury` | `activity_journal` |
 | `treatment.completed` | `EventType.TREATMENT_COMPLETED` | — | — |
 | `treatment_plan.budget_sync_requested` | `EventType.TREATMENT_PLAN_BUDGET_SYNC_REQUESTED` | `treatment_plan` | `activity_journal`, `budget` |
@@ -1134,7 +1134,8 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 ### `treasury.fee_reversed`
 
 - **Constant:** `EventType.TREASURY_FEE_REVERSED`
-- **Publishers:** _none in tree — declared but unused_
+- **Publishers:**
+  - `treasury` — `backend/app/modules/treasury/settlement.py`
 - **Subscribers:** —
 
 ### `treasury.transferred`
