@@ -169,6 +169,76 @@ go through Playwright's Node-side `APIRequestContext`
 (`page.context().request`), which never touches the browser's own
 network stack, so route interception can't see these requests at all.
 
+## Mocking boundary: route patterns must be regex, never bare glob strings (GitHub #389, 2026-12-23)
+
+**Root cause, confirmed via real trace.zip network data across two separate CI
+failures, not assumed**: Playwright's `page.route()`/`context().route()` accept
+either a glob string or a `RegExp`. A glob string is matched **fully anchored,
+start to end** — `'**/api/v1/whatsapp_kapso/connection'` with no trailing
+wildcard only matches a URL that ends *exactly* at `connection`. The app's real
+requests almost always carry a query string this app itself always appends
+(`useApi.ts` adds `?clinic_id=<uuid>` — and `organization_id` when set — to
+**every** authenticated call, GET or POST alike, unconditionally). A glob
+pattern with no trailing `(\?.*)?` or `**` therefore never matches the real
+request, for *any* HTTP method — the route handler silently never fires, the
+real unmocked backend response reaches the page, and the test fails in a way
+that looks like an app bug or flakiness, not a one-line pattern defect.
+
+This was found, misdiagnosed once (switching `page.route()` to
+`context().route()` and adding a `waitForResponse` wait — neither address root
+cause, since the *route registration pattern itself* was never fixed), then
+found for real by downloading the actual CI trace.zip and reading the recorded
+network timeline instead of re-guessing locally.
+
+**The fix, and the rule going forward**: write every mocked endpoint pattern as
+a `RegExp` with the query string optional, e.g.:
+
+```ts
+// Wrong — fully anchored, breaks the instant the real request gains a query
+// string (which this app's own useApi.ts adds to every authenticated call):
+const CONNECTION_URL = '**/api/v1/whatsapp_kapso/connection'
+
+// Right — matches regardless of a trailing query string, for GET or POST:
+const CONNECTION_URL = /\/api\/v1\/whatsapp_kapso\/connection(\?.*)?$/
+```
+
+Confirmed not systemic beyond this one spec: a grep of the whole `tests/e2e/`
+tree found no other file using `page.route()`/`context().route()` with a bare
+glob string (`discovery.spec.ts` deliberately avoids `route()` entirely for an
+unrelated reason — it drives Playwright's Node-side `APIRequestContext`, which
+never touches the browser's network stack route interception can see). Any new
+spec that mocks a backend endpoint should default to a regex pattern from the
+start, not a glob string that happens to work until the endpoint gains a query
+param.
+
+## Mocking boundary: where to mock, backend vs. frontend (GitHub #389)
+
+Two genuinely different kinds of "mocking a provider" exist in this codebase,
+and conflating them is itself a source of flaky/misleading tests:
+
+- **Backend business-logic tests** (`backend/tests/modules/<name>/test_*.py`)
+  mock at the **provider-adapter boundary** — e.g. `whatsapp_kapso.client
+  .send_message`/`list_phone_numbers` monkeypatched, never the app's own HTTP
+  routes. This tests real routing/consent/tenant-isolation/persistence logic
+  against a fake *external* API, which is the correct boundary: the thing
+  under test is Dentisflow's own code, not Kapso's.
+- **Frontend E2E specs** (`frontend/tests/e2e/*.spec.ts`) mock at the **app's
+  own HTTP API boundary** (`page.route()`/`context().route()` against
+  `/api/v1/...`) — this tests the Vue/Nuxt UI's handling of a given API
+  response shape, never a live backend or live external provider. A spec that
+  wants to prove real backend behavior (e.g. "does the capacity gate actually
+  block onboarding past the configured limit") belongs in the backend pytest
+  suite instead, driven through real DB state — not reproduced a second time
+  as a frontend mock, which can only ever prove the UI renders a given
+  *assumed* response correctly, never that the backend actually produces it.
+
+When adding a new feature that touches both a backend endpoint and a frontend
+page: write the backend test against real DB rows and a provider-adapter mock;
+write the frontend test against a mocked `/api/v1/...` response shaped like
+what that backend test already proved the endpoint returns. Never have the
+frontend spec guess at a response shape the backend test doesn't already
+assert.
+
 ## What the suite does NOT do
 
 - CRUD smoke for every entity. The backend pytest suite covers that,

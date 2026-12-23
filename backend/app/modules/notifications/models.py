@@ -252,6 +252,24 @@ class NotificationPreference(Base, TimestampMixin):
     # consent trail.
     sms_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     sms_opt_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # GitHub #389 (shared Dentisflow-owned WhatsApp sender, approved
+    # 2026-12-23): a DELIBERATELY DIFFERENT consent shape from
+    # whatsapp_enabled above. That flag is opt-OUT (default True — a
+    # missing row means reachable) because it governs a clinic's own
+    # dedicated/self-managed number. Routing through a number shared
+    # across multiple clinics is more privacy-sensitive, so this is
+    # opt-IN (default False — a missing or False row means NOT
+    # reachable via the shared sender, regardless of whatsapp_enabled).
+    # whatsapp_kapso.KapsoAdapter checks this as a hard gate, independent
+    # of clinic-level WhatsappSharedSenderParticipation.contractually_
+    # authorized — a clinic being authorized never implies any one
+    # patient has opted in.
+    whatsapp_shared_sender_opt_in: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    whatsapp_shared_sender_opt_in_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
     # WebPush uses the patient's registered browser subscriptions.
     # Opt-out, like email/WhatsApp: explicit False blocks; a missing
     # row means the patient is reachable (if they have a subscription).

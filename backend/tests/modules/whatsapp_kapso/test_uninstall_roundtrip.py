@@ -36,21 +36,24 @@ import pytest
 
 from app.config import settings
 from app.core.plugins.processor import _downgrade_target_for
+from app.modules.whatsapp_kapso import KAPSO_TABLES
 
 pytestmark = pytest.mark.alembic_roundtrip
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
 
-KAPSO_TABLES = {
-    "whatsapp_kapso_settings",
-    "whatsapp_kapso_templates",
-    "whatsapp_kapso_inbound_events",
-    "whatsapp_contact_identities",
-    "whatsapp_kapso_platform_events",
-    # wak_0010 (platform administration foundation, Stage 3, 2026-12-10).
-    "whatsapp_kapso_organization_quotas",
-}
+# Architectural fix, 2026-12-23 (GitHub #389 shared-sender work): this used
+# to be a second, hand-copied literal set here — the module's own
+# __init__.py explicitly warned "kept in sync ... by hand, since nothing
+# currently does [import it]". That warning was exactly right: adding
+# wak_0012's three new tables to __init__.py's KAPSO_TABLES and forgetting
+# this file's separate copy made this test fail with "downgrade leaked
+# into other modules" (a false positive — the real downgrade worked fine;
+# only this test's own stale baseline was wrong). Same root-cause shape,
+# and the same fix, as this file's own docstring already describes for the
+# hardcoded-step-count bug above: import the single source of truth
+# instead of duplicating it, so it can never go stale again.
 
 
 def _alembic(*args: str) -> None:

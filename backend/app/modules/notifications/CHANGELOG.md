@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- feat(GitHub #389, 2026-12-23): `NotificationPreference.whatsapp_shared_sender_opt_in` (+
+  `_opt_in_at`) — new column, migration `notif_0027`, for `whatsapp_kapso`'s shared
+  Dentisflow-owned WhatsApp sender. Deliberately **opt-in** (default `False`), unlike the
+  existing opt-**out** `whatsapp_enabled` (default `True`): a number shared across multiple
+  clinics is materially more privacy-sensitive than a clinic's own dedicated number. Wired
+  through the existing generic `NotificationPreferenceUpdate`/`update_patient_preferences`
+  path (no new endpoint) — `update_patient_preferences` now also stamps the companion
+  `_opt_in_at` timestamp the moment this specific flag flips `True`, the compliance-relevant
+  evidence of *when* a patient consented. See `whatsapp_kapso/CLAUDE.md`'s "Shared
+  Dentisflow-owned WhatsApp sender" section for the full consumer-side design.
+
 - fix(CI repair #203/#204/#384, database-migration-integrity item, 2026-12-23): the shared
   dev database's `alembic_version` was stamped at `notif_0023`, one revision behind
   `notif_0024` — whose own DDL (`email_suppressions.active`/`last_event_at`) had already been

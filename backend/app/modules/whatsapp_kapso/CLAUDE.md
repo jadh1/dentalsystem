@@ -1042,6 +1042,202 @@ verification — NOT ATTEMPTED (no headless browser in this environment). Live M
 onboarding through the new UI — NOT ATTEMPTED (no live send/submission without separate
 authorization).
 
+## Shared Dentisflow-owned WhatsApp sender (GitHub #389, approved 2026-12-23)
+
+### Provider confirmation, stated precisely (never overclaim this)
+
+Kapso confirmed in writing that its own Terms of Service permit this
+architecture — one Dentisflow-owned number serving multiple independent,
+separately-disclosed clinics. **Meta's own specific policy position on this
+remains unconfirmed.** The product owner accepted that enforcement risk (a
+Meta-side account action against the shared number) knowingly, not as
+something this code resolves. Every doc comment, error message, and UI string
+touching this feature must preserve that distinction — Kapso's Terms
+permission is not Meta approval.
+
+### Status: fully implemented, dormant by design
+
+Three independent gates must all agree before a shared-sender send is even
+attempted:
+1. `settings.WHATSAPP_KAPSO_SHARED_SENDER_ENABLED` (config flag, default
+   `False` — the same "mechanism built, flag off" shape as
+   `WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES`).
+2. `WhatsappKapsoPlatformNumber.is_enabled` (DB flag, default `False` —
+   doubles as the emergency kill switch once flipped back off).
+3. The clinic's own `WhatsappSharedSenderParticipation` row:
+   `contractually_authorized` AND `is_active` both `True`.
+
+No platform number row is inserted by the migration. In every environment
+until a platform owner deliberately registers a number and flips every gate,
+`KapsoAdapter.supports()`/`.send()` behave identically to before this work —
+proven by the full existing dedicated-number test suite passing unmodified
+(565 passed across `whatsapp_kapso` + `notifications`, 0 failed).
+
+### What was built
+
+- **`WhatsappKapsoPlatformNumber`** (new table, no `clinic_id`) — a
+  Dentisflow-owned number belonging to no clinic. `purpose` (`"qa"` |
+  `"production_shared"`) keeps the pre-existing QA/live-verification number
+  explicitly distinguishable from a future real shared number — never
+  inferred, never silently repurposed. Registered via a new platform-admin
+  endpoint (`POST /platform/shared-sender/numbers`) that records a number's
+  already-known connection details — it never calls Kapso's own provisioning
+  API (no `create_setup_link`/customer-creation), per the standing
+  instruction not to purchase capacity or provision a new live number this
+  phase.
+- **`WhatsappSharedSenderParticipation`** (new table) — one clinic's
+  contractual authorization + active/inactive toggle + migration tracking.
+  Independent of `WhatsappKapsoSettings` (the dedicated/self-managed model) —
+  a dedicated settings row always wins when one exists, mirroring how
+  `credential_mode` already prefers self-managed over centrally-managed.
+- **Patient opt-in — `notifications.NotificationPreference
+  .whatsapp_shared_sender_opt_in`** (new column on the *existing* preference
+  table, not a new one). Deliberately **opt-in** (default `False`), unlike
+  the existing opt-**out** `whatsapp_enabled` (default `True`) — a number
+  shared across clinics is materially more privacy-sensitive than a clinic's
+  own dedicated number. `KapsoAdapter._send_shared` checks this as a hard,
+  independent gate — clinic-level authorization never implies any one
+  patient has opted in.
+- **Disclosure** — every session-kind (free-form, 24h-window) shared-sender
+  message is wrapped in `shared_sender.DISCLOSURE_TEMPLATE` ("Dentisflow, on
+  behalf of `<clinic>`: `<body>`"). **Template (HSM) sends are deliberately
+  refused, not silently stripped of disclosure** — Meta rejects any deviation
+  from an approved template's exact components, so the mandatory disclosure
+  cannot be prepended to an already-approved dedicated-number template; it
+  would need its own, separately-authored and separately-submitted
+  shared-sender template set (`template_registry.TEMPLATE_REGISTRY` stays
+  exclusively for dedicated-number use). No template submission is
+  authorized in this phase, so proactive shared-sender messaging is not
+  supported yet — only free-form session-window replies are. This is an
+  explicit, documented scope boundary, not an oversight.
+- **Reply attribution + quarantine** — `WhatsappSharedSenderInboundEvent`
+  (new table, nullable `resolved_clinic_id`, unlike the per-clinic inbound
+  table whose `clinic_id` is known immediately). The `/webhook` route falls
+  through to `shared_sender.resolve_platform_number_by_phone_number_id` only
+  when no `WhatsappKapsoSettings` row matches — a dedicated-number clinic's
+  resolution is completely unaffected, checked first and exclusively.
+  Attribution matches Meta's `context.id` (present only via Kapso's
+  `kind: "meta"` raw-forwarding webhook — the currently-configured
+  `kind: "kapso"` webhook strips it, unchanged by this work) against
+  `CommunicationMessage.provider_message_id`. **No match, or no `context.id`
+  at all, is always quarantined — never guessed.** A secure, signed action
+  link (`shared_sender.generate_action_link_token`/`decode_action_link_token`,
+  same JWT convention as `budget.public_router`'s established pattern, its
+  own `WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY`) is the other supported
+  attribution path — its own payload names the clinic/patient directly, so
+  tapping it needs no webhook correlation. The primitive (generate/decode +
+  a public resolve endpoint, `GET /shared/action/{token}`) is built; wiring
+  it to a specific business action (e.g. confirm/cancel an appointment) is
+  not — see Known gaps below.
+- **Migration mechanism** — `SharedSenderParticipationAdmin
+  .migrate_to_dedicated` deactivates shared routing for a clinic (history
+  preserved, not deleted) so `KapsoAdapter` falls through to a dedicated
+  number the clinic connects via the existing, unchanged `onboard_clinic`/
+  `POST /onboard` flow.
+- **Limits, quality, emergency disable** —
+  `WhatsappKapsoPlatformNumber.daily_message_limit`/`daily_message_count`/
+  `daily_count_date` (a simple calendar-day counter, same reset-at-day-
+  boundary convention as notifications' own `sms_daily_limit`) and
+  `quality_rating`/`quality_checked_at` (best-effort cache, never
+  fabricated). `is_enabled` is the same column for both initial activation
+  and the emergency kill switch — flipping it off takes effect on the very
+  next send attempt (read fresh, no caching).
+- **Tenant isolation** — proven directly, not just asserted: a dedicated
+  regression test constructs two clinics sharing one platform number with
+  colliding patient phone numbers and confirms a reply's `context.id`
+  attributes to the correct clinic only (`test_attribution_never_crosses_
+  clinics_sharing_one_platform_number`).
+
+### New public API
+
+| Method | Path | Auth |
+|---|---|---|
+| POST | `/platform/shared-sender/numbers` | `platform.whatsapp_shared_sender.write` |
+| GET | `/platform/shared-sender/numbers/{purpose}` | `platform.whatsapp_shared_sender.read` |
+| PUT | `/platform/shared-sender/numbers/{number_id}/enabled` | `platform.whatsapp_shared_sender.write` |
+| POST | `/platform/shared-sender/clinics/{clinic_id}/authorize` | `platform.whatsapp_shared_sender.write` |
+| PUT | `/platform/shared-sender/clinics/{clinic_id}/active` | `platform.whatsapp_shared_sender.write` |
+| GET | `/shared-sender/participation` | `whatsapp_kapso.settings.read` |
+| POST | `/shared-sender/migrate-to-dedicated` | `whatsapp_kapso.settings.write` |
+| GET | `/shared/action/{token}` | **PUBLIC** — signed token, no clinic/staff auth |
+
+### Known gaps, not silently closed
+
+- **No frontend at all** — no platform-admin UI for registering/enabling a
+  number or authorizing clinic participation, and no clinic-facing UI for
+  viewing shared-sender participation status or requesting migration. Every
+  endpoint above is backend-only, reachable via direct API call. This mirrors
+  the already-documented gap for the WhatsApp platform-admin quota frontend
+  (same "backend shipped, frontend not" shape as Stage 3/4's own quota work).
+- **Secure action links are a primitive, not a wired business action.** The
+  JWT generate/decode + public resolve endpoint exist; no caller generates a
+  real link for a real appointment/budget action yet, and no handler
+  consumes the resolved `{clinic_id, patient_id, action, resource_id}` to
+  actually perform anything. Building the first real consumer (e.g.
+  "confirm appointment via WhatsApp link") is calendar/agenda-module scope,
+  not touched here.
+- **No live Kapso webhook `kind: "meta"` switch was made** — this is a
+  Kapso-side dashboard/API config change for a *real* platform number, which
+  does not exist yet (no capacity purchased, per standing instruction).
+  `_extract_context_id` is written against Meta's documented raw payload
+  shape but has never been exercised against a real `kind: "meta"` delivery.
+- **Sender-quality monitoring has no live data source wired in** —
+  `SharedSenderLimitGuard.record_quality` exists and is tested, but nothing
+  calls it on a schedule yet (would need a live Kapso health-check call
+  against a real number, which doesn't exist).
+- **E2E (Playwright) coverage is backend-API-level only** — no frontend
+  exists to drive, so there is no browser-level E2E for any shared-sender
+  scenario. All 32 new tests are backend pytest (`tests/modules/
+  whatsapp_kapso/test_shared_sender.py`): platform-number admin
+  (register/duplicate-guard/enable-disable), participation
+  (authorize/activate/migrate/cross-clinic-isolation), the adapter's full
+  three-gate decision tree (dedicated-always-wins, patient opt-in, global
+  flag, disabled number, unauthorized clinic, disclosure content, template
+  refusal, daily limit + reset), webhook resolution/signature/staging, and
+  attribution/quarantine (matched, missing `context.id`, unmatched
+  `context.id`, cross-clinic non-collision).
+- **No live Kapso capacity was purchased and no real patient messaging was
+  activated** — every provider call in every test is mocked
+  (`kapso_client.send_message` monkeypatched); nothing here talks to a real
+  Kapso account.
+
+### Verification
+
+Full regression after this work: `whatsapp_kapso` + `notifications` module
+suites — 565 passed, 1 deselected, 0 failed (zero regressions on the
+dedicated-number path). Structural guards re-run: `test_alembic_model_
+parity.py`, `test_manifest_validator.py`, `test_core_permission_catalog_
+consumption.py` (confirms the two new `platform.whatsapp_shared_sender.*`
+permissions are genuinely consumed by real `require_platform_permission(...)`
+call sites, not orphaned catalog entries), `test_route_permissions.py`,
+`test_jwt_algorithm_pinning.py` — all passed. `alembic_roundtrip`-marked
+tests (excluded from the default run, must drive real `alembic upgrade
+heads`): migration `wak_0012` up/down round-trips cleanly, the module's own
+`test_uninstall_roundtrip.py` passes (branch-scoped downgrade drops exactly
+the 3 new tables and nothing else), `test_cli_db_check_drift.py` and
+`test_alembic_model_parity.py` confirm the live schema matches the ORM
+models exactly.
+
+**Two real defects found and fixed during this same verification pass, not
+silently worked around:**
+1. `test_uninstall_roundtrip.py` keeps its own hand-copied `KAPSO_TABLES`
+   set — this module's own `__init__.py` already warned "kept in sync ...
+   by hand, since nothing currently does [import it]." Updating
+   `__init__.py`'s set (correctly) and forgetting the test's separate copy
+   produced a false-positive "downgrade leaked into other modules" failure.
+   Fixed at the root, not just the symptom: the test now imports
+   `KAPSO_TABLES` from `app.modules.whatsapp_kapso` directly — the same
+   architectural fix this file's own docstring already documents applying
+   to a hardcoded-downgrade-step-count bug of the identical shape.
+2. The three new tables' `created_at`/`updated_at` columns were declared in
+   the migration with a `server_default` but no `nullable=False`, while the
+   ORM `TimestampMixin` types them `Mapped[datetime]` (NOT NULL). Caught by
+   `test_cli_db_check_drift.py` reporting a real `modify_nullable` schema
+   disagreement right after a full upgrade — not a false alarm. Fixed by
+   adding `nullable=False` to match every other migration's own convention
+   in this module (confirmed against `wak_0001`'s own `create_table` calls
+   before fixing, not guessed).
+
 ## Related ADRs
 
 - `docs/adr/0016-channel-adapter-architecture.md`

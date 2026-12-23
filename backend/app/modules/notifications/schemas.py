@@ -145,6 +145,9 @@ class NotificationPreferenceBase(BaseModel):
     whatsapp_enabled: bool = True
     sms_enabled: bool = True
     push_enabled: bool = True
+    # GitHub #389 — deliberately opt-IN (default False), unlike
+    # whatsapp_enabled above. See NotificationPreference's own docstring.
+    whatsapp_shared_sender_opt_in: bool = False
     preferences: dict = Field(default_factory=default_type_preferences)
     # Corrected 2026-12-19: was "es" — matches
     # notifications.service.DEFAULT_COMMUNICATION_LOCALE ("en").
@@ -165,6 +168,7 @@ class NotificationPreferenceUpdate(BaseModel):
     whatsapp_enabled: bool | None = None
     sms_enabled: bool | None = None
     push_enabled: bool | None = None
+    whatsapp_shared_sender_opt_in: bool | None = None
     # Keyed by the closed, patient-facing vocabulary, so a misspelt type
     # is a 422 rather than a stored opt-out nothing ever reads (#683).
     # Merged into the stored dict: sending one type leaves the others as

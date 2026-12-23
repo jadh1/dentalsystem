@@ -34,7 +34,7 @@ from app.core.utils.dates import usage_period_start_utc
 from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
-from . import client
+from . import client, shared_sender
 from .models import WhatsappKapsoSettings
 from .readiness import DimensionStatus, derive_doctor_facing_status, get_readiness
 from .schemas import (
@@ -59,6 +59,12 @@ from .schemas import (
     PlatformQuotaDefaultResponse,
     PlatformQuotaDefaultUpdate,
     PlatformWhatsappUsageResponse,
+    SharedSenderNumberEnabledUpdate,
+    SharedSenderNumberRegisterRequest,
+    SharedSenderNumberResponse,
+    SharedSenderParticipationActiveUpdate,
+    SharedSenderParticipationAuthorizeRequest,
+    SharedSenderParticipationResponse,
 )
 from .service import (
     KapsoCapacityAdmin,
@@ -657,6 +663,229 @@ async def test_connection(
 
 
 # --------------------------------------------------------------------------- #
+# Shared Dentisflow-owned WhatsApp sender (GitHub #389, approved 2026-12-23).
+# Platform-admin endpoints register/enable/disable the number and authorize
+# clinic participation; clinic-facing endpoints read a clinic's own
+# participation status and request migration to a dedicated number. See
+# shared_sender.py's own module docstring for the full architecture —
+# nothing here activates real messaging on its own (is_enabled defaults
+# false, and WHATSAPP_KAPSO_SHARED_SENDER_ENABLED is a separate, additional
+# gate KapsoAdapter checks before ever sending through this path).
+# --------------------------------------------------------------------------- #
+
+
+def _shared_number_response(row) -> SharedSenderNumberResponse:
+    return SharedSenderNumberResponse(
+        id=row.id,
+        phone_number_id=row.phone_number_id,
+        business_account_id=row.business_account_id,
+        display_phone_number=row.display_phone_number,
+        purpose=row.purpose,
+        webhook_kind=row.webhook_kind,
+        connection_status=row.connection_status,
+        is_enabled=row.is_enabled,
+        disabled_reason=row.disabled_reason,
+        disabled_at=row.disabled_at,
+        daily_message_limit=row.daily_message_limit,
+        daily_message_count=row.daily_message_count,
+        daily_count_date=row.daily_count_date,
+        quality_rating=row.quality_rating,
+        quality_checked_at=row.quality_checked_at,
+    )
+
+
+def _participation_response(row) -> SharedSenderParticipationResponse:
+    return SharedSenderParticipationResponse(
+        clinic_id=row.clinic_id,
+        platform_number_id=row.platform_number_id,
+        contractually_authorized=row.contractually_authorized,
+        authorized_at=row.authorized_at,
+        is_active=row.is_active,
+        disclosure_name=row.disclosure_name,
+        migrated_to_dedicated_at=row.migrated_to_dedicated_at,
+    )
+
+
+@router.post(
+    "/platform/shared-sender/numbers",
+    response_model=ApiResponse[SharedSenderNumberResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def register_shared_sender_number(
+    data: SharedSenderNumberRegisterRequest,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.write"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderNumberResponse]:
+    """Registers a platform number's already-known connection details.
+    Never calls Kapso's own provisioning API — per the standing
+    instruction, this does not purchase capacity or provision a new live
+    number; it records a number that already exists on Kapso's side."""
+    try:
+        row = await shared_sender.KapsoPlatformNumberAdmin.register_number(
+            db,
+            phone_number_id=data.phone_number_id,
+            business_account_id=data.business_account_id,
+            display_phone_number=data.display_phone_number,
+            webhook_secret=data.webhook_secret,
+            kapso_customer_id=data.kapso_customer_id,
+            purpose=data.purpose,
+            webhook_kind=data.webhook_kind,
+            actor_user_id=ctx.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return ApiResponse(data=_shared_number_response(row))
+
+
+@router.get(
+    "/platform/shared-sender/numbers/{purpose}",
+    response_model=ApiResponse[SharedSenderNumberResponse],
+)
+async def get_shared_sender_number(
+    purpose: str,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.read"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderNumberResponse]:
+    row = await shared_sender.KapsoPlatformNumberAdmin.get_number(db, purpose)
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not registered")
+    return ApiResponse(data=_shared_number_response(row))
+
+
+@router.put(
+    "/platform/shared-sender/numbers/{number_id}/enabled",
+    response_model=ApiResponse[SharedSenderNumberResponse],
+)
+async def set_shared_sender_number_enabled(
+    number_id: UUID,
+    data: SharedSenderNumberEnabledUpdate,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.write"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderNumberResponse]:
+    """The activation flag AND the emergency disable switch — the same
+    endpoint serves both: a platform owner flips `enabled=true` to go
+    live, and any platform admin flips `enabled=false` to immediately
+    stop all shared-sender sending, with an audited reason."""
+    try:
+        row = await shared_sender.KapsoPlatformNumberAdmin.set_enabled(
+            db, number_id, enabled=data.enabled, actor_user_id=ctx.user_id, reason=data.reason
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    return ApiResponse(data=_shared_number_response(row))
+
+
+@router.post(
+    "/platform/shared-sender/clinics/{clinic_id}/authorize",
+    response_model=ApiResponse[SharedSenderParticipationResponse],
+)
+async def authorize_shared_sender_clinic(
+    clinic_id: UUID,
+    data: SharedSenderParticipationAuthorizeRequest,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.write"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderParticipationResponse]:
+    """Records the clinic's CONTRACTUAL authorization to participate —
+    the legal gate the approved architecture requires. This alone does
+    not start routing any messages: `is_active` (set via the endpoint
+    below) and the per-patient `whatsapp_shared_sender_opt_in` consent
+    flag both still gate an actual send."""
+    row = await shared_sender.SharedSenderParticipationAdmin.authorize(
+        db,
+        clinic_id,
+        data.platform_number_id,
+        actor_user_id=ctx.user_id,
+        disclosure_name=data.disclosure_name,
+    )
+    return ApiResponse(data=_participation_response(row))
+
+
+@router.put(
+    "/platform/shared-sender/clinics/{clinic_id}/active",
+    response_model=ApiResponse[SharedSenderParticipationResponse],
+)
+async def set_shared_sender_clinic_active(
+    clinic_id: UUID,
+    data: SharedSenderParticipationActiveUpdate,
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[
+        None, Depends(require_platform_permission("platform.whatsapp_shared_sender.write"))
+    ],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderParticipationResponse]:
+    try:
+        row = await shared_sender.SharedSenderParticipationAdmin.set_active(
+            db, clinic_id, is_active=data.is_active
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return ApiResponse(data=_participation_response(row))
+
+
+@router.get(
+    "/shared-sender/participation",
+    response_model=ApiResponse[SharedSenderParticipationResponse | None],
+)
+async def get_my_shared_sender_participation(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderParticipationResponse | None]:
+    row = await shared_sender.SharedSenderParticipationAdmin.get_participation(db, ctx.clinic_id)
+    return ApiResponse(data=_participation_response(row) if row else None)
+
+
+@router.post(
+    "/shared-sender/migrate-to-dedicated",
+    response_model=ApiResponse[SharedSenderParticipationResponse],
+)
+async def migrate_shared_sender_clinic_to_dedicated(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("whatsapp_kapso.settings.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SharedSenderParticipationResponse]:
+    """Safe migration off the shared sender — deactivates shared routing
+    for this clinic (history preserved, not deleted). The clinic then
+    connects its own dedicated number via the existing, unchanged
+    `POST /onboard` flow — this endpoint does not call it automatically."""
+    try:
+        row = await shared_sender.SharedSenderParticipationAdmin.migrate_to_dedicated(
+            db, ctx.clinic_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return ApiResponse(data=_participation_response(row))
+
+
+# --------------------------------------------------------------------------- #
+# PUBLIC secure action link — no JWT (no staff/clinic auth at all). A
+# patient-facing link whose own signed payload names the clinic/patient
+# directly (budget.public_router's established pattern, same secret-key
+# convention). Resolves identity only; this does not itself perform any
+# business action — a future caller reads the resolved clinic/patient/
+# action/resource_id and acts on it. See shared_sender.py's own docstring.
+# --------------------------------------------------------------------------- #
+@router.get("/shared/action/{token}", response_model=ApiResponse[dict])
+async def resolve_shared_action_link(token: str) -> ApiResponse[dict]:
+    payload = shared_sender.decode_action_link_token(token)
+    if payload is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="invalid or expired link")
+    return ApiResponse(data=payload)
+
+
+# --------------------------------------------------------------------------- #
 # PUBLIC webhook — no JWT. Verified by per-clinic HMAC signature.
 # --------------------------------------------------------------------------- #
 @router.post("/webhook")
@@ -683,24 +912,45 @@ async def webhook(
         return {"ok": True}  # nothing to route
 
     settings = await KapsoService.resolve_by_phone_number_id(db, phone_number_id)
-    if settings is None:
+    if settings is not None:
+        signature = request.headers.get("X-Webhook-Signature", "")
+        if not KapsoService.verify_signature(settings, raw, signature):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid signature"
+            )
+
+        # Durable staging is the entire request-path responsibility now — the
+        # staged-event processor (service.py, scheduled every 10s) is the
+        # sole authoritative business-processing path (cutover, approved).
+        # Commits on its own: if this fails (e.g. the DB is genuinely
+        # unreachable), the exception propagates, nothing is acknowledged,
+        # and Kapso's own retry (+10s/+40s) is the correct recovery, not a
+        # swallowed fake success. Ack latency is now independent of
+        # business-processing latency/correctness by construction — there is
+        # nothing else in this function that could slow or fail the ack.
+        await KapsoService.stage_event(db, settings.clinic_id, raw, dict(request.headers))
+        await db.commit()
+        return {"ok": True}
+
+    # Not a dedicated-number clinic — GitHub #389: check the shared
+    # platform number before giving up. A dedicated-number row is always
+    # checked FIRST and exclusively above; this branch only ever runs for
+    # a phone_number_id with no matching WhatsappKapsoSettings row at all,
+    # so the two tenant-resolution paths can never both match the same
+    # number (enforced independently by each table's own unique index on
+    # phone_number_id).
+    platform_number = await shared_sender.resolve_platform_number_by_phone_number_id(
+        db, phone_number_id
+    )
+    if platform_number is None:
         # Unknown number — accept-and-ignore so Kapso doesn't hammer retries.
         return {"ok": True}
 
     signature = request.headers.get("X-Webhook-Signature", "")
-    if not KapsoService.verify_signature(settings, raw, signature):
+    if not shared_sender.verify_platform_number_signature(platform_number, raw, signature):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid signature")
 
-    # Durable staging is the entire request-path responsibility now — the
-    # staged-event processor (service.py, scheduled every 10s) is the
-    # sole authoritative business-processing path (cutover, approved).
-    # Commits on its own: if this fails (e.g. the DB is genuinely
-    # unreachable), the exception propagates, nothing is acknowledged,
-    # and Kapso's own retry (+10s/+40s) is the correct recovery, not a
-    # swallowed fake success. Ack latency is now independent of
-    # business-processing latency/correctness by construction — there is
-    # nothing else in this function that could slow or fail the ack.
-    await KapsoService.stage_event(db, settings.clinic_id, raw, dict(request.headers))
+    await shared_sender.stage_inbound_event(db, platform_number.id, raw, dict(request.headers))
     await db.commit()
     return {"ok": True}
 

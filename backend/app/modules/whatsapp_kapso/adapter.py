@@ -15,6 +15,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from app.config import settings as app_settings
 from app.core.auth.models import Clinic
 from app.core.utils.currency import (
     effective_clinic_currency,
@@ -27,8 +28,9 @@ from app.modules.notifications.channels import (
     OutboundMessage,
     SendStatus,
 )
+from app.modules.notifications.service import NotificationService
 
-from . import client, template_registry
+from . import client, shared_sender, template_registry
 from .models import WhatsappKapsoSettings
 from .service import KapsoNotConfiguredError, KapsoService, OrganizationWhatsappQuotaGuard
 
@@ -127,6 +129,36 @@ async def _active_settings(db: AsyncSession, clinic_id: UUID) -> WhatsappKapsoSe
     ).scalar_one_or_none()
 
 
+async def _shared_sender_context(db: AsyncSession, clinic_id: UUID):
+    """GitHub #389: the shared-sender fallback, checked only when
+    ``_active_settings`` found no dedicated row — a dedicated number
+    always wins when one exists, exactly mirroring how ``credential_mode``
+    already prefers self-managed over centrally-managed. Returns
+    ``(platform_number, participation)`` only when every one of three
+    independent gates agrees: the global ``WHATSAPP_KAPSO_SHARED_SENDER_
+    ENABLED`` flag, the platform number's own ``is_enabled`` (the
+    activation/kill-switch flag), and the clinic's own authorized+active
+    participation row. Any one gate being closed returns ``None`` — never
+    partially proceeds."""
+    if not app_settings.WHATSAPP_KAPSO_SHARED_SENDER_ENABLED:
+        return None
+    participation = await shared_sender.SharedSenderParticipationAdmin.get_participation(
+        db, clinic_id
+    )
+    if (
+        participation is None
+        or not participation.contractually_authorized
+        or not participation.is_active
+    ):
+        return None
+    platform_number = await db.get(
+        shared_sender.WhatsappKapsoPlatformNumber, participation.platform_number_id
+    )
+    if platform_number is None or not platform_number.is_enabled:
+        return None
+    return platform_number, participation
+
+
 class KapsoAdapter:
     """WhatsApp delivery via Kapso (Meta Cloud API)."""
 
@@ -134,16 +166,22 @@ class KapsoAdapter:
     adapter_name = "whatsapp_kapso"
 
     async def supports(self, db: AsyncSession, clinic_id: UUID) -> bool:
-        return await _active_settings(db, clinic_id) is not None
+        if await _active_settings(db, clinic_id) is not None:
+            return True
+        return await _shared_sender_context(db, clinic_id) is not None
 
     async def send(self, db: AsyncSession, msg: OutboundMessage) -> AdapterResult:
         settings = await _active_settings(db, msg.clinic_id)
         if settings is None:
-            return AdapterResult(
-                status=SendStatus.FAILED,
-                provider=self.adapter_name,
-                error_message="whatsapp_kapso not configured for this clinic",
-            )
+            shared_ctx = await _shared_sender_context(db, msg.clinic_id)
+            if shared_ctx is None:
+                return AdapterResult(
+                    status=SendStatus.FAILED,
+                    provider=self.adapter_name,
+                    error_message="whatsapp_kapso not configured for this clinic",
+                )
+            platform_number, participation = shared_ctx
+            return await self._send_shared(db, msg, platform_number, participation)
 
         # Organization-level WhatsApp quota (platform administration
         # foundation, Stage 3). organization_id is resolved server-side
@@ -227,6 +265,106 @@ class KapsoAdapter:
             await OrganizationWhatsappQuotaGuard.record_failure(
                 db, organization_id, credential_mode
             )
+            return AdapterResult(
+                status=SendStatus.FAILED, provider=self.adapter_name, error_message=str(exc)[:500]
+            )
+
+        wamid = ((data.get("messages") or [{}])[0] or {}).get("id")
+        return AdapterResult(
+            status=SendStatus.SENT, provider=self.adapter_name, provider_message_id=wamid
+        )
+
+    async def _send_shared(
+        self,
+        db: AsyncSession,
+        msg: OutboundMessage,
+        platform_number,
+        participation,
+    ) -> AdapterResult:
+        """GitHub #389: send via the shared Dentisflow-owned number.
+
+        Three hard gates already passed before this is even called (see
+        ``_shared_sender_context``). This method enforces the two
+        remaining, message-specific ones: patient opt-in (never implied
+        by clinic-level authorization) and the mandatory Dentisflow+
+        clinic disclosure.
+
+        **Template (HSM) sends are deliberately refused here, not
+        silently downgraded or stripped of disclosure.** Meta rejects
+        any deviation from an approved template's exact components, so
+        the mandatory "Dentisflow, on behalf of <clinic>" disclosure
+        cannot be prepended to an already-approved dedicated-number
+        template — it must be baked into the template's own body text at
+        submission time. That requires its own, separate shared-sender
+        template set (authored and submitted independently of
+        ``template_registry.TEMPLATE_REGISTRY`, which stays exclusively
+        for dedicated-number use), which has not been authored or
+        submitted — no template submission is authorized in this phase.
+        Free-form session-window replies have no such constraint and are
+        fully supported below.
+        """
+        if msg.patient_id is None:
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message="shared sender never applies to a non-patient recipient",
+            )
+
+        prefs = await NotificationService.get_patient_preferences(db, msg.clinic_id, msg.patient_id)
+        if prefs is None or not prefs.whatsapp_shared_sender_opt_in:
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message="patient has not opted into the shared WhatsApp sender",
+            )
+
+        if msg.message_kind != "session":
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message=(
+                    "shared-sender proactive template messaging requires its own "
+                    "disclosure-compliant template set (not yet authored/submitted) — "
+                    "only free-form session-window replies are supported via the "
+                    "shared number today"
+                ),
+            )
+
+        allowed = await shared_sender.SharedSenderLimitGuard.check_and_reserve(db, platform_number)
+        if not allowed:
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message="shared sender daily message limit reached",
+            )
+
+        clinic_name = (
+            participation.disclosure_name
+            or await db.scalar(select(Clinic.name).where(Clinic.id == msg.clinic_id))
+            or "your clinic"
+        )
+        disclosed_body = shared_sender.DISCLOSURE_TEMPLATE.format(
+            clinic=clinic_name, body=msg.body_text or ""
+        )
+        api_key = app_settings.KAPSO_API_KEY
+        if not api_key:
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message="central KAPSO_API_KEY not configured",
+            )
+        payload = client.text_payload(msg.to_address, disclosed_body)
+
+        try:
+            data = await client.send_message(api_key, platform_number.phone_number_id, payload)
+        except client.KapsoRateLimitedError as exc:
+            return AdapterResult(
+                status=SendStatus.FAILED,
+                provider=self.adapter_name,
+                error_message=str(exc)[:500],
+                retry_after_seconds=exc.retry_after_seconds,
+            )
+        except client.KapsoError as exc:
             return AdapterResult(
                 status=SendStatus.FAILED, provider=self.adapter_name, error_message=str(exc)[:500]
             )

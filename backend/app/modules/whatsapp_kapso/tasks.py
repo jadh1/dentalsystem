@@ -131,3 +131,27 @@ async def purge_whatsapp_kapso_inbound_events() -> None:
                 logger.info("whatsapp_kapso inbound-events retention redacted %d row(s)", redacted)
     except Exception as exc:  # noqa: BLE001
         logger.error("whatsapp_kapso inbound-events retention tick failed: %s", exc, exc_info=True)
+
+
+async def process_staged_whatsapp_shared_sender_events() -> None:
+    """Scheduled tick: attribute-or-quarantine staged shared-sender
+    inbound events (GitHub #389). Same isolation contract as
+    ``process_staged_whatsapp_events`` above — a tick-level failure is
+    caught and logged, never propagated. Safe to run even when the
+    shared sender has never been activated: with no platform number
+    registered, nothing is ever staged, so this simply finds zero rows
+    every tick."""
+    from . import shared_sender
+
+    try:
+        async with async_session_maker() as db:
+            processed = await shared_sender.process_staged_events(db)
+            if processed:
+                logger.debug(
+                    "whatsapp_kapso shared-sender inbound-staging tick processed %d event(s)",
+                    processed,
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "whatsapp_kapso shared-sender inbound-staging tick failed: %s", exc, exc_info=True
+        )

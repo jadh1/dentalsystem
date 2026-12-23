@@ -60,6 +60,14 @@ CORE_PERMISSIONS: Final[list[str]] = [
     "platform.whatsapp_quota.read",
     "platform.whatsapp_quota.write",
     "platform.whatsapp_usage.read",
+    # Shared Dentisflow-owned WhatsApp sender (GitHub #389, 2026-12-23):
+    # registering/enabling/disabling the platform number, authorizing a
+    # clinic's contractual participation, and the emergency kill switch.
+    # Deliberately platform-scoped, not clinic-scoped — a clinic admin
+    # must never be able to activate or disable a number shared across
+    # other clinics.
+    "platform.whatsapp_shared_sender.read",
+    "platform.whatsapp_shared_sender.write",
     # Organization-level email configuration hierarchy (SUB-J, 2026-12-11).
     # org_email_settings.* is organization-scoped (ORG_ROLE_PERMISSIONS'
     # org_admin wildcard already covers it — ADR 0048's org resolver does
@@ -142,6 +150,8 @@ PLATFORM_ROLE_PERMISSIONS: Final[dict[str, list[str]]] = {
         "platform.whatsapp_quota.read",
         "platform.whatsapp_quota.write",
         "platform.whatsapp_usage.read",
+        "platform.whatsapp_shared_sender.read",
+        "platform.whatsapp_shared_sender.write",
         "platform.email_quota.read",
         "platform.email_quota.write",
         "platform.email_domain_cap.read",

@@ -23,8 +23,11 @@ from .adapter import KapsoAdapter
 from .models import (
     WhatsappContactIdentity,
     WhatsappKapsoInboundEvent,
+    WhatsappKapsoPlatformNumber,
     WhatsappKapsoSettings,
     WhatsappKapsoTemplate,
+    WhatsappSharedSenderInboundEvent,
+    WhatsappSharedSenderParticipation,
 )
 from .router import router
 
@@ -49,6 +52,9 @@ KAPSO_TABLES = {
     "whatsapp_contact_identities",
     "whatsapp_kapso_platform_events",
     "whatsapp_kapso_organization_quotas",
+    "whatsapp_kapso_platform_numbers",
+    "whatsapp_shared_sender_participations",
+    "whatsapp_shared_sender_inbound_events",
 }
 
 
@@ -74,6 +80,9 @@ class WhatsappKapsoModule(BaseModule):
             WhatsappKapsoTemplate,
             WhatsappKapsoInboundEvent,
             WhatsappContactIdentity,
+            WhatsappKapsoPlatformNumber,
+            WhatsappSharedSenderParticipation,
+            WhatsappSharedSenderInboundEvent,
         ]
 
     def get_router(self) -> APIRouter:
@@ -102,6 +111,7 @@ class WhatsappKapsoModule(BaseModule):
             auto_provision_whatsapp_kapso_templates,
             process_staged_whatsapp_events,
             process_staged_whatsapp_platform_events,
+            process_staged_whatsapp_shared_sender_events,
             purge_whatsapp_kapso_inbound_events,
             reconcile_whatsapp_kapso_onboarding,
             sync_and_activate_whatsapp_kapso_templates,
@@ -149,6 +159,13 @@ class WhatsappKapsoModule(BaseModule):
                 trigger="interval",
                 trigger_args={"minutes": 30},
                 name="Re-sync registry-managed templates from Meta and mirror approval status into NotificationTemplate (every 30min)",
+            ),
+            ScheduledJob(
+                id="whatsapp_kapso_process_staged_shared_sender_events",
+                func=process_staged_whatsapp_shared_sender_events,
+                trigger="interval",
+                trigger_args={"seconds": 10},
+                name="Attribute or quarantine staged shared-sender inbound events (every 10s, GitHub #389)",
             ),
         ]
 

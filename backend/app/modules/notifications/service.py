@@ -840,6 +840,16 @@ class NotificationService:
                 # discard the patient's other recorded choices (#683).
                 value = {**(prefs.preferences or {}), **value}
             setattr(prefs, key, value)
+            # GitHub #389: stamp the consent timestamp the moment this
+            # specific opt-in flips True — the compliance-relevant
+            # evidence of WHEN a patient consented to the shared sender,
+            # not just that they currently are. Never cleared on a
+            # False→already-False no-op or on an opt-out (the opt-out
+            # is itself evidenced by whatsapp_shared_sender_opt_in being
+            # False again; the original consent timestamp stays as the
+            # historical record of the prior opt-in).
+            if key == "whatsapp_shared_sender_opt_in" and value:
+                prefs.whatsapp_shared_sender_opt_in_at = datetime.now(UTC)
 
         await db.commit()
         await db.refresh(prefs)

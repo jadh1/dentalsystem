@@ -275,3 +275,60 @@ class KapsoReadinessResponse(BaseModel):
     event_processing_health: KapsoReadinessDimension
     operational: bool
     operational_detail: str
+
+
+# ============================================================================
+# Shared Dentisflow-owned WhatsApp sender (GitHub #389, approved 2026-12-23)
+# ============================================================================
+
+
+class SharedSenderNumberRegisterRequest(BaseModel):
+    phone_number_id: str = Field(max_length=64, pattern=_ASCII_PRINTABLE)
+    business_account_id: str | None = Field(default=None, max_length=64, pattern=_ASCII_PRINTABLE)
+    display_phone_number: str | None = Field(default=None, max_length=32, pattern=_ASCII_PRINTABLE)
+    webhook_secret: str = Field(pattern=_ASCII_PRINTABLE)
+    kapso_customer_id: str | None = Field(default=None, max_length=64, pattern=_ASCII_PRINTABLE)
+    purpose: str = Field(pattern=r"^(qa|production_shared)$")
+    webhook_kind: str = Field(default="kapso", pattern=r"^(kapso|meta)$")
+
+
+class SharedSenderNumberResponse(BaseModel):
+    id: UUID
+    phone_number_id: str
+    business_account_id: str | None
+    display_phone_number: str | None
+    purpose: str
+    webhook_kind: str
+    connection_status: str
+    is_enabled: bool
+    disabled_reason: str | None
+    disabled_at: datetime | None
+    daily_message_limit: int
+    daily_message_count: int
+    daily_count_date: date | None
+    quality_rating: str | None
+    quality_checked_at: datetime | None
+
+
+class SharedSenderNumberEnabledUpdate(BaseModel):
+    enabled: bool
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class SharedSenderParticipationAuthorizeRequest(BaseModel):
+    platform_number_id: UUID
+    disclosure_name: str | None = Field(default=None, max_length=200)
+
+
+class SharedSenderParticipationActiveUpdate(BaseModel):
+    is_active: bool
+
+
+class SharedSenderParticipationResponse(BaseModel):
+    clinic_id: UUID
+    platform_number_id: UUID
+    contractually_authorized: bool
+    authorized_at: datetime | None
+    is_active: bool
+    disclosure_name: str | None
+    migrated_to_dedicated_at: datetime | None

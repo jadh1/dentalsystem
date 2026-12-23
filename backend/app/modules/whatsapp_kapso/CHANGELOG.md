@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- feat(GitHub #389, 2026-12-23): shared Dentisflow-owned WhatsApp sender — approved after
+  Kapso's written confirmation its Terms permit the architecture (Meta's own policy position
+  remains unconfirmed; the risk is accepted knowingly, not resolved by this work). New
+  `WhatsappKapsoPlatformNumber`/`WhatsappSharedSenderParticipation`/
+  `WhatsappSharedSenderInboundEvent` tables (migration `wak_0012`); new `shared_sender.py`
+  module (platform-number admin, participation admin, limits/kill-switch, webhook resolution,
+  context.id attribution + quarantine, secure action-link JWTs). `KapsoAdapter` gains a
+  three-gate shared-sender send path (global config flag, platform-number enable flag, clinic
+  authorization) that only ever runs when no dedicated `WhatsappKapsoSettings` row exists for
+  the clinic — zero behavior change to the existing dedicated-number path, proven by the full
+  565-test `whatsapp_kapso`+`notifications` regression passing unmodified. Mandatory
+  Dentisflow+clinic disclosure on session-kind sends; template-kind sends explicitly refused
+  (Meta template-fidelity constraint — see module CLAUDE.md for why). 8 new endpoints, 2 new
+  platform permissions (`platform.whatsapp_shared_sender.{read,write}`), 32 new tests
+  (`test_shared_sender.py`). Dormant by design: every gate defaults off/absent, no capacity
+  purchased, no messaging activated, every provider call mocked in every test. Full design
+  rationale, known gaps, and verification evidence: module CLAUDE.md's own "Shared
+  Dentisflow-owned WhatsApp sender" section.
+- fix(GitHub #389 verification, 2026-12-23): two real defects found and fixed while verifying
+  the above, not silently worked around. (1) `test_uninstall_roundtrip.py`'s own hand-copied
+  `KAPSO_TABLES` set went stale the moment `__init__.py`'s was updated for the 3 new tables —
+  fixed at the root by importing the real constant instead of maintaining a second copy
+  (the identical architectural fix this file's own earlier entry above already applied to a
+  hardcoded-step-count bug of the same shape). (2) `wak_0012`'s new `created_at`/`updated_at`
+  columns were missing `nullable=False` (present via `server_default` only), disagreeing with
+  `TimestampMixin`'s `Mapped[datetime]` typing — caught by `test_cli_db_check_drift.py`
+  reporting a genuine schema mismatch, not a false alarm. Fixed to match every other
+  migration's own convention in this module.
+
 - fix(CI repair #203/#204/#384, architectural, 2026-12-23): superseded the `-11` literal bump
   below with a real fix. A hardcoded downgrade step count can only ever go stale the moment a
   new revision lands — by construction, nothing re-derives it — and it already went stale

@@ -181,6 +181,28 @@ class Settings(BaseSettings):
     # mechanism existing in code is not itself that authorization.
     WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES: bool = False
 
+    # GitHub #389 — shared Dentisflow-owned WhatsApp sender, approved by
+    # the product owner 2026-12-23 after Kapso's written confirmation
+    # (Kapso's Terms permit it; Meta's own policy position is
+    # unconfirmed — the risk is accepted knowingly, not resolved). This
+    # flag is the explicit, separate authorization gate for actually
+    # sending through a shared number — the same "mechanism built, flag
+    # off" shape as WHATSAPP_KAPSO_AUTO_PROVISION_TEMPLATES above. False
+    # by default; must stay False until a platform number is registered,
+    # privacy/production-readiness safeguards are satisfied, and real
+    # activation is separately authorized. `KapsoAdapter` checks this in
+    # addition to (not instead of) the per-number `is_enabled` DB flag
+    # and the clinic's own `WhatsappSharedSenderParticipation` row —
+    # three independent gates must all agree before a shared-sender send
+    # is even attempted.
+    WHATSAPP_KAPSO_SHARED_SENDER_ENABLED: bool = False
+    # Signs shared-sender secure action links (reply-attribution
+    # mechanism — see whatsapp_kapso CLAUDE.md). Same
+    # dedicated-key-required-in-production / dev-fallback convention as
+    # BUDGET_PUBLIC_SECRET_KEY/AGENDA_PUBLIC_SECRET_KEY above — a
+    # patient-facing link must never be signed with the staff-JWT key.
+    WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY: str = ""
+
     # Monitoring stack (Stage B production infra). `/metrics` always
     # mounts the same way `/health` does — nothing scrapes it unless the
     # separate docker-compose.monitoring.yml overlay is also started
@@ -463,6 +485,7 @@ class Settings(BaseSettings):
     PUBLIC_SECRET_KEYS: ClassVar[tuple[str, ...]] = (
         "BUDGET_PUBLIC_SECRET_KEY",
         "AGENDA_PUBLIC_SECRET_KEY",
+        "WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY",
     )
 
     @model_validator(mode="after")

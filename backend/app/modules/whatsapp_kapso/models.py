@@ -401,6 +401,232 @@ class WhatsappKapsoPlatformEvent(Base, TimestampMixin):
     )
 
 
+class WhatsappKapsoPlatformNumber(Base, TimestampMixin):
+    """A Dentisflow-owned WhatsApp number, belonging to no clinic.
+
+    GitHub #389 (shared-sender architecture, approved 2026-12-23 after
+    Kapso's written confirmation that its Terms permit it — Meta's own
+    policy position is separately unconfirmed). Deliberately a NEW,
+    separate table rather than relaxing ``WhatsappKapsoSettings.clinic_id``
+    to nullable: that column is mandatory *and* unique by design (one
+    number per clinic), and retrofitting a clinic-less row onto it would
+    either require a fake clinic row (wrong — pollutes every clinic-scoped
+    query, RBAC check, and multi-tenant assumption elsewhere in the
+    codebase) or weakening a constraint every other row in that table
+    still correctly depends on. This table carries zero clinic
+    association at all — a shared number's per-clinic relationships live
+    on :class:`WhatsappSharedSenderParticipation` instead.
+
+    ``purpose`` distinguishes the pre-existing QA/live-verification number
+    (``"qa"``) from a future genuinely-shared production number
+    (``"production_shared"``) — never inferred, always explicit, so the
+    existing QA number is never silently repurposed by code that merely
+    queries "the platform number" without checking which one.
+
+    ``is_enabled`` starts ``False`` and serves two roles: the initial
+    go-live flag (a platform owner flips it once activation is actually
+    authorized) AND the emergency kill switch (any platform admin can
+    flip it back off immediately). ``KapsoAdapter`` additionally requires
+    ``settings.WHATSAPP_KAPSO_SHARED_SENDER_ENABLED`` — see that flag's
+    own docstring for why a DB row alone is not sufficient authorization.
+    """
+
+    __tablename__ = "whatsapp_kapso_platform_numbers"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+
+    phone_number_id: Mapped[str] = mapped_column(String(64))
+    business_account_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    display_phone_number: Mapped[str | None] = mapped_column(String(32), default=None)
+    kapso_customer_id: Mapped[str | None] = mapped_column(String(64), default=None)
+    webhook_secret_encrypted: Mapped[str] = mapped_column(Text)
+    webhook_id: Mapped[str | None] = mapped_column(String(128), default=None)
+    # "kapso" (default — strips Meta's context.id on button/quoted-reply
+    # webhooks) | "meta" (raw payload forwarding — required for context.id
+    # to reach reply attribution). Informational/config-tracking only;
+    # actually switching a live webhook's kind is a Kapso-side dashboard/
+    # API action, not something flipping this column does by itself.
+    webhook_kind: Mapped[str] = mapped_column(String(10), default="kapso", server_default="kapso")
+    purpose: Mapped[str] = mapped_column(String(20))  # "qa" | "production_shared"
+    connection_status: Mapped[str] = mapped_column(
+        String(20), default="unconfigured", server_default="unconfigured"
+    )
+
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    disabled_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    disabled_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+
+    # Messaging-limit enforcement + sender-quality monitoring. A simple
+    # calendar-day counter (not a rolling window) — mirrors the existing
+    # `sms_daily_limit`/reset-at-day-boundary convention already used by
+    # notifications' SMS channel, rather than inventing a second shape.
+    daily_message_limit: Mapped[int] = mapped_column(Integer, default=1000, server_default="1000")
+    daily_message_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    daily_count_date: Mapped[date | None] = mapped_column(Date, default=None)
+    # Meta's own health-check vocabulary (GREEN/YELLOW/RED), captured
+    # best-effort from check_whatsapp_number_health-equivalent data —
+    # never fabricated when unknown.
+    quality_rating: Mapped[str | None] = mapped_column(String(20), default=None)
+    quality_checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_whatsapp_kapso_platform_numbers_phone_number_id",
+            "phone_number_id",
+            unique=True,
+        ),
+        CheckConstraint(
+            "purpose IN ('qa', 'production_shared')",
+            name="ck_whatsapp_kapso_platform_numbers_purpose",
+        ),
+        CheckConstraint(
+            "webhook_kind IN ('kapso', 'meta')",
+            name="ck_whatsapp_kapso_platform_numbers_webhook_kind",
+        ),
+    )
+
+
+class WhatsappSharedSenderParticipation(Base, TimestampMixin):
+    """One clinic's contractual authorization to route messages through a
+    shared :class:`WhatsappKapsoPlatformNumber`.
+
+    A clinic participates in AT MOST one shared number at a time (unique
+    on ``clinic_id``) — this is deliberately independent of
+    ``WhatsappKapsoSettings``: a clinic can hold a dedicated/self-managed
+    row AND a participation row simultaneously during a migration window
+    (see ``migrated_to_dedicated_at``), but ``KapsoAdapter`` always
+    prefers an active dedicated settings row when one exists, exactly
+    mirroring how ``credential_mode`` already prefers self-managed over
+    centrally-managed — shared-sender is the last-resort fallback, never
+    a competing default.
+
+    ``contractually_authorized`` is the clinic-level legal gate (required
+    by the approved architecture); ``is_active`` is the operational
+    toggle (a clinic can be authorized but temporarily paused, or mid-
+    migration to a dedicated number). Patient-level consent is tracked
+    separately on ``notifications.NotificationPreference
+    .whatsapp_shared_sender_opt_in`` — a clinic being authorized never
+    implies any one patient has opted in.
+    """
+
+    __tablename__ = "whatsapp_shared_sender_participations"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), unique=True, index=True)
+    platform_number_id: Mapped[UUID] = mapped_column(
+        ForeignKey("whatsapp_kapso_platform_numbers.id"), index=True
+    )
+
+    contractually_authorized: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    authorized_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # Name shown in the mandatory "Dentisflow on behalf of <name>"
+    # disclosure — defaults to the clinic's own name at authorization
+    # time but is independently overridable (e.g. a clinic's legal name
+    # differs from its patient-facing display name).
+    disclosure_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    migrated_to_dedicated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+    clinic: Mapped["Clinic"] = relationship(foreign_keys=[clinic_id])
+    platform_number: Mapped["WhatsappKapsoPlatformNumber"] = relationship(
+        foreign_keys=[platform_number_id]
+    )
+
+    __table_args__ = (
+        Index("idx_whatsapp_shared_sender_participations_clinic", "clinic_id"),
+        Index(
+            "idx_whatsapp_shared_sender_participations_platform_number",
+            "platform_number_id",
+        ),
+    )
+
+
+class WhatsappSharedSenderInboundEvent(Base, TimestampMixin):
+    """Staged inbound delivery on the SHARED number — clinic unknown until
+    attribution resolves it, unlike ``WhatsappKapsoInboundEvent`` (whose
+    ``clinic_id`` is known immediately from a unique ``phone_number_id``
+    lookup). Same staged-then-processed split as every other inbound
+    table in this module (Phase A: verify + stage; Phase B: a scheduler
+    job interprets), but with an explicit ``quarantined`` terminal status
+    a dedicated-number event never needs: a shared-sender reply with no
+    resolvable clinic context is never guessed — it lands here and stays
+    visible to platform operators instead of being silently dropped or
+    misattributed.
+
+    ``resolution_method`` records HOW ``resolved_clinic_id`` was
+    determined: ``"context_id"`` (Meta's ``context.id`` on a button-tap/
+    quoted-reply webhook, matched against ``CommunicationMessage
+    .provider_message_id``) or ``"action_link"`` (a secure, signed action
+    link — see ``WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY`` — whose own
+    payload names the clinic/patient directly, no guessing involved
+    either). ``NULL`` on a still-pending or quarantined row.
+    """
+
+    __tablename__ = "whatsapp_shared_sender_inbound_events"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    platform_number_id: Mapped[UUID] = mapped_column(
+        ForeignKey("whatsapp_kapso_platform_numbers.id"), index=True
+    )
+
+    raw_body: Mapped[bytes] = mapped_column(LargeBinary)
+    headers: Mapped[dict] = mapped_column(JSONB)
+    from_address: Mapped[str | None] = mapped_column(String(32), default=None)
+    # Meta's wamid of the message this reply is quoting/button-replying
+    # to, when present — the one field a `kind: "kapso"` webhook strips
+    # and a `kind: "meta"` one (or a REST list-messages pull) preserves.
+    context_id: Mapped[str | None] = mapped_column(String(128), default=None)
+
+    resolved_clinic_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("clinics.id", ondelete="SET NULL"), index=True, default=None
+    )
+    resolved_patient_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("patients.id", ondelete="SET NULL"), default=None
+    )
+    resolution_method: Mapped[str | None] = mapped_column(String(20), default=None)
+
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    # pending | processing | done | quarantined | failed
+    quarantine_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=5)
+    error_message: Mapped[str | None] = mapped_column(Text, default=None)
+
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    platform_number: Mapped["WhatsappKapsoPlatformNumber"] = relationship(
+        foreign_keys=[platform_number_id]
+    )
+    resolved_clinic: Mapped["Clinic | None"] = relationship(foreign_keys=[resolved_clinic_id])
+    resolved_patient: Mapped["Patient | None"] = relationship(foreign_keys=[resolved_patient_id])
+
+    __table_args__ = (
+        Index(
+            "idx_whatsapp_shared_sender_inbound_events_platform_number",
+            "platform_number_id",
+        ),
+        Index(
+            "idx_whatsapp_shared_sender_inbound_events_poll",
+            "status",
+            "received_at",
+            postgresql_where=text("status IN ('pending', 'failed')"),
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'processing', 'done', 'quarantined', 'failed')",
+            name="ck_whatsapp_shared_sender_inbound_events_status",
+        ),
+    )
+
+
 class WhatsappOrganizationQuota(Base, TimestampMixin):
     """Organization-level WhatsApp sending allowance (platform
     administration foundation, Stage 3, 2026-12-10).
