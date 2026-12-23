@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-16 complete, Task 17 next
+## Status: IN PROGRESS — Tasks 0-17 complete, Task 18 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -114,7 +114,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 14 | **COMPLETE** | New `treasury/events.py` (free-function pattern, matching `recalls/events.py`) wires `post_payment_recorded`/`post_payment_refunded` to `payment.recorded`/`payment.refunded`, both transactional, raise-not-swallow; `TreasuryModule.get_event_handlers()` registers both, deliberately excludes expense/fee events (no publisher until Task 23) (e1427c23 prereq fix + 9d9438cd wiring + 9ed75618 docs). **Controller-found prerequisite gap** (reading `core/events/bus.py` directly before dispatch, not in the plan): `payments/workflow.py`'s `PAYMENT_RECORDED` publish call had no `db=db` at all — registering treasury's transactional handler against it would have raised `RuntimeError` for every payment recorded in production. Fixed additively. **Review round 1**: Needs fixes — one Critical finding, independently confirmed by the controller before dispatching the fix: `notifications.on_payment_recorded` (the event's other, pre-existing subscriber, registered before treasury) committed its "payment received" notification on its own independent session — a treasury posting failure afterward rolled back the whole payment but left that notification durably committed, a real false-confirmation defect (the second instance of a previously-fixed bug class, GitHub #29/DF-28 "B34-TX"). **Fix round**: converted the handler to the established `begin_nested()`-on-shared-session shape (b76550b8); a small controller doc fix for one self-flagged leftover (8f692044). **Review round 2**: Approved — the fix verified empirically (reviewer reverted it, watched the new regression test fail for the exact claimed reason, restored it, confirmed green). One Minor (citation numbers disagreed across two commits) fixed directly by the controller post-review (1aa91b09), unifying every doc citation to the real, verified line spans. |
 | 15 | **COMPLETE** | New `treasury/settlement.py` (`SettlementService.confirm_settlement`) — 3-leg accounting model derived from `CardSettlement`'s own conservation CHECK (`clearing_net`/`clearing_fee` outflows from card_clearing summing to `gross_amount`, one `bank_net` inflow to bank carrying the `source_type`/`status`/`origin_payment_id` Task 13's tier 2 depends on); new `tre_0012` migration (`settlement_out`/`settlement_in` kinds); CardSettlement-level idempotency + 3 derived leg keys; `TREASURY_FEE_RECORDED` payload-only, zero `expenses` import (beb7ba01). Proven against the real tier-2 consumer, not just in isolation: a genuine `posting.post_payment_refunded` call after a real settlement correctly draws from the new `bank_net` leg (single-payment case) and correctly falls through to tier 1 + tier 3 without touching the NULL `bank_net` leg (batch case, two different payments). **Review round 1**: Needs fixes — 2 real, live-reproduced findings exactly matching what the review brief asked to check: Critical, no validation that a selected source entry's own account matches the declared `card_clearing_account_id` (reproduced: an unbacked -50.000 balance on the wrong account, zero error); Important, a duplicate `source_entry_id` in one selections list crashed with an unhandled `NoResultFound` instead of a clean `ValueError` (the `consumptions` list used raw `selections` instead of the already-deduplicated `allocated` dict, colliding on `uq_fund_consumptions_source_consumer`). **Fix round**: account-membership check + kind checks + dedup fix, each with a test independently querying DB state rather than just catching the exception (97718c6d). **Review round 2**: Approved — all three fixes independently re-verified live, including re-running the full 20-test file. |
 | 16 | **COMPLETE** | `bank_transfer`/`direct_debit` can no longer be recorded directly — new `StagedCollection` model + `claim`/`cancel` (`payments/staged_collection.py`), `record_payment(..., pending_collection_id=None)` as the chokepoint: 4-field validation (clinic_id, patient_id, amount, currency, each with its own error), atomic confirm-flip inside the same transaction as the `Payment` insert, a stray id rejected for any non-staged method. New `payments/exceptions.py` resolving a real import-cycle. 6 required tests including a genuine 3-session atomicity/rollback proof and a real 2-connection concurrency proof (b5ced37e). One interrupted dispatch mid-task (an agent's own API session-usage limit, not a defect) and one process incident (an unintentional parallel-agent overlap, resolved without harm — both converged on identical work, independently re-verified) — both recorded in the SDD ledger for process learning. **Review**: Approved, 0 Critical, 0 Important — every spec element and both highest-risk tests independently re-verified live. 2 Minors deferred (pre-existing-pattern inheritances, not new gaps). |
-| 17–51 | not started | |
+| 17 | **COMPLETE** | Verification-only, zero new production code: a `direct_debit` payment that later "returns" (bank bounce) is reversible via the existing `refund_payment` with `reason_code="payment_returned"` (added Task 3), with zero direct-debit-specific branching anywhere — confirmed by two genuinely discriminating end-to-end tests (full refund + partial/cap-enforcement), each with a same-amount cash payment+refund built alongside as a concrete control and explicit tier-1-not-tier-3 treasury-account verification (7d9b4836). Verified directly by controller (small, low-risk, no separate reviewer dispatch). |
+| 18–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -131,9 +132,16 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-16 complete. Proceed to Task 17: "Direct-debit post-confirmation return via the existing
-refund mechanism" — check the plan file's own Task 17 brief text before dispatching (`task-brief`
-script); read it in full before writing a dispatch.
+Tasks 0-17 complete. Proceed to Task 18: settlement reversal — type-distinguished (`correction`
+vs. `processor_reversal`), partial-fee-waiver-aware, patient-receivable-isolated. Check the plan
+file's own Task 18 brief text before dispatching (`task-brief` script); read it in full, and
+re-read `treasury/models.py`'s `CardSettlement` reversal fields (`reversed_amount`,
+`fee_reversed_amount`, `reversal_type`, `reversal_idempotency_key` — all already in the schema
+since Task 6, unused until now) plus the corrected-defects list above (item 5: a reversal's
+`FundConsumption` must be POSITIVE, same sign as an ordinary draw-down, never negative — this was
+a sign error caught and fixed in the plan text itself before any implementation began; re-derive
+it from first principles if touching this area, don't trust the English description alone) before
+writing the dispatch.
 
 **Process rule, effective 2026-12-24 (explicit user instruction)**: dispatch ONE agent at a time,
 never in parallel — wait for a dispatched agent's completion notification (and verify it's
