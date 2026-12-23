@@ -773,6 +773,130 @@ async def test_negative_fee_amount_raises_value_error(
 
 
 @pytest.mark.asyncio
+async def test_selection_naming_an_entry_from_a_different_clearing_account_raises_value_error(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Review-confirmed repro (Bug 1, Critical): two ``card_clearing``
+    accounts A and C in the same clinic. A $100.000 card payment posts its
+    pending entry into A. Calling ``confirm_settlement`` with
+    ``card_clearing_account_id=C.id`` but a selection naming the entry that
+    actually lives in A must be rejected outright — not silently accepted.
+
+    Before the fix this succeeded with no error: account C (which never
+    received any money) went to -50.000 while account A (which actually
+    holds the 100.000) stayed at 100.000 even though ``fund_consumptions``
+    recorded 50.000 of it as drawn down — an unbacked negative balance on
+    one account and a silently-understated-but-unreflected availability on
+    the other, breaking the ledger's conservation invariant with zero
+    error raised anywhere.
+    """
+    payment_id = uuid4()
+    pending_in_a = await post_payment_recorded(
+        db_session, _payment_payload(test_clinic.id, payment_id=payment_id, amount="100.000")
+    )
+    account_a_id = pending_in_a.account_id
+    account_c = await _clearing_account(db_session, test_clinic, "Clearing C")
+    bank = await _bank_account(db_session, test_clinic, "Settlement Bank")
+    user = await _make_user(db_session)
+    await db_session.commit()
+
+    assert account_c.id != account_a_id, "premise: two distinct card_clearing accounts"
+
+    with pytest.raises(ValueError, match="does not belong|not.*account|account.*not"):
+        await SettlementService.confirm_settlement(
+            db_session,
+            test_clinic.id,
+            idempotency_key=f"settle-{uuid4()}",
+            card_clearing_account_id=account_c.id,
+            bank_account_id=bank.id,
+            selections=[(pending_in_a.id, Decimal("50.000"))],
+            fee_amount=Decimal("0"),
+            confirmed_by=user.id,
+        )
+
+    # Nothing must have been created as a side effect of the rejected
+    # attempt — the whole thing is cleanly rejected, never partially
+    # applied.
+    settlement_count = (
+        await db_session.execute(select(func.count()).select_from(CardSettlement))
+    ).scalar_one()
+    assert settlement_count == 0
+    entry_count = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(TreasuryEntry)
+            .where(TreasuryEntry.source_type == "settlement")
+        )
+    ).scalar_one()
+    assert entry_count == 0
+    consumption_count = (
+        await db_session.execute(select(func.count()).select_from(FundConsumption))
+    ).scalar_one()
+    assert consumption_count == 0
+
+    # Both accounts' balances are untouched — no unbacked negative, no
+    # silent draw-down.
+    balances = await TreasuryService.balances(db_session, test_clinic.id)
+    assert balances[account_a_id] == Decimal("100.000")
+    assert balances[account_c.id] == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_card_clearing_account_id_of_wrong_kind_raises_value_error(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Secondary finding: ``card_clearing_account_id`` must actually have
+    ``kind='card_clearing'`` — passing a ``bank`` account there (even one
+    that happens to share the right currency) must be rejected."""
+    pending = await post_payment_recorded(
+        db_session, _payment_payload(test_clinic.id, payment_id=uuid4(), amount="50.000")
+    )
+    wrong_kind_account = await _bank_account(db_session, test_clinic, "Not Clearing")
+    bank = await _bank_account(db_session, test_clinic, "Settlement Bank")
+    user = await _make_user(db_session)
+    await db_session.commit()
+
+    with pytest.raises(ValueError, match="kind"):
+        await SettlementService.confirm_settlement(
+            db_session,
+            test_clinic.id,
+            idempotency_key=f"settle-{uuid4()}",
+            card_clearing_account_id=wrong_kind_account.id,
+            bank_account_id=bank.id,
+            selections=[(pending.id, Decimal("50.000"))],
+            fee_amount=Decimal("0"),
+            confirmed_by=user.id,
+        )
+
+
+@pytest.mark.asyncio
+async def test_bank_account_id_of_wrong_kind_raises_value_error(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Secondary finding, the symmetric case: ``bank_account_id`` must
+    have ``kind='bank'`` — a ``card_clearing`` account there must be
+    rejected too."""
+    pending = await post_payment_recorded(
+        db_session, _payment_payload(test_clinic.id, payment_id=uuid4(), amount="50.000")
+    )
+    other_clearing = await _clearing_account(db_session, test_clinic, "Other Clearing")
+    user = await _make_user(db_session)
+    await db_session.commit()
+
+    with pytest.raises(ValueError, match="kind"):
+        await SettlementService.confirm_settlement(
+            db_session,
+            test_clinic.id,
+            idempotency_key=f"settle-{uuid4()}",
+            card_clearing_account_id=pending.account_id,
+            bank_account_id=other_clearing.id,
+            selections=[(pending.id, Decimal("50.000"))],
+            fee_amount=Decimal("0"),
+            confirmed_by=user.id,
+        )
+
+
+@pytest.mark.asyncio
 async def test_mismatched_account_currencies_raise_value_error(
     db_session: AsyncSession, test_clinic: Clinic
 ):
@@ -794,6 +918,98 @@ async def test_mismatched_account_currencies_raise_value_error(
             fee_amount=Decimal("0"),
             confirmed_by=user.id,
         )
+
+
+# --------------------------------------------------------------------------
+# Duplicate source_entry_id within one selections list (Bug 2)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_duplicate_source_entry_id_in_selections_collapses_to_one_fund_consumption(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Review-confirmed repro (Bug 2, Important): a ``selections`` list
+    naming the same valid ``source_entry_id`` twice, with two different
+    sub-amounts each individually within remaining availability, must
+    settle cleanly — collapsing into exactly ONE ``FundConsumption`` row
+    for that entry, carrying the summed total, not two rows that collide
+    on ``uq_fund_consumptions_source_consumer``.
+
+    Worked example: a $300.000 card payment posts one 300.000 pending
+    entry. ``selections=[(entry, 40.000), (entry, 60.000)]`` — individually
+    40 and 60 are each well within the 300.000 remaining availability, so
+    the per-selection validation loop (which accumulates into ``allocated``
+    keyed by entry id) correctly passes both. The settlement's
+    ``gross_amount`` must be the combined 100.000, ``net_amount`` 95.000
+    (after a 5.000 fee), and exactly one ``FundConsumption`` row of 100.000
+    against the entry — not two rows of 40.000/60.000 that would violate
+    the unique constraint and (pre-fix) crash the whole call with an
+    unhandled ``NoResultFound`` instead of a clean ``ValueError``.
+    """
+    payment_id = uuid4()
+    pending = await post_payment_recorded(
+        db_session, _payment_payload(test_clinic.id, payment_id=payment_id, amount="300.000")
+    )
+    bank = await _bank_account(db_session, test_clinic, "Settlement Bank")
+    user = await _make_user(db_session)
+    await db_session.commit()
+
+    settlement = await SettlementService.confirm_settlement(
+        db_session,
+        test_clinic.id,
+        idempotency_key=f"settle-{uuid4()}",
+        card_clearing_account_id=pending.account_id,
+        bank_account_id=bank.id,
+        selections=[(pending.id, Decimal("40.000")), (pending.id, Decimal("60.000"))],
+        fee_amount=Decimal("5.000"),
+        confirmed_by=user.id,
+    )
+    await db_session.commit()
+
+    assert settlement.gross_amount == Decimal("100.000")
+    assert settlement.fee_amount == Decimal("5.000")
+    assert settlement.net_amount == Decimal("95.000")
+
+    consumptions = (
+        (
+            await db_session.execute(
+                select(FundConsumption).where(
+                    FundConsumption.source_entry_id == pending.id,
+                    FundConsumption.consumer_type == "settlement",
+                    FundConsumption.consumer_id == settlement.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(consumptions) == 1, (
+        f"expected exactly one collapsed FundConsumption row for the repeated entry, "
+        f"got {len(consumptions)}: {consumptions}"
+    )
+    assert consumptions[0].amount == Decimal("100.000")
+
+    # Remaining availability on the pending entry reflects the combined
+    # draw, not a double-count and not a partial one.
+    assert pending.amount - await _consumed(db_session, pending.id) == Decimal("200.000")
+
+    legs = (
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(
+                    TreasuryEntry.source_type == "settlement",
+                    TreasuryEntry.source_id == settlement.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(legs) == 3
+    assert sum(leg.amount for leg in legs if leg.kind == "settlement_out") == Decimal("100.000")
+    bank_leg = next(leg for leg in legs if leg.kind == "settlement_in")
+    assert bank_leg.amount == Decimal("95.000")
 
 
 # --------------------------------------------------------------------------

@@ -173,10 +173,19 @@ class SettlementService:
                 f"card_clearing_account_id {card_clearing_account_id} is not a valid "
                 f"account for clinic {clinic_id}"
             )
+        if clearing_account.kind != "card_clearing":
+            raise ValueError(
+                f"card_clearing_account_id {card_clearing_account_id} has kind "
+                f"{clearing_account.kind!r}, expected 'card_clearing'"
+            )
         bank_account = await db.get(TreasuryAccount, bank_account_id)
         if bank_account is None or bank_account.clinic_id != clinic_id:
             raise ValueError(
                 f"bank_account_id {bank_account_id} is not a valid account for clinic {clinic_id}"
+            )
+        if bank_account.kind != "bank":
+            raise ValueError(
+                f"bank_account_id {bank_account_id} has kind {bank_account.kind!r}, expected 'bank'"
             )
         if clearing_account.currency is None or clearing_account.currency != bank_account.currency:
             raise ValueError(
@@ -235,6 +244,13 @@ class SettlementService:
                 raise ValueError(
                     f"source entry {entry_id} is not a consumable fund "
                     f"(status={entry.status}, source_type={entry.source_type})"
+                )
+            if entry.account_id != card_clearing_account_id:
+                raise ValueError(
+                    f"source entry {entry_id} belongs to account {entry.account_id}, "
+                    f"not the declared card_clearing_account_id {card_clearing_account_id} — "
+                    "a selection must only name entries actually held by the clearing "
+                    "account the settlement declares"
                 )
             already_taken = consumed.get(entry_id, Decimal("0")) + allocated.get(
                 entry_id, Decimal("0")
@@ -324,6 +340,12 @@ class SettlementService:
                     idempotency_key=f"{idempotency_key}:bank_net",
                 )
             )
+        # Derived from the already-deduplicated `allocated` dict, not raw
+        # `selections` — a selections list naming the same source_entry_id
+        # twice (two valid sub-amounts, each individually within remaining
+        # availability) must collapse into one FundConsumption row of the
+        # summed total, not two rows that collide on
+        # uq_fund_consumptions_source_consumer.
         consumptions = [
             FundConsumption(
                 clinic_id=clinic_id,
@@ -333,7 +355,7 @@ class SettlementService:
                 amount=amount,
                 consumed_at=settled_at,
             )
-            for entry_id, amount in selections
+            for entry_id, amount in allocated.items()
         ]
 
         try:

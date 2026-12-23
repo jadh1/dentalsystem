@@ -2,6 +2,68 @@
 
 ## Unreleased
 
+- fix(financial architecture program, F6, Task 15 review follow-up — two real bugs, Critical +
+  Important, plus a secondary finding): `SettlementService.confirm_settlement` had three gaps a
+  reviewer found and reproduced live after the initial Task 15 commit above.
+
+  **Bug 1 (Critical) — no check that a selected source entry actually belongs to the declared
+  clearing account.** `confirm_settlement` validated that `card_clearing_account_id`/
+  `bank_account_id` exist, belong to the clinic, and share a currency, but never checked that
+  each entry named in `selections` actually lives in the account named by
+  `card_clearing_account_id`. Reviewer's live repro: two `card_clearing` accounts A and C in the
+  same clinic, a $100 pending entry in A, `confirm_settlement(card_clearing_account_id=C.id,
+  selections=[(entry_in_A, 50)])` — succeeded with no error. Account C (which never received any
+  money) went to **-50.000**; account A (which actually holds the $100) stayed at **100.000**
+  even though `fund_consumptions` recorded 50.000 as drawn down — an unbacked negative balance on
+  one account and a silently-understated-but-unreflected availability on the other, breaking the
+  ledger's conservation invariant with zero error raised anywhere. Fixed with one check in the
+  existing per-selection validation loop (right after `_is_consumable_fund`):
+  `entry.account_id != card_clearing_account_id` raises a `ValueError` naming the entry, its
+  real account, and the declared clearing account.
+
+  **Bug 2 (Important) — a `selections` list naming the same `source_entry_id` twice crashed with
+  an unhandled `NoResultFound`, not a clean `ValueError`.** The per-selection loop correctly
+  validated and accumulated a repeated `entry_id` into the `allocated` dict (so two valid
+  sub-amounts against the same entry, each individually within remaining availability, passed
+  validation fine) — but the `consumptions` list was built directly from raw `selections`, not
+  the deduplicated `allocated` dict, so a repeated `entry_id` produced **two** `FundConsumption`
+  rows sharing the same `(source_entry_id, consumer_type="settlement", consumer_id)` — a direct
+  violation of `uq_fund_consumptions_source_consumer`. The resulting `IntegrityError` fell into
+  the function's generic `except IntegrityError` handler, which assumes any `IntegrityError`
+  there means an idempotency-key race and does `.scalar_one()` against `CardSettlement` by that
+  key — but since the whole `begin_nested()` savepoint had rolled back and nothing was ever
+  committed under that key, that query found zero rows and raised an unhandled
+  `sqlalchemy.exc.NoResultFound` instead of the `ValueError` the module's own raise-not-swallow
+  contract requires. Fixed by deriving `consumptions` from `allocated.items()` instead of raw
+  `selections` — `allocated` already correctly sums every sub-amount against a repeated entry_id
+  into one total, so one `FundConsumption` row per distinct source entry (for its *total*
+  allocated amount) is both correct accounting (a legitimately repeated-entry input collapses to
+  one consumption of the summed amount, not two rows of the sub-amounts) and avoids the
+  constraint collision entirely. Checked every existing test for an assumption of
+  one-row-per-`selections`-tuple before changing this — none made that assumption; `selections`
+  was always meant to represent draws against *distinct* funds.
+
+  **Secondary finding (also fixed) — no validation that `card_clearing_account_id`/
+  `bank_account_id` actually have `kind="card_clearing"`/`kind="bank"`.** Only clinic-membership
+  and shared currency were checked. Added a `kind` check for each account, right after its own
+  existence/clinic check, raising a clean `ValueError` naming the account and its actual `kind`.
+
+  Tests (`tests/modules/treasury/test_settlement.py`, 4 new):
+  `test_selection_naming_an_entry_from_a_different_clearing_account_raises_value_error`
+  (reproduces the reviewer's exact two-`card_clearing`-account repro; confirmed pre-fix to
+  "DID NOT RAISE" — the defect was real, not hypothetical — and additionally asserts zero
+  `CardSettlement`/`TreasuryEntry`/`FundConsumption` rows exist afterward and both accounts'
+  balances are untouched, proving the rejected attempt was never partially applied);
+  `test_duplicate_source_entry_id_in_selections_collapses_to_one_fund_consumption` (confirmed
+  pre-fix to crash with `NoResultFound`, not `ValueError`; post-fix asserts the settlement
+  succeeds, exactly one `FundConsumption` row exists with the summed 100.000 total, and all three
+  legs reflect the correct combined `gross_amount`/`net_amount`); `test_card_clearing_account_id_
+  of_wrong_kind_raises_value_error` and `test_bank_account_id_of_wrong_kind_raises_value_error`
+  (each confirmed pre-fix to "DID NOT RAISE"). Full regression after all three fixes:
+  `tests/modules/treasury/test_settlement.py` 20/20 passed (16 original + 4 new, unchanged);
+  full `tests/modules/treasury/` 162/162 passed (157 fast + 5 `alembic_roundtrip`), zero
+  regressions.
+
 - feat(financial architecture program, F6, Task 15): `SettlementService.confirm_settlement`
   (`settlement.py`, new file) is the write side of `CardSettlement`/`FundConsumption`
   (`tre_0008`, F6 Task 6 — schema only until now). Posts exactly three `TreasuryEntry` legs per
