@@ -36,6 +36,7 @@ from .models import (
     Refund,
 )
 from .router import router
+from .staged_collection import StagedCollection
 
 
 class PaymentsModule(BaseModule):
@@ -78,7 +79,14 @@ class PaymentsModule(BaseModule):
     }
 
     def get_models(self) -> list:
-        return [Payment, PaymentAllocation, Refund, PatientEarnedEntry, PaymentHistory]
+        return [
+            Payment,
+            PaymentAllocation,
+            Refund,
+            PatientEarnedEntry,
+            PaymentHistory,
+            StagedCollection,
+        ]
 
     def get_router(self) -> APIRouter:
         return router

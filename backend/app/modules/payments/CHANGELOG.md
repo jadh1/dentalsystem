@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+- feat(F6 Task 16, financial architecture program): `bank_transfer`/`direct_debit` can no longer
+  be recorded directly — a new `staged_collection.py` (`StagedCollection` model +
+  `claim()`/`cancel()`) requires staff to `claim()` the collection as `pending` first, then
+  confirm it later via `record_payment(pending_collection_id=...)` once the money is actually
+  verified received, or `cancel()` it if the transfer never arrives.
+  - `record_payment` is the one chokepoint: it loads+locks the named `StagedCollection` row
+    `FOR UPDATE`, validates clinic/patient/amount/currency/status, and — on success — flips it to
+    `confirmed` (`confirmed_payment_id`/`confirmed_at`) in the *same* transaction as the real
+    `Payment` insert, before the transactional `payment.recorded`/`payment.allocated` publishes. A
+    later failure (a forced treasury-posting error, proven directly) rolls the flip back along
+    with the `Payment` row, leaving the staged row exactly `pending` again. A stray
+    `pending_collection_id` for any non-staged method is rejected, not silently ignored — same
+    "fail loud on nonsense input" posture as `_validate_allocations_for_clinic`'s
+    `reserved_for_budget_id` check.
+  - `PaymentWorkflowError` moved out of `workflow.py` into a new `exceptions.py` so
+    `staged_collection.py` can raise the same type without an import cycle (`workflow.py` imports
+    `StagedCollection`/`STAGED_COLLECTION_METHODS` from `staged_collection.py`). `workflow.py`
+    re-exports it; every existing `from app.modules.payments.workflow import
+    PaymentWorkflowError` call site (billing, `payment_gateways`, this module's own `tools.py`)
+    is unaffected — confirmed via `workflow.PaymentWorkflowError is
+    staged_collection.PaymentWorkflowError` and a full grep of every importer.
+  - New endpoints `POST /staged-collections` (claim) and `POST /staged-collections/{id}/cancel`.
+    `PaymentCreate` gains `pending_collection_id: UUID | None`.
+  - `claim()`'s idempotency-replay is deliberately **stricter** than `record_payment`'s own
+    precedent: a replay under the same key only returns the existing row when
+    patient/method/amount/currency all match; a mismatch raises instead of silently handing back
+    the wrong row to confirm against (a staged collection is mid-lifecycle, not yet a terminal
+    fact — a wrong-row replay here is a materially worse failure mode than for an already-
+    recorded `Payment`).
+  - Migration `pay_0014_staged_collection.py` — new `staged_collections` table, no new
+    cross-module `depends_on` (FKs to `clinics`/`patients`/`users`/`payments`, all already this
+    module's own targets).
+  - Deliberately NOT built (per the task's own scope): no automated webhook-driven confirmation
+    (manual claim/confirm/cancel only), and `REFUND_REASON_CODES`'s `"payment_returned"` stays
+    unwired — that's for a later, separate automated direct-debit-bounce task.
+  - Tests: `tests/modules/payments/test_staged_collection.py` (17 tests) — both staged methods
+    rejected independently at the direct `POST /` endpoint and through billing's real
+    manual-invoice-payment call site; a forced treasury-posting failure rolls back the staged
+    row's flip alongside the Payment/TreasuryEntry (plus a separate positive-path test proving
+    the flip actually happens on success, since the rollback test alone would pass even if the
+    flip were never implemented); a bogus `pending_collection_id` rejected; real two-connection
+    concurrent confirmation serialized by the `FOR UPDATE` lock (exactly one winner); `claim()`/
+    `cancel()` unit coverage (wrong method, empty allocations, idempotent replay, mismatched
+    replay content, wrong clinic, double-cancel, cancel-after-confirm).
 - docs(2026-12-23, follow-up to F6 Task 14): the entry below is stale in one respect, kept for
   history rather than rewritten — `notifications.on_payment_recorded` did **not** stay
   own-session forever. Registering `treasury` as a second, transactional (raise-not-swallow)

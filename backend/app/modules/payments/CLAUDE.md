@@ -21,6 +21,8 @@ Routes mounted at `/api/v1/payments/`.
 | `/{id}/reallocate` | POST | `payments.record.write` |
 | `/{id}/refunds` | GET | `payments.record.read` |
 | `/{id}/refunds` | POST | `payments.record.refund` |
+| `/staged-collections` | POST | `payments.record.write` |
+| `/staged-collections/{id}/cancel` | POST | `payments.record.write` |
 | `/patients/{patient_id}/ledger` | GET | `payments.record.read` |
 | `/patients/{patient_id}/pending-charges` | GET | `payments.record.read` |
 | `/budgets/{budget_id}/allocations` | GET | `payments.record.read` |
@@ -127,6 +129,54 @@ the public endpoints.
 - `installable=True`, `auto_install=True`, `removable=False`.
 - Fiscal/contable retention forbids data deletion; uninstall is
   blocked by manifest.
+
+## Staged collections (F6 Task 16)
+
+`bank_transfer`/`direct_debit` are not recorded immediately like cash/card — the money is only
+*initiated*, not yet in hand. `staged_collection.py` gives these two methods a real two-step
+lifecycle, enforced by `record_payment` itself (the one chokepoint):
+
+1. **Claim** — `POST /staged-collections` (`staged_collection.claim()`) inserts a
+   `StagedCollection` row with `status='pending'`. Validates `method` is one of
+   `STAGED_COLLECTION_METHODS = frozenset({"bank_transfer", "direct_debit"})`. `allocations` is
+   stored (JSONB) in the same `{target_type, target_id?, amount, reserved_for_budget_id?}` shape
+   `record_payment`'s own `allocations` parameter takes, but it is informational only — the
+   confirming `PaymentCreate` call still passes its own `allocations`, validated independently;
+   nothing auto-applies the staged row's stored allocations.
+2. **Confirm** — once the transfer is actually verified received, `POST /` (`PaymentCreate
+   .pending_collection_id`) threads the staged row's id into `record_payment`. That function
+   loads+locks the row `FOR UPDATE`, rejects a missing id (for a staged method) or a stray one
+   (for any other method), rejects a nonexistent/wrong-clinic/wrong-patient/wrong-status/
+   mismatched-amount/mismatched-currency row, and on success flips it to `confirmed`
+   (`confirmed_payment_id`, `confirmed_at`) **in the same transaction** as the real `Payment`
+   insert — before the transactional `payment.recorded`/`payment.allocated` publishes. A later
+   failure in either (e.g. a forced treasury-posting error, `treasury`'s own subscriber) rolls
+   the flip back along with the `Payment` row, leaving the staged row exactly `pending` again.
+3. **Cancel** — `POST /staged-collections/{id}/cancel` (`staged_collection.cancel()`) loads+locks
+   the same way, requires `status='pending'`, flips to `cancelled` (`cancelled_by`/
+   `cancelled_at` — added beyond the task's own minimal column list for the same audit-trail
+   reason `claimed_at`/`claimed_by` and `confirmed_at`/`confirmed_payment_id` exist: every status
+   transition this row can make has a "when" and a "who").
+
+**`PaymentWorkflowError` now lives in `exceptions.py`**, not `workflow.py` — moved there so
+`staged_collection.py` can raise the same type `record_payment` does without an import cycle
+(`workflow.py` imports `StagedCollection`/`STAGED_COLLECTION_METHODS` from
+`staged_collection.py`, so the reverse import would cycle). `workflow.py` re-exports it
+(`from .exceptions import PaymentWorkflowError`) — every pre-existing `from
+app.modules.payments.workflow import PaymentWorkflowError` call site (billing, `payment_gateways`,
+this module's own `tools.py`) is unaffected.
+
+**`claim()`'s idempotency replay is deliberately stricter than `record_payment`'s own precedent.**
+`record_payment` returns the existing `Payment` on any `idempotency_key` match, with no content
+check at all — fine there, since a `Payment` is a single, already-fully-specified terminal fact.
+A staged collection is mid-lifecycle: a mismatched replay (same key, different amount/currency)
+is far more likely a genuine caller bug about to confirm against the *wrong* staged row, which is
+a materially worse failure mode — `claim()` raises instead of silently handing back the mismatched
+row.
+
+**No automated webhook-driven confirmation** — claim/confirm/cancel are manual-only by design
+(the task's own scope). **`REFUND_REASON_CODES`'s `"payment_returned"` stays unwired** here — see
+the Gotchas entry below; it's reserved for a later, separate automated direct-debit-bounce task.
 
 ## Gotchas
 

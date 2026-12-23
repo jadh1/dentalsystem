@@ -25,11 +25,9 @@ from app.core.utils.currency import latest_exchange_rate, minor_unit, organizati
 from app.core.utils.dates import clinic_today_for
 from app.modules.budget.models import Budget
 
+from .exceptions import PaymentWorkflowError
 from .models import Payment, PaymentAllocation, PaymentHistory, Refund
-
-
-class PaymentWorkflowError(ValueError):
-    """Raised when a payment workflow precondition fails (400/422)."""
+from .staged_collection import STAGED_COLLECTION_METHODS, StagedCollection
 
 
 def _now() -> datetime:
@@ -197,6 +195,7 @@ async def record_payment(
     base_currency_equivalent: Decimal | None = None,
     fx_rate_applied: Decimal | None = None,
     collection_batch_id: UUID | None = None,
+    pending_collection_id: UUID | None = None,
 ) -> Payment:
     """Create a Payment with its allocations transactionally.
 
@@ -217,6 +216,30 @@ async def record_payment(
     the *aggregate* across every portion of a batch (D7) and must not
     have this function re-derive or re-validate a single portion in
     isolation.
+
+    ``pending_collection_id`` (F6 Task 16): this function is the one
+    chokepoint a ``bank_transfer``/``direct_debit`` payment must pass
+    through — unlike every other method, these two can never be
+    recorded directly. The caller must first stage the collection via
+    ``staged_collection.claim()`` (operator confirms "we've initiated
+    this transfer, waiting for it to clear") and pass the resulting
+    row's id back in here once the money is actually verified received.
+    The named ``StagedCollection`` row is loaded and locked
+    (``FOR UPDATE``) so two concurrent confirmation attempts on the same
+    row serialize — the loser re-reads the now-``confirmed`` row and is
+    rejected, never double-spent. On success the row flips to
+    ``confirmed`` in this same transaction, before the rest of this
+    function's own transactional event publishes — a later failure
+    (e.g. a forced treasury-posting error) rolls the flip back along
+    with the ``Payment`` row itself. For every other method, a stray
+    ``pending_collection_id`` is rejected rather than silently ignored —
+    passing one for a method that was never staged is almost certainly
+    caller error (a copy-pasted request, or a UI bug threading the
+    wrong id through), and this module's existing posture elsewhere
+    (``_validate_allocations_for_clinic``'s ``reserved_for_budget_id``
+    check, ``record_mixed_currency_checkout``'s payload-mismatch
+    rejection) is to fail loud on nonsense input rather than guess at
+    caller intent.
     """
     if idempotency_key:
         existing = (
@@ -229,6 +252,51 @@ async def record_payment(
         ).scalar_one_or_none()
         if existing is not None:
             return existing
+
+    staged: StagedCollection | None = None
+    if method in STAGED_COLLECTION_METHODS:
+        if pending_collection_id is None:
+            raise PaymentWorkflowError(
+                f"method={method!r} requires a pending_collection_id — claim it via "
+                "staged_collection.claim() before calling record_payment"
+            )
+        staged = (
+            await db.execute(
+                select(StagedCollection)
+                .where(StagedCollection.id == pending_collection_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if staged is None:
+            raise PaymentWorkflowError(f"StagedCollection {pending_collection_id} not found")
+        if staged.clinic_id != clinic_id:
+            raise PaymentWorkflowError(
+                f"StagedCollection {pending_collection_id} belongs to another clinic"
+            )
+        if staged.patient_id != patient_id:
+            raise PaymentWorkflowError(
+                f"StagedCollection {pending_collection_id} belongs to another patient"
+            )
+        if staged.status != "pending":
+            raise PaymentWorkflowError(
+                f"StagedCollection {pending_collection_id} is not pending "
+                f"(status={staged.status!r})"
+            )
+        if staged.amount != amount:
+            raise PaymentWorkflowError(
+                f"StagedCollection {pending_collection_id} amount {staged.amount} does not "
+                f"match the requested amount {amount}"
+            )
+        if staged.currency != currency:
+            raise PaymentWorkflowError(
+                f"StagedCollection {pending_collection_id} currency {staged.currency} does not "
+                f"match the requested currency {currency}"
+            )
+    elif pending_collection_id is not None:
+        raise PaymentWorkflowError(
+            f"pending_collection_id is only valid for method in {STAGED_COLLECTION_METHODS}, "
+            f"got method={method!r}"
+        )
 
     if not allocations:
         raise PaymentWorkflowError("At least one allocation required")
@@ -284,6 +352,19 @@ async def record_payment(
     else:
         db.add(payment)
         await db.flush()  # need payment.id for allocations
+
+    if staged is not None:
+        # F6 Task 16: flip the staged row to `confirmed` in this same
+        # transaction, now that `payment.id` exists. This happens
+        # *before* the transactional event publishes below — a later
+        # failure in one of those (e.g. a forced treasury-posting
+        # error) rolls this flip back along with the Payment row and
+        # its allocations, leaving the staged row exactly as it was
+        # (`pending`) rather than stranding it `confirmed` with no
+        # matching, durable Payment.
+        staged.status = "confirmed"
+        staged.confirmed_payment_id = payment.id
+        staged.confirmed_at = _now()
 
     created_allocations: list[PaymentAllocation] = []
     for spec in allocations:

@@ -177,7 +177,15 @@ async def test_refund_event_payload_includes_currency_and_accepts_payment_return
             json={
                 "patient_id": setup["patient_id"],
                 "amount": "80.00",
-                "method": "direct_debit",
+                # F6 Task 16: "direct_debit" (the method this test originally
+                # used — arbitrarily, this test is about the refund payload's
+                # currency/reason_code, not about any particular method) is
+                # now a staged-collection method — record_payment rejects it
+                # without a `pending_collection_id` from a prior claim(). Not
+                # what this test is exercising, so "cash" (never gated)
+                # stands in instead; see test_staged_collection.py for the
+                # staging behavior itself.
+                "method": "cash",
                 "payment_date": date.today().isoformat(),
                 "allocations": [{"target_type": "on_account", "amount": "80.00"}],
             },
@@ -190,7 +198,7 @@ async def test_refund_event_payload_includes_currency_and_accepts_payment_return
             headers=auth_headers,
             json={
                 "amount": "80.00",
-                "method": "direct_debit",
+                "method": "cash",
                 "reason_code": "payment_returned",
             },
         )
@@ -215,17 +223,25 @@ async def test_patient_ledger_endpoint(
 ):
     setup = await _setup_clinic(db_session, auth_headers, client)
 
-    await client.post(
+    create_resp = await client.post(
         f"/api/v1/payments?clinic_id={setup['clinic_id']}",
         headers=auth_headers,
         json={
             "patient_id": setup["patient_id"],
             "amount": "300.00",
-            "method": "bank_transfer",
+            # F6 Task 16: "bank_transfer" is now a staged-collection method
+            # — see the matching comment on the test above for why "cash"
+            # (not what this test is about either) stands in instead.
+            "method": "cash",
             "payment_date": date.today().isoformat(),
             "allocations": [{"target_type": "on_account", "amount": "300.00"}],
         },
     )
+    # This create call's status was never asserted before F6 Task 16 — the
+    # silent failure that gap allowed is exactly how this test broke here
+    # (a 422 from the newly-gated "bank_transfer" showed up three lines
+    # below as a wrong ledger total, not as an obvious create failure).
+    assert create_resp.status_code == 201, create_resp.text
 
     resp = await client.get(
         f"/api/v1/payments/patients/{setup['patient_id']}/ledger?clinic_id={setup['clinic_id']}",

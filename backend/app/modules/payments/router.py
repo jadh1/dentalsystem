@@ -42,6 +42,8 @@ from .schemas import (
     RefundCreate,
     RefundResponse,
     RefundsReport,
+    StagedCollectionCreate,
+    StagedCollectionResponse,
 )
 from .service import (
     LedgerService,
@@ -49,6 +51,8 @@ from .service import (
     PaymentReportsService,
     PaymentService,
 )
+from .staged_collection import cancel as cancel_staged_collection
+from .staged_collection import claim as claim_staged_collection
 from .workflow import (
     PaymentWorkflowError,
     reallocate_payment,
@@ -167,6 +171,7 @@ async def create_payment(
             reference=payload.reference,
             notes=payload.notes,
             idempotency_key=payload.idempotency_key,
+            pending_collection_id=payload.pending_collection_id,
         )
     except PaymentWorkflowError as exc:
         raise _bad_request(exc)
@@ -175,6 +180,61 @@ async def create_payment(
     if fresh is None:  # pragma: no cover - defensive
         raise HTTPException(status_code=500, detail="Payment vanished after create")
     return ApiResponse(data=PaymentResponse.from_model(fresh))
+
+
+# --- Staged collections (F6 Task 16) -----------------------------------
+
+
+@router.post(
+    "/staged-collections", response_model=ApiResponse[StagedCollectionResponse], status_code=201
+)
+async def create_staged_collection(
+    payload: StagedCollectionCreate,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("payments.record.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[StagedCollectionResponse]:
+    """Claim a bank_transfer/direct_debit collection as pending. Confirm
+    it later via ``POST /`` (``PaymentCreate.pending_collection_id``) once
+    the money is actually verified received, or abandon it via
+    ``POST /staged-collections/{id}/cancel``."""
+    try:
+        staged = await claim_staged_collection(
+            db,
+            clinic_id=ctx.clinic_id,
+            patient_id=payload.patient_id,
+            method=payload.method,
+            amount=payload.amount,
+            currency=payload.currency or effective_currency(ctx.clinic),
+            allocations=[a.model_dump() for a in payload.allocations],
+            claimed_by=ctx.user_id,
+            idempotency_key=payload.idempotency_key,
+        )
+    except PaymentWorkflowError as exc:
+        raise _bad_request(exc)
+    return ApiResponse(data=StagedCollectionResponse.model_validate(staged))
+
+
+@router.post(
+    "/staged-collections/{staged_id}/cancel",
+    response_model=ApiResponse[StagedCollectionResponse],
+)
+async def cancel_staged_collection_endpoint(
+    staged_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("payments.record.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[StagedCollectionResponse]:
+    try:
+        staged = await cancel_staged_collection(
+            db,
+            clinic_id=ctx.clinic_id,
+            staged_id=staged_id,
+            cancelled_by=ctx.user_id,
+        )
+    except PaymentWorkflowError as exc:
+        raise _bad_request(exc)
+    return ApiResponse(data=StagedCollectionResponse.model_validate(staged))
 
 
 @router.post(

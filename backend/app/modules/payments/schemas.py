@@ -14,6 +14,12 @@ AllocationTarget = Literal["budget", "on_account"]
 RefundReason = Literal[
     "duplicate", "overpaid", "treatment_cancelled", "dispute", "other", "payment_returned"
 ]
+# F6 Task 16 — must stay in sync with staged_collection.STAGED_COLLECTION_METHODS,
+# same "closed list kept in sync with the model/service-layer constant"
+# convention this module already uses for PaymentMethod/PAYMENT_METHODS and
+# RefundReason/REFUND_REASON_CODES (see payments/CLAUDE.md's gotchas).
+StagedCollectionMethod = Literal["bank_transfer", "direct_debit"]
+StagedCollectionStatus = Literal["pending", "confirmed", "cancelled"]
 
 
 # --- Briefs ---------------------------------------------------------------
@@ -118,6 +124,13 @@ class PaymentCreate(BaseModel):
     allocations: list[AllocationCreate] = Field(min_length=1)
     # Retry-safe create (#365): same key ⇒ the original payment is returned.
     idempotency_key: str | None = Field(default=None, max_length=100)
+    # F6 Task 16: required for method in STAGED_COLLECTION_METHODS (bank_transfer/
+    # direct_debit) — the id of a StagedCollection row already claimed via
+    # POST /staged-collections, now being confirmed. record_payment itself
+    # is the authoritative validator (rejects a missing id for a staged
+    # method, and rejects a stray one for any other method) — this field
+    # just plumbs it through.
+    pending_collection_id: UUID | None = Field(default=None)
 
     @field_validator("reference", "notes", mode="before")
     @classmethod
@@ -136,6 +149,44 @@ class PaymentCreate(BaseModel):
 
 class PaymentReallocate(BaseModel):
     allocations: list[AllocationCreate] = Field(min_length=1)
+
+
+# --- Staged collections (F6 Task 16) --------------------------------------
+
+
+class StagedCollectionCreate(BaseModel):
+    """``POST /staged-collections`` — claim a bank_transfer/direct_debit
+    collection as pending. See ``staged_collection.claim()``'s own
+    docstring for the idempotency-replay content-match rule.
+    """
+
+    patient_id: UUID
+    method: StagedCollectionMethod
+    amount: Decimal = Field(gt=0)
+    # None resolves to the clinic's own effective currency in the router —
+    # same convention as PaymentCreate.currency.
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    allocations: list[AllocationCreate] = Field(min_length=1)
+    idempotency_key: str | None = Field(default=None, max_length=100)
+
+
+class StagedCollectionResponse(BaseModel):
+    id: UUID
+    clinic_id: UUID
+    patient_id: UUID
+    method: str
+    amount: Decimal
+    currency: str
+    allocations: list[dict]
+    status: StagedCollectionStatus
+    claimed_at: datetime
+    claimed_by: UUID
+    confirmed_payment_id: UUID | None = None
+    confirmed_at: datetime | None = None
+    cancelled_by: UUID | None = None
+    cancelled_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class PaymentResponse(BaseModel):
