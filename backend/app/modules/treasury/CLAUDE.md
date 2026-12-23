@@ -23,6 +23,19 @@ radius until clinics widen grants via roles).
 - `GET    /accounts/{id}/entries` — statement; `treasury.read`
 - `POST   /transfers` — paired legs, same group; `treasury.write`
 - `POST   /accounts/{id}/corrections` — manual adjustment, memo required; `treasury.write`
+- `GET    /settlements` — most-recent-first, no cursor pagination (settlements are low-volume
+  compared to treasury entries — `SettlementService.list_settlements`); `treasury.read`
+- `POST   /settlements` — confirm a card-processor settlement (`SettlementService
+  .confirm_settlement`, Task 15); 409 on an idempotency-key replay with different content, 422 on
+  any other validation failure (bad account, non-consumable entry, amount exceeding availability,
+  …) — the router's `except ValueError` is what turns `confirm_settlement`'s plain `ValueError`s
+  into a 422 instead of the global handler's 500 (Task 19); `treasury.confirm`
+- `POST   /settlements/{id}/reverse` — reverse a confirmed settlement (`SettlementService
+  .reverse_settlement`, Task 18); `reversal_type` has no default at this layer either (Pydantic
+  rejects a request missing it with 422 before the handler body ever runs — Task 19's own named
+  requirement); 409 on `SettlementFullyConsumedError` (nothing left to reopen — the response body
+  names the blocking refund(s)) or an idempotency-key replay with different content, 422 on any
+  other `ValueError`; `treasury.reverse`
 
 409s come from UNIQUE constraints, never select-then-insert (L6).
 

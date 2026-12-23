@@ -121,6 +121,83 @@ class EntryResponse(BaseModel):
     created_by: UUID | None = None
 
 
+class SettlementSelection(BaseModel):
+    """One ``(source_entry_id, amount)`` pair from a card settlement's
+    selections list — ``SettlementService.confirm_settlement`` takes
+    these as plain tuples; this is their HTTP-layer representation
+    (F6 Task 19)."""
+
+    source_entry_id: UUID
+    amount: Decimal = Field(gt=0, le=Decimal("9999999999.999"), max_digits=13, decimal_places=3)
+
+
+class SettlementConfirmRequest(BaseModel):
+    # Capped shorter than the column's own 100 (CardSettlement
+    # .idempotency_key) to leave room for the longest derived leg
+    # suffix confirm_settlement appends (":clearing_net"/":clearing_fee",
+    # 13 chars) — same reasoning as TransferRequest.idempotency_key's own
+    # 94-char cap for its shorter ":out"/":in" suffixes.
+    idempotency_key: str = Field(min_length=1, max_length=87)
+    card_clearing_account_id: UUID
+    bank_account_id: UUID
+    selections: list[SettlementSelection] = Field(min_length=1)
+    # max_digits=13, decimal_places=3 matches TreasuryEntry.amount's own
+    # Numeric(13, 3) column, same reasoning as every other money field in
+    # this file — not currency-aware at validation time, the service
+    # layer still does the real per-currency rounding.
+    fee_amount: Decimal = Field(ge=0, le=Decimal("9999999999.999"), max_digits=13, decimal_places=3)
+
+
+class SettlementResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    card_clearing_account_id: UUID
+    bank_account_id: UUID
+    currency: str
+    gross_amount: Decimal
+    fee_amount: Decimal
+    net_amount: Decimal
+    status: str
+    settled_at: datetime
+    confirmed_by: UUID
+    reversed_amount: Decimal
+    fee_reversed_amount: Decimal
+    reversal_type: str | None = None
+    reversal_reason: str | None = None
+    reversed_at: datetime | None = None
+    reversed_by: UUID | None = None
+
+
+class SettlementReverseRequest(BaseModel):
+    """Body for ``POST /settlements/{id}/reverse`` (F6 Task 19).
+
+    ``reversal_type`` has no default — deliberately required at this
+    layer too, not just in ``SettlementService.reverse_settlement``'s own
+    signature, so a caller can never reach the service with an inferred
+    value (Task 19's own brief names this explicitly as a required test).
+    """
+
+    # Same 87-char budget reasoning as SettlementConfirmRequest.idempotency_key
+    # above, sized for the longer of the two derived suffixes
+    # (":reversal_out", 13 chars).
+    reversal_idempotency_key: str = Field(min_length=1, max_length=87)
+    reversal_type: Literal["correction", "processor_reversal"]
+    reason: str = Field(min_length=1, max_length=500)
+    fee_was_incurred: bool | None = None
+    fee_waived_amount: Decimal = Field(
+        default=Decimal("0"), ge=0, le=Decimal("9999999999.999"), max_digits=13, decimal_places=3
+    )
+
+
+class SettlementReversalResponse(BaseModel):
+    settlement: SettlementResponse
+    reopened_amount: Decimal
+    fee_reversed: Decimal
+    partial: bool
+    blocking_refund_ids: list[UUID]
+
+
 class StatementPageResponse(BaseModel):
     """One cursor page of an account statement (GitHub #197).
 

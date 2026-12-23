@@ -23,10 +23,15 @@ from .schemas import (
     AccountUpdate,
     CorrectionRequest,
     EntryResponse,
+    SettlementConfirmRequest,
+    SettlementResponse,
+    SettlementReversalResponse,
+    SettlementReverseRequest,
     StatementPageResponse,
     TransferRequest,
 )
 from .service import TreasuryIdempotencyConflictError, TreasuryService
+from .settlement import SettlementFullyConsumedError, SettlementService
 
 router = APIRouter()
 
@@ -248,3 +253,94 @@ async def correct(
     await db.commit()
     await db.refresh(entry)
     return ApiResponse(data=EntryResponse.model_validate(entry))
+
+
+# --- Settlements (F6 Task 19) ----------------------------------------------
+
+
+@router.get("/settlements", response_model=ApiResponse[list[SettlementResponse]])
+async def list_settlements(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[SettlementResponse]]:
+    rows = await SettlementService.list_settlements(db, ctx.clinic_id)
+    return ApiResponse(data=[SettlementResponse.model_validate(r) for r in rows])
+
+
+@router.post(
+    "/settlements",
+    response_model=ApiResponse[SettlementResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def confirm_settlement(
+    data: SettlementConfirmRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.confirm"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SettlementResponse]:
+    try:
+        settlement = await SettlementService.confirm_settlement(
+            db,
+            ctx.clinic_id,
+            data.idempotency_key,
+            data.card_clearing_account_id,
+            data.bank_account_id,
+            [(s.source_entry_id, s.amount) for s in data.selections],
+            data.fee_amount,
+            confirmed_by=ctx.user_id,
+        )
+    except TreasuryIdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    await db.commit()
+    await db.refresh(settlement)
+    return ApiResponse(data=SettlementResponse.model_validate(settlement))
+
+
+@router.post(
+    "/settlements/{settlement_id}/reverse",
+    response_model=ApiResponse[SettlementReversalResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def reverse_settlement(
+    settlement_id: UUID,
+    data: SettlementReverseRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.reverse"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[SettlementReversalResponse]:
+    try:
+        result = await SettlementService.reverse_settlement(
+            db,
+            ctx.clinic_id,
+            settlement_id,
+            reversal_idempotency_key=data.reversal_idempotency_key,
+            reversal_type=data.reversal_type,
+            reason=data.reason,
+            reversed_by=ctx.user_id,
+            fee_was_incurred=data.fee_was_incurred,
+            fee_waived_amount=data.fee_waived_amount,
+        )
+    except TreasuryIdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SettlementFullyConsumedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    await db.commit()
+    await db.refresh(result.settlement)
+    return ApiResponse(
+        data=SettlementReversalResponse(
+            settlement=SettlementResponse.model_validate(result.settlement),
+            reopened_amount=result.reopened_amount,
+            fee_reversed=result.fee_reversed,
+            partial=result.partial,
+            blocking_refund_ids=result.blocking_refund_ids,
+        )
+    )

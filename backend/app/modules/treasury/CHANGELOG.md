@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 19): Settlement API — `POST /settlements`
+  (`treasury.confirm`), `POST /settlements/{id}/reverse` (`treasury.reverse`), `GET /settlements`
+  (`treasury.read`); new `treasury/schemas.py` request/response models
+  (`SettlementConfirmRequest`/`SettlementReverseRequest`/`SettlementResponse`/
+  `SettlementReversalResponse`/`SettlementSelection`) and `SettlementService.list_settlements`
+  (most-recent-first, no cursor pagination — settlements are low-volume compared to treasury
+  entries, so the account-statement page's own cursor mechanism isn't proportionate here). Both
+  idempotency-key fields are capped at 87 chars (not the column's own 100) to leave room for the
+  longest derived leg suffix each service call appends internally (`:clearing_net`/
+  `:clearing_fee`, 13 chars), same reasoning as `TransferRequest.idempotency_key`'s existing
+  94-char cap. `reversal_type` has no default on `SettlementReverseRequest` either — Pydantic
+  rejects a request omitting it with 422 before the handler body ever runs, the explicit
+  requirement this task's own brief named. `confirm_settlement`/`reverse_settlement` raise plain
+  `ValueError` for most validation failures (never wrapped in `HTTPException` at the service
+  layer, unlike every exception this router previously only needed to catch
+  `TreasuryIdempotencyConflictError` for) — both new endpoints add an explicit `except ValueError`
+  mapping to 422, since an uncaught `ValueError` would otherwise reach `app/main.py`'s global
+  handler and surface as an unhandled 500. `SettlementFullyConsumedError` (also a `ValueError`
+  subclass, so caught first) maps to 409 instead, since "nothing left to reopen" is a conflict
+  with the settlement's current state, not a malformed request — its own message already names
+  the blocking refund(s) (Task 18), so the 409 body does too with no extra structuring needed.
+  Found and fixed a stale planning artifact while documenting this: `docs/technical/treasury/
+  permissions.md` had guessed the confirm endpoint's path as `POST /settlements/{id}/confirm`
+  back when `treasury.confirm`/`treasury.reverse` were first granted (Task 10, before either
+  endpoint existed) — the real shape is `POST /settlements` (confirming creates a new resource,
+  it doesn't act on an existing settlement id); corrected.
+
 - feat(financial architecture program, F6, Task 18 — highest-risk task in the plan):
   `SettlementService.reverse_settlement` (`settlement.py`) undoes a confirmed settlement's
   `bank_net` deposit, type-distinguished (`correction` vs `processor_reversal`) and

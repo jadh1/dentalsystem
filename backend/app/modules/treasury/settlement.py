@@ -353,6 +353,25 @@ async def _reversal_origin_payment_id(
 
 class SettlementService:
     @staticmethod
+    async def list_settlements(
+        db: AsyncSession, clinic_id: UUID, limit: int = 100
+    ) -> list[CardSettlement]:
+        """Most-recent-first list of this clinic's settlements (F6
+        Task 19) — no cursor pagination (unlike ``TreasuryService
+        .statement``'s own account-entry pages): settlements are a much
+        lower-volume table than treasury entries, so a simple bounded
+        list is proportionate rather than building a second pagination
+        mechanism this endpoint doesn't need yet.
+        """
+        stmt = (
+            select(CardSettlement)
+            .where(CardSettlement.clinic_id == clinic_id)
+            .order_by(CardSettlement.settled_at.desc())
+            .limit(limit)
+        )
+        return list((await db.execute(stmt)).scalars().all())
+
+    @staticmethod
     async def confirm_settlement(
         db: AsyncSession,
         clinic_id: UUID,
