@@ -37,10 +37,21 @@ already made and reverted once during this investigation (see §5).
   green in three weeks would either block all merges immediately or force
   disabling the very checks the migration exists to make mandatory.
 - **CODEOWNERS**: does not exist yet. Deferred — see §4.
-- **Release workflow** (`.github/workflows/release.yml`) and other
-  gate-adjacent workflows: not yet audited against bypass risk as part of
-  this pass — tracked as an open item in the governance ticket (§6), not
-  silently assumed safe.
+- **Release workflow** (`.github/workflows/release.yml`): already gated,
+  independently of this document's own Phase 1-4 plan — confirmed by
+  reading the file directly. A `verify-release-candidate` job (added via
+  GitHub issue #203, commit `5af64c38` on `engineering/qa-infrastructure`)
+  resolves the release tag/dispatch input to its exact commit SHA via the
+  GitHub API and requires the `CI` workflow's most recent *completed* run
+  for that exact SHA to have concluded `success` — missing, in-progress,
+  cancelled, and failed all block identically. `build` depends on it
+  (`needs: verify-release-candidate`, line 102), and `merge`/`release`
+  transitively depend on `build` — so nothing in the release pipeline can
+  bypass this check once it blocks. Negative controls already proven on
+  real commits (see #203's own comments); a positive control (a real
+  green-CI commit flowing through to a release) is blocked on the same
+  green-baseline gap as Phase 3 below, not on anything missing from the
+  release workflow itself.
 
 ## 2. Target end-state
 
@@ -193,16 +204,22 @@ intentionally the *only* bypass — no separate service account, no
 
 ## 6. Governance ticket
 
-Tracked in GitHub issue (see the repository's issue tracker,
-"Engineering governance: PR-based development migration" — created or
-updated as part of this same investigation). Open items not yet closed by
-this document:
-- Audit `.github/workflows/release.yml` and any deploy-triggering workflow
-  for a path that bypasses the same gate once Phase 4 activates.
+Tracked in **GitHub issue #203** ("Require successful checks before merging
+to main and publishing the release commit") — this is the pre-existing
+ticket this whole mandate traces back to, not a new one; updated with a
+consolidated status comment as part of this same investigation rather than
+duplicated into a second issue. Open items not yet closed:
 - Re-derive and publish the Phase 3 required-check list once a green
-  baseline run exists.
+  baseline run exists (§3) — the release-side gate (§1) is already done;
+  this is specifically the `main`-push-side gate.
 - Confirm with the product owner whether a second human maintainer is
   anticipated (would reopen the CODEOWNERS decision in §4).
+- The two items #203's own comments already flag as still open: the
+  Pillow CVE sign-off, and a from-scratch investigation of `e2e`'s
+  pre-existing failing specs (separate from the single flaky
+  `whatsapp-kapso-settings.spec.ts` timeout this session observed and
+  attributed to test flakiness, not a regression — confirm whether that's
+  one of the same specs or a new one before conflating the two).
 
 ## 7. For AI coding agents specifically
 
