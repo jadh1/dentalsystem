@@ -52,5 +52,6 @@ class TreasuryModule(BaseModule):
 
     def get_permissions(self) -> list[str]:
         # Registry namespaces with the module name -> final perms are
-        # ``treasury.read`` / ``treasury.write``.
-        return ["read", "write"]
+        # ``treasury.read`` / ``treasury.write`` / ``treasury.confirm`` /
+        # ``treasury.reverse``.
+        return ["read", "write", "confirm", "reverse"]

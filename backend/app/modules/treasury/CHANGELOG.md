@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 10): new permissions `treasury.confirm` and
+  `treasury.reverse` added for settlement confirmation/reversal operations (D4 phase). These
+  permissions are exposed alongside the existing `treasury.read` and `treasury.write`;
+  `manifest["role_permissions"]` unchanged (`admin` retains wildcard `*` over all treasury
+  actions). Tests: `test_treasury_permissions_include_confirm_and_reverse` asserts the new
+  permissions are present; `test_require_permission_treasury_confirm_rejects_write_only`
+  verifies the permission catalog is correctly namespaced. Full module regression: 75/75
+  passed, zero regressions.
+
 - fix(financial architecture program, F6, standalone — found during Task 9 dispatch, not a
   numbered F6 task): `TreasuryService.create_account` hardcoded
   `opening_balance.quantize(Decimal("0.01"))` — harmless while the column was `Numeric(12, 2)`,

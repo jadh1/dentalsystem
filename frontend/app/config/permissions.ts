@@ -288,7 +288,9 @@ export const PERMISSIONS = {
   },
   treasury: {
     read: 'treasury.read',
-    write: 'treasury.write'
+    write: 'treasury.write',
+    confirm: 'treasury.confirm',
+    reverse: 'treasury.reverse'
   },
   imagingViewer: {
     studies: {

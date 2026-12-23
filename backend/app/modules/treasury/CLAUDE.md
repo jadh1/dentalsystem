@@ -216,7 +216,8 @@ None (core only). Payment/expense auto-posting explicitly Later.
 
 ## Permissions
 
-`treasury.read`, `treasury.write`, granted to `admin` (`*`) only.
+`treasury.read`, `treasury.write`, `treasury.confirm`, `treasury.reverse`, granted to
+`admin` (`*`) only until a clinic widens grants via the roles UI.
 
 ## Frontend
 
