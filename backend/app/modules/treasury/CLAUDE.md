@@ -32,9 +32,24 @@ radius until clinics widen grants via roles).
 ## Data model
 
 `treasury_accounts` (name unique per clinic, kind cash|bank,
-opening balance, active flag) + `treasury_entries` (append-only signed
-legs: transfer_out/transfer_in/correction_in/correction_out/opening).
-Balances are always derived (opening + signed entries), never stored.
+opening balance — `Numeric(13, 3)`, widened from `(12, 2)` in `tre_0006` so a
+3-decimal currency like KWD/BHD/OMR doesn't round — active flag) +
+`treasury_entries` (append-only signed legs:
+transfer_out/transfer_in/correction_in/correction_out/opening; `amount` is
+also `Numeric(13, 3)` as of `tre_0006`). Balances are always derived
+(opening + signed entries), never stored.
+
+`treasury_entries` also carries (added `tre_0006`, financial architecture
+program F6 — schema foundation only, nothing writes these yet):
+`status` (`pending`|`confirmed`, defaults `confirmed` so every existing row
+and every pre-`tre_0006` write path keeps reading as already-settled
+cash — reserved for a future card-clearing/pending-settlement state
+machine); `source_type`/`source_id` (polymorphic query metadata — which
+module/table an entry originated from, e.g. `"payment"` — no FK, since this
+module stays `depends=[]`); `origin_payment_id` (denormalized, no FK for the
+same reason — the originating payment's id, copied forward onto every
+descendant entry so a refund-funding lookup can find every fund tied to a
+payment with one indexed query).
 
 ## Dependencies
 

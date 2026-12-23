@@ -25,6 +25,12 @@ Also widens ``treasury_entries.amount`` and ``treasury_accounts
 3-decimal currency (KWD/BHD/OMR) posting or funding through treasury
 would otherwise be silently rounded to 2 decimals.
 
+``downgrade()`` narrows both columns straight back to ``Numeric(12, 2)``
+via ``alter_column`` — destructive if any row has a genuine 3rd decimal
+digit by then (that digit is truncated, not rejected). Fine for a clean
+rollback right after this revision lands; do not downgrade past this
+point once real 3-decimal data exists without a manual data check first.
+
 Revision ID: tre_0006
 Revises: tre_0005
 Create Date: 2026-12-23

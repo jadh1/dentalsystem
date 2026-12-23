@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6), migration `tre_0006`: `TreasuryEntry` gains `status`
+  (`pending`|`confirmed`, `server_default='confirmed'` so every pre-existing row and every
+  pre-`tre_0006` insert path — none of which ever mention this column — keep reading back as
+  already-settled cash; `ck_treasury_entries_status` CHECK enforces the two values), plus
+  `source_type`/`source_id` (polymorphic query metadata — `source_type` names which
+  module/table `source_id` points into, e.g. `"payment"` — and `origin_payment_id`
+  (denormalized lineage: set to the originating payment's own id on the first posting and
+  copied forward onto every descendant entry a later settlement/refund/reversal creates from
+  it, so a refund-funding lookup can find every fund ever connected to a payment with one
+  indexed query instead of a recursive lineage walk). **None of the three carry a real FK** —
+  this module stays `depends=[]` (see Dependencies below), so it cannot FK into `payments` or
+  `expenses`; all three are nullable and unenforced beyond the CHECK on `status`. New composite,
+  non-unique index `ix_treasury_entries_source` on `(source_type, source_id)` for query-time
+  lookups. Also widens `treasury_entries.amount` and `treasury_accounts.opening_balance` from
+  `Numeric(12, 2)` to `Numeric(13, 3)` — a 3-decimal currency (KWD/BHD/OMR) posting or funding
+  through treasury would otherwise be silently rounded to 2 decimals. This is purely a schema
+  foundation: nothing yet writes `status`/`source_type`/`source_id`/`origin_payment_id` — the
+  payment/expense auto-posting and pending/confirmed state machine that will populate them stay
+  explicitly Later (see below). Tests: `tests/modules/treasury/test_migrations.py` (old-style
+  insert still defaults to `confirmed`, all three new columns accept `None` and round-trip real
+  values, a `Decimal("12.345")` amount survives the precision widening intact, an invalid
+  `status` is rejected) plus the existing `alembic_roundtrip`-marked
+  `test_alembic_model_parity.py`, re-run to confirm the migration's DDL matches the model with
+  zero drift.
+
 - fix(CI repair, #203/#204/#384): `treasuryAccountSwitch.test.ts` was a real, deterministic
   regression from #197 (cursor-paginated statements), not a flake — `useTreasury().statement()`
   changed its return shape from a bare array to `{ entries, hasMore }`, but the test's
