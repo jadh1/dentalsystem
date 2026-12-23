@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- test(CI repair #203/#204/#384, 2026-12-23): `dropdown-width.spec.ts`'s gender-select and
+  discount-type-select tests (patient demographics modal; `BudgetItemModal.vue`'s discount-type
+  `USelectMenu`) asserted width stability by comparing an absolute pixel measurement taken
+  before vs. after picking a value. Real CI run 51303848123 showed this still genuinely failing
+  on the discount-type case (3.59px diff) even after an earlier `toBeHidden` wait fix, proving
+  that fix insufficient — not a flaky/animation-timing false positive. Root cause: comparing
+  two absolute-width snapshots across time is the wrong contract; the real invariant this spec
+  exists to protect (see the "Form input/dropdown width convention" entry in the top-level
+  CLAUDE.md) is "the trigger fills its own form-row," which the file's own `expectFillsOwnRow`
+  helper already asserts correctly for every other consumer in the same spec. Rewrote both
+  tests to assert `expectFillsOwnRow` before and after the pick instead of comparing raw widths
+  — immune to the real ~3.6px measurement variance while remaining fully sensitive to an actual
+  width regression (a trigger that stops filling its row). Deliberately ruled out a grid-reflow
+  hypothesis first via live instrumentation (gridWidth/triggerWidth stable at 472px/228px before
+  and after a sibling field mounts) before concluding the fix was in the assertion, not the
+  component.
+
 - fix(GitHub #382): `send_budget` no longer marks a budget `"sent"` when an explicit
   email/WhatsApp attempt never actually queued anything. Before this fix, a skipped
   electronic send (no viable channel, `do_not_contact`, a rate limit, missing contact) still

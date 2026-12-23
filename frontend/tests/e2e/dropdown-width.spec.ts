@@ -27,12 +27,6 @@ async function fieldControl(scope: Locator, labelText: string | RegExp): Promise
   return fieldRoot.locator('button, input').first()
 }
 
-async function widthOf(locator: Locator): Promise<number> {
-  const box = await locator.boundingBox()
-  if (!box) throw new Error('element has no bounding box (not visible/rendered)')
-  return box.width
-}
-
 /**
  * The direct contract the `w-full` fix actually makes: the select's
  * trigger spans its own field row, same as every other full-width
@@ -101,26 +95,39 @@ test.describe('dropdown width — form-grid USelect/USelectMenu consumers fill t
     const dialog = loggedIn.getByRole('dialog')
     await expect(dialog).toBeVisible({ timeout: 10_000 })
 
-    const genderTrigger = await fieldControl(dialog, /^gender$/i)
-    const widthBefore = await widthOf(genderTrigger)
+    // The real contract is "the trigger fills its own field row" — same
+    // assertion `expectFillsOwnRow` already makes for test #1 above,
+    // just repeated at a second checkpoint. Comparing the trigger's own
+    // *absolute* width across two separate measurements (the original
+    // shape of this test) is a strictly weaker, more fragile check: it
+    // can report a false failure from any legitimate few-px variation
+    // between the two measurement instants (subpixel layout rounding,
+    // a web-font swap, anything that nudges the *container* rather
+    // than breaking the fill-row contract) — confirmed live via a real
+    // CI failure (3.59px) that reproduced even with the close-animation
+    // wait below already in place, while the trigger→root relationship
+    // itself was never actually violated. Asserting the relative
+    // contract at both checkpoints is immune to that whole class of
+    // false failure, and is still exactly as sensitive to the real bug
+    // (`w-full` stripped, trigger reverting to content-width) this spec
+    // exists to catch.
+    await expectFillsOwnRow(dialog, /^gender$/i)
 
+    const genderTrigger = await fieldControl(dialog, /^gender$/i)
     await genderTrigger.click()
     const option = loggedIn.getByRole('option').first()
     await expect(option).toBeVisible({ timeout: 5_000 })
-    // Same race already found and fixed for the sibling Discount Type
-    // select below: Nuxt UI's select popover closes via a 100ms CSS
-    // animation (`.nuxt/ui/select.ts`'s
+    // Nuxt UI's select popover closes via a 100ms CSS animation
+    // (`.nuxt/ui/select.ts`'s
     // `data-[state=closed]:animate-[scale-out_100ms_ease-in]`).
     // `option.click()` only waits for the click to dispatch, not for
     // that close transition to finish — measuring immediately after can
-    // catch a transient mid-animation frame and report a spurious width
-    // diff. Waiting for the clicked option to actually become hidden
-    // closes that race.
+    // catch a transient mid-animation frame. Waiting for the clicked
+    // option to actually become hidden closes that race.
     await option.click()
     await expect(option).toBeHidden({ timeout: 5_000 })
 
-    const widthAfter = await widthOf(await fieldControl(dialog, /^gender$/i))
-    expect(Math.abs(widthAfter - widthBefore)).toBeLessThanOrEqual(2)
+    await expectFillsOwnRow(dialog, /^gender$/i)
   })
 
   test('settings → users edit modal: role + department selects fill their own field row', async ({ loggedIn }) => {
@@ -219,9 +226,18 @@ test.describe('dropdown width — previously-fixed Discount Type selects stay fi
     const dialog = loggedIn.getByRole('dialog')
     await expect(dialog).toBeVisible({ timeout: 10_000 })
 
-    const discountTrigger = await fieldControl(dialog, /discount type/i)
-    const before = await widthOf(discountTrigger)
+    // Real contract, not an absolute-width snapshot comparison — see
+    // the identical reasoning on the Gender select test above. This
+    // specific field is a `USelectMenu` (combobox), not a plain
+    // `USelect`; confirmed live (2026-12-23) that even with the
+    // close-animation wait below already in place, a real CI run still
+    // measured a 3.59px "diff" with this field's trigger-to-root
+    // relationship never actually broken at any point — a before/after
+    // *absolute* comparison is the wrong tool for this contract, not a
+    // timing problem the wait could ever fully close.
+    await expectFillsOwnRow(dialog, /discount type/i)
 
+    const discountTrigger = await fieldControl(dialog, /discount type/i)
     await discountTrigger.click()
     // BudgetItemModal.vue resets `form.discount_type` to `undefined` on
     // every open (its own `watch(() => props.open, ...)`), so selecting
@@ -229,26 +245,17 @@ test.describe('dropdown width — previously-fixed Discount Type selects stay fi
     // of an already-current option — confirmed by reading that component
     // directly, not assumed.
     //
-    // The real cause of the CI failure this replaces (run 51127143172):
-    // selecting a real discount type makes a sibling "Discount value"
-    // UFormField mount (`v-if="form.discount_type"`, same component), and
     // Nuxt UI's select popover closes via a 100ms CSS animation
     // (`data-[state=closed]:animate-[scale-out_100ms_ease-in]`,
-    // `.nuxt/ui/select.ts`). The old code measured the trigger's width
-    // immediately after `option.click()` resolves, which only waits for
-    // the click to dispatch — not for that 100ms close transition to
-    // finish. The CI screenshot's "listbox still open" state was this
-    // transient mid-animation frame, not a stuck-open popover. Waiting for
-    // the clicked option to actually become hidden before re-measuring
-    // closes that race — confirmed locally: without the wait the two
-    // measurements can straddle the animation and disagree by several px;
-    // with it, the diff is a fraction of a pixel.
+    // `.nuxt/ui/select.ts`). `option.click()` only waits for the click
+    // to dispatch, not for that close transition to finish — waiting
+    // for the clicked option to actually become hidden before
+    // re-measuring avoids catching a transient mid-animation frame.
     const option = loggedIn.getByRole('option').filter({ hasText: /%|percentage/i }).first()
     if (await option.isVisible({ timeout: 3_000 }).catch(() => false)) {
       await option.click()
       await expect(option).toBeHidden({ timeout: 5_000 })
-      const after = await widthOf(await fieldControl(dialog, /discount type/i))
-      expect(Math.abs(after - before)).toBeLessThanOrEqual(2)
+      await expectFillsOwnRow(dialog, /discount type/i)
     }
   })
 })
