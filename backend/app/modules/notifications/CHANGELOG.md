@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- docs(F6 Task 14, financial-architecture program — no behavior change): `handlers
+  .NotificationHandlers.on_payment_recorded`'s docstring corrected. It used to claim
+  `payments/workflow.py` published `PAYMENT_RECORDED` with no `db=` *because* a transactional
+  handler would make the event bus raise `RuntimeError` — true at the time, now stale: that
+  publish call gained `db=db` as a prerequisite for `treasury`'s own new transactional subscriber
+  (see `payments/CHANGELOG.md` and `treasury/CLAUDE.md`'s "Event subscriptions" section). This
+  handler itself is unchanged — still no `db` parameter, still own-session — the docstring now
+  says so is a **deliberate choice** (a notification send shouldn't hold a payment's transaction
+  open) rather than a hard constraint that no longer exists.
 - feat(GitHub #389, 2026-12-23): `NotificationPreference.whatsapp_shared_sender_opt_in` (+
   `_opt_in_at`) — new column, migration `notif_0027`, for `whatsapp_kapso`'s shared
   Dentisflow-owned WhatsApp sender. Deliberately **opt-in** (default `False`), unlike the

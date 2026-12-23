@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- fix(F6 Task 14, financial-architecture program — prerequisite found while wiring `treasury`):
+  `record_payment`'s `EventType.PAYMENT_RECORDED` publish call (`workflow.py:336-354`) now passes
+  `db=db`. It previously published with no `db=` at all, unlike `EventType.PAYMENT_REFUNDED`'s
+  own publish call a few hundred lines later (`:598-613`), which already did. The asymmetry
+  predates this fix and was never a bug on its own — this event's only subscriber until now,
+  `notifications.on_payment_recorded`, is deliberately own-session and never needed `db=` — but
+  it became a hard blocker for `treasury`'s own Task 14 work: `EventBus.publish`
+  (`app/core/events/bus.py`) raises `RuntimeError` immediately, for every delivery of an event,
+  the instant any one of its subscribers declares a `db` keyword parameter while the publisher
+  offers none. Adding `db=db` is purely additive and backward-compatible — `_wants_db` inspects
+  each handler's own signature at dispatch time, so `notifications.on_payment_recorded` (still no
+  `db` parameter) is still invoked exactly as before (`handler(data)`, no `db` kwarg); only a
+  handler that opts in by declaring `db` (treasury's new `on_payment_recorded`, see
+  `treasury/CLAUDE.md`'s "Event subscriptions" section) now runs inside this transaction.
+  Confirmed via `grep -rn "PAYMENT_RECORDED" app/modules/*/` that notifications was the only
+  existing subscriber before this change, so no other handler could be affected. No test in this
+  module pinned the old no-`db=` behavior (checked before changing it). See
+  `notifications/CHANGELOG.md` for the matching docstring correction this made necessary.
 - feat(F6 Task 3, financial-architecture program): `payment.refunded`'s payload gains `currency`
   (the refunded `Payment`'s own currency, set from the row already held by `refund_payment` — no
   extra query) — groundwork for a later F6 task that needs it to post a treasury-side journal

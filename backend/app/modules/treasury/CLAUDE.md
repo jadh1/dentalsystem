@@ -292,10 +292,10 @@ once that service exists. Every other `kind` is unaffected — existing deactiva
 The first payment-posting service code in the F6 program. `post_payment_recorded(db, payload)
 -> TreasuryEntry` is a plain, payload-only, directly-testable function — this task's own tests
 call it directly with a hand-built payload dict shaped exactly like the real `PAYMENT_RECORDED`
-event (`payments/workflow.py:336-346`: every value is a string, even `amount`, parsed here via
-`Decimal(payload["amount"])`). Wiring it to the real `payment.recorded` event-bus subscription is
-a later task (14), not this one — `posting.py` never imports `app.core.events` or subscribes to
-anything itself.
+event (`payments/workflow.py:336-350`: every value is a string, even `amount`, parsed here via
+`Decimal(payload["amount"])`). **Wired to the real `payment.recorded` event-bus subscription as
+of Task 14** — see "Event subscriptions" below; `posting.py` itself still never imports
+`app.core.events` or subscribes to anything — that wiring lives entirely in `events.py`.
 
 Routes `payload["method"]` through `routing.METHOD_TO_KIND` → `routing.resolve_account` to find
 the destination account (an unmapped method raises `KeyError`, a genuine routing failure raises
@@ -339,8 +339,8 @@ auto-create-default design means a brand-new currency is never literally "unreso
 counterpart to `post_payment_recorded`, same payload-only shape (the real `PAYMENT_REFUNDED`
 event, `payments/workflow.py:601-611`: `clinic_id, payment_id, refund_id, amount, currency,
 reason_code, refunded_by, occurred_at`, every value a string). Returns a **list** because one
-refund can legitimately need several funding legs. Still not reachable from the real event bus —
-that's Task 14.
+refund can legitimately need several funding legs. **Wired to the real `payment.refunded`
+event-bus subscription as of Task 14** — see "Event subscriptions" below.
 
 **Resolution order — read this before changing any of it.**
 
@@ -539,10 +539,60 @@ while what a confirmed settlement leaves behind in the schema (`tre_0008`) does.
 
 ## Dependencies
 
-None (core only). Payment/expense auto-posting is in progress, payload-only, as part of the F6
-program (see "Payment posting" and "Refund funding" above) — `post_payment_recorded` and
-`post_payment_refunded` exist and are directly tested, but nothing yet calls either from the real
-event bus (that's Task 14); `treasury` still imports nothing from `payments`/`expenses`.
+None (core only). Payment auto-posting is now wired end-to-end as of F6 Task 14 (see "Event
+subscriptions" immediately below) — `post_payment_recorded`/`post_payment_refunded` are reachable
+from a real `record_payment`/`refund_payment` call, payload-only throughout; `treasury` still
+imports nothing from `payments`. Expense auto-posting (the event side) stays unwired — `expenses`
+has no publisher yet (F6 Task 23); `treasury` still imports nothing from `expenses` either.
+
+## Event subscriptions (`events.py`, financial architecture program F6, Task 14)
+
+`TreasuryModule.get_event_handlers()` returns:
+
+```python
+{
+    EventType.PAYMENT_RECORDED: on_payment_recorded,
+    EventType.PAYMENT_REFUNDED: on_payment_refunded,
+}
+```
+
+Both handlers are free functions in a dedicated `events.py` (not methods on `TreasuryModule`),
+the same shape `recalls`' own `events.py` already established for a module reacting to another
+module's lifecycle purely via event payloads. Both declare `db` (transactional, ADR 0019) and do
+nothing but call straight through to the matching `posting.py` function, discarding the return
+value — `on_payment_recorded(data, *, db)` calls `post_payment_recorded(db, data)`;
+`on_payment_refunded(data, *, db)` calls `post_payment_refunded(db, data)` (never with
+`explicit_funding` — that parameter is for a different, non-event-driven authorized-override
+caller elsewhere in this program; the event-driven path always uses the automatic cascade).
+Neither handler catches anything: a posting failure (a routing `ValueError`, an unmapped-method
+`KeyError`, a genuine `TreasuryIdempotencyConflictError`) propagates uncaught, aborting the whole
+publisher's transaction — proven concretely, not just asserted, in
+`tests/modules/treasury/test_events.py::test_posting_failure_rolls_back_the_whole_payment`.
+
+**Deliberately not included yet**: no handler for any expense or fee event
+(`EXPENSE_RECORDED`/`TREASURY_FEE_RECORDED`/etc.) — those publishers don't exist until Task 23 of
+this same program. Subscribing to an event nothing publishes would leave this commit in a broken
+intermediate state rather than adding real coverage; this dict gains two more keys in that later
+task, not a second, duplicate dict.
+
+**Prerequisite fix this task required, in a different module**: `payments/workflow.py`'s
+`record_payment` published `EventType.PAYMENT_RECORDED` with no `db=` at all
+(`app/modules/payments/workflow.py:336-348`, before this task) — `EventType.PAYMENT_REFUNDED`'s
+own publish call a few hundred lines later already passed `db=db` and needed no change. Since
+`EventBus.publish` (`app/core/events/bus.py:85-90`) raises `RuntimeError` for *every* delivery of
+an event the instant any one of its subscribers declares a `db` parameter while the publisher
+offers none, `on_payment_recorded` above could not have been registered at all until the
+publish call gained `db=db`. Confirmed via `grep -rn "PAYMENT_RECORDED" app/modules/*/` that
+`notifications.on_payment_recorded` was the event's only pre-existing subscriber and that it
+declares no `db` parameter (deliberately own-session — see its own, now-corrected docstring in
+`notifications/handlers.py`), so adding `db=db` at the publish site is purely additive and
+changes nothing about how that handler runs. Full detail in `payments/CHANGELOG.md` and
+`notifications/CHANGELOG.md`.
+
+Tests: `tests/modules/treasury/test_events.py` (5 new) — see that file's own module docstring for
+what each test proves; unlike `test_posting.py`/`test_refund_posting.py` (direct calls with a
+hand-built payload), every test here goes through the real `payments.workflow.record_payment`/
+`refund_payment` and the real, process-global `event_bus`.
 
 ## Permissions
 
@@ -563,12 +613,14 @@ event bus (that's Task 14); `treasury` still imports nothing from `payments`/`ex
   substantial feature, not a bug fix, and stays gated behind that program's own F6 phase. Closed
   the user-facing half only: `pages/treasury/index.vue` now shows an explicit `balanceScopeNote`
   caption under the accounts list so staff don't mistake this balance for complete cash on hand.
-  **Update, F6 Task 12**: the payload-only posting function itself now exists
-  (`post_payment_recorded`, see "Payment posting" above) and is directly unit-tested, but it is
-  not yet reachable from any real payment — the event-bus subscription that actually calls it
-  (Task 14) hasn't landed, so a real `record_payment` call still does not touch treasury at all
-  as of this entry. The `balanceScopeNote` caption above therefore still accurately describes
-  the live UI.
+  **Update, F6 Task 14**: the payment side of this gap is now closed — `post_payment_recorded`/
+  `post_payment_refunded` (Tasks 12/13) are wired to the real `payment.recorded`/
+  `payment.refunded` events (see "Event subscriptions" above), so a real `record_payment`/
+  `refund_payment` call now does post/unwind the matching `TreasuryEntry`. The expense side is
+  still unbuilt (no `expenses` publisher exists yet — Task 23), so a clinic's treasury balance is
+  still not a complete cash position; `pages/treasury/index.vue`'s `balanceScopeNote` caption was
+  not reworded as part of this task (out of scope — this task touched backend wiring only) and
+  should be revisited once Task 23 lands and the expense gap closes too, not before.
 - Overdraft guard (negative balances show a red warning in v1, never block).
 - Multi-currency accounts.
 - Recurring transfers.

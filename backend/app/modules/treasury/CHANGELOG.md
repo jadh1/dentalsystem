@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 14): `post_payment_recorded`/
+  `post_payment_refunded` (Tasks 12/13) are now actually reachable from the real event bus — new
+  `treasury/events.py` with two transactional (`db`-declaring) subscribers,
+  `on_payment_recorded`/`on_payment_refunded`, registered via a new
+  `TreasuryModule.get_event_handlers()` against `EventType.PAYMENT_RECORDED`/
+  `EventType.PAYMENT_REFUNDED`. Payload-only, same convention as `posting.py` itself: `events.py`
+  imports nothing from `payments`, and `treasury.manifest.depends` stays `[]`. Neither handler
+  catches anything — a posting failure propagates and aborts the whole publisher transaction
+  (ADR 0019), matching `posting.py`'s own "raise-not-swallow" module docstring. Deliberately does
+  **not** yet subscribe to any expense/fee event (`EXPENSE_RECORDED`/`TREASURY_FEE_*`) — those
+  publishers don't exist until Task 23 of this same program; subscribing now would leave this
+  commit in a broken intermediate state, not add real coverage.
+
+  **Prerequisite fix, found during this task's own investigation, not in the task brief**:
+  `payments/workflow.py`'s `record_payment` published `EventType.PAYMENT_RECORDED` with no `db=`
+  at all (`app/modules/payments/workflow.py:336-348`, before this fix) — unlike its own
+  `PAYMENT_REFUNDED` publish call a few hundred lines later (`:600-613`), which already passed
+  `db=db`. `EventBus.publish` (`app/core/events/bus.py`) raises `RuntimeError` immediately, for
+  *every* event of that type system-wide, the instant any subscriber to an event declares a `db`
+  parameter while the publisher offers none — so treasury's new transactional handler could not
+  be registered against `PAYMENT_RECORDED` until this was fixed first. Confirmed via
+  `grep -rn "PAYMENT_RECORDED" app/modules/*/` that `notifications.on_payment_recorded` was the
+  *only* existing subscriber before this change, and that it declares no `db` parameter (own-
+  session, by design — see its own corrected docstring in `notifications/handlers.py`), so adding
+  `db=db` to the publish call is purely additive: `_wants_db` inspects each handler's own
+  signature, so the notifications handler is still invoked exactly as before (`handler(data)`,
+  no `db` kwarg). See `payments/CHANGELOG.md` and `notifications/CHANGELOG.md` for the
+  corresponding entries in those modules.
+
+  **Tests** (`tests/modules/treasury/test_events.py`, new file, 5 tests) — deliberately go
+  through the real `payments.workflow.record_payment`/`refund_payment` and the real,
+  process-global `event_bus` (unlike `test_posting.py`/`test_refund_posting.py`, which call
+  `posting.py`'s functions directly with a hand-built payload) — proving the *wiring*, not
+  re-proving the cascade arithmetic those two files already cover exhaustively:
+  a real cash payment posts exactly one confirmed entry and a real card payment posts exactly one
+  pending entry; a real refund posts the correct outflow leg against the same account the
+  original payment landed in; a posting failure (`post_payment_recorded` monkeypatched to raise)
+  rolls back the *whole* payment — proven via a genuinely independent `async_session_maker`
+  connection (not the shared test fixture session) so commit/rollback behave exactly like
+  production, and a second, separate connection confirms the `Payment` row is truly gone from
+  the database, not merely absent from one session's identity map; and, with treasury's own
+  handlers temporarily unsubscribed (restored in a `finally` block — no project-wide `event_bus`
+  test-isolation fixture exists, confirmed by grep before relying on one), `record_payment` still
+  succeeds completely normally with zero treasury entries created, proving treasury's presence is
+  additive and its absence breaks nothing. Full regression after this task: `tests/modules/
+  treasury/` 136 passed (131 fast + 5 `alembic_roundtrip`), `tests/modules/payments/` 73 passed,
+  `tests/modules/notifications/` unaffected (docstring-only change there), zero regressions.
+
 - fix(financial architecture program, F6, Task 13 — task review findings, both Important):
   `post_payment_refunded` had two gaps found during review of the tier-1 correction above.
 
