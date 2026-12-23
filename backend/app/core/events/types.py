@@ -134,6 +134,14 @@ class EventType:
     PAYMENT_REFUNDED = "payment.refunded"
     PAYMENT_VOIDED = "payment.voided"
 
+    # Expense events (to be published by F6's expenses module in Tasks 23+).
+    # Payload structure to be defined in expenses module. Consumers may include
+    # treasury for reconciliation, notifications for alerts, activity_journal for
+    # timeline, and reporting modules.
+    EXPENSE_RECORDED = "expense.recorded"
+    EXPENSE_CORRECTED = "expense.corrected"
+    EXPENSE_REVERSED = "expense.reversed"
+
     # Credit note events
     CREDIT_NOTE_ISSUED = "credit_note.issued"
 
@@ -353,6 +361,14 @@ class EventType:
     # group_id, corrections carry direction + memo.
     TREASURY_TRANSFERRED = "treasury.transferred"
     TREASURY_CORRECTED = "treasury.corrected"
+    # Treasury fee events (to be published by F6's treasury module in Task 18+).
+    # Fired when fees are recorded, adjusted, or reversed. Payload structure to
+    # be defined in treasury module. Consumers may include expenses for
+    # optional reconciliation, notifications for alerts, activity_journal for
+    # timeline, and reporting modules.
+    TREASURY_FEE_RECORDED = "treasury.fee_recorded"
+    TREASURY_FEE_ADJUSTED = "treasury.fee_adjusted"
+    TREASURY_FEE_REVERSED = "treasury.fee_reversed"
 
     # Telephony events (telephony module — CTI screen-pop + call log,
     # issue #64). Fired by the inbound CTI webhook after normalization

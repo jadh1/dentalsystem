@@ -88,7 +88,7 @@ Export invoices and payments for the accountant (gestoría).
   - `accounting_export.export.run`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/accounting_export/CLAUDE.md`](../backend/app/modules/accounting_export/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/accounting_export/CLAUDE.md`](../app/app/modules/accounting_export/CLAUDE.md)
 
 ### `activity_journal` — v0.1.0
 
@@ -137,7 +137,7 @@ Append-only staff activity log recorded from module events.
   - `treatment_plan.item_session_completed`
   - `treatment_plan.treatment_added`
   - `treatment_plan.treatment_removed`
-- **Module CLAUDE.md:** [`backend/app/modules/activity_journal/CLAUDE.md`](../backend/app/modules/activity_journal/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/activity_journal/CLAUDE.md`](../app/app/modules/activity_journal/CLAUDE.md)
 
 ### `agenda` — v0.4.0
 
@@ -168,7 +168,7 @@ Appointments, scheduling, cabinets.
   - `appointment.updated`
 - **Events consumed:**
   - `clinic.created`
-- **Module CLAUDE.md:** [`backend/app/modules/agenda/CLAUDE.md`](../backend/app/modules/agenda/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/agenda/CLAUDE.md`](../app/app/modules/agenda/CLAUDE.md)
 
 ### `billing` — v0.1.0
 
@@ -194,7 +194,7 @@ Invoices, payments, credit notes, PDF billing.
   - `odontogram.treatment.reversed`
   - `payment.allocated`
   - `payment.refunded`
-- **Module CLAUDE.md:** [`backend/app/modules/billing/CLAUDE.md`](../backend/app/modules/billing/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/billing/CLAUDE.md`](../app/app/modules/billing/CLAUDE.md)
 
 ### `budget` — v0.1.0
 
@@ -227,7 +227,7 @@ Dental treatment quotes, versioning, signatures.
   - `treatment_plan.bundle_added`
   - `treatment_plan.treatment_added`
   - `treatment_plan.treatment_removed`
-- **Module CLAUDE.md:** [`backend/app/modules/budget/CLAUDE.md`](../backend/app/modules/budget/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/budget/CLAUDE.md`](../app/app/modules/budget/CLAUDE.md)
 
 ### `calendar_sync` — v0.1.0
 
@@ -248,7 +248,7 @@ One-way sync of Dentisflow appointments to a staff member's Google Calendar or O
   - `appointment.scheduled`
   - `appointment.status_changed`
   - `appointment.updated`
-- **Module CLAUDE.md:** [`backend/app/modules/calendar_sync/CLAUDE.md`](../backend/app/modules/calendar_sync/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/calendar_sync/CLAUDE.md`](../app/app/modules/calendar_sync/CLAUDE.md)
 
 ### `catalog` — v0.1.0
 
@@ -267,7 +267,7 @@ Treatment catalog, categories, VAT types.
 - **Events emitted:** —
 - **Events consumed:**
   - `clinic.created`
-- **Module CLAUDE.md:** [`backend/app/modules/catalog/CLAUDE.md`](../backend/app/modules/catalog/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/catalog/CLAUDE.md`](../app/app/modules/catalog/CLAUDE.md)
 
 ### `clinical_notes` — v0.2.0
 
@@ -290,7 +290,7 @@ Polymorphic clinical notes (administrative, diagnosis, treatment, treatment plan
   - `clinical_notes.plan_created`
   - `clinical_notes.treatment_created`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/clinical_notes/CLAUDE.md`](../backend/app/modules/clinical_notes/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/clinical_notes/CLAUDE.md`](../app/app/modules/clinical_notes/CLAUDE.md)
 
 ### `contacts` — v0.1.0
 
@@ -307,7 +307,7 @@ Directory of external labs, suppliers, and other provider contacts.
   - `contacts.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/contacts/CLAUDE.md`](../backend/app/modules/contacts/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/contacts/CLAUDE.md`](../app/app/modules/contacts/CLAUDE.md)
 
 ### `copilot` — v0.1.0
 
@@ -331,7 +331,7 @@ Conversational AI agent over Dentisflow, scoped to the caller's permissions.
   - `copilot.session.started`
 - **Events consumed:**
   - `appointment.cancelled`
-- **Module CLAUDE.md:** [`backend/app/modules/copilot/CLAUDE.md`](../backend/app/modules/copilot/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/copilot/CLAUDE.md`](../app/app/modules/copilot/CLAUDE.md)
 
 ### `documents` — v0.1.0
 
@@ -349,7 +349,7 @@ Generates prescriptions, medical certificates, referral letters and radiology re
 - **Events emitted:**
   - `document.generated`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/documents/CLAUDE.md`](../backend/app/modules/documents/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/documents/CLAUDE.md`](../app/app/modules/documents/CLAUDE.md)
 
 ### `expenses` — v0.1.0
 
@@ -366,7 +366,7 @@ Fixed/recurring office expense tracking with monthly category totals.
   - `expenses.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/expenses/CLAUDE.md`](../backend/app/modules/expenses/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/expenses/CLAUDE.md`](../app/app/modules/expenses/CLAUDE.md)
 
 ### `gdpr` — v0.1.0
 
@@ -396,7 +396,7 @@ Data-subject rights, consents, retention and breach reporting (GDPR).
   - `gdpr.request.created`
   - `gdpr.request.status_changed`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/gdpr/CLAUDE.md`](../backend/app/modules/gdpr/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/gdpr/CLAUDE.md`](../app/app/modules/gdpr/CLAUDE.md)
 
 ### `imaging_ai` — v0.1.0
 
@@ -415,7 +415,7 @@ On-demand AI segmentation jobs over imaging studies.
   - `imaging.ai_job_confirmed`
   - `imaging.ai_job_done`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/imaging_ai/CLAUDE.md`](../backend/app/modules/imaging_ai/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/imaging_ai/CLAUDE.md`](../app/app/modules/imaging_ai/CLAUDE.md)
 
 ### `imaging_viewer` — v0.1.0
 
@@ -437,7 +437,7 @@ In-app DICOM study viewer (PNG render) indexed on media documents.
 - **Events consumed:**
   - `media.photo_uploaded`
   - `patient.archived`
-- **Module CLAUDE.md:** [`backend/app/modules/imaging_viewer/CLAUDE.md`](../backend/app/modules/imaging_viewer/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/imaging_viewer/CLAUDE.md`](../app/app/modules/imaging_viewer/CLAUDE.md)
 
 ### `india_gst` — v0.1.0
 
@@ -456,7 +456,7 @@ CGST/SGST/IGST GST billing compliance for Indian clinics.
   - `india_gst.settings.read`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/india_gst/CLAUDE.md`](../backend/app/modules/india_gst/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/india_gst/CLAUDE.md`](../app/app/modules/india_gst/CLAUDE.md)
 
 ### `integrations` — v0.1.0
 
@@ -483,7 +483,7 @@ Webhook subscriptions (REST Hooks) for third-party automations.
   - `budget.rejected`
   - `budget.sent`
   - `patient.created`
-- **Module CLAUDE.md:** [`backend/app/modules/integrations/CLAUDE.md`](../backend/app/modules/integrations/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/integrations/CLAUDE.md`](../app/app/modules/integrations/CLAUDE.md)
 
 ### `inventory` — v0.2.0
 
@@ -501,7 +501,7 @@ Stock list with cost tracking, movement ledger, audit trail and consumable auto-
 - **Events emitted:**
   - `inventory.low_stock`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/inventory/CLAUDE.md`](../backend/app/modules/inventory/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/inventory/CLAUDE.md`](../app/app/modules/inventory/CLAUDE.md)
 
 ### `inventory_reorder` — v0.1.0
 
@@ -518,7 +518,7 @@ Reorder suggestions from 90-day usage and supplier lead times; generates draft p
   - `inventory_reorder.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/inventory_reorder/CLAUDE.md`](../backend/app/modules/inventory_reorder/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/inventory_reorder/CLAUDE.md`](../app/app/modules/inventory_reorder/CLAUDE.md)
 
 ### `lab_orders` — v0.1.0
 
@@ -536,7 +536,7 @@ Track lab work orders per patient — from sent to received.
 - **Events emitted:**
   - `lab_order.status_changed`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/lab_orders/CLAUDE.md`](../backend/app/modules/lab_orders/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/lab_orders/CLAUDE.md`](../app/app/modules/lab_orders/CLAUDE.md)
 
 ### `leads` — v0.1.0
 
@@ -555,7 +555,7 @@ Inbound leads from external forms: new enquiries become leads, known patients be
   - `leads.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/leads/CLAUDE.md`](../backend/app/modules/leads/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/leads/CLAUDE.md`](../app/app/modules/leads/CLAUDE.md)
 
 ### `media` — v0.2.0
 
@@ -583,7 +583,7 @@ Patient documents, photos, X-rays + polymorphic attachments.
 - **Events consumed:**
   - `patient.archived`
   - `patient.restored`
-- **Module CLAUDE.md:** [`backend/app/modules/media/CLAUDE.md`](../backend/app/modules/media/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/media/CLAUDE.md`](../app/app/modules/media/CLAUDE.md)
 
 ### `medical_reference` — v0.4.0
 
@@ -600,7 +600,7 @@ Managed allergy/medication/disease/surgery lists with searchable medical-history
   - `medical_reference.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/medical_reference/CLAUDE.md`](../backend/app/modules/medical_reference/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/medical_reference/CLAUDE.md`](../app/app/modules/medical_reference/CLAUDE.md)
 
 ### `medication_catalog` — v0.1.0
 
@@ -618,7 +618,7 @@ Clinic-wide medication list with dose/unit/form, seeded with a 56-item dental st
 - **Events emitted:** —
 - **Events consumed:**
   - `clinic.created`
-- **Module CLAUDE.md:** [`backend/app/modules/medication_catalog/CLAUDE.md`](../backend/app/modules/medication_catalog/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/medication_catalog/CLAUDE.md`](../app/app/modules/medication_catalog/CLAUDE.md)
 
 ### `migration_import` — v0.1.0
 
@@ -642,7 +642,7 @@ Importa datos de pacientes, citas, presupuestos, pagos y documentos desde un arc
   - `migration.job.failed`
   - `migration.job.started`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/migration_import/CLAUDE.md`](../backend/app/modules/migration_import/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/migration_import/CLAUDE.md`](../app/app/modules/migration_import/CLAUDE.md)
 
 ### `nav_online` — v0.1.0
 
@@ -661,7 +661,7 @@ NAV Online Számla — valós idejű számlaadat-szolgáltatás (HU).
   - `nav_online.settings.read`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/nav_online/CLAUDE.md`](../backend/app/modules/nav_online/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/nav_online/CLAUDE.md`](../app/app/modules/nav_online/CLAUDE.md)
 
 ### `notifications` — v0.1.0
 
@@ -713,7 +713,7 @@ Email templates, preferences, SMTP, event-driven sending.
   - `prescription.issued`
   - `staff_task.created`
   - `treatment_plan.treatment_completed`
-- **Module CLAUDE.md:** [`backend/app/modules/notifications/CLAUDE.md`](../backend/app/modules/notifications/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/notifications/CLAUDE.md`](../app/app/modules/notifications/CLAUDE.md)
 
 ### `odontogram` — v0.3.0
 
@@ -740,7 +740,7 @@ Dental charting, tooth state, clinical treatments.
   - `odontogram.treatment.reversed`
   - `odontogram.treatment.status_changed`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/odontogram/CLAUDE.md`](../backend/app/modules/odontogram/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/odontogram/CLAUDE.md`](../app/app/modules/odontogram/CLAUDE.md)
 
 ### `orthodontics` — v0.1.0
 
@@ -762,7 +762,7 @@ Orthodontic case tracking — monthly controls, wires, photo evolution.
   - `orthodontics.case_status_changed`
   - `orthodontics.control_registered`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/orthodontics/CLAUDE.md`](../backend/app/modules/orthodontics/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/orthodontics/CLAUDE.md`](../app/app/modules/orthodontics/CLAUDE.md)
 
 ### `patient_relationships` — v0.2.0
 
@@ -779,7 +779,7 @@ Patient family relationships (Lien de Parentée).
   - `patient_relationships.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/patient_relationships/CLAUDE.md`](../backend/app/modules/patient_relationships/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/patient_relationships/CLAUDE.md`](../app/app/modules/patient_relationships/CLAUDE.md)
 
 ### `patient_segments` — v0.1.0
 
@@ -796,7 +796,7 @@ Clinic-local patient tags for grouping and campaigns.
   - `patient_segments.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/patient_segments/CLAUDE.md`](../backend/app/modules/patient_segments/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/patient_segments/CLAUDE.md`](../app/app/modules/patient_segments/CLAUDE.md)
 
 ### `patient_timeline` — v0.1.0
 
@@ -853,7 +853,7 @@ Patient timeline — unified activity log.
   - `treatment_plan.item_completed_without_note`
   - `treatment_plan.reactivated`
   - `treatment_plan.treatment_completed`
-- **Module CLAUDE.md:** [`backend/app/modules/patient_timeline/CLAUDE.md`](../backend/app/modules/patient_timeline/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/patient_timeline/CLAUDE.md`](../app/app/modules/patient_timeline/CLAUDE.md)
 
 ### `patients` — v0.1.0
 
@@ -874,7 +874,7 @@ Patient identity: name, contact, demographics, status.
   - `patient.restored`
   - `patient.updated`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/patients/CLAUDE.md`](../backend/app/modules/patients/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/patients/CLAUDE.md`](../app/app/modules/patients/CLAUDE.md)
 
 ### `patients_clinical` — v0.1.0
 
@@ -894,7 +894,7 @@ Normalized medical history, allergies, medications, emergency contacts.
 - **Events emitted:**
   - `patient.medical_updated`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/patients_clinical/CLAUDE.md`](../backend/app/modules/patients_clinical/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/patients_clinical/CLAUDE.md`](../app/app/modules/patients_clinical/CLAUDE.md)
 
 ### `payment_gateways` — v0.1.0
 
@@ -909,7 +909,7 @@ Provider-neutral payment gateway contract, registry, and PaymentRequest lifecycl
 - **Permissions:** —
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/payment_gateways/CLAUDE.md`](../backend/app/modules/payment_gateways/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/payment_gateways/CLAUDE.md`](../app/app/modules/payment_gateways/CLAUDE.md)
 
 ### `payments` — v0.1.0
 
@@ -937,7 +937,7 @@ Patient-centric collections, allocations to budgets / on-account, refunds, patie
   - `odontogram.treatment.performed`
   - `odontogram.treatment.reversed`
   - `treatment_plan.item_session_completed`
-- **Module CLAUDE.md:** [`backend/app/modules/payments/CLAUDE.md`](../backend/app/modules/payments/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/payments/CLAUDE.md`](../app/app/modules/payments/CLAUDE.md)
 
 ### `payroll` — v0.1.0
 
@@ -957,7 +957,7 @@ Staff payroll with encrypted bank/tax data, periods, entries and reports.
   - `payroll.period.status_changed`
   - `payroll.profile.updated`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/payroll/CLAUDE.md`](../backend/app/modules/payroll/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/payroll/CLAUDE.md`](../app/app/modules/payroll/CLAUDE.md)
 
 ### `periodontogram` — v0.1.0
 
@@ -977,7 +977,7 @@ SEPA periodontal charting — snapshots, probing sites, BoP/PI/CAL indices.
 - **Events consumed:**
   - `odontogram.treatment.performed`
   - `patient.archived`
-- **Module CLAUDE.md:** [`backend/app/modules/periodontogram/CLAUDE.md`](../backend/app/modules/periodontogram/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/periodontogram/CLAUDE.md`](../app/app/modules/periodontogram/CLAUDE.md)
 
 ### `prescriptions` — v0.1.0
 
@@ -997,7 +997,7 @@ Clinical prescriptions with per-country compliance hooks.
   - `prescription.cancelled`
   - `prescription.issued`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/prescriptions/CLAUDE.md`](../backend/app/modules/prescriptions/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/prescriptions/CLAUDE.md`](../app/app/modules/prescriptions/CLAUDE.md)
 
 ### `purchase_orders` — v0.1.0
 
@@ -1017,7 +1017,7 @@ Purchase orders with receiving, quality checks and PDF export.
   - `purchase_order.received`
   - `purchase_order.status_changed`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/purchase_orders/CLAUDE.md`](../backend/app/modules/purchase_orders/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/purchase_orders/CLAUDE.md`](../app/app/modules/purchase_orders/CLAUDE.md)
 
 ### `razorpay` — v0.1.0
 
@@ -1034,7 +1034,7 @@ Razorpay payment gateway — UPI, QR, cards, and payment links for India clinics
   - `razorpay.settings.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/razorpay/CLAUDE.md`](../backend/app/modules/razorpay/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/razorpay/CLAUDE.md`](../app/app/modules/razorpay/CLAUDE.md)
 
 ### `recall_reminders` — v0.1.0
 
@@ -1050,7 +1050,7 @@ Connects recalls to the notifications gateway — auto-reminds patients when a r
 - **Events emitted:** —
 - **Events consumed:**
   - `recall.created`
-- **Module CLAUDE.md:** [`backend/app/modules/recall_reminders/CLAUDE.md`](../backend/app/modules/recall_reminders/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/recall_reminders/CLAUDE.md`](../app/app/modules/recall_reminders/CLAUDE.md)
 
 ### `recalls` — v0.1.0
 
@@ -1077,7 +1077,7 @@ Patient recalls: schedule call-backs, work the monthly call list, log attempts, 
   - `appointment.scheduled`
   - `patient.archived`
   - `treatment_plan.treatment_completed`
-- **Module CLAUDE.md:** [`backend/app/modules/recalls/CLAUDE.md`](../backend/app/modules/recalls/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/recalls/CLAUDE.md`](../app/app/modules/recalls/CLAUDE.md)
 
 ### `reports` — v0.2.0
 
@@ -1099,7 +1099,7 @@ Cross-module reporting: billing, budgets, scheduling.
   - `reports.scheduling.read`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/reports/CLAUDE.md`](../backend/app/modules/reports/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/reports/CLAUDE.md`](../app/app/modules/reports/CLAUDE.md)
 
 ### `schedules` — v0.1.0
 
@@ -1126,7 +1126,7 @@ Clinic + professional operating hours, overrides, availability, and occupancy an
   - `appointment.scheduled`
   - `appointment.updated`
   - `clinic.created`
-- **Module CLAUDE.md:** [`backend/app/modules/schedules/CLAUDE.md`](../backend/app/modules/schedules/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/schedules/CLAUDE.md`](../app/app/modules/schedules/CLAUDE.md)
 
 ### `sdi_it` — v0.1.0
 
@@ -1145,7 +1145,7 @@ FatturaPA / SDI — fatturazione elettronica B2B per l'Italia.
   - `sdi_it.settings.read`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/sdi_it/CLAUDE.md`](../backend/app/modules/sdi_it/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/sdi_it/CLAUDE.md`](../app/app/modules/sdi_it/CLAUDE.md)
 
 ### `sistema_ts` — v0.1.0
 
@@ -1166,7 +1166,7 @@ Sistema Tessera Sanitaria — invio delle spese sanitarie dei pazienti (IT).
   - `sistema_ts.settings.read`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/sistema_ts/CLAUDE.md`](../backend/app/modules/sistema_ts/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/sistema_ts/CLAUDE.md`](../app/app/modules/sistema_ts/CLAUDE.md)
 
 ### `sms_gateway` — v0.1.0
 
@@ -1183,7 +1183,7 @@ SMS delivery for notifications via pluggable providers.
   - `sms_gateway.settings.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/sms_gateway/CLAUDE.md`](../backend/app/modules/sms_gateway/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/sms_gateway/CLAUDE.md`](../app/app/modules/sms_gateway/CLAUDE.md)
 
 ### `staff_attendance` — v0.1.0
 
@@ -1201,7 +1201,7 @@ Clock in/out events, current state, and daily pairing report.
 - **Events emitted:**
   - `staff_attendance.clocked`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/staff_attendance/CLAUDE.md`](../backend/app/modules/staff_attendance/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/staff_attendance/CLAUDE.md`](../app/app/modules/staff_attendance/CLAUDE.md)
 
 ### `staff_tasks` — v0.1.0
 
@@ -1220,7 +1220,7 @@ Staff handoff board — internal tasks and handoffs between team members.
   - `staff_task.created`
   - `staff_task.status_changed`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/staff_tasks/CLAUDE.md`](../backend/app/modules/staff_tasks/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/staff_tasks/CLAUDE.md`](../app/app/modules/staff_tasks/CLAUDE.md)
 
 ### `supplier_items` — v0.1.0
 
@@ -1237,7 +1237,7 @@ Links inventory items to suppliers (multi-vendor, SKU and price).
   - `supplier_items.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/supplier_items/CLAUDE.md`](../backend/app/modules/supplier_items/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/supplier_items/CLAUDE.md`](../app/app/modules/supplier_items/CLAUDE.md)
 
 ### `supplier_ratings` — v0.1.0
 
@@ -1254,7 +1254,7 @@ Automatic delivery/quality metrics from PO history plus a manual 1-5 communicati
   - `supplier_ratings.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/supplier_ratings/CLAUDE.md`](../backend/app/modules/supplier_ratings/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/supplier_ratings/CLAUDE.md`](../app/app/modules/supplier_ratings/CLAUDE.md)
 
 ### `suppliers` — v0.1.0
 
@@ -1271,7 +1271,7 @@ Procurement vendors and suppliers (extends contacts).
   - `suppliers.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/suppliers/CLAUDE.md`](../backend/app/modules/suppliers/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/suppliers/CLAUDE.md`](../app/app/modules/suppliers/CLAUDE.md)
 
 ### `telephony` — v0.1.0
 
@@ -1296,7 +1296,7 @@ CTI: aviso en pantalla de llamadas entrantes + registro de llamadas.
   - `call.unknown_caller`
 - **Events consumed:**
   - `call.missed`
-- **Module CLAUDE.md:** [`backend/app/modules/telephony/CLAUDE.md`](../backend/app/modules/telephony/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/telephony/CLAUDE.md`](../app/app/modules/telephony/CLAUDE.md)
 
 ### `treasury` — v0.1.0
 
@@ -1315,7 +1315,7 @@ Cash/bank accounts, transfers, and manual corrections.
   - `treasury.corrected`
   - `treasury.transferred`
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/treasury/CLAUDE.md`](../backend/app/modules/treasury/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/treasury/CLAUDE.md`](../app/app/modules/treasury/CLAUDE.md)
 
 ### `treatment_consumables` — v0.1.0
 
@@ -1333,7 +1333,7 @@ Maps catalog treatments to inventory items with quantity per link.
 - **Events emitted:** —
 - **Events consumed:**
   - `odontogram.treatment.performed`
-- **Module CLAUDE.md:** [`backend/app/modules/treatment_consumables/CLAUDE.md`](../backend/app/modules/treatment_consumables/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/treatment_consumables/CLAUDE.md`](../app/app/modules/treatment_consumables/CLAUDE.md)
 
 ### `treatment_plan` — v0.1.0
 
@@ -1374,7 +1374,7 @@ Patient treatment plans with budget + odontogram sync.
   - `budget.superseded`
   - `odontogram.treatment.performed`
   - `odontogram.treatment.reversed`
-- **Module CLAUDE.md:** [`backend/app/modules/treatment_plan/CLAUDE.md`](../backend/app/modules/treatment_plan/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/treatment_plan/CLAUDE.md`](../app/app/modules/treatment_plan/CLAUDE.md)
 
 ### `verifactu` — v0.1.0
 
@@ -1397,7 +1397,7 @@ Cumplimiento Veri*Factu (AEAT) para clínicas en España.
 - **Events consumed:**
   - `invoice.paid`
   - `verifactu.record.rejected`
-- **Module CLAUDE.md:** [`backend/app/modules/verifactu/CLAUDE.md`](../backend/app/modules/verifactu/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/verifactu/CLAUDE.md`](../app/app/modules/verifactu/CLAUDE.md)
 
 ### `whatsapp_kapso` — v0.1.0
 
@@ -1414,7 +1414,7 @@ WhatsApp para notifications vía Kapso (Meta Cloud API).
   - `whatsapp_kapso.settings.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/whatsapp_kapso/CLAUDE.md`](../backend/app/modules/whatsapp_kapso/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/whatsapp_kapso/CLAUDE.md`](../app/app/modules/whatsapp_kapso/CLAUDE.md)
 
 ### `whatsapp_webhook` — v0.1.0
 
@@ -1431,4 +1431,4 @@ WhatsApp para notifications vía webhook firmado (Zapier/Make/n8n).
   - `whatsapp_webhook.settings.write`
 - **Events emitted:** —
 - **Events consumed:** —
-- **Module CLAUDE.md:** [`backend/app/modules/whatsapp_webhook/CLAUDE.md`](../backend/app/modules/whatsapp_webhook/CLAUDE.md)
+- **Module CLAUDE.md:** [`app/app/modules/whatsapp_webhook/CLAUDE.md`](../app/app/modules/whatsapp_webhook/CLAUDE.md)
