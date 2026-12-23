@@ -168,6 +168,30 @@ cd frontend && npm run typecheck:layers   # vue-tsc over host + all module layer
 
 ---
 
+## Git workflow
+
+**Target workflow, migration in progress (authorized 2026-12-23, engineering
+governance mandate):** every change lands via a feature branch + PR, gated
+on a fixed set of required CI checks, no mandatory human-approval review.
+Full plan, current phase, and the exact reasoning for why this isn't active
+yet: [`docs/workflows/pr-based-development-migration.md`](./docs/workflows/pr-based-development-migration.md).
+
+**Current practical state, read this before assuming either extreme:**
+direct pushes to `main` are technically still possible (only
+force-push/deletion protection is enforced today) and remain the normal
+mode for a routine, same-day CI-break repair — opening a PR with no
+required checks and no auto-merge configured would be ceremony with no
+safety benefit. Prefer a feature branch + PR for new features and
+multi-file refactors starting now, to build the habit before enforcement
+activates. **Never** enable `required_status_checks` or a PR-required rule
+on `main` yourself, with or without an explicit user request to "set up
+branch protection" — that cutover has its own coordination procedure (the
+document above, §5 Phase 4) specifically because a naive flip blocks any
+concurrent session's in-flight push outright; point the user at that
+document's Phase 4 steps instead of acting on the ruleset directly.
+
+---
+
 ## RBAC
 
 Source of truth: `backend/app/core/auth/permissions.py`.
