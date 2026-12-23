@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- test(F6 Task 17, financial architecture program): verification-only — no production code
+  changed. Confirmed that a `direct_debit` payment confirmed via Task 16's staged-collection
+  mechanism, and later "returned" (bounced back by the patient's bank), is reversible through the
+  existing, unmodified `workflow.refund_payment` using `reason_code="payment_returned"` (added
+  Task 3) — exactly like any other refund, with zero method-specific branching anywhere in the
+  refund path (confirmed by reading `refund_payment` in full before writing the test). New
+  `tests/modules/payments/test_direct_debit_return.py` (2 tests, both passed first try): a full
+  refund of a claimed+confirmed direct-debit payment, compared column-for-column against a
+  same-amount cash payment+refund (identical `Refund` row shape, identical ledger result,
+  identical treasury outflow-leg shape); and a partial-refund variant proving the per-payment
+  refund cap (`Σ refund.amount ≤ payment.amount`) rejects an over-refund attempt identically for
+  a direct-debit-originated payment as for any other method, then drains the exact remainder.
+  Both tests go through the real `event_bus` (`record_payment`/`refund_payment`'s own
+  transactional publishes), never calling `treasury.posting.post_payment_refunded` directly —
+  same shape as Task 16's own atomicity test and `tests/modules/treasury/test_events.py`. Full
+  regression after adding the test: `tests/modules/payments/` + `tests/modules/treasury/` — 249
+  passed, 5 deselected, 0 failed.
 - feat(F6 Task 16, financial architecture program): `bank_transfer`/`direct_debit` can no longer
   be recorded directly — a new `staged_collection.py` (`StagedCollection` model +
   `claim()`/`cancel()`) requires staff to `claim()` the collection as `pending` first, then
