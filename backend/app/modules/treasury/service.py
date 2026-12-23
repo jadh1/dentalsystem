@@ -61,6 +61,12 @@ _SIGN = {
     # already defaults any kind absent from this dict's *negative* keys
     # to a positive sign, so this entry doesn't change behavior.
     "payment_in": Decimal("1"),
+    # tre_0011, F6 Task 13: a refund funding leg (posting.py's
+    # post_payment_refunded). Unlike "payment_in" above, this entry is
+    # genuinely load-bearing, not documentation: balances()'s case()
+    # derives its negative list from exactly this dict, so a refund
+    # outflow omitted here would be summed as a positive inflow.
+    "payment_out": Decimal("-1"),
 }
 
 

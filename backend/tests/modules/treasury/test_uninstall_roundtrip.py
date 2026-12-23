@@ -82,7 +82,14 @@ def test_treasury_uninstall_roundtrip_is_branch_scoped() -> None:
     baseline_other = before - TRE_TABLES
 
     after_down = before
-    for _ in range(10):
+    # Generous runaway guard, deliberately NOT a step count: the loop
+    # already stops the moment the tables are actually gone. It was
+    # ``range(10)`` until F6 Task 13 added ``tre_0011``, at which point the
+    # branch needed 11 steps to peel back to the table-dropping revision
+    # and this guard silently became the failure — the same stale-step-
+    # count defect already repaired once in ``whatsapp_kapso`` after
+    # ``wak_0011``. Sized so no future revision has to touch it again.
+    for _ in range(50):
         _alembic("downgrade", "treasury@-1")
         after_down = _list_tables()
         if TRE_TABLES.isdisjoint(after_down):

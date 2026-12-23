@@ -145,6 +145,14 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     "already-persisted Payment row, the same frozen-snapshot shape as payments/schemas.py's "
     "from_model above, not a Clinic/Organization read",
     (
+        "modules/treasury/posting.py",
+        "_validated_explicit_funding",
+    ): "TreasuryAccount.currency — the denomination of the specific bank/cash account an "
+    "authorized caller named as a refund's funding source, checked against that refund's own "
+    "payload currency (F6 Task 13). A treasury account's denomination is a different concept "
+    "from a clinic's effective currency and effective_currency() has nothing to say about it — "
+    "same shape as routing.resolve_account's own kind/currency override validation",
+    (
         "modules/payroll/service.py",
         "mask_profile",
     ): "PayrollProfile.currency — the staff member's own payroll currency field, not a Clinic/Organization read",

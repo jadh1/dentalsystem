@@ -32,6 +32,7 @@ from app.modules.treasury.models import (
     TreasuryAccount,
     TreasuryEntry,
 )
+from app.modules.treasury.service import TreasuryService
 
 
 async def _make_account(db_session: AsyncSession, clinic: Clinic) -> TreasuryAccount:
@@ -1064,3 +1065,70 @@ async def test_bogus_kind_is_still_rejected_after_the_tre_0010_widening(
     db_session.add(entry)
     with pytest.raises(IntegrityError):
         await db_session.commit()
+
+
+# --- tre_0011: widen ck_treasury_entries_kind to add 'payment_out' ---------
+
+
+@pytest.mark.asyncio
+async def test_payment_out_kind_is_accepted_by_the_widened_check_constraint(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """``tre_0010`` added ``payment_in`` and explicitly deferred its
+    symmetric outflow to F6 Task 13 (``post_payment_refunded``'s refund
+    funding legs). ``tre_0011`` is that value: a refund outflow is
+    neither half of a ``transfer`` pair (no matching inflow leg exists —
+    the money leaves the clinic) nor a ``correction_out`` (which means
+    "the ledger was recorded wrongly"). Asserts the new value
+    round-trips through the real CHECK constraint, independent of
+    ``posting.py``'s own test coverage."""
+    account = await _make_account(db_session, test_clinic)
+    entry = TreasuryEntry(
+        clinic_id=test_clinic.id,
+        account_id=account.id,
+        group_id=uuid4(),
+        kind="payment_out",
+        amount=Decimal("25.000"),
+        at=datetime.now(UTC),
+        status="confirmed",
+        source_type="refund",
+        source_id=uuid4(),
+    )
+    db_session.add(entry)
+    await db_session.commit()
+    entry_id = entry.id
+    db_session.expire_all()
+
+    reloaded = await _reload_entry(db_session, entry_id)
+    assert reloaded.kind == "payment_out"
+
+
+@pytest.mark.asyncio
+async def test_payment_out_counts_as_an_outflow_in_the_derived_balance(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The half of ``tre_0011`` that a CHECK-constraint test alone would
+    miss. ``TreasuryService.balances()`` derives its negative-kind list
+    from ``_SIGN``, so a ``payment_out`` missing from that dict would be
+    summed as a **positive** inflow — a refund would silently *increase*
+    the account's balance. Worked example, computed by hand: a 100.000
+    ``payment_in`` followed by a 25.000 ``payment_out`` on the same
+    zero-opening-balance account must leave ``100.000 - 25.000 =
+    75.000``, never 125.000."""
+    account = await _make_account(db_session, test_clinic)
+    for kind, amount in (("payment_in", "100.000"), ("payment_out", "25.000")):
+        db_session.add(
+            TreasuryEntry(
+                clinic_id=test_clinic.id,
+                account_id=account.id,
+                group_id=uuid4(),
+                kind=kind,
+                amount=Decimal(amount),
+                at=datetime.now(UTC),
+                status="confirmed",
+            )
+        )
+    await db_session.commit()
+
+    balances = await TreasuryService.balances(db_session, test_clinic.id)
+    assert balances[account.id] == Decimal("75.000")

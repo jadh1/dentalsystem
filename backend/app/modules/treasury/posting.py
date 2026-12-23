@@ -1,10 +1,12 @@
-"""TreasuryPostingService — connects a recorded payment to the treasury
-ledger via a plain, payload-only function (financial architecture
-program, F6, Task 12).
+"""TreasuryPostingService — connects a recorded payment, and a refund of
+one, to the treasury ledger via plain, payload-only functions (financial
+architecture program, F6, Tasks 12 and 13).
 
-``post_payment_recorded(db, payload)`` is called **directly** by this
-task's own tests with a hand-built payload dict; wiring it to the real
-``payment.recorded`` event-bus subscription is Task 14, not this one.
+``post_payment_recorded(db, payload)`` and
+``post_payment_refunded(db, payload, explicit_funding=None)`` are called
+**directly** by these tasks' own tests with hand-built payload dicts;
+wiring them to the real ``payment.recorded``/``payment.refunded``
+event-bus subscriptions is Task 14, not these.
 Payload-only, zero-``depends``: this module never imports
 ``payments.models`` — the payload's shape is the only contract (see
 ``payments/workflow.py``'s real ``PAYMENT_RECORDED`` publish call,
@@ -31,11 +33,11 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import TreasuryEntry
+from .models import FundConsumption, TreasuryAccount, TreasuryEntry
 from .routing import METHOD_TO_KIND, resolve_account
 from .service import TreasuryIdempotencyConflictError
 
@@ -124,3 +126,458 @@ async def post_payment_recorded(db: AsyncSession, payload: dict) -> TreasuryEntr
             "with different content"
         ) from exc
     return entry
+
+
+async def post_payment_refunded(
+    db: AsyncSession, payload: dict, explicit_funding: list[tuple[UUID, Decimal]] | None = None
+) -> list[TreasuryEntry]:
+    """Post the treasury leg(s) that fund one refund (F6, Task 13).
+
+    Payload: ``{clinic_id, payment_id, refund_id, amount, currency,
+    reason_code, refunded_by, occurred_at}`` — the real
+    ``PAYMENT_REFUNDED`` event (``payments/workflow.py:601-611``), every
+    value a string, same convention as :func:`post_payment_recorded`.
+
+    **Resolution order.**
+
+    1. ``explicit_funding`` — a list of real ``(account_id, amount)``
+       pairs an authorized caller supplied. Each account must exist, be
+       active, belong to this clinic and match the refund's currency;
+       the amounts must sum **exactly** to the refund amount. Used
+       verbatim: one confirmed outflow per pair, keyed
+       ``refund:{refund_id}:explicit:{account_id}``, and none of the
+       cascade below runs. Any validation failure is a plain
+       :class:`ValueError` — never a silent fallback to automatic
+       routing (the same contract ``routing.resolve_account``'s own
+       override path enforces).
+
+    2. Otherwise the three-tier cascade, in this order:
+
+       * **Tier 1 — unsettled clearing.** The payment's own pending
+         entry (at most one; :func:`post_payment_recorded` creates
+         exactly one per payment). Funds
+         ``min(refund, entry.amount - Σ consumptions)`` and records a
+         **positive** ``FundConsumption`` against it — a refund drawing
+         on pending funds is a genuine consumption, not a restoration.
+       * **Tier 2 — this payment's settled bank leg(s).** Every
+         confirmed ``source_type='settlement'`` entry carrying this
+         ``origin_payment_id``, **oldest settlement first** (FIFO by
+         ``at``), each funded against its own remaining availability and
+         each keyed ``refund:{refund_id}:bank:{settlement_entry_id}`` —
+         a refund spanning two settlements gets two distinct keys, never
+         one merged leg.
+       * **Tier 3 — ordinary bank balance.** Anything still unfunded
+         (the fee-shortfall case: a processor fee means the bank never
+         received the full gross, so a *full* refund needs the
+         difference from the clinic's general funds) comes from the
+         clinic's routing-default ``bank`` account for this currency,
+         keyed ``refund:{refund_id}:bank:general``, with **no**
+         ``FundConsumption`` row — it is an ordinary withdrawal, not the
+         draw-down of a specific prior inflow, and recording it as one
+         would both misstate that inflow's availability and violate the
+         bounds trigger's own rules.
+
+    **Locking.** Tier 1's and tier 2's candidate entries are selected and
+    locked ``FOR UPDATE`` in a single statement ordered by ``id``
+    ascending — one deterministic order across both tiers, so a
+    concurrent refund or settlement touching the same lineage can never
+    take them in the opposite order and deadlock. Availability is
+    computed only *after* the lock, so a refund that went second
+    genuinely sees what the first one already consumed.
+
+    **Idempotency, as a whole unit.** A redelivered event must not
+    re-fund anything, and per-leg keys alone are not sufficient for
+    that: once the first delivery has drawn a tier down to zero, a
+    re-run of the cascade would skip that tier and fund the same money
+    from a *different* tier under a *different* key, colliding with
+    nothing. So after taking the locks (and therefore after any
+    concurrent first delivery has committed), this re-reads every entry
+    already posted for this ``refund_id`` and, if the total matches the
+    refund amount, returns them unchanged. A total that disagrees raises
+    :class:`TreasuryIdempotencyConflictError` rather than topping up or
+    silently returning stale legs. Each individual leg additionally
+    follows the established ``begin_nested()`` + unique-key pattern, so
+    a concurrent duplicate that passes the replay check anyway still
+    resolves against the real constraint instead of double-posting.
+
+    Raise-not-swallow, same as :func:`post_payment_recorded`: the only
+    exceptions caught are the deliberate idempotent-replay cases below.
+    ``created_by`` is deliberately **not** set from ``refunded_by`` — it
+    is an FK to ``users.id``, and a second ``IntegrityError`` source
+    inside the exact ``except`` branch that implements idempotency would
+    make a genuine FK failure indistinguishable from a key collision.
+    The acting user is already recorded authoritatively on the
+    ``payments.Refund`` row itself.
+    """
+    clinic_id = UUID(payload["clinic_id"])
+    payment_id = UUID(payload["payment_id"])
+    refund_id = UUID(payload["refund_id"])
+    amount = Decimal(payload["amount"])
+    currency = payload["currency"]
+    occurred_at = datetime.fromisoformat(payload["occurred_at"])
+    memo = payload.get("reason_code")
+
+    if amount <= 0:
+        raise ValueError(f"Refund amount must be positive, got {amount}")
+
+    if explicit_funding is not None:
+        validated = await _validated_explicit_funding(
+            db, clinic_id, currency, amount, explicit_funding
+        )
+        replay = await _existing_refund_legs(db, clinic_id, refund_id)
+        if replay:
+            return _replayed(replay, amount, refund_id)
+        group_id = uuid4()
+        return [
+            await _post_leg(
+                db,
+                clinic_id=clinic_id,
+                account_id=account.id,
+                group_id=group_id,
+                amount=leg_amount,
+                at=occurred_at,
+                memo=memo,
+                payment_id=payment_id,
+                refund_id=refund_id,
+                idempotency_key=f"refund:{refund_id}:explicit:{account.id}",
+            )
+            for account, leg_amount in validated
+        ]
+
+    sources = await _lock_funding_sources(db, clinic_id, payment_id)
+
+    # After the lock, so a concurrent first delivery of this same refund
+    # has necessarily committed by now and is visible here.
+    replay = await _existing_refund_legs(db, clinic_id, refund_id)
+    if replay:
+        return _replayed(replay, amount, refund_id)
+
+    consumed = await _consumed_by_source(db, clinic_id, [source.id for source in sources])
+    pending = [source for source in sources if source.source_type == "payment"]
+    settlements = sorted(
+        (source for source in sources if source.source_type == "settlement"),
+        key=lambda source: (source.at, source.id),
+    )
+    tiered: list[tuple[TreasuryEntry, str]] = [
+        (entry, f"refund:{refund_id}:clearing") for entry in pending
+    ] + [(entry, f"refund:{refund_id}:bank:{entry.id}") for entry in settlements]
+
+    group_id = uuid4()
+    legs: list[TreasuryEntry] = []
+    unfunded = amount
+    for source, idempotency_key in tiered:
+        if unfunded <= 0:
+            break
+        remaining = source.amount - consumed.get(source.id, Decimal("0"))
+        take = min(unfunded, remaining)
+        if take <= 0:
+            continue
+        legs.append(
+            await _post_leg(
+                db,
+                clinic_id=clinic_id,
+                account_id=source.account_id,
+                group_id=group_id,
+                amount=take,
+                at=occurred_at,
+                memo=memo,
+                payment_id=payment_id,
+                refund_id=refund_id,
+                idempotency_key=idempotency_key,
+            )
+        )
+        await _record_consumption(
+            db,
+            clinic_id=clinic_id,
+            source_entry_id=source.id,
+            refund_id=refund_id,
+            amount=take,
+            consumed_at=occurred_at,
+        )
+        unfunded -= take
+
+    if unfunded > 0:
+        # Raises (ValueError) uncaught on a genuine routing failure, same
+        # as post_payment_recorded; a zero-eligible-accounts case is not a
+        # failure (resolve_account auto-creates the clinic's default).
+        account = await resolve_account(db, clinic_id, "bank", currency)
+        legs.append(
+            await _post_leg(
+                db,
+                clinic_id=clinic_id,
+                account_id=account.id,
+                group_id=group_id,
+                amount=unfunded,
+                at=occurred_at,
+                memo=memo,
+                payment_id=payment_id,
+                refund_id=refund_id,
+                idempotency_key=f"refund:{refund_id}:bank:general",
+            )
+        )
+
+    return legs
+
+
+async def _validated_explicit_funding(
+    db: AsyncSession,
+    clinic_id: UUID,
+    currency: str,
+    amount: Decimal,
+    explicit_funding: list[tuple[UUID, Decimal]],
+) -> list[tuple[TreasuryAccount, Decimal]]:
+    """Resolve and validate an authorized caller's explicit funding list.
+
+    Every failure here is a :class:`ValueError` and nothing is posted —
+    an explicit override that doesn't check out must never fall back to
+    the automatic cascade, because the caller's whole point was that the
+    cascade's answer was not the one they wanted.
+    """
+    if not explicit_funding:
+        raise ValueError(
+            "explicit_funding was given but is empty — pass None to use the default cascade"
+        )
+    validated: list[tuple[TreasuryAccount, Decimal]] = []
+    total = Decimal("0")
+    seen: set[UUID] = set()
+    for account_id, leg_amount in explicit_funding:
+        if account_id in seen:
+            # The derived key is refund:{refund_id}:explicit:{account_id},
+            # which cannot represent two legs on one account — reject
+            # rather than silently merging or colliding.
+            raise ValueError(f"explicit_funding names account {account_id} more than once")
+        seen.add(account_id)
+        if leg_amount <= 0:
+            raise ValueError(
+                f"explicit_funding amount for account {account_id} must be positive, "
+                f"got {leg_amount}"
+            )
+        account = await db.get(TreasuryAccount, account_id)
+        if (
+            account is None
+            or account.clinic_id != clinic_id
+            or not account.is_active
+            or account.currency != currency
+        ):
+            raise ValueError(
+                f"Account {account_id} is not a valid refund funding source for "
+                f"clinic={clinic_id} currency={currency!r} (must exist, be active, "
+                "belong to this clinic, and match the refund's currency)"
+            )
+        validated.append((account, leg_amount))
+        total += leg_amount
+    if total != amount:
+        raise ValueError(
+            f"explicit_funding amounts sum to {total}, which does not equal the "
+            f"refund amount {amount}"
+        )
+    return validated
+
+
+async def _lock_funding_sources(
+    db: AsyncSession, clinic_id: UUID, payment_id: UUID
+) -> list[TreasuryEntry]:
+    """Tier 1 + tier 2 candidates, locked ``FOR UPDATE`` in ``id`` order.
+
+    One statement, one deterministic order across both tiers: Postgres's
+    ``LockRows`` node sits above the ``Sort``, so the rows are locked in
+    exactly the ``ORDER BY id`` sequence — the property that keeps a
+    concurrent refund/settlement touching the same lineage from taking
+    them in the opposite order and deadlocking.
+
+    ``kind`` is deliberately not part of the filter: which ``kind`` a
+    settlement's bank leg carries is Task 15's decision, and tier-2
+    membership is defined by ``source_type``/``status``/
+    ``origin_payment_id`` alone.
+    """
+    stmt = (
+        select(TreasuryEntry)
+        .where(
+            TreasuryEntry.clinic_id == clinic_id,
+            TreasuryEntry.origin_payment_id == payment_id,
+            or_(
+                and_(
+                    TreasuryEntry.source_type == "payment",
+                    TreasuryEntry.status == "pending",
+                ),
+                and_(
+                    TreasuryEntry.source_type == "settlement",
+                    TreasuryEntry.status == "confirmed",
+                ),
+            ),
+        )
+        .order_by(TreasuryEntry.id)
+        .with_for_update()
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _consumed_by_source(
+    db: AsyncSession, clinic_id: UUID, source_entry_ids: list[UUID]
+) -> dict[UUID, Decimal]:
+    """Signed consumption total per source entry (``fund_consumptions``
+    is signed by design: positive consumes, negative restores).
+
+    ``clinic_id`` is in the filter even though every id here came from a
+    query already scoped to this clinic: this sum is what decides how
+    much real money a refund draws, so it is scoped at its own query
+    rather than relying on its caller having done it (root ``CLAUDE.md``'s
+    multi-tenancy rule, enforced by
+    ``tests/test_tenant_scope_convention.py``).
+    """
+    if not source_entry_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                FundConsumption.source_entry_id,
+                func.coalesce(func.sum(FundConsumption.amount), 0),
+            )
+            .where(
+                FundConsumption.clinic_id == clinic_id,
+                FundConsumption.source_entry_id.in_(source_entry_ids),
+            )
+            .group_by(FundConsumption.source_entry_id)
+        )
+    ).all()
+    return {source_entry_id: total for source_entry_id, total in rows}
+
+
+async def _existing_refund_legs(
+    db: AsyncSession, clinic_id: UUID, refund_id: UUID
+) -> list[TreasuryEntry]:
+    stmt = (
+        select(TreasuryEntry)
+        .where(
+            TreasuryEntry.clinic_id == clinic_id,
+            TreasuryEntry.source_type == "refund",
+            TreasuryEntry.source_id == refund_id,
+        )
+        .order_by(TreasuryEntry.id)
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+def _replayed(
+    existing: list[TreasuryEntry], amount: Decimal, refund_id: UUID
+) -> list[TreasuryEntry]:
+    """This refund is already funded. Return its legs if what's there
+    actually matches this delivery, conflict if it doesn't.
+
+    The comparison is on the **total** rather than leg-by-leg on purpose:
+    the same refund amount can legitimately be funded by a different
+    split of legs (an explicit override versus the cascade, or a cascade
+    that ran when a different amount was still unsettled), and all of
+    those mean the same thing — the money already left. A total that
+    disagrees means something genuinely different was funded under this
+    refund's id, which is never safe to paper over.
+    """
+    total = sum((entry.amount for entry in existing), Decimal("0"))
+    if total != amount:
+        raise TreasuryIdempotencyConflictError(
+            f"refund {refund_id} is already funded for {total}, which does not match "
+            f"this delivery's amount {amount}"
+        )
+    return existing
+
+
+async def _post_leg(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    account_id: UUID,
+    group_id: UUID,
+    amount: Decimal,
+    at: datetime,
+    memo: str | None,
+    payment_id: UUID,
+    refund_id: UUID,
+    idempotency_key: str,
+) -> TreasuryEntry:
+    """One confirmed refund outflow leg, with the same optimistic
+    insert-or-recover shape as :func:`post_payment_recorded`: ``db.add()``
+    inside ``begin_nested()``, never a plain ``db.rollback()`` on
+    conflict, re-read and compare on ``IntegrityError``."""
+    try:
+        async with db.begin_nested():
+            entry = TreasuryEntry(
+                clinic_id=clinic_id,
+                account_id=account_id,
+                group_id=group_id,
+                kind="payment_out",
+                amount=amount,
+                at=at,
+                memo=memo,
+                status="confirmed",
+                source_type="refund",
+                source_id=refund_id,
+                origin_payment_id=payment_id,
+                idempotency_key=idempotency_key,
+            )
+            db.add(entry)
+            await db.flush()
+    except IntegrityError as exc:
+        existing = (
+            await db.execute(
+                select(TreasuryEntry).where(
+                    TreasuryEntry.clinic_id == clinic_id,
+                    TreasuryEntry.idempotency_key == idempotency_key,
+                )
+            )
+        ).scalar_one()
+        if existing.account_id == account_id and existing.amount == amount:
+            return existing
+        raise TreasuryIdempotencyConflictError(
+            f"idempotency_key {idempotency_key!r} already used for a refund leg with "
+            "different content"
+        ) from exc
+    return entry
+
+
+async def _record_consumption(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    source_entry_id: UUID,
+    refund_id: UUID,
+    amount: Decimal,
+    consumed_at: datetime,
+) -> FundConsumption:
+    """Record what this refund drew from one specific prior inflow.
+
+    ``amount`` is **positive**: a refund draw-down consumes availability
+    exactly like a settlement's does (``fund_consumptions.amount`` is
+    signed, and only a reversal ever restores). The duplicate guard is
+    the real ``uq_fund_consumptions_source_consumer`` constraint on
+    ``(source_entry_id, consumer_type, consumer_id)``, handled with the
+    same begin_nested/re-read shape as :func:`_post_leg`.
+    """
+    try:
+        async with db.begin_nested():
+            row = FundConsumption(
+                clinic_id=clinic_id,
+                source_entry_id=source_entry_id,
+                consumer_type="refund",
+                consumer_id=refund_id,
+                amount=amount,
+                consumed_at=consumed_at,
+            )
+            db.add(row)
+            await db.flush()
+    except IntegrityError as exc:
+        existing = (
+            await db.execute(
+                select(FundConsumption).where(
+                    FundConsumption.source_entry_id == source_entry_id,
+                    FundConsumption.consumer_type == "refund",
+                    FundConsumption.consumer_id == refund_id,
+                )
+            )
+        ).scalar_one()
+        if existing.amount == amount:
+            return existing
+        raise TreasuryIdempotencyConflictError(
+            f"refund {refund_id} already consumed {existing.amount} from entry "
+            f"{source_entry_id}, not the {amount} this delivery would consume"
+        ) from exc
+    return row

@@ -94,11 +94,13 @@ class TreasuryEntry(Base, TimestampMixin):
     """One signed movement on an account. Append-only (no update route).
 
     ``kind``: transfer_out | transfer_in | correction_in | correction_out |
-    opening | payment_in (the last added ``tre_0010``, F6 Task 12 — a
+    opening | payment_in (added ``tre_0010``, F6 Task 12 — a
     payment-recorded posting; see that migration's own docstring for why
-    it couldn't reuse ``correction_in``/``opening``). Transfer legs share
-    a ``group_id`` so the pair is auditable as one operation. Amounts are
-    always positive; the sign lives in ``kind``.
+    it couldn't reuse ``correction_in``/``opening``) | payment_out (added
+    ``tre_0011``, F6 Task 13 — its symmetric outflow, a refund funding
+    leg). Transfer legs share a ``group_id`` so the pair is auditable as
+    one operation; so do every leg of one refund's funding cascade.
+    Amounts are always positive; the sign lives in ``kind``.
     """
 
     __tablename__ = "treasury_entries"
@@ -176,7 +178,7 @@ class TreasuryEntry(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint(
             "kind IN ('transfer_out', 'transfer_in', 'correction_in', 'correction_out', "
-            "'opening', 'payment_in')",
+            "'opening', 'payment_in', 'payment_out')",
             name="ck_treasury_entries_kind",
         ),
         CheckConstraint("amount > 0", name="ck_treasury_entries_amount_positive"),

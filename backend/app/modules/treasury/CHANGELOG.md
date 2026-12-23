@@ -2,6 +2,95 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 13): `post_payment_refunded(db, payload,
+  explicit_funding=None)` (`treasury/posting.py`) — the refund-funding cascade, the counterpart to
+  Task 12's `post_payment_recorded`. Payload-only (the real `PAYMENT_REFUNDED` event,
+  `payments/workflow.py:601-611`), returns `list[TreasuryEntry]` (a refund can need several legs);
+  wiring it to the real `payment.refunded` subscription is still Task 14.
+
+  **Resolution order.** An `explicit_funding` list of real `(account_id, amount)` pairs wins
+  outright: each account must exist, be active, belong to this clinic and match the refund's
+  currency, and the amounts must sum **exactly** to the refund amount — any failure is a plain
+  `ValueError` and nothing is posted, never a silent fallback to automatic routing (the same
+  contract `routing.resolve_account`'s own override path enforces). Otherwise the three-tier
+  cascade runs: **tier 1** the payment's own unsettled pending clearing entry, **tier 2** this
+  payment's confirmed settlement bank leg(s) oldest-settlement-first (FIFO by `at`), **tier 3**
+  the clinic's routing-default `bank` account for the currency. Tiers 1-2 each fund
+  `min(still_unfunded, entry.amount - Σ fund_consumptions)` and record a **positive**
+  `FundConsumption` (a refund draw-down consumes availability exactly like a settlement's does —
+  only a reversal ever restores); tier 3 records **none**, because it is an ordinary withdrawal
+  rather than the draw-down of a specific prior inflow. Leg keys:
+  `refund:{refund_id}:clearing`, `refund:{refund_id}:bank:{settlement_entry_id}` (one per
+  contributing settlement — a refund spanning two settlements gets two distinct keys, never one
+  merged leg), `refund:{refund_id}:bank:general`, `refund:{refund_id}:explicit:{account_id}`.
+
+  **Why tier 3 exists at all (the plan's own Review Focus #1)**: a processor fee means the bank
+  never received the full gross, so tiers 1-2 alone cannot fund a *full* refund of a settled
+  payment — $200 collected, $5 fee, $195 settled, $200 refunded needs the last $5 from the
+  clinic's general funds. Without tier 3 that refund would be impossible to post.
+
+  **Not proportional.** $200 payment, $120 settled / $80 still pending, $50 refund → **$50
+  entirely from clearing**, not a 60/40 split. Unsettled money is drawn first, in full, before
+  any settled bank leg is touched.
+
+  **Locking.** Tier 1's and tier 2's candidates are selected and locked `FOR UPDATE` in **one**
+  statement ordered by `id` ascending — a single deterministic order across both tiers, so a
+  concurrent refund/settlement on the same lineage can never take them in the opposite order and
+  deadlock. Availability is computed only *after* the lock, so a refund that went second sees what
+  the first already consumed. Proven with a real two-connection test, and confirmed to actually
+  depend on the lock by removing `.with_for_update()` and re-running: two concurrent 150.000
+  refunds then consumed **300.000** against a 200.000 clearing entry (both read `SUM = 0` from
+  their own READ COMMITTED snapshot); with the lock, the second correctly sees 50.000 remaining,
+  takes it, and draws the other 100.000 from tier 3 — total consumed exactly 200.000, both refunds
+  still funded in full.
+
+  **Idempotent as a whole unit, not merely per leg.** Per-leg keys alone are *not* sufficient:
+  once the first delivery has drawn a tier to zero, re-running the cascade would skip that tier and
+  fund the same money from a different tier under a different key, colliding with nothing. So the
+  replay check (every entry already posted for this `refund_id`; total must match the refund
+  amount, else `TreasuryIdempotencyConflictError`) runs **after** the locks are taken — therefore
+  after any concurrent first delivery has committed and become visible. Each leg additionally
+  follows the established `begin_nested()` + unique-key pattern (`db.add()` inside the savepoint,
+  never a plain `db.rollback()` on conflict, re-read and compare), against the real
+  `uq_treasury_entries_clinic_idempotency` index and `fund_consumptions`' own
+  `uq_fund_consumptions_source_consumer`.
+
+  `created_by` is deliberately **not** set from the payload's `refunded_by`: it is an FK to
+  `users.id`, and a second `IntegrityError` source inside the exact `except` branch that
+  implements idempotency would make a genuine FK failure indistinguishable from a key collision.
+  The acting user is already recorded authoritatively on the `payments.Refund` row itself.
+
+  **New migration `tre_0011`** widens `ck_treasury_entries_kind` to add `payment_out` — the
+  symmetric outflow `tre_0010` explicitly deferred to this task. `TreasuryService._SIGN` gains
+  `"payment_out": -1`, which unlike `payment_in`'s positive entry is genuinely load-bearing:
+  `balances()` derives its negative-kind list from exactly that dict, so an omission would have
+  made every refund *increase* the account's balance.
+
+  Tests: `tests/modules/treasury/test_refund_posting.py` (12 new) — the five worked examples
+  (clearing-only; second-refund-sees-reduced-remaining, deliberately using a $180 second refund
+  rather than the $40 that would discriminate nothing; after-full-settlement; after-partial-
+  settlement-not-proportional; the fee-shortfall full refund with two *different* bank accounts so
+  "tier 3 resolved the ordinary account" is actually observable), two-settlements-two-keys (with
+  the newer settlement inserted first, so FIFO is proven to be by `at` and not by insertion
+  order), explicit funding used verbatim, explicit funding rejected on a bad sum and on a
+  foreign-clinic/wrong-currency/nonexistent account, idempotent-as-a-unit on the multi-leg
+  fee-shortfall case, a mismatched-amount replay conflict, and the real two-connection race above.
+  Settlement fixtures are built **ORM-direct** — `SettlementService.confirm_settlement` is Task 15
+  and does not exist yet; what a confirmed settlement leaves behind in the schema does (`tre_0008`),
+  and that is what the tests construct. Plus 2 new `test_migrations.py` tests (the widened CHECK
+  accepts `payment_out`; a `payment_in` of 100.000 followed by a `payment_out` of 25.000 derives a
+  balance of 75.000, not 125.000 — the half a CHECK-constraint test alone would miss). Full module
+  regression: 125 passed (unmarked) + 4 passed (`alembic_roundtrip`, including the real uninstall
+  round-trip that now walks `tre_0011` up and back down), zero regressions.
+
+- fix(tests): `test_treasury_uninstall_roundtrip_is_branch_scoped`'s downgrade loop was bounded at
+  `range(10)` while the treasury branch reached 11 revisions with `tre_0011` — the loop stopped one
+  step short of the table-dropping revision and the test failed with "treasury tables survived full
+  downgrade," which is a stale guard rather than a real uninstall defect. Exactly the same
+  stale-step-count defect already repaired once in `whatsapp_kapso` after `wak_0011`. Raised to a
+  generous `range(50)` with a comment stating it is a runaway guard and **not** a step count, so no
+  future revision has to touch it again.
+
 - feat(financial architecture program, F6, Task 12): `TreasuryPostingService.post_payment_recorded`
   (`treasury/posting.py`) — the first payment-posting service code in the F6 program. A plain,
   payload-only, directly-testable function (`post_payment_recorded(db, payload) -> TreasuryEntry`);
