@@ -38,17 +38,55 @@ class TreasuryAccount(Base, TimestampMixin):
     clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
 
     name: Mapped[str] = mapped_column(String(60))
-    # cash | bank
-    kind: Mapped[str] = mapped_column(String(8), default="cash")
+    # cash | bank | card_clearing (card_clearing added tre_0007, F6: a
+    # pending-settlement account for card processor payouts).
+    kind: Mapped[str] = mapped_column(String(13), default="cash")
     # Numeric(13, 3), not (12, 2) — tre_0006, F6: lines up with the rest of
     # the financial-architecture program's precision widening (payments,
     # treasury entries) so an account funded in a 3-decimal currency
     # (KWD/BHD/OMR) never silently rounds its own opening balance.
     opening_balance: Mapped[Decimal] = mapped_column(Numeric(13, 3), default=Decimal("0"))
     is_active: Mapped[bool] = mapped_column(default=True)
+    # tre_0007, F6: ISO 4217 code. Nullable — existing accounts predate
+    # this column and backfilling a real value is a separate
+    # reconciliation task, not this migration's job.
+    currency: Mapped[str | None] = mapped_column(String(3), default=None)
+    # tre_0007, F6: marks the routing default account for a given
+    # clinic/kind/currency combination (e.g. "the" default cash account
+    # for USD). Guarded by ck_treasury_accounts_default_requires_currency
+    # below — an account can only become a default once its currency is
+    # resolved.
+    is_default: Mapped[bool] = mapped_column(default=False, server_default="false")
 
     __table_args__ = (
         UniqueConstraint("clinic_id", "name", name="uq_treasury_accounts_clinic_name"),
+        CheckConstraint(
+            "kind IN ('cash', 'bank', 'card_clearing')",
+            name="ck_treasury_accounts_kind",
+        ),
+        CheckConstraint(
+            "NOT is_default OR currency IS NOT NULL",
+            name="ck_treasury_accounts_default_requires_currency",
+        ),
+        # Partial, NULL-safe: at most one default account per
+        # (clinic_id, kind, currency). NULLS NOT DISTINCT is required
+        # here specifically because plain Postgres partial unique indexes
+        # treat every NULL currency as distinct from every other NULL —
+        # without it, two is_default=true rows with currency=NULL would
+        # silently coexist. (In practice
+        # ck_treasury_accounts_default_requires_currency above already
+        # forbids is_default=true with currency=NULL, but the index is
+        # kept NULLS NOT DISTINCT anyway so it stays correct on its own
+        # terms, independent of that other constraint.)
+        Index(
+            "uq_treasury_accounts_clinic_kind_currency_default",
+            "clinic_id",
+            "kind",
+            "currency",
+            unique=True,
+            postgresql_where=text("is_default"),
+            postgresql_nulls_not_distinct=True,
+        ),
     )
 
 

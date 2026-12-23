@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6), migration `tre_0007`: `TreasuryAccount` gains
+  `currency` (ISO 4217, nullable — existing rows predate this column; backfilling a real value
+  is a separate reconciliation task, not this migration's job) and `is_default`
+  (`server_default='false'`, marks the routing default account for a given
+  `(clinic_id, kind, currency)` combination, e.g. "the" default cash account for USD). `kind`
+  widens from `String(8)` to `String(13)` and gains its first-ever CHECK constraint
+  (`ck_treasury_accounts_kind` — there was no explicit CHECK on this column before `tre_0007`,
+  confirmed by reading the model directly before assuming one existed), now allowing a third
+  value, `card_clearing`, alongside the existing `cash`/`bank`. New
+  `ck_treasury_accounts_default_requires_currency` (`NOT is_default OR currency IS NOT NULL`)
+  — an account can only be flagged default once its currency is resolved, so an unreconciled
+  account can never become a routing default. New partial unique index
+  `uq_treasury_accounts_clinic_kind_currency_default` on `(clinic_id, kind, currency) WHERE
+  is_default`, with `postgresql_nulls_not_distinct=True` (precedent: billing's `bil_0006`,
+  `ix_invoices_series_year_sequential_unique`) — a plain Postgres partial unique index never
+  considers two NULLs equal, so without this flag two `is_default=true` rows sharing
+  `currency=NULL` would silently coexist. **Found while writing the regression test**: the
+  data-level "two NULL-currency defaults collide" proof originally planned for this flag turns
+  out to be structurally unreachable given the CHECK constraint above — `ck_treasury_accounts_
+  default_requires_currency` already rejects a single `is_default=true`/`currency=NULL` row on
+  its own, so the very first insert fails before a second row could ever reach the index's
+  NULL-handling branch at all. The flag is kept anyway (keeps the index correct on its own
+  terms if the CHECK were ever relaxed later) and is instead verified directly against
+  Postgres's own catalog (`pg_index.indnullsnotdistinct`, PG15+) rather than via a data
+  collision. Tests: `tests/modules/treasury/test_migrations.py` (catalog-level NULLS NOT
+  DISTINCT proof, CHECK-constraint rejection of a NULL-currency default, two defaults with
+  different currencies coexisting, `card_clearing` accepted, an invalid `kind` rejected) plus
+  the existing `alembic_roundtrip`-marked `test_alembic_model_parity.py` and
+  `test_uninstall_roundtrip.py`, both re-run clean to confirm the real migration's DDL matches
+  the model with zero drift and the module still installs/uninstalls cleanly through the new
+  revision.
+
 - feat(financial architecture program, F6), migration `tre_0006`: `TreasuryEntry` gains `status`
   (`pending`|`confirmed`, `server_default='confirmed'` so every pre-existing row and every
   pre-`tre_0006` insert path — none of which ever mention this column — keep reading back as

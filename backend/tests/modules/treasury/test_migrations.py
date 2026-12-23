@@ -20,7 +20,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -186,4 +186,129 @@ async def test_invalid_status_is_rejected_by_check_constraint(
     )
     db_session.add(entry)
     with pytest.raises((IntegrityError, StatementError)):
+        await db_session.commit()
+
+
+# --- tre_0007: currency/is_default/card_clearing kind, NULL-safe uniqueness ---
+
+
+@pytest.mark.asyncio
+async def test_default_account_unique_index_is_actually_nulls_not_distinct(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Proves ``postgresql_nulls_not_distinct=True`` actually reached the
+    real DDL, via Postgres's own catalog (``pg_index.indnullsnotdistinct``,
+    PG15+) — not by re-deriving the model's own definition.
+
+    A data-level "two is_default=true rows, both currency=NULL" collision
+    test (as originally planned) turns out to be structurally impossible
+    to use as proof here: ``ck_treasury_accounts_default_requires_currency``
+    (``NOT is_default OR currency IS NOT NULL``) already rejects a single
+    such row — the very first insert fails on that CHECK before a second
+    row could ever reach the unique index's NULL-handling branch. Confirmed
+    directly: see
+    ``test_is_default_without_currency_rejected_by_check_constraint``
+    below, and the attempt that led here (first insert itself raised
+    ``IntegrityError`` on the CHECK, never reaching a second insert).
+    ``NULLS NOT DISTINCT`` is still correctly kept on the index — it keeps
+    the index correct on its own terms even if the CHECK constraint were
+    ever relaxed later — so this test verifies the flag landed in the real
+    schema instead of silently no-op'ing.
+    """
+    row = (
+        await db_session.execute(
+            text(
+                "SELECT indnullsnotdistinct FROM pg_index "
+                "JOIN pg_class ON pg_class.oid = pg_index.indexrelid "
+                "WHERE pg_class.relname = "
+                "'uq_treasury_accounts_clinic_kind_currency_default'"
+            )
+        )
+    ).scalar_one()
+    assert row is True
+
+
+@pytest.mark.asyncio
+async def test_is_default_without_currency_rejected_by_check_constraint(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """An account can only become the routing default once its currency is
+    resolved — ``is_default=True`` with ``currency=NULL`` must be rejected
+    by ``ck_treasury_accounts_default_requires_currency``, independent of
+    the unique-index test above (this fires even for a lone account with
+    no sibling default at all)."""
+    account = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Caja {uuid4()}",
+        kind="cash",
+        currency=None,
+        is_default=True,
+    )
+    db_session.add(account)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_two_defaults_same_clinic_kind_different_currency_succeeds(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A USD default and an LBP default can coexist for the same
+    clinic/kind — proves the index is scoped by currency too, not just
+    ``(clinic_id, kind)``."""
+    usd_account = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Caja USD {uuid4()}",
+        kind="cash",
+        currency="USD",
+        is_default=True,
+    )
+    db_session.add(usd_account)
+    await db_session.commit()
+
+    lbp_account = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Caja LBP {uuid4()}",
+        kind="cash",
+        currency="LBP",
+        is_default=True,
+    )
+    db_session.add(lbp_account)
+    await db_session.commit()
+    lbp_account_id = lbp_account.id
+    db_session.expire_all()
+
+    reloaded = await _reload_account(db_session, lbp_account_id)
+    assert reloaded.currency == "LBP"
+    assert reloaded.is_default is True
+
+
+@pytest.mark.asyncio
+async def test_card_clearing_kind_is_accepted(db_session: AsyncSession, test_clinic: Clinic):
+    """``card_clearing`` is the new third allowed value for ``kind``."""
+    account = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Card clearing {uuid4()}",
+        kind="card_clearing",
+    )
+    db_session.add(account)
+    await db_session.commit()
+    account_id = account.id
+    db_session.expire_all()
+
+    reloaded = await _reload_account(db_session, account_id)
+    assert reloaded.kind == "card_clearing"
+
+
+@pytest.mark.asyncio
+async def test_invalid_kind_is_rejected_by_check_constraint(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    account = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Bogus {uuid4()}",
+        kind="bogus",
+    )
+    db_session.add(account)
+    with pytest.raises(IntegrityError):
         await db_session.commit()
