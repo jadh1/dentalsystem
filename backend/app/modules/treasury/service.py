@@ -67,6 +67,18 @@ _SIGN = {
     # derives its negative list from exactly this dict, so a refund
     # outflow omitted here would be summed as a positive inflow.
     "payment_out": Decimal("-1"),
+    # tre_0012, F6 Task 15: a settlement's clearing-side outflow legs
+    # (settlement.py's SettlementService.confirm_settlement —
+    # clearing_net and clearing_fee, both posted with this one kind;
+    # the purpose distinction between them lives in each leg's own
+    # derived idempotency-key suffix, not in kind). Genuinely
+    # load-bearing, same reasoning as "payment_out" above.
+    "settlement_out": Decimal("-1"),
+    # tre_0012, F6 Task 15: a settlement's bank-side inflow leg
+    # (confirm_settlement's bank_net leg). Documentation only, same as
+    # "payment_in" above — case()'s default already produces +1 for any
+    # kind absent from the negative list.
+    "settlement_in": Decimal("1"),
 }
 
 

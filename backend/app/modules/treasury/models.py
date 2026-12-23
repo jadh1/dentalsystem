@@ -98,9 +98,15 @@ class TreasuryEntry(Base, TimestampMixin):
     payment-recorded posting; see that migration's own docstring for why
     it couldn't reuse ``correction_in``/``opening``) | payment_out (added
     ``tre_0011``, F6 Task 13 — its symmetric outflow, a refund funding
-    leg). Transfer legs share a ``group_id`` so the pair is auditable as
-    one operation; so do every leg of one refund's funding cascade.
-    Amounts are always positive; the sign lives in ``kind``.
+    leg) | settlement_out | settlement_in (added ``tre_0012``, F6 Task 15
+    — ``SettlementService.confirm_settlement``'s three legs:
+    ``settlement_out`` for both clearing-side outflows (``clearing_net``/
+    ``clearing_fee`` — the purpose distinction lives in each leg's own
+    derived idempotency-key suffix, not in ``kind``), ``settlement_in``
+    for the bank-side inflow). Transfer legs share a ``group_id`` so the
+    pair is auditable as one operation; so do every leg of one refund's
+    funding cascade, and every leg of one settlement. Amounts are always
+    positive; the sign lives in ``kind``.
     """
 
     __tablename__ = "treasury_entries"
@@ -178,7 +184,7 @@ class TreasuryEntry(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint(
             "kind IN ('transfer_out', 'transfer_in', 'correction_in', 'correction_out', "
-            "'opening', 'payment_in', 'payment_out')",
+            "'opening', 'payment_in', 'payment_out', 'settlement_out', 'settlement_in')",
             name="ck_treasury_entries_kind",
         ),
         CheckConstraint("amount > 0", name="ck_treasury_entries_amount_positive"),
@@ -205,9 +211,10 @@ class CardSettlement(Base, TimestampMixin):
     """One card-processor payout: the gross amount the processor collected,
     the fee it kept, and the net it actually deposited in the bank.
 
-    Added ``tre_0008`` (financial architecture program, F6). Schema only at
-    this revision — ``confirm_settlement``/``reverse_settlement`` land in a
-    later task; nothing writes this table yet.
+    Added ``tre_0008`` (financial architecture program, F6) — schema only
+    at that revision. ``SettlementService.confirm_settlement``
+    (``settlement.py``, F6 Task 15) is now the writer; ``reverse_
+    settlement`` remains a later task.
 
     A settlement moves money out of a ``card_clearing`` account (where a
     card payment sits as pending, unsettled funds) and into a ``bank``

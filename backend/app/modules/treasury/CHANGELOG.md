@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 15): `SettlementService.confirm_settlement`
+  (`settlement.py`, new file) is the write side of `CardSettlement`/`FundConsumption`
+  (`tre_0008`, F6 Task 6 — schema only until now). Posts exactly three `TreasuryEntry` legs per
+  settlement, all sharing one `group_id`: `clearing_net`/`clearing_fee` (outflows from
+  `card_clearing_account_id`, `kind="settlement_out"` — the purpose distinction between the two
+  lives in each leg's own derived idempotency-key suffix, not in `kind`) and `bank_net` (the
+  inflow into `bank_account_id`, `kind="settlement_in"`) — the leg `posting
+  ._lock_funding_sources` (refund funding's tier 2) depends on, via
+  `source_type="settlement" AND status="confirmed" AND origin_payment_id=<payment_id>`. New
+  migration `tre_0012` widens `ck_treasury_entries_kind` to add both kinds (also mirrored in the
+  model's own `CheckConstraint`, which `Base.metadata.create_all()`-built test schemas read
+  directly). `TreasuryService._SIGN` gains `settlement_out` (load-bearing, negative) and
+  `settlement_in` (documentation only, same shape as `payment_in`/`payment_out` before it).
+
+  **Zero-amount legs are omitted, never posted** — found while implementing, not in the task
+  brief: `TreasuryEntry.amount` is `CHECK amount > 0`, so a zero-fee settlement (`fee_amount ==
+  0`, legal on `CardSettlement` itself) would have attempted an invalid zero-amount
+  `clearing_fee` row, and an all-fee settlement (`net_amount == 0`) would have attempted two
+  (`clearing_net` and `bank_net`). `confirm_settlement` now only builds a leg when its own
+  amount is positive; `gross_amount` is always positive (every selection amount must be, and
+  `selections` must be non-empty), so at least one leg always exists.
+
+  **`origin_payment_id` propagation** — if every selected source entry shares one
+  `origin_payment_id`, the `bank_net` leg inherits it (the common, single-payment case); if the
+  selections span pending entries of *different* payments (a batch settlement), it's `NULL` —
+  this is the case `posting.py`'s own "Refund funding" section named as a known limitation
+  deferred to this task. Proven safe (not resolved with a new lookup mechanism, which stays
+  deferred to whatever later task actually needs it): a refund of one of the batch's underlying
+  payments still resolves correctly via tier 1's own, pre-existing `fund_consumptions` sum
+  against that payment's *original* pending entry — the batch settlement's own consumption row
+  is right there, scoped by `source_entry_id` alone, never `origin_payment_id` — never touching
+  the NULL `bank_net` leg and never over/under-funding.
+
+  **Idempotency, two layers**: `CardSettlement.idempotency_key` (globally unique) is the retry
+  unit — a repeated call with the same key and the same resulting
+  `clinic_id`/`card_clearing_account_id`/`bank_account_id`/`gross_amount`/`fee_amount`/
+  `net_amount`/`currency` returns the original row unchanged, without re-validating availability
+  against funds the original attempt already consumed (the existing-settlement check runs
+  *before* the availability-validation step, mirroring `posting.post_payment_refunded`'s own
+  replay-before-tiering order — required so a full settlement's own retry doesn't spuriously
+  fail against its own already-consumed availability). A key reused with different content
+  raises `TreasuryIdempotencyConflictError`. Each of the three legs *additionally* carries its
+  own derived key (`f"{idempotency_key}:clearing_net"` / `":clearing_fee"` / `":bank_net"`) — the
+  "two keys for three legs" gap the task brief named explicitly, now one key per leg, each
+  independently verifiable.
+
+  Validation (all plain `ValueError`, raised uncaught): every selected source entry must exist,
+  belong to this clinic, and be a genuinely consumable fund (`posting._is_consumable_fund`'s
+  exact rule, imported directly rather than duplicated); each selection's amount is checked
+  against that entry's own remaining availability (`posting._consumed_by_source`, imported
+  directly); `fee_amount >= 0` and the derived `net_amount >= 0`; both accounts must belong to
+  this clinic and share one currency.
+
+  **Tests** (`tests/modules/treasury/test_settlement.py`, new file, 16 tests): full/partial
+  settlement with correct resulting balances; three distinct, individually-read-back leg keys;
+  the single-payment tier-2 interop proof (confirms a real `posting.post_payment_refunded` call
+  draws from the new `bank_net` leg, not tier 1 or tier 3); the batch/NULL-`origin_payment_id`
+  case described above; idempotent retry and same-key-different-content conflict; the event
+  publish (payload-only, no `expenses` import); six validation-failure cases; and a real
+  two-connection concurrency test proving the `FOR UPDATE` lock over selected source entries
+  prevents two concurrent settlements from jointly over-consuming the same pending entry (one
+  commits, the other's own availability re-check after the lock correctly rejects it — the
+  timing assertion confirms it genuinely blocked rather than resolving by luck). Full module
+  regression after this task: `tests/modules/treasury/` 158 passed (153 fast + 5
+  `alembic_roundtrip`), zero regressions.
+
 - feat(financial architecture program, F6, Task 14): `post_payment_recorded`/
   `post_payment_refunded` (Tasks 12/13) are now actually reachable from the real event bus — new
   `treasury/events.py` with two transactional (`db`-declaring) subscribers,
