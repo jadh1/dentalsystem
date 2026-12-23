@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-13 complete, Task 14 next
+## Status: IN PROGRESS — Tasks 0-14 complete, Task 15 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -111,7 +111,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 11 | **COMPLETE** | GET /accounts/eligible, PATCH /accounts/{id}/set-default (atomic, locked), card_clearing deactivation guard (interim formula, flagged for Task 14) (2cb55b50); permissions.md fix (5c0ad0ad). Review approved. |
 | 12 | **COMPLETE** | TreasuryPostingService.post_payment_recorded — payload-only, idempotent via existing unique index, raise-not-swallow (e8b497fe, includes unplanned migration tre_0010 adding `payment_in` to the kind CHECK). Review approved. |
 | 13 | **COMPLETE** | Refund funding (`post_payment_refunded`, `tre_0011` adding `payment_out`) — three-tier cascade (unsettled clearing → this payment's settled bank leg(s) FIFO → ordinary bank balance), `explicit_funding` override, single `FOR UPDATE ... ORDER BY id` lock across tier 1+2, whole-unit idempotency (acf26b27). **Fix round 1** (controller-found Critical bug, not the reviewer's): tier 1's original `status='pending'` filter excluded every non-card method, misrouting a cash/insurance/upi/netbanking/other refund to the generic bank account instead of its own origin account; fixing it surfaced a second issue the implementer found independently — a confirmed/non-settlement entry is correctly REJECTED by the Task 6 trigger, closed via new `_is_consumable_fund` mirroring the trigger's own rule exactly (55ed6f18). **Review round 1** (opus, highest-risk task): Approved, 0 Critical, `_is_consumable_fund` independently re-verified against the real trigger SQL; 2 Important findings (explicit-funding path had no lock, could double-fund concurrently with a cascade delivery; zero-tier-1-candidates silently fell through to tier 3 with no signal). **Fix round 2**: advisory lock keyed `(clinic_id, refund_id)` ahead of both resolution paths; warning (never raise) on the zero-candidate anomaly (589b850a + docs 47fda9f8). **Review round 2** (scoped, sonnet): Approved, both fixes independently re-run live, 136/136 full module suite. 8 minors deferred to final whole-branch triage (see `.superpowers/sdd/.../progress.md` for the full list). |
-| 14–51 | not started | |
+| 14 | **COMPLETE** | New `treasury/events.py` (free-function pattern, matching `recalls/events.py`) wires `post_payment_recorded`/`post_payment_refunded` to `payment.recorded`/`payment.refunded`, both transactional, raise-not-swallow; `TreasuryModule.get_event_handlers()` registers both, deliberately excludes expense/fee events (no publisher until Task 23) (e1427c23 prereq fix + 9d9438cd wiring + 9ed75618 docs). **Controller-found prerequisite gap** (reading `core/events/bus.py` directly before dispatch, not in the plan): `payments/workflow.py`'s `PAYMENT_RECORDED` publish call had no `db=db` at all — registering treasury's transactional handler against it would have raised `RuntimeError` for every payment recorded in production. Fixed additively. **Review round 1**: Needs fixes — one Critical finding, independently confirmed by the controller before dispatching the fix: `notifications.on_payment_recorded` (the event's other, pre-existing subscriber, registered before treasury) committed its "payment received" notification on its own independent session — a treasury posting failure afterward rolled back the whole payment but left that notification durably committed, a real false-confirmation defect (the second instance of a previously-fixed bug class, GitHub #29/DF-28 "B34-TX"). **Fix round**: converted the handler to the established `begin_nested()`-on-shared-session shape (b76550b8); a small controller doc fix for one self-flagged leftover (8f692044). **Review round 2**: Approved — the fix verified empirically (reviewer reverted it, watched the new regression test fail for the exact claimed reason, restored it, confirmed green). One Minor (citation numbers disagreed across two commits) fixed directly by the controller post-review (1aa91b09), unifying every doc citation to the real, verified line spans. |
+| 15–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -128,13 +129,21 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-13 complete (Task 13, refund funding, was the highest-risk task in the program — now fully
-closed after 2 fix rounds and 2 review rounds). Proceed to Task 14: wire `post_payment_recorded`/
-`post_payment_refunded` (both already built and directly tested, `posting.py`) to the real
-`payment.recorded`/`payment.refunded` event-bus subscriptions — today nothing calls either from a
-real payment event. Task 14 must also account for the two residual notes flagged during Task 13's
-review: (1) the module CLAUDE.md's own forward-looking note that `_is_consumable_fund`'s safety
-argument depends on `treasury_entries` staying append-only — don't introduce a status mutation
-without re-deriving the consumption-bounds argument; (2) tier-2's FIFO ordering assumes a
-settlement's `at` is set to the real settlement time — Task 15 (settlement confirmation) must honor
-that. Check the plan file's own Task 14 brief text before dispatching.
+Tasks 0-14 complete. Proceed to Task 15: `SettlementService.confirm_settlement` — explicit
+selection, three distinct leg keys (`{key}:clearing_net`/`:clearing_fee`/`:bank_net`),
+`origin_payment_id` propagation (NULL for a batch settlement spanning multiple payments — document
+this as the one case where refund funding's tier-2 shortcut doesn't apply, per Task 13's own
+documented limitation), publishes `TREASURY_FEE_RECORDED` payload-only in the same transaction
+(never a direct `ExpenseService` call). Must honor two residual notes from Task 13's review:
+(1) the module CLAUDE.md's forward-looking note that `_is_consumable_fund`'s safety argument
+depends on `treasury_entries` staying append-only — don't introduce a status mutation without
+re-deriving the consumption-bounds argument; (2) tier-2's FIFO ordering in `post_payment_refunded`
+assumes a settlement's `at` is set to the real settlement time — Task 15 must set it correctly.
+Check the plan file's own Task 15 brief text before dispatching (`task-brief` script).
+
+**Pattern established across Tasks 13-14, worth repeating**: read the actual framework/precedent
+code directly before dispatching (not just the plan's prose) — this caught a real prerequisite gap
+in Task 14 (`db=db` missing on `PAYMENT_RECORDED`) before the implementer ever touched it, and a
+real production defect in Task 14's review that the implementer's own tests didn't catch (the
+B34-TX-class notification-rollback bug). Keep doing this for Task 15's settlement-confirmation
+locking/idempotency claims before trusting an implementer's report.
