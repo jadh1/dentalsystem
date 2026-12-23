@@ -38,6 +38,13 @@ ALLOWED = {
     # is computed — every other call site in this module and in
     # router.py goes through that function, never its own raw call.
     "app/modules/whatsapp_kapso/service.py": "organization WhatsApp quota period, UTC by design",
+    # Shared-sender daily message limit (GitHub #389, 2026-12-23) — same
+    # reasoning again: a Dentisflow-owned platform number can serve clinics
+    # across many timezones simultaneously, so there is no single clinic-local
+    # day to roll the daily counter on; UTC calendar day for every clinic
+    # sharing the number alike, by the same accepted design as the two
+    # entries directly above.
+    "app/modules/whatsapp_kapso/shared_sender.py": "shared-sender daily message limit, UTC by design",
 }
 
 

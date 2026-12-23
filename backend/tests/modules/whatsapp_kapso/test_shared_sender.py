@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -534,7 +534,7 @@ async def test_daily_message_count_resets_on_a_new_day(db_session):
     platform_number = await _platform_number(db_session)
     platform_number.daily_message_limit = 1
     platform_number.daily_message_count = 1
-    platform_number.daily_count_date = date.today() - timedelta(days=1)
+    platform_number.daily_count_date = datetime.now(UTC).date() - timedelta(days=1)
     await db_session.commit()
 
     allowed = await shared_sender.SharedSenderLimitGuard.check_and_reserve(
@@ -542,7 +542,7 @@ async def test_daily_message_count_resets_on_a_new_day(db_session):
     )
     assert allowed is True
     assert platform_number.daily_message_count == 1
-    assert platform_number.daily_count_date == date.today()
+    assert platform_number.daily_count_date == datetime.now(UTC).date()
 
 
 # --------------------------------------------------------------------------- #
