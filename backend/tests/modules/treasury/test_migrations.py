@@ -194,7 +194,7 @@ async def test_invalid_status_is_rejected_by_check_constraint(
 
 @pytest.mark.asyncio
 async def test_default_account_unique_index_is_actually_nulls_not_distinct(
-    db_session: AsyncSession, test_clinic: Clinic
+    db_session: AsyncSession,
 ):
     """Proves ``postgresql_nulls_not_distinct=True`` actually reached the
     real DDL, via Postgres's own catalog (``pg_index.indnullsnotdistinct``,
@@ -245,6 +245,44 @@ async def test_is_default_without_currency_rejected_by_check_constraint(
         is_default=True,
     )
     db_session.add(account)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_second_default_same_clinic_kind_currency_rejected_by_unique_index(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The one genuinely reachable case ``uq_treasury_accounts_clinic_kind_
+    currency_default`` exists to enforce: two accounts, same ``clinic_id``/
+    ``kind='cash'``/``currency='USD'``, both ``is_default=True`` — a real
+    duplicate default, not a NULL-currency edge case. Unlike the NULL
+    scenario (blocked upstream by
+    ``ck_treasury_accounts_default_requires_currency`` before the index
+    ever gets a chance to fire), both rows here pass that CHECK cleanly,
+    so this is the test that actually proves the index *catches* the
+    business rule it exists for ("at most one default account per
+    clinic/kind/currency"), distinct from
+    ``test_two_defaults_same_clinic_kind_different_currency_succeeds``
+    (which only proves the index doesn't *over*-reject)."""
+    first = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Caja USD {uuid4()}",
+        kind="cash",
+        currency="USD",
+        is_default=True,
+    )
+    db_session.add(first)
+    await db_session.commit()
+
+    second = TreasuryAccount(
+        clinic_id=test_clinic.id,
+        name=f"Caja USD {uuid4()}",
+        kind="cash",
+        currency="USD",
+        is_default=True,
+    )
+    db_session.add(second)
     with pytest.raises(IntegrityError):
         await db_session.commit()
 
