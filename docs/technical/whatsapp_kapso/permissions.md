@@ -1,6 +1,6 @@
 ---
 module: whatsapp_kapso
-last_verified_commit: 01fb367f
+last_verified_commit: 7268a3e4
 ---
 
 # whatsapp_kapso — permissions
