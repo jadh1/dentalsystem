@@ -507,6 +507,7 @@ def test_cli_rejects_prod_environment_with_test_named_database() -> None:
             # reached; not something this guard itself checks.
             "BUDGET_PUBLIC_SECRET_KEY": "a" * 32,
             "AGENDA_PUBLIC_SECRET_KEY": "b" * 32,
+            "WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY": "c" * 32,
             # _validate_email_from_address (added alongside this test's own
             # guard): a real sender address, since the CI runner has no
             # ambient EMAIL_FROM_ADDRESS to fall back on like a dev .env does.

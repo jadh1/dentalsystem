@@ -160,10 +160,7 @@ export default defineNuxtConfig({
 
   typescript: {
     tsConfig: {
-      include: [
-        ...localLayers.map(layer => join('..', layer, '**/*')),
-        '../tests/**/*'
-      ],
+      include: localLayers.map(layer => join('..', layer, '**/*')),
       // Layer nuxt.config files belong to the node tsconfig, not the app one.
       exclude: localLayers.map(layer => join('..', layer, 'nuxt.config.*'))
     }

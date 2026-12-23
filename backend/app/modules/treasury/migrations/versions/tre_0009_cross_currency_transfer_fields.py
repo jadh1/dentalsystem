@@ -43,9 +43,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.add_column("treasury_entries", sa.Column("fx_rate", sa.Numeric(18, 6), nullable=True))
-    op.add_column(
-        "treasury_entries", sa.Column("counter_amount", sa.Numeric(13, 3), nullable=True)
-    )
+    op.add_column("treasury_entries", sa.Column("counter_amount", sa.Numeric(13, 3), nullable=True))
     op.add_column(
         "treasury_entries", sa.Column("counter_currency", sa.String(length=3), nullable=True)
     )
