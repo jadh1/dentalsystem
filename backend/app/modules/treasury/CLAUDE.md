@@ -352,21 +352,71 @@ that's Task 14.
    to automatic routing, since the caller's whole point was that the cascade's answer wasn't the
    one they wanted. Same contract as `routing.resolve_account`'s own override path.
 2. **The three-tier cascade**, in order:
-   - **Tier 1 — unsettled clearing.** The payment's own pending entry (`origin_payment_id` +
-     `source_type='payment'` + `status='pending'`; `post_payment_recorded` creates exactly one per
-     payment). Funds `min(still_unfunded, entry.amount - Σ fund_consumptions)`.
+   - **Tier 1 — the payment's own original entry, whatever its `status`.** `origin_payment_id` +
+     `source_type='payment'`, **no status condition** (`post_payment_recorded` creates exactly one
+     per payment). Funds `min(still_unfunded, entry.amount - Σ fund_consumptions)` from that
+     entry's **own account** — for `card` that is the unsettled clearing entry; for every other
+     method it is the already-`confirmed` cash/bank entry. See "Tier 1 is the payment's own entry,
+     not just a pending one" below — this was a real bug, fixed after the first implementation.
    - **Tier 2 — this payment's settled bank leg(s).** Every confirmed `source_type='settlement'`
      entry carrying this `origin_payment_id`, **oldest settlement first** (FIFO by `at`), each
      against its own remaining availability, each with its own key.
    - **Tier 3 — ordinary bank balance.** Anything still unfunded comes from
      `resolve_account(db, clinic_id, "bank", currency)`.
 
-   Tiers 1-2 each write a **positive** `FundConsumption` (`consumer_type='refund'`,
-   `consumer_id=refund_id`) — a refund draw-down consumes availability exactly like a settlement's
-   does; only a reversal ever restores, and `fund_consumptions.amount` being signed is what makes
-   that distinction expressible. **Tier 3 writes none**: it is an ordinary withdrawal, not the
-   draw-down of a specific prior inflow, and recording it as one would both misstate that inflow's
-   availability and fail the bounds trigger's own rules.
+   A **positive** `FundConsumption` (`consumer_type='refund'`, `consumer_id=refund_id`) is written
+   only against a source that is genuinely a **consumable fund** — `_is_consumable_fund(entry)`,
+   which mirrors `fn_check_fund_consumption_bounds()`'s own "valid direction" rule exactly
+   (`status='pending'` **or** `source_type='settlement'`). So: a card payment's pending clearing
+   entry → yes; every tier-2 settlement bank leg → yes; a **confirmed** payment entry (cash,
+   insurance, upi, netbanking, other) → **no**; tier 3 → **no**. A refund draw-down consumes
+   availability exactly like a settlement's does; only a reversal ever restores, and
+   `fund_consumptions.amount` being signed is what makes that distinction expressible.
+
+## Tier 1 is the payment's own entry, not just a pending one (bug found and fixed within Task 13)
+
+Worth reading in full before touching `_lock_funding_sources` — this was a real money-misattribution
+bug in the task's own specification, caught only after the first implementation shipped.
+
+The original tier-1 filter was `source_type='payment' AND status='pending'`. But
+`post_payment_recorded` posts `status='pending'` **only for `card`** — cash, insurance, upi,
+netbanking and other all post `confirmed`. So for every one of those methods tier 1 matched
+nothing, tier 2 matched nothing (they have no settlement concept at all), and the refund fell
+straight through to tier 3: a $50 cash refund was paid out of the clinic's generic routing-default
+**bank** account, reducing the bank balance while the cash drawer the money actually came from was
+left untouched.
+
+- **Before** (200.000 cash payment, 50.000 refund): cash account `200.000`, bank account
+  `-50.000`.
+- **After**: cash account `150.000`, bank account `0.000` — the refund leaves where the payment
+  arrived.
+
+**The fix has two halves, and the second is not optional.** Dropping the `status` condition alone
+makes the account correct but then attempts a `FundConsumption` against a confirmed entry, which
+`fn_check_fund_consumption_bounds()` **refuses** — verified live, not reasoned about:
+`fund_consumptions: source treasury entry … is not consumable (status=confirmed,
+source_type=payment)`. That would have turned every cash refund into a hard failure in production
+while passing every `create_all` test. Hence `_is_consumable_fund` above: tier 1 funds from a
+confirmed entry against that entry's own account and writes **no** consumption row.
+
+That is also the semantically correct rule, not just the one the database enforces:
+`fund_consumptions` tracks availability of money **not yet in its final place**. A confirmed cash
+payment's money is already in its final account — its availability simply *is* that account's
+derived balance, and tracking it twice is exactly the drift-prone duplicate this ledger exists to
+avoid. The "a payment can never be over-refunded" guarantee lives upstream where it belongs:
+`payments.refund_payment` enforces `already_refunded + other_reserved + amount <= payment.amount`
+under a row lock on the payment.
+
+**Card behaviour is unchanged** by all of this: a card payment's own entry is `pending` already,
+so tier 1 picks it up under either filter, and the unsettled-first ordering the cascade is named
+for still holds wherever it means anything — only a card payment can have a tier-2 fallback at all.
+
+**This bug class is why `test_refund_posting.py` now carries one `alembic_roundtrip`-marked test**
+(`test_cash_refund_posts_cleanly_against_the_real_migrated_schema_with_its_bounds_trigger`): every
+other test in the file runs on the `create_all` schema, which has no knowledge of the trigger, and
+that blind spot is precisely what let the half-fix look correct. Any future change to which
+sources tier 1 matches, or to when a consumption row is written, must be re-verified against the
+migrated schema — not just the fast suite.
 
 Leg keys: `refund:{refund_id}:clearing` · `refund:{refund_id}:bank:{settlement_entry_id}` (one per
 contributing settlement — a refund spanning two gets two distinct keys, never one merged leg) ·
@@ -423,7 +473,8 @@ full downgrade" — a stale guard, not an uninstall defect (same stale-step-coun
 repaired once in `whatsapp_kapso` after `wak_0011`). Now `range(50)`, with a comment stating it is
 a runaway guard and not a step count.
 
-Tests: `tests/modules/treasury/test_refund_posting.py` (12) — settlement fixtures are built
+Tests: `tests/modules/treasury/test_refund_posting.py` (15 + 1 `alembic_roundtrip`) — settlement
+fixtures are built
 **ORM-direct**, since `SettlementService.confirm_settlement` is Task 15 and does not exist yet,
 while what a confirmed settlement leaves behind in the schema (`tre_0008`) does. Plus 2 in
 `test_migrations.py` (the widened CHECK accepts `payment_out`; `payment_in` 100.000 then

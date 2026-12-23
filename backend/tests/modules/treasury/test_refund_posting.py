@@ -38,16 +38,22 @@ proven separately, against the migrated schema, in
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 import time
+import uuid as uuid_module
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 
+import asyncpg
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.config import settings
 from app.core.auth.models import Clinic
 from app.modules.treasury.models import FundConsumption, TreasuryAccount, TreasuryEntry
 from app.modules.treasury.posting import post_payment_recorded, post_payment_refunded
@@ -955,3 +961,319 @@ async def test_concurrent_refunds_against_the_same_payment_lock_in_deterministic
         "FOR UPDATE row lock. Resolving immediately means the lineage was never "
         "actually locked and the two only happened not to collide"
     )
+
+
+# --------------------------------------------------------------------------
+# Tier 1 is the payment's own original entry — whatever its status
+# --------------------------------------------------------------------------
+#
+# Correction found after this task's first implementation (and confirmed by
+# the coordinator as a defect in the task specification itself, not a product
+# question). The original tier-1 filter was ``source_type='payment' AND
+# status='pending'`` — but ``post_payment_recorded`` only posts ``pending``
+# for ``card``; every other method (cash, insurance, upi, netbanking, other)
+# posts ``confirmed``. So for all of those, tier 1 matched nothing, tier 2
+# matched nothing (there is no settlement concept for them at all), and the
+# refund fell through to tier 3 — paying a cash refund out of the clinic's
+# generic routing-default *bank* account while leaving the cash drawer
+# untouched. Real money misattribution, not a theoretical edge case.
+#
+# The tests below are written against the *correct* rule: tier 1 is the
+# payment's own original entry regardless of status, so the refund leaves the
+# same account the payment arrived in.
+
+
+@pytest.mark.asyncio
+async def test_cash_refund_draws_from_the_same_cash_account_the_payment_posted_into(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Worked example, computed by hand:
+
+    A $200.000 **cash** payment posts one *confirmed* entry into the
+    clinic's cash account (``post_payment_recorded`` only marks ``card``
+    as pending). A 50.000 refund must leave **that same cash account** —
+    ``min(50.000, 200.000 - 0) = 50.000``, one leg, key
+    ``refund:{id}:clearing``.
+
+    Derived balances, computed independently of the service: the cash
+    account ends at ``0 (opening) + 200.000 - 50.000 = 150.000`` and the
+    clinic's routing-default bank account ends at exactly ``0`` — it was
+    never involved. A pre-existing "Main Bank" default exists precisely
+    so the pre-fix behaviour (the whole refund posted from tier 3's
+    generic bank account) is observable as a wrong ``account_id`` rather
+    than hidden behind a just-in-time auto-created account.
+    """
+    payment_id, refund_id = uuid4(), uuid4()
+    original = await post_payment_recorded(
+        db_session,
+        _payment_payload(test_clinic.id, payment_id=payment_id, amount="200.000", method="cash"),
+    )
+    assert original.status == "confirmed", "cash is posted confirmed — the premise of this test"
+    main_bank = await _bank_account(db_session, test_clinic, "Main Bank", is_default=True)
+
+    legs = await post_payment_refunded(
+        db_session,
+        _refund_payload(
+            test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="50.000"
+        ),
+    )
+    await db_session.commit()
+
+    assert len(legs) == 1, f"expected one leg from the cash account, got {_by_key(legs).keys()}"
+    assert legs[0].account_id == original.account_id, (
+        "the refund must leave the same account the payment arrived in, not a generic bank account"
+    )
+    assert legs[0].account_id != main_bank.id
+    assert legs[0].idempotency_key == f"refund:{refund_id}:clearing"
+    assert legs[0].amount == Decimal("50.000")
+    assert legs[0].kind == "payment_out"
+
+    balances = await TreasuryService.balances(db_session, test_clinic.id)
+    assert balances[original.account_id] == Decimal("150.000")
+    assert balances[main_bank.id] == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_bank_routed_method_refund_draws_from_the_same_account_the_payment_posted_into(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The same fix, on a different method — proving it generalizes rather
+    than patching the cash case alone.
+
+    ``other`` routes to a ``bank``-kind account (``METHOD_TO_KIND``) and,
+    like cash, posts **confirmed**. To make tier 1 distinguishable from
+    tier 3 at all — both resolve a ``bank``/USD account — the payment is
+    recorded while "Insurance Receipts" is the clinic's *only* eligible
+    bank account (``resolve_account`` returns a lone eligible account
+    as-is), and the routing default "Main Bank" is created only
+    afterwards. A clinic keeping a dedicated receipts account is the
+    realistic shape of this.
+
+    Worked example: 200.000 in, 80.000 refunded → one leg of 80.000 from
+    Insurance Receipts; derived balances ``200.000 - 80.000 = 120.000``
+    there and ``0`` on Main Bank.
+    """
+    payment_id, refund_id = uuid4(), uuid4()
+    receipts = await _bank_account(db_session, test_clinic, "Insurance Receipts")
+    original = await post_payment_recorded(
+        db_session,
+        _payment_payload(test_clinic.id, payment_id=payment_id, amount="200.000", method="other"),
+    )
+    assert original.account_id == receipts.id, "premise: the payment landed in the receipts account"
+    assert original.status == "confirmed"
+    main_bank = await _bank_account(db_session, test_clinic, "Main Bank", is_default=True)
+
+    legs = await post_payment_refunded(
+        db_session,
+        _refund_payload(
+            test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="80.000"
+        ),
+    )
+    await db_session.commit()
+
+    assert len(legs) == 1
+    assert legs[0].account_id == receipts.id
+    assert legs[0].account_id != main_bank.id
+    assert legs[0].amount == Decimal("80.000")
+
+    balances = await TreasuryService.balances(db_session, test_clinic.id)
+    assert balances[receipts.id] == Decimal("120.000")
+    assert balances[main_bank.id] == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_a_confirmed_original_entry_funds_tier_one_without_a_fund_consumption_row(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The second half of the correction, and the reason it isn't just
+    "drop the status filter".
+
+    ``fn_check_fund_consumption_bounds()`` (``tre_0008``, Task 6) refuses
+    any consumption whose source entry is neither ``status='pending'``
+    nor ``source_type='settlement'`` — read directly from the migration's
+    own SQL: ``IF v_source_status <> 'pending' AND v_source_type IS
+    DISTINCT FROM 'settlement' THEN RAISE EXCEPTION``. A **confirmed**
+    payment entry is neither, so writing a ``FundConsumption`` against
+    one would be rejected by the real database on every cash refund.
+
+    That rule is also the semantically correct one: ``fund_consumptions``
+    tracks the availability of money that is *not yet in its final
+    place* (pending clearing funds, and settlement bank legs a refund may
+    still draw against). A confirmed cash payment's money is already in
+    its final account — its availability simply *is* that account's
+    derived balance, and tracking it twice would be the drift-prone
+    duplicate the fund ledger exists to avoid. The cap on "a payment can
+    never be over-refunded" lives upstream, where it belongs:
+    ``payments.refund_payment`` enforces ``already_refunded +
+    other_reserved + amount <= payment.amount`` under a row lock on the
+    payment itself.
+
+    So: tier 1 funds from a confirmed original entry, against that
+    entry's own account, and records **no** consumption row — the same
+    reasoning tier 3 uses, but against the *correct* account. A card
+    payment's own entry is ``pending`` and therefore still records one
+    (asserted by the clearing tests earlier in this file).
+    """
+    payment_id, refund_id = uuid4(), uuid4()
+    await post_payment_recorded(
+        db_session,
+        _payment_payload(test_clinic.id, payment_id=payment_id, amount="200.000", method="cash"),
+    )
+
+    await post_payment_refunded(
+        db_session,
+        _refund_payload(
+            test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="50.000"
+        ),
+    )
+    await db_session.commit()
+
+    assert await _refund_consumptions(db_session, refund_id) == []
+
+
+# --------------------------------------------------------------------------
+# Production fidelity: the same cash refund against the REAL migrated schema
+# --------------------------------------------------------------------------
+
+_BACKEND_ROOT = Path(__file__).resolve().parents[3]
+_ALEMBIC_INI = _BACKEND_ROOT / "alembic.ini"
+
+
+def _alembic(*args: str) -> None:
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(_ALEMBIC_INI), *args],
+        cwd=_BACKEND_ROOT,
+        check=True,
+    )
+
+
+def _dsn() -> str:
+    return settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://")
+
+
+async def _seed_migrated_clinic() -> dict[str, uuid_module.UUID]:
+    """One organization → clinic on the real migrated schema, via raw
+    asyncpg. ``organization_id`` is populated because the migrated schema
+    has it NOT NULL (migration 0011) — unlike the ``create_all`` test
+    schema, where it is deliberately nullable."""
+    conn = await asyncpg.connect(_dsn())
+    try:
+        org_id = uuid_module.uuid4()
+        clinic_id = uuid_module.uuid4()
+        await conn.execute(
+            "INSERT INTO organizations (id, name, base_currency, created_at, updated_at) "
+            "VALUES ($1, $2, 'USD', now(), now())",
+            org_id,
+            f"Refund Posting Org {uuid_module.uuid4().hex[:8]}",
+        )
+        await conn.execute(
+            "INSERT INTO clinics "
+            "(id, organization_id, name, tax_id, timezone, address, settings, "
+            "created_at, updated_at) "
+            "VALUES ($1, $2, $3, $4, 'Asia/Beirut', '{}', '{}', now(), now())",
+            clinic_id,
+            org_id,
+            "Refund Posting Clinic",
+            f"B{uuid_module.uuid4().int % 10**8:08d}",
+        )
+        return {"organization_id": org_id, "clinic_id": clinic_id}
+    finally:
+        await conn.close()
+
+
+async def _cleanup_migrated_clinic(ctx: dict[str, uuid_module.UUID]) -> None:
+    """This test's own rows only. Deletion order matters: both
+    ``fund_consumptions.source_entry_id`` and ``treasury_entries
+    .account_id`` are ON DELETE RESTRICT, so children go first."""
+    conn = await asyncpg.connect(_dsn())
+    try:
+        await conn.execute("DELETE FROM fund_consumptions WHERE clinic_id = $1", ctx["clinic_id"])
+        await conn.execute("DELETE FROM treasury_entries WHERE clinic_id = $1", ctx["clinic_id"])
+        await conn.execute("DELETE FROM treasury_accounts WHERE clinic_id = $1", ctx["clinic_id"])
+        await conn.execute("DELETE FROM clinics WHERE id = $1", ctx["clinic_id"])
+        await conn.execute("DELETE FROM organizations WHERE id = $1", ctx["organization_id"])
+    finally:
+        await conn.close()
+
+
+@pytest.mark.alembic_roundtrip
+def test_cash_refund_posts_cleanly_against_the_real_migrated_schema_with_its_bounds_trigger() -> (
+    None
+):
+    """The production-fidelity half of the tier-1 correction.
+
+    Every other test in this file runs against the shared ``db_session``
+    fixture's ``create_all`` schema, which has **no** knowledge of
+    ``fn_check_fund_consumption_bounds()`` — it is raw SQL inside
+    ``tre_0008``'s ``op.execute(...)``. That is exactly the blind spot
+    that let the original tier-1 bug ship in the first place: an
+    implementation that writes a ``FundConsumption`` against a
+    *confirmed* payment entry passes every ``create_all`` test and then
+    raises ``fund_consumptions: source treasury entry ... is not
+    consumable (status=confirmed, source_type=payment)`` on the first
+    real cash refund in production.
+
+    So this one drives a real ``alembic upgrade heads`` and runs the
+    actual cash payment → cash refund sequence through real sessions on
+    the migrated database, asserting the refund posts cleanly (no trigger
+    rejection) and lands on the same account the payment did. Marked
+    ``alembic_roundtrip`` and excluded from the default run, same policy
+    as its siblings; it needs exactly one connection at a time, so this
+    sandbox's documented ``db_test`` memory ceiling does not apply.
+    """
+    _alembic("upgrade", "heads")
+    ctx = asyncio.run(_seed_migrated_clinic())
+
+    async def _run() -> tuple[UUID, UUID, Decimal, int]:
+        engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+        try:
+            maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+            payment_id, refund_id = uuid4(), uuid4()
+            async with maker() as db:
+                original = await post_payment_recorded(
+                    db,
+                    _payment_payload(
+                        ctx["clinic_id"], payment_id=payment_id, amount="200.000", method="cash"
+                    ),
+                )
+                await db.commit()
+                original_account_id, original_status = original.account_id, original.status
+            async with maker() as db:
+                legs = await post_payment_refunded(
+                    db,
+                    _refund_payload(
+                        ctx["clinic_id"],
+                        payment_id=payment_id,
+                        refund_id=refund_id,
+                        amount="50.000",
+                    ),
+                )
+                await db.commit()
+                assert original_status == "confirmed"
+                assert len(legs) == 1, f"expected exactly one tier-1 leg, got {len(legs)}"
+                leg_account_id, leg_amount = legs[0].account_id, legs[0].amount
+            async with maker() as db:
+                consumptions = (
+                    await db.execute(
+                        select(func.count())
+                        .select_from(FundConsumption)
+                        .where(FundConsumption.clinic_id == ctx["clinic_id"])
+                    )
+                ).scalar_one()
+            return original_account_id, leg_account_id, leg_amount, consumptions
+        finally:
+            await engine.dispose()
+
+    try:
+        original_account_id, leg_account_id, leg_amount, consumptions = asyncio.run(_run())
+        assert leg_account_id == original_account_id, (
+            "on the real migrated schema too, a cash refund must leave the cash "
+            "account the payment arrived in"
+        )
+        assert leg_amount == Decimal("50.000")
+        assert consumptions == 0, (
+            "a confirmed payment entry is not a consumable fund per "
+            "fn_check_fund_consumption_bounds() — no row may be written against it"
+        )
+    finally:
+        asyncio.run(_cleanup_migrated_clinic(ctx))

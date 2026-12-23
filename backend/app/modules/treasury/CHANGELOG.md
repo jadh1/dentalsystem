@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+- fix(financial architecture program, F6, Task 13 — money misattribution, found and fixed within
+  the same task): `post_payment_refunded`'s tier 1 matched only
+  `source_type='payment' AND status='pending'`, but `post_payment_recorded` posts `pending`
+  **only for `card`** — cash, insurance, upi, netbanking and other all post `confirmed`. For every
+  one of those methods tier 1 matched nothing, tier 2 matched nothing (they have no settlement
+  concept at all), and the refund fell through to tier 3: **a $50 cash refund was paid out of the
+  clinic's generic routing-default bank account, reducing the bank balance while the cash drawer
+  the money actually came from was left untouched.** Worked example, 200.000 cash payment + 50.000
+  refund — before: cash `200.000`, bank `-50.000`; after: cash `150.000`, bank `0.000`.
+
+  **Two-part fix; the second part is not optional.** (a) Tier 1's membership is now
+  `source_type='payment'` with **no status condition** (the `status='confirmed'` condition stays on
+  the `settlement` branch, where it is the only status that type ever has). (b) A `FundConsumption`
+  is now written only when the source is genuinely a consumable fund — new `_is_consumable_fund`,
+  mirroring `fn_check_fund_consumption_bounds()`'s own rule (`status='pending'` **or**
+  `source_type='settlement'`). Part (a) alone fixes the account but then attempts a consumption
+  against a confirmed entry, which the Task-6 trigger **refuses** — confirmed live against the real
+  migrated schema, not reasoned about: `fund_consumptions: source treasury entry … is not
+  consumable (status=confirmed, source_type=payment)`. That half-fix passes every `create_all` test
+  and turns every cash refund into a hard failure in production.
+
+  Writing no consumption row for a confirmed entry is also the semantically correct answer, not
+  merely the one the database allows: `fund_consumptions` tracks availability of money **not yet in
+  its final place**, and a confirmed cash payment's money is already in its final account — its
+  availability *is* that account's derived balance. The over-refund guarantee lives upstream, where
+  it belongs: `payments.refund_payment` enforces
+  `already_refunded + other_reserved + amount <= payment.amount` under a row lock on the payment.
+
+  **Card behaviour is unchanged** — a card payment's own entry is `pending` already, so tier 1
+  picks it up under either filter; every pre-existing card/settlement test passes untouched.
+
+  Tests: 3 new (`test_cash_refund_draws_from_the_same_cash_account_the_payment_posted_into`,
+  asserting the outflow's `account_id` equals the original entry's *and* the derived balances
+  `150.000`/`0`; `test_bank_routed_method_refund_draws_from_the_same_account_the_payment_posted_into`
+  — the `other` method, with the payment recorded into a non-default "Insurance Receipts" account so
+  tier 1 is genuinely distinguishable from tier 3, proving the fix generalizes rather than patching
+  the cash case; `test_a_confirmed_original_entry_funds_tier_one_without_a_fund_consumption_row`),
+  **plus the first `alembic_roundtrip`-marked test in this file** —
+  `test_cash_refund_posts_cleanly_against_the_real_migrated_schema_with_its_bounds_trigger`, which
+  runs the real cash-payment → cash-refund sequence through real sessions on a genuinely migrated
+  database. That test exists because the `create_all` blind spot is exactly what let the half-fix
+  look correct: it is the only one of the 16 that fails on part (b) being missing. Module
+  regression: 128 passed (unmarked) + 5 passed (`alembic_roundtrip`).
+
 - feat(financial architecture program, F6, Task 13): `post_payment_refunded(db, payload,
   explicit_funding=None)` (`treasury/posting.py`) — the refund-funding cascade, the counterpart to
   Task 12's `post_payment_recorded`. Payload-only (the real `PAYMENT_REFUNDED` event,

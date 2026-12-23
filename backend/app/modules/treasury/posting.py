@@ -153,12 +153,20 @@ async def post_payment_refunded(
 
     2. Otherwise the three-tier cascade, in this order:
 
-       * **Tier 1 — unsettled clearing.** The payment's own pending
-         entry (at most one; :func:`post_payment_recorded` creates
-         exactly one per payment). Funds
-         ``min(refund, entry.amount - Σ consumptions)`` and records a
-         **positive** ``FundConsumption`` against it — a refund drawing
-         on pending funds is a genuine consumption, not a restoration.
+       * **Tier 1 — the payment's own original entry**, whatever its
+         status (at most one; :func:`post_payment_recorded` creates
+         exactly one per payment). For a ``card`` payment that entry is
+         the unsettled *clearing* entry; for every other method it is the
+         already-``confirmed`` cash/bank entry — and matching it is what
+         makes a cash refund leave the **cash drawer the payment arrived
+         in** rather than the clinic's generic bank account (see
+         :func:`_lock_funding_sources` for the full correction note).
+         Funds ``min(refund, entry.amount - Σ consumptions)``. Records a
+         **positive** ``FundConsumption`` only when the entry is a
+         genuine, still-unsettled fund (:func:`_is_consumable_fund`) — a
+         refund drawing on pending funds is a real consumption, not a
+         restoration; a confirmed entry's money is already in its final
+         account and is not a consumable fund at all.
        * **Tier 2 — this payment's settled bank leg(s).** Every
          confirmed ``source_type='settlement'`` entry carrying this
          ``origin_payment_id``, **oldest settlement first** (FIFO by
@@ -286,14 +294,15 @@ async def post_payment_refunded(
                 idempotency_key=idempotency_key,
             )
         )
-        await _record_consumption(
-            db,
-            clinic_id=clinic_id,
-            source_entry_id=source.id,
-            refund_id=refund_id,
-            amount=take,
-            consumed_at=occurred_at,
-        )
+        if _is_consumable_fund(source):
+            await _record_consumption(
+                db,
+                clinic_id=clinic_id,
+                source_entry_id=source.id,
+                refund_id=refund_id,
+                amount=take,
+                consumed_at=occurred_at,
+            )
         unfunded -= take
 
     if unfunded > 0:
@@ -374,6 +383,33 @@ async def _validated_explicit_funding(
     return validated
 
 
+def _is_consumable_fund(entry: TreasuryEntry) -> bool:
+    """Whether a ``FundConsumption`` may be written against this entry.
+
+    Mirrors ``fn_check_fund_consumption_bounds()``'s own "valid direction"
+    rule exactly (``tre_0008``, Task 6, read from the migration's SQL):
+    ``IF v_source_status <> 'pending' AND v_source_type IS DISTINCT FROM
+    'settlement' THEN RAISE EXCEPTION``. Writing a row the trigger would
+    refuse is not a recoverable condition — it aborts the whole refund —
+    so this check exists to never attempt one.
+
+    The rule is also the semantically right one, not merely the one the
+    database happens to enforce. ``fund_consumptions`` tracks the
+    availability of money that is **not yet in its final place**: pending
+    clearing funds a settlement may still claim, and settlement bank legs
+    a refund may still draw against. A *confirmed* payment entry (cash,
+    insurance, upi, netbanking, other) is money already sitting in its
+    final account — its availability simply *is* that account's derived
+    balance, and tracking it a second time here would be exactly the
+    drift-prone duplicate the fund ledger exists to avoid. The guarantee
+    that a payment can never be over-refunded lives upstream, where it
+    belongs: ``payments.refund_payment`` enforces ``already_refunded +
+    other_reserved + amount <= payment.amount`` under a row lock on the
+    payment itself.
+    """
+    return entry.status == "pending" or entry.source_type == "settlement"
+
+
 async def _lock_funding_sources(
     db: AsyncSession, clinic_id: UUID, payment_id: UUID
 ) -> list[TreasuryEntry]:
@@ -384,6 +420,34 @@ async def _lock_funding_sources(
     exactly the ``ORDER BY id`` sequence — the property that keeps a
     concurrent refund/settlement touching the same lineage from taking
     them in the opposite order and deadlocking.
+
+    **Tier 1 is the payment's own original entry whatever its ``status``
+    — pending *or* confirmed.** This is a correction to this task's
+    original specification, which filtered tier 1 on ``status='pending'``
+    alone. ``post_payment_recorded`` only posts ``pending`` for ``card``;
+    every other method (cash, insurance, upi, netbanking, other) posts
+    ``confirmed``. Under the old filter those payments matched nothing in
+    tier 1, nothing in tier 2 (they have no settlement concept at all),
+    and fell through to tier 3 — paying a cash refund out of the clinic's
+    generic routing-default *bank* account while the cash drawer it
+    actually came from was left untouched. Real money misattribution.
+    With the status condition dropped, tier 1 matches the confirmed entry
+    too and the refund leaves the same account the payment arrived in,
+    with tiers 2/3 correctly never reached.
+
+    The "unsettled-first" ordering this cascade is named for still holds
+    where it means anything: only a ``card`` payment can have a tier-2
+    fallback, and its own original entry is ``pending`` already, so it is
+    picked up by tier 1 under either filter — card behaviour is
+    unchanged by this correction.
+
+    ``status='confirmed'`` stays on the ``settlement`` branch, where it is
+    the only status that type ever has anyway (a settlement's bank leg is
+    settled money from the moment it exists — see ``tre_0008``).
+
+    Whether a matched entry also gets a ``FundConsumption`` row is a
+    separate question, answered by :func:`_is_consumable_fund` — a
+    confirmed payment entry is **not** a consumable fund.
 
     ``kind`` is deliberately not part of the filter: which ``kind`` a
     settlement's bank leg carries is Task 15's decision, and tier-2
@@ -396,10 +460,7 @@ async def _lock_funding_sources(
             TreasuryEntry.clinic_id == clinic_id,
             TreasuryEntry.origin_payment_id == payment_id,
             or_(
-                and_(
-                    TreasuryEntry.source_type == "payment",
-                    TreasuryEntry.status == "pending",
-                ),
+                TreasuryEntry.source_type == "payment",
                 and_(
                     TreasuryEntry.source_type == "settlement",
                     TreasuryEntry.status == "confirmed",
