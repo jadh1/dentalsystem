@@ -13,6 +13,28 @@
   (previously failing every run, not intermittently — confirmed by reproducing with the old
   shape before fixing).
 
+  **Design-prevention follow-up, 2026-12-23 (CI repair #203/#204/#384):** re-confirmed this
+  was a stale test mock, not a production regression — the backend side already has a
+  contract-level test pinning the exact JSON shape (`backend/tests/modules/treasury/
+  test_treasury.py`'s pagination tests assert `page["entries"]`/`page["has_more"]` against the
+  real HTTP response). Added a type-only pin on the frontend side too:
+  `statementResult()` is now annotated against `Awaited<ReturnType<ReturnType<typeof
+  useTreasury>['statement']>>` (a type-only import, zero runtime coupling to the stubbed
+  composable), so a future shape drift is a compile error at this one helper instead of a
+  silently-wrong mock. Verified both directions: reverting to the pre-#197 bare-array shape
+  produces `TS2741: Property 'hasMore' is missing` at this exact line (via a scoped `vue-tsc`
+  run whose `include` covers this test file), and the current shape compiles clean. **Known
+  limitation, surfaced rather than hidden**: neither actual CI typecheck mechanism covers this
+  file today — `nuxt typecheck`'s generated tsconfig only includes `tests/nuxt/**/*`, not this
+  file's own `tests/treasury/**/*`, and `vitest.config.ts` has no `typecheck` block, so plain
+  `vitest run` (what `npm run test`/CI's `frontend-test` job actually runs) never type-checks
+  any `.test.ts` file. Confirmed empirically, not assumed — both mechanisms were tried directly
+  against a deliberately-broken version of this file and neither caught it. The pin still
+  helps any contributor running a local `vue-tsc`/editor check, but closing the CI gap itself
+  is a repo-wide question (every `.test.ts` file, not just this one) — tracked under the
+  engineering-enforcement investigation, not fixed here to avoid scope creep into unrelated
+  test files.
+
 - fix(CI repair, #203/#204/#384): `pages/treasury/index.vue`'s two `refresh()`-after-write
   catch blocks declared `catch (e: unknown)` with the body never referencing `e` — a real
   `@typescript-eslint/no-unused-vars` error blocking `frontend-lint` in CI. Switched to the

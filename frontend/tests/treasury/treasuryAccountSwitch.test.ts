@@ -6,6 +6,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // in tests/payments/refundConfirmModal.test.ts — not the `#module-layers`
 // alias, which only resolves plain .ts utilities for vitest.
 import TreasuryIndexPage from '../../module_layers/treasury/frontend/pages/treasury/index.vue'
+// Type-only — erased at build time, so this adds no runtime coupling to
+// the stubbed composable below. Pins `statementResult`'s return shape to
+// the real `statement()` signature so a future drift is at least a
+// visible type error to anyone running a scoped `vue-tsc`/editor check
+// against this file. **Not currently CI-enforced**: confirmed directly
+// that neither existing typecheck mechanism actually covers this file —
+// `.nuxt/tsconfig.json`'s `include` only picks up `tests/nuxt/**/*`, not
+// this file's own `tests/treasury/**/*`, and `vitest.config.ts` has no
+// `typecheck` block, so plain `vitest run` (what `npm run test`/CI's
+// `frontend-test` job actually runs) never type-checks any `.test.ts`
+// file at all. Verified empirically: deliberately breaking this file's
+// types produced zero errors from either `nuxt typecheck` or a direct
+// `vue-tsc --noEmit -p .` run. That gap is real and repo-wide — tracked
+// separately (CI repair #203/#204/#384's engineering-enforcement item),
+// not papered over here with a false claim of enforcement.
+import type { useTreasury } from '../../module_layers/treasury/frontend/composables/useTreasury'
+
+type StatementResult = Awaited<ReturnType<ReturnType<typeof useTreasury>['statement']>>
 
 interface Account {
   id: string
@@ -28,7 +46,7 @@ function entry(id: string, memo: string) {
 // not a bare array — statementMock must match that shape, or the page's
 // own `result.entries` destructure silently reads the mock array's own
 // built-in `.entries` iterator method instead of any real data.
-function statementResult(entries: ReturnType<typeof entry>[], hasMore = false) {
+function statementResult(entries: ReturnType<typeof entry>[], hasMore = false): StatementResult {
   return { entries, hasMore }
 }
 
