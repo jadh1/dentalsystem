@@ -50,7 +50,8 @@ silently been defeated by exactly that hardcoding) when `currency` is set;
 when `currency` is `None` (an account predating currency reconciliation) the
 value is left unquantized, since there is no correct precision to assume.
 `treasury_entries` (append-only signed legs:
-transfer_out/transfer_in/correction_in/correction_out/opening; `amount` is
+transfer_out/transfer_in/correction_in/correction_out/opening/payment_in (the last added
+`tre_0010`, F6 Task 12 — see "Payment posting" below); `amount` is
 also `Numeric(13, 3)` as of `tre_0006`). Balances are always derived
 (opening + signed entries), never stored.
 
@@ -285,9 +286,57 @@ that interface, and the inline code carries an explicit comment flagging it for 
 once that service exists. Every other `kind` is unaffected — existing deactivation behavior
 (always allowed) is unchanged.
 
+## Payment posting (`posting.py`, financial architecture program F6, Task 12)
+
+The first payment-posting service code in the F6 program. `post_payment_recorded(db, payload)
+-> TreasuryEntry` is a plain, payload-only, directly-testable function — this task's own tests
+call it directly with a hand-built payload dict shaped exactly like the real `PAYMENT_RECORDED`
+event (`payments/workflow.py:336-346`: every value is a string, even `amount`, parsed here via
+`Decimal(payload["amount"])`). Wiring it to the real `payment.recorded` event-bus subscription is
+a later task (14), not this one — `posting.py` never imports `app.core.events` or subscribes to
+anything itself.
+
+Routes `payload["method"]` through `routing.METHOD_TO_KIND` → `routing.resolve_account` to find
+the destination account (an unmapped method raises `KeyError`, a genuine routing failure raises
+`ValueError` — both propagate uncaught, never swallowed). Posts `status="pending"` for `card`
+(the pending-settlement `card_clearing`-kind account), `"confirmed"` for every other method.
+Tags the entry `source_type="payment"`, `source_id=payment_id`, `origin_payment_id=payment_id`
+(the first entry in its own lineage — see the "Data model" section above for what later
+settlement/refund/reversal tasks do with this field). `at` is parsed from the payload's
+`occurred_at` (the real processing timestamp, not `payment_date`, which is a bare `date` with no
+time component and can't round-trip through `datetime.fromisoformat`). `group_id` is a fresh
+`uuid4()` — same convention as `TreasuryService.correct`'s solo entries, since a payment posting
+has no second leg to share a group with.
+
+Idempotent via `idempotency_key=f"payment:{payment_id}"` against the real, pre-existing
+`uq_treasury_entries_clinic_idempotency` partial unique index — follows this codebase's
+established optimistic insert-or-recover pattern exactly (root `CLAUDE.md`): `db.add()` happens
+**inside** `begin_nested()`, never before it; on `IntegrityError`, the handler never calls a
+plain `db.rollback()` (`begin_nested()`'s own `__aexit__` already leaves the session usable) —
+it re-reads by the same key and compares `clinic_id`/`account_id`/`amount`: a match returns the
+existing row (an idempotent replay, not a second row); a mismatch raises
+`TreasuryIdempotencyConflictError` (409), never a silent return of stale data.
+
+**Found and fixed as part of this task, not a separate follow-up**: `ck_treasury_entries_kind`
+only allowed `transfer_out`/`transfer_in`/`correction_in`/`correction_out`/`opening` before this
+task — none of which correctly describes a payment inflow. New migration `tre_0010` widens the
+CHECK to add `payment_in` (fits the existing `String(16)` column with no width change). A future
+payment-side outflow (e.g. a refund posting, Task 13) will need its own symmetric `payment_out`
+kind — deliberately not added here, since nothing in this task's scope writes one.
+
+Tests: `tests/modules/treasury/test_posting.py` (5 tests — cash→confirmed, card→pending, a
+sequential double-call proving the real unique constraint protects a duplicate delivery (not a
+pre-check SELECT — this implementation has none), a mismatched-amount replay raising the
+conflict error, and the one real reachable `resolve_account` failure mode since Task 9's
+auto-create-default design means a brand-new currency is never literally "unresolvable"); plus
+2 migration tests in `test_migrations.py` for the widened CHECK.
+
 ## Dependencies
 
-None (core only). Payment/expense auto-posting explicitly Later.
+None (core only). Payment/expense auto-posting is in progress, payload-only, as part of the F6
+program (see "Payment posting" above) — `post_payment_recorded` exists and is directly tested,
+but nothing yet calls it from the real event bus (that's Task 14); `treasury` still imports
+nothing from `payments`/`expenses`.
 
 ## Permissions
 
@@ -308,6 +357,12 @@ None (core only). Payment/expense auto-posting explicitly Later.
   substantial feature, not a bug fix, and stays gated behind that program's own F6 phase. Closed
   the user-facing half only: `pages/treasury/index.vue` now shows an explicit `balanceScopeNote`
   caption under the accounts list so staff don't mistake this balance for complete cash on hand.
+  **Update, F6 Task 12**: the payload-only posting function itself now exists
+  (`post_payment_recorded`, see "Payment posting" above) and is directly unit-tested, but it is
+  not yet reachable from any real payment — the event-bus subscription that actually calls it
+  (Task 14) hasn't landed, so a real `record_payment` call still does not touch treasury at all
+  as of this entry. The `balanceScopeNote` caption above therefore still accurately describes
+  the live UI.
 - Overdraft guard (negative balances show a red warning in v1, never block).
 - Multi-currency accounts.
 - Recurring transfers.

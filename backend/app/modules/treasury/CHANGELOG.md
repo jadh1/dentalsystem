@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 12): `TreasuryPostingService.post_payment_recorded`
+  (`treasury/posting.py`) — the first payment-posting service code in the F6 program. A plain,
+  payload-only, directly-testable function (`post_payment_recorded(db, payload) -> TreasuryEntry`);
+  wiring it to the real `payment.recorded` event-bus subscription is a later task (14), not this
+  one. Routes the payload's `method` through `routing.METHOD_TO_KIND` → `resolve_account` to find
+  the destination account, posts `status="pending"` for `card` (pending-settlement,
+  `card_clearing`-kind account) and `"confirmed"` for every other method, tags the entry
+  `source_type="payment"`/`source_id`/`origin_payment_id=payment_id`. Idempotent via
+  `idempotency_key=f"payment:{payment_id}"` against the real, pre-existing
+  `uq_treasury_entries_clinic_idempotency` partial unique index — `db.add()` happens **inside**
+  `begin_nested()`, never before it, and a conflict re-reads and compares content: a matching
+  replay returns the existing row, a mismatched one raises `TreasuryIdempotencyConflictError`
+  (409), never a silent return of stale/wrong data. Raise-not-swallow: nothing in this function
+  catches any exception except that one deliberate idempotent-replay case — an unmapped payment
+  method (`KeyError`) or a genuine `resolve_account` routing failure (`ValueError`) propagates
+  uncaught, aborting the whole caller transaction (ADR 0019).
+
+  **Found and fixed as part of this task, not a separate follow-up**: `TreasuryEntry.kind`'s
+  CHECK constraint (`ck_treasury_entries_kind`) only allowed `transfer_out`/`transfer_in`/
+  `correction_in`/`correction_out`/`opening` before this task — none of which correctly
+  describes a payment inflow (mislabeling a payment as a manual `correction_in` or as an
+  `opening` balance would corrupt the ledger's own audit trail). New migration `tre_0010` widens
+  the CHECK to add `payment_in`, following the existing `{noun}_{direction}` naming convention
+  (`transfer_in`/`correction_in`). No column-width change needed (`kind` was already
+  `String(16)`). `TreasuryService._SIGN` gained an explicit, self-documenting `"payment_in": 1`
+  entry — purely for readability; `balances()`'s own `case()` already defaults every kind absent
+  from that dict's negative keys to a positive sign, so behavior is unchanged. A future
+  payment-side outflow (e.g. a refund posting, F6 Task 13) will need its own symmetric
+  `payment_out` kind — deliberately **not** added here, since nothing in this task's scope
+  writes one yet.
+
+  Tests (`tests/modules/treasury/test_posting.py`, 5 new): `test_cash_payment_posts_one_
+  confirmed_entry`, `test_card_payment_posts_one_pending_entry`, `test_duplicate_delivery_
+  posts_once_via_the_real_unique_constraint_inside_begin_nested` (calls the function twice with
+  an identical payload — chosen over a two-connection concurrency test because the
+  implementation has no pre-check SELECT at all, so the second call's flush genuinely collides
+  with the first's inside the same transaction, exercising the real `IntegrityError` branch, not
+  a short-circuiting guard), `test_same_payment_id_different_amount_raises_conflict_not_silent_
+  success`, `test_unresolvable_currency_raises_and_is_not_swallowed` (constructs the one real
+  reachable `resolve_account` failure mode — multiple eligible accounts with none flagged
+  default — since Task 9's auto-create-default design means a brand-new currency is never
+  literally "unresolvable"; see the test's own docstring for the full reasoning). Plus 2 new
+  migration tests (`tests/modules/treasury/test_migrations.py`) asserting the widened CHECK
+  accepts `payment_in` and still rejects a bogus value. Full `tests/modules/treasury/` regression:
+  111 passed (unmarked) + 4 passed (`alembic_roundtrip`-marked, including the real uninstall
+  round-trip that walks `tre_0010` up and back down), zero regressions.
+
 - fix(financial architecture program, F6, third and final layer of the KWD/BHD/OMR precision
   fix, after `tre_0006`'s DB widening and the `5b7cec37`/`8017700f` service-layer quantize
   fixes below): `AccountCreate.opening_balance`, `TransferRequest.amount`, and

@@ -56,6 +56,11 @@ _SIGN = {
     "correction_in": Decimal("1"),
     "correction_out": Decimal("-1"),
     "opening": Decimal("1"),
+    # tre_0010, F6 Task 12: a payment-recorded posting (posting.py).
+    # Listed explicitly for readability only — balances()'s own case()
+    # already defaults any kind absent from this dict's *negative* keys
+    # to a positive sign, so this entry doesn't change behavior.
+    "payment_in": Decimal("1"),
 }
 
 

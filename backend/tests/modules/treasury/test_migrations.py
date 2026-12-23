@@ -1005,3 +1005,62 @@ async def test_cross_currency_transfer_fields_default_to_none(
     assert reloaded.fx_rate is None
     assert reloaded.counter_amount is None
     assert reloaded.counter_currency is None
+
+
+# --- tre_0010: widen ck_treasury_entries_kind to add 'payment_in' ----------
+
+
+@pytest.mark.asyncio
+async def test_payment_in_kind_is_accepted_by_the_widened_check_constraint(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Found while implementing F6 Task 12's ``post_payment_recorded``
+    (``treasury/posting.py``): ``ck_treasury_entries_kind`` only allowed
+    the five pre-existing values before ``tre_0010`` — inserting a
+    payment-posting entry with any of them would have been semantically
+    wrong (a payment is not a manual correction or an opening balance).
+    This asserts the new value round-trips through the real CHECK
+    constraint, independent of ``posting.py``'s own test coverage."""
+    account = await _make_account(db_session, test_clinic)
+    entry = TreasuryEntry(
+        clinic_id=test_clinic.id,
+        account_id=account.id,
+        group_id=uuid4(),
+        kind="payment_in",
+        amount=Decimal("25.000"),
+        at=datetime.now(UTC),
+        status="confirmed",
+        source_type="payment",
+        source_id=uuid4(),
+    )
+    db_session.add(entry)
+    await db_session.commit()
+    entry_id = entry.id
+    db_session.expire_all()
+
+    reloaded = await _reload_entry(db_session, entry_id)
+    assert reloaded.kind == "payment_in"
+
+
+@pytest.mark.asyncio
+async def test_bogus_kind_is_still_rejected_after_the_tre_0010_widening(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Companion to the acceptance test above — widening the CHECK to add
+    one real value must not have accidentally loosened it into accepting
+    anything. Deliberately independent of the pre-existing
+    ``test_invalid_kind_is_rejected_by_check_constraint`` (same fixture
+    shape, re-asserted here so this migration's own test block stands on
+    its own)."""
+    account = await _make_account(db_session, test_clinic)
+    entry = TreasuryEntry(
+        clinic_id=test_clinic.id,
+        account_id=account.id,
+        group_id=uuid4(),
+        kind="not_a_real_kind",
+        amount=Decimal("10.000"),
+        at=datetime.now(UTC),
+    )
+    db_session.add(entry)
+    with pytest.raises(IntegrityError):
+        await db_session.commit()
