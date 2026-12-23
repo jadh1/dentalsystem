@@ -119,7 +119,19 @@ order — **read these before writing any code that inserts a `FundConsumption`*
    against the same source, which would otherwise both pass a stale availability check and
    jointly over-consume. `FOR NO KEY UPDATE`, not `FOR UPDATE`: the weakest lock that still
    conflicts with itself, and the only one that does not conflict with the `FOR KEY SHARE` lock
-   the `source_entry_id` foreign key itself takes on that same parent row.)
+   the `source_entry_id` foreign key itself takes on that same parent row.) **The serialization
+   claim in this bullet is proven by a real two-connection test, not by this prose** —
+   `tests/modules/treasury/test_fund_consumption_concurrency.py` (`alembic_roundtrip`-marked,
+   so it runs against the real migrated schema where the trigger actually exists). It asserts
+   three independent things: exactly one of two jointly-impossible concurrent consumptions
+   commits, the *persisted* ledger total re-read on a fresh connection, and that the loser
+   genuinely **blocked** for roughly the winner's hold time rather than failing instantly. It
+   was verified to fail without the lock by removing the clause from the live function and
+   re-running: both consumptions then committed (120.000 against a 100.000 source entry) with
+   the loser resolving in ~11ms. A companion case (60.000 + 40.000 against 100.000, both
+   accepted, ledger exactly 100.000) proves the lock does not *over*-reject. If you change this
+   locking at all, re-run that file and re-do the clause-removal check — the arithmetic in rule
+   4 alone does **not** hold under concurrency.
 2. **Clinic isolation** — `NEW.clinic_id` must equal the source entry's own `clinic_id`. Tenant
    isolation at the database itself, not only in whatever service inserts the row.
 3. **Valid direction** — the source entry must satisfy `status = 'pending'` **OR**

@@ -62,8 +62,9 @@
   both passing a stale availability check and jointly over-consuming (`FOR NO KEY UPDATE` rather
   than `FOR UPDATE`: the weakest lock that still conflicts with itself, and the only one that
   does not conflict with the `FOR KEY SHARE` lock the `source_entry_id` foreign key itself takes
-  on that same parent row). `CREATE OR REPLACE FUNCTION`, never a bare `CREATE` — precedent and
-  full reasoning in core migration `0025`.
+  on that same parent row). **That serialization is proven, not asserted** — see the
+  concurrency-test entry below. `CREATE OR REPLACE FUNCTION`, never a bare `CREATE` — precedent
+  and full reasoning in core migration `0025`.
 
   Tests: 14 new cases in `tests/modules/treasury/test_migrations.py` (both CHECK constraints
   rejecting and *not* over-rejecting at the real `Numeric(13, 3)` boundary, reversal-key
@@ -87,6 +88,39 @@
   against the real migrated dev database that `pg_proc`/`pg_trigger` actually carry the function
   and trigger and that a live over-consumption attempt is refused with the expected message
   (probe run inside an explicit `ROLLBACK`; nothing persisted).
+
+- test(financial architecture program, F6): new
+  `tests/modules/treasury/test_fund_consumption_concurrency.py` (3 tests, `alembic_roundtrip`-
+  marked) — the real two-connection proof that `fn_check_fund_consumption_bounds()`'s
+  `FOR NO KEY UPDATE` actually serializes concurrent consumptions, rather than that claim living
+  only as prose in `tre_0008`'s docstring and this module's CLAUDE.md (review finding on the
+  original `tre_0008` commit: this repo's standing convention — root `CLAUDE.md`'s
+  `begin_nested()` section, `test_organization_currency_concurrency.py`,
+  `uq_treatment_reversal_treatment`'s race test — is that a concurrency-correctness claim gets a
+  real two-connection test). Two genuinely independent asyncpg connections each try to consume
+  60.000 from the same 100.000 `pending` source entry while the first is still uncommitted;
+  60 + 60 = 120 > 100 makes them jointly impossible, so exactly one must win. Asserts three
+  independent things, because the outcome alone is weaker evidence than it looks (a lockless
+  trigger could still produce one rejection if the two happened to be scheduled far enough
+  apart): the outcome, the **persisted** total re-read on a fresh connection (60.000, never
+  120.000), and the *timing* — the loser must have blocked for roughly the winner's hold duration,
+  which is only possible if it genuinely waited on the row lock. A companion case
+  (60.000 + 40.000 against the same 100.000 entry → both accepted, ledger exactly 100.000) proves
+  the lock does not *over*-reject, which the first test alone would not catch. Plus a cheap
+  function/trigger-existence check first, mirroring
+  `test_organization_currency_lock_triggers_exist`, so a race failure can't be misread as "the
+  trigger was never created."
+
+  **Verified to actually fail without the lock**, not just to pass with it: the clause was
+  removed from the live function mid-run and the race re-run — **both** consumptions committed
+  (120.000 consumed against a 100.000 entry, no error anywhere) with the loser resolving ~11ms
+  after starting, i.e. never blocking at all. One wrong turn worth recording: the first attempt
+  at this check mutated the function on the *dev* database and saw the test still pass — the
+  conftest redirects `settings.DATABASE_URL` to a per-process scratch database on `db_test`
+  (`dental_clinic_test_s…`), so the mutation never touched the database under test. The dev
+  database's function was restored afterwards (confirmed by re-reading `pg_proc.prosrc`).
+  `tre_0008`'s docstring, its inline SQL comment, and the CLAUDE.md rule now all name this test
+  instead of asserting the behaviour as self-evident.
 
 - feat(financial architecture program, F6), migration `tre_0007`: `TreasuryAccount` gains
   `currency` (ISO 4217, nullable — existing rows predate this column; backfilling a real value

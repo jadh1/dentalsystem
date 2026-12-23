@@ -75,6 +75,16 @@ jointly over-consuming. ``FOR NO KEY UPDATE`` rather than ``FOR
 UPDATE``: it is the weakest lock that still conflicts with itself (which
 is all this needs) and does not conflict with the ``FOR KEY SHARE`` lock
 the ``source_entry_id`` foreign key itself takes on the parent row.
+**Proven, not merely reasoned about**:
+``tests/modules/treasury/test_fund_consumption_concurrency.py`` drives two
+genuinely independent connections against one source entry. With the
+lock, exactly one of two jointly-impossible consumptions commits and the
+loser blocks on the row lock before being refused; with the clause
+removed (verified by actually removing it from the live function and
+re-running), **both commit** — 120.000 consumed against a 100.000 source
+entry, the loser resolving in ~11ms having never waited. Do not drop the
+clause on the assumption that the ``remaining`` arithmetic alone is
+sufficient; it is not.
 
 ``CREATE OR REPLACE FUNCTION``, never a bare ``CREATE`` — this suite's
 test harness resets schemas by dropping tables and re-stamping
@@ -123,7 +133,10 @@ BEGIN
     -- same source entry (otherwise two could both read a stale
     -- availability and jointly over-consume), without conflicting with
     -- the FOR KEY SHARE lock the source_entry_id foreign key itself takes
-    -- on this same parent row.
+    -- on this same parent row. Do NOT remove this clause: with it removed
+    -- from the live function, two concurrent 60.000 consumptions against
+    -- a 100.000 entry BOTH commit (measured). The test that proves it is
+    -- tests/modules/treasury/test_fund_consumption_concurrency.py.
     SELECT clinic_id, amount, status, source_type
       INTO v_source_clinic_id, v_source_amount, v_source_status, v_source_type
       FROM treasury_entries
