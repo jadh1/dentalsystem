@@ -73,8 +73,12 @@ async function load() {
 watch(localeFilter, load)
 onMounted(load)
 
+// `templates` is `readonly(...)`-wrapped (useEmailTemplates.ts), so its
+// elements are deeply readonly; the handlers below assign a row straight
+// into a plain `ref<EmailTemplate | null>`, which needs the mutable
+// shape back — the usual cast for unwrapping a Vue `readonly()` source.
 const sorted = computed(() =>
-  [...templates.value].sort((a, b) => a.template_key.localeCompare(b.template_key))
+  ([...templates.value] as EmailTemplate[]).sort((a, b) => a.template_key.localeCompare(b.template_key))
 )
 
 function formatDate(iso: string): string {

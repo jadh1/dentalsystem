@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- fix(CI repair, #203/#204/#384): `EmailTemplatesPage.vue`'s `sorted` computed spread
+  `templates.value` (a `readonly(...)`-wrapped `Ref<EmailTemplate[]>`), so every row handed to
+  `openEdit`/`openDuplicate`/`doPublish`/etc. was deeply readonly — `frontend-typecheck` failed
+  with 9 `TS2345` errors assigning a readonly row into a plain `ref<EmailTemplate | null>`. Cast
+  once at the `sorted` computed (`as EmailTemplate[]`), the standard pattern for unwrapping a
+  Vue `readonly()` source back to its mutable shape, rather than loosening every handler's
+  parameter type individually.
+
 - test(GitHub #47, DF-46 · B34-T): the six B34 event handlers' tests stopped at a mocked
   `NotificationGateway.enqueue` — pinning the enqueue-call shape but never proving a row
   actually persisted or that a channel ever attempted delivery. New
