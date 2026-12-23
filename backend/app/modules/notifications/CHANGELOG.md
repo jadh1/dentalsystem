@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- test(GitHub #47, DF-46 · B34-T): the six B34 event handlers' tests stopped at a mocked
+  `NotificationGateway.enqueue` — pinning the enqueue-call shape but never proving a row
+  actually persisted or that a channel ever attempted delivery. New
+  `tests/modules/notifications/test_b34_handler_delivery.py` closes both gaps for all six
+  (`prescription_issued`, `credit_note_issued`, `payment_recorded`,
+  `treatment_plan_treatment_completed`, `staff_task_created`, `lab_order_status_changed`):
+  each test exercises the real `enqueue` (no monkeypatch) and asserts the real
+  `CommunicationMessage` row's channel/recipient/context content, then registers a
+  `_TrackingEmailAdapter` (same shape as `test_dispatch_revalidation.py`'s
+  `_TrackingWhatsApp`) and drives the real `NotificationGateway.dispatch_outbox`, asserting
+  the adapter was actually invoked with the right `OutboundMessage` and the row transitioned
+  to `sent` — proving a channel was asked to deliver, not just that an outbox row exists. Two
+  of the six (`payment_recorded`, `treatment_plan_treatment_completed`) already had real
+  persistence coverage as a side effect of other tickets (#29/DF-28,
+  `test_e4_handler_dedup.py`'s E4 sweep); the other four had none until now. The pre-existing
+  mocked tests in `test_b34_handlers.py` are kept — they're the fast unit-level pin on exact
+  enqueue-call shape, a different, complementary layer, not redundant with this one. Full
+  module regression after adding: 214/214 passed.
+
 - fix(GitHub #382): two related defects in the budget-send path, both from the same root
   cause — `on_budget_sent` ignored `NotificationGateway.enqueue`'s return value entirely, so
   a skip (consent block, no viable channel, a rate limit) or a missing-contact case looked
