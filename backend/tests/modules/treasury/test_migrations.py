@@ -929,3 +929,79 @@ async def test_invalid_consumer_type_is_rejected_by_check_constraint(
     )
     with pytest.raises(IntegrityError):
         await db_session.commit()
+
+
+# --- tre_0009: cross-currency transfer fields (fx_rate/counter_amount/counter_currency) ---
+
+
+@pytest.mark.asyncio
+async def test_cross_currency_transfer_fields_round_trip_on_both_legs(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A cross-currency transfer's two legs (``transfer_out`` on the USD
+    account, ``transfer_in`` on the LBP account) each record the *other*
+    currency's own rate/amount on themselves. ``fx_rate`` is asserted at a
+    genuine 6-decimal value (``89.750000``) to prove the real
+    ``Numeric(18, 6)`` width, not just that the column exists and accepts a
+    round number; ``counter_amount`` is the other leg's own money amount at
+    this table's existing ``Numeric(13, 3)`` precision; ``counter_currency``
+    is a bare ISO 4217 code."""
+    account_usd = await _make_account(db_session, test_clinic)
+    account_lbp = await _make_account(db_session, test_clinic)
+    group_id = uuid4()
+
+    leg_out = TreasuryEntry(
+        clinic_id=test_clinic.id,
+        account_id=account_usd.id,
+        group_id=group_id,
+        kind="transfer_out",
+        amount=Decimal("100.000"),
+        at=datetime.now(UTC),
+        fx_rate=Decimal("89.750000"),
+        counter_amount=Decimal("8975.000"),
+        counter_currency="LBP",
+    )
+    leg_in = TreasuryEntry(
+        clinic_id=test_clinic.id,
+        account_id=account_lbp.id,
+        group_id=group_id,
+        kind="transfer_in",
+        amount=Decimal("8975.000"),
+        at=datetime.now(UTC),
+        fx_rate=Decimal("89.750000"),
+        counter_amount=Decimal("100.000"),
+        counter_currency="USD",
+    )
+    db_session.add_all([leg_out, leg_in])
+    await db_session.commit()
+    leg_out_id, leg_in_id = leg_out.id, leg_in.id
+    db_session.expire_all()
+
+    reloaded_out = await _reload_entry(db_session, leg_out_id)
+    reloaded_in = await _reload_entry(db_session, leg_in_id)
+
+    assert reloaded_out.fx_rate == Decimal("89.750000")
+    assert reloaded_out.counter_amount == Decimal("8975.000")
+    assert reloaded_out.counter_currency == "LBP"
+
+    assert reloaded_in.fx_rate == Decimal("89.750000")
+    assert reloaded_in.counter_amount == Decimal("100.000")
+    assert reloaded_in.counter_currency == "USD"
+
+
+@pytest.mark.asyncio
+async def test_cross_currency_transfer_fields_default_to_none(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """An ordinary same-currency entry — every pre-``tre_0009`` insert path,
+    which never mentions these columns — must read back ``NULL`` on all
+    three, not some non-nullable default."""
+    entry = await _make_entry(db_session, test_clinic, amount="50.000", source_type=None)
+    await db_session.commit()
+    entry_id = entry.id
+    db_session.expire_all()
+
+    reloaded = await _reload_entry(db_session, entry_id)
+    assert reloaded.fx_rate is None
+    assert reloaded.counter_amount is None
+    assert reloaded.counter_currency is None

@@ -155,6 +155,20 @@ class TreasuryEntry(Base, TimestampMixin):
     # lookup can find every fund ever connected to a payment with one
     # indexed query instead of a recursive lineage walk.
     origin_payment_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
+    # tre_0009, F6: a cross-currency transfer's two legs each record the
+    # *other* currency's own rate/amount on themselves — the same-currency
+    # majority of entries never touch these three. fx_rate is Numeric(18, 6),
+    # the exchange-rate precision this program already established
+    # (organization_exchange_rate_history.rate, Payment.fx_rate_applied) —
+    # not Numeric(13, 3), which is this table's own MONEY-amount precision,
+    # not a rate's. counter_amount is Numeric(13, 3) because it IS a money
+    # amount: the other currency's amount on this same leg. No DB-level
+    # cross-field validation here (e.g. amount * fx_rate == counter_amount)
+    # — that belongs to the later task that actually writes cross-currency
+    # transfers, not this schema-only migration.
+    fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 6), default=None)
+    counter_amount: Mapped[Decimal | None] = mapped_column(Numeric(13, 3), default=None)
+    counter_currency: Mapped[str | None] = mapped_column(String(3), default=None)
 
     __table_args__ = (
         CheckConstraint(

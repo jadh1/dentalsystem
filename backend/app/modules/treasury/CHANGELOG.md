@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6), migration `tre_0009`: `TreasuryEntry` gains three
+  nullable columns so a cross-currency transfer's two legs (`transfer_out`/`transfer_in`) can
+  each record the *other* currency's own rate/amount on themselves — `fx_rate` (`Numeric(18, 6)`,
+  the same exchange-rate precision already established in this program for
+  `organization_exchange_rate_history.rate`/`Payment.fx_rate_applied`, **not** `Numeric(13, 3)` —
+  that's this table's own money-amount precision, not a rate's), `counter_amount`
+  (`Numeric(13, 3)`, matching `amount` exactly — it IS a money amount, just the other currency's
+  amount on this same leg), `counter_currency` (`String(3)`, bare ISO 4217). No CHECK constraint
+  and no index — not queried by, only displayed alongside, the entry they're on; any cross-field
+  arithmetic validation (`amount * fx_rate = counter_amount`) belongs to the later task that
+  actually writes cross-currency transfers, not this schema-only migration. Mirrors the
+  `tre_0006`/CUR-04 precedent (plain nullable columns, no backfill, no row rewritten). Tests:
+  `tests/modules/treasury/test_migrations.py` — both legs of a transfer pair round-trip a real
+  6-decimal `fx_rate` (`89.750000`, proving the actual `Numeric(18, 6)` width rather than just
+  the column's existence) plus `counter_amount`/`counter_currency`, and an ordinary same-currency
+  entry (every pre-`tre_0009` insert path) reads back `NULL` on all three. Full module
+  regression: 64/64 passed (60 unit + 4 `alembic_roundtrip`-marked), zero regressions.
+
 - feat(financial architecture program, F6), migration `tre_0008`: two new tables —
   `card_settlements` and the general `fund_consumptions` ledger — plus the BEFORE INSERT trigger
   `fn_check_fund_consumption_bounds()` that enforces the ledger's core financial invariants in

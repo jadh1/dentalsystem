@@ -148,6 +148,17 @@ order — **read these before writing any code that inserts a `FundConsumption`*
    stay within `[0, source_entry.amount]`. The lower bound stops over-consumption; the **upper**
    bound stops a wrongly-large *negative* row from restoring more than was ever consumed.
 
+`treasury_entries` also carries (added `tre_0009`, same program phase) three nullable
+cross-currency transfer fields — a transfer's two legs (`transfer_out`/`transfer_in`) each record
+the *other* currency's own rate/amount on themselves: `fx_rate` (`Numeric(18, 6)` — this table's
+amounts are `Numeric(13, 3)`, but a rate needs the wider exchange-rate precision this program
+already uses for `organization_exchange_rate_history.rate`/`Payment.fx_rate_applied`),
+`counter_amount` (`Numeric(13, 3)`, matching `amount` exactly — it's the other currency's own
+money amount on this same leg), `counter_currency` (`String(3)`, bare ISO 4217). No CHECK
+constraint and no index — these are read/displayed alongside the entry, never queried by it; the
+service that actually writes a cross-currency transfer (and any amount↔rate↔counter_amount
+arithmetic validation) is a later task, not this schema-only migration.
+
 A violation surfaces to SQLAlchemy as a plain `sqlalchemy.exc.DBAPIError` wrapping
 `asyncpg.exceptions.RaiseError` (**not** `IntegrityError` — that is what a CHECK/UNIQUE violation
 raises), so a test or service distinguishing the two must match on the message text
