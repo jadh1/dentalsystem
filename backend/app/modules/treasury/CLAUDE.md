@@ -54,6 +54,19 @@ transfer_out/transfer_in/correction_in/correction_out/opening; `amount` is
 also `Numeric(13, 3)` as of `tre_0006`). Balances are always derived
 (opening + signed entries), never stored.
 
+`TreasuryService.transfer`/`.correct` quantize `amount` the same way `create_account` quantizes
+`opening_balance` above — to the real minor unit, never a hardcoded `0.01` — via
+`_transfer_quantized_amount`/`_correction_quantized_amount` (fixed as a follow-up to the
+`create_account` bug, same F6 program, found in all four sites: each method's idempotency-replay
+comparison *and* its stored-value assignment). `correct` quantizes to
+`minor_unit(account.currency)` when set, else leaves the amount unquantized. `transfer` quantizes
+to `minor_unit(from_account.currency)` only when both legs' `currency` is set and equal — since
+same-currency is the only transfer this method supports today (cross-currency is a separate,
+not-yet-built F6 task) — and leaves the amount unquantized otherwise (either side has no
+currency, or — a defended-against data-integrity case — the two disagree). Both helpers are used
+identically for the stored value and the replay comparison, so a legitimate retry's
+pre-quantization amount can never spuriously conflict.
+
 `treasury_entries` also carries (added `tre_0006`, financial architecture
 program F6 — schema foundation only, nothing writes these yet):
 `status` (`pending`|`confirmed`, defaults `confirmed` so every existing row

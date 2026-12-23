@@ -1069,6 +1069,366 @@ async def test_create_account_usd_opening_balance_still_rounds_to_cents(
     assert reread.opening_balance == Decimal("12.34")
 
 
+# ---------------------------------------------------------------------------
+# transfer()/correct() quantization — the same bug class as create_account's
+# opening_balance (fixed in 5b7cec37), now found in transfer/correct's own
+# hardcoded .quantize(Decimal("0.01")) at four sites (two idempotency-replay
+# comparisons, two stored-value assignments). F6 financial-architecture
+# program follow-up.
+# ---------------------------------------------------------------------------
+
+
+async def _reread_entries(db_session: AsyncSession, clinic_id, entry_ids) -> list:
+    """Re-select TreasuryEntry rows by id, directly from the database,
+    rather than trusting a possibly-cached ORM object — CLAUDE.md's own
+    "stored value re-read after expire_all()" verification rule for
+    anything touching money. One query for every id requested (never
+    call this more than once per test with overlapping ids — a second
+    ``expire_all()`` would re-expire the first call's already-returned
+    rows, and accessing them afterward would need another, unawaited,
+    round trip)."""
+    from app.modules.treasury.models import TreasuryEntry
+
+    db_session.expire_all()
+    rows = (
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(
+                    TreasuryEntry.clinic_id == clinic_id,
+                    TreasuryEntry.id.in_(entry_ids),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return list(rows)
+
+
+@pytest.mark.asyncio
+async def test_transfer_kwd_to_kwd_keeps_its_third_decimal(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Both accounts share currency=KWD (a 3-decimal currency) — the
+    transferred amount must persist exactly as given on both legs, not
+    get silently rounded to 2 decimals by a hardcoded quantize."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD cash", "kind": "cash", "currency": "KWD", "opening_balance": Decimal("100")},
+    )
+    bank = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD bank", "kind": "bank", "currency": "KWD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    legs = await TreasuryService.transfer(
+        db_session, clinic_id, cash, bank, Decimal("12.345"), "kwd transfer", None
+    )
+    await db_session.commit()
+    leg_ids = {leg.id for leg in legs}
+
+    reread = await _reread_entries(db_session, clinic_id, leg_ids)
+    assert len(reread) == 2
+    assert {r.amount for r in reread} == {Decimal("12.345")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_between_currency_less_accounts_does_not_quantize_at_all(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Neither account has a currency set (predates currency
+    reconciliation) — there is no correct precision to assume, so the
+    amount must round-trip exactly as given, same rule as
+    create_account's own currency=None case."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session, clinic_id, {"name": "Caja sin moneda", "opening_balance": Decimal("100")}
+    )
+    bank = await TreasuryService.create_account(
+        db_session, clinic_id, {"name": "Banco sin moneda", "opening_balance": Decimal("0")}
+    )
+    await db_session.commit()
+    assert cash.currency is None
+    assert bank.currency is None
+
+    legs = await TreasuryService.transfer(
+        db_session, clinic_id, cash, bank, Decimal("12.345"), "no currency", None
+    )
+    await db_session.commit()
+    leg_ids = {leg.id for leg in legs}
+
+    reread = await _reread_entries(db_session, clinic_id, leg_ids)
+    assert len(reread) == 2
+    assert {r.amount for r in reread} == {Decimal("12.345")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_between_mismatched_currencies_does_not_guess_and_does_not_crash(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A data-integrity edge case, not a real same-currency transfer
+    (transfer only ever supports same-currency movement today —
+    cross-currency is a separate, not-yet-built F6 task). When the two
+    accounts' currencies disagree, the fix must not guess which one to
+    quantize to — leave the amount exactly as given rather than
+    silently rounding to the wrong currency's precision, and must not
+    raise."""
+    clinic_id = test_clinic.id
+    usd_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD side", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+    )
+    kwd_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD side", "kind": "bank", "currency": "KWD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    legs = await TreasuryService.transfer(
+        db_session,
+        clinic_id,
+        usd_account,
+        kwd_account,
+        Decimal("12.345"),
+        "mismatched currencies",
+        None,
+    )
+    await db_session.commit()
+    leg_ids = {leg.id for leg in legs}
+
+    reread = await _reread_entries(db_session, clinic_id, leg_ids)
+    assert len(reread) == 2
+    assert {r.amount for r in reread} == {Decimal("12.345")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_usd_to_usd_still_rounds_to_cents(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A 2-decimal currency (USD) must still round to its own minor
+    unit (0.01) exactly as before — the pre-existing, correct behavior
+    for the common case must not regress. ROUND_HALF_EVEN (Decimal's
+    default) rounds 12.345 -> 12.34 (same worked example already
+    confirmed by create_account's own USD precision test)."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD cash", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+    )
+    bank = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD bank", "kind": "bank", "currency": "USD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    legs = await TreasuryService.transfer(
+        db_session, clinic_id, cash, bank, Decimal("12.345"), "usd transfer", None
+    )
+    await db_session.commit()
+    leg_ids = {leg.id for leg in legs}
+
+    reread = await _reread_entries(db_session, clinic_id, leg_ids)
+    assert len(reread) == 2
+    assert {r.amount for r in reread} == {Decimal("12.34")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_kwd_idempotent_replay_matches_on_original_amount(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Retrying a KWD transfer with the same idempotency_key and the
+    SAME originally-submitted (pre-quantization) amount must be
+    recognized as a genuine replay, not a spurious 409 conflict — the
+    stored value and the comparison value must go through the exact
+    same quantization logic."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {
+            "name": "KWD cash 2",
+            "kind": "cash",
+            "currency": "KWD",
+            "opening_balance": Decimal("100"),
+        },
+    )
+    bank = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD bank 2", "kind": "bank", "currency": "KWD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    first = await TreasuryService.transfer(
+        db_session,
+        clinic_id,
+        cash,
+        bank,
+        Decimal("12.345"),
+        "replay",
+        None,
+        idempotency_key="tr-kwd-replay",
+    )
+    await db_session.commit()
+
+    second = await TreasuryService.transfer(
+        db_session,
+        clinic_id,
+        cash,
+        bank,
+        Decimal("12.345"),
+        "replay",
+        None,
+        idempotency_key="tr-kwd-replay",
+    )
+    await db_session.commit()
+
+    first_ids = {leg.id for leg in first}
+    assert {leg.id for leg in second} == first_ids
+    reread = await _reread_entries(db_session, clinic_id, first_ids)
+    assert len(reread) == 2
+    assert {r.amount for r in reread} == {Decimal("12.345")}
+
+
+@pytest.mark.asyncio
+async def test_correct_kwd_keeps_its_third_decimal(db_session: AsyncSession, test_clinic: Clinic):
+    """A manual correction on a KWD account must persist the full
+    third decimal, not get silently rounded to 2 decimals."""
+    clinic_id = test_clinic.id
+    account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {
+            "name": "KWD drawer 2",
+            "kind": "cash",
+            "currency": "KWD",
+            "opening_balance": Decimal("100"),
+        },
+    )
+    await db_session.commit()
+
+    row = await TreasuryService.correct(
+        db_session, clinic_id, account, Decimal("12.345"), "out", "kwd correction", None
+    )
+    await db_session.commit()
+    row_id = row.id
+
+    rows = await _reread_entries(db_session, clinic_id, {row_id})
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_correct_currency_less_account_does_not_quantize_at_all(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """No currency set on the account — leave the correction amount
+    exactly as given, same rule as create_account's currency=None case."""
+    clinic_id = test_clinic.id
+    account = await TreasuryService.create_account(
+        db_session, clinic_id, {"name": "Caja sin moneda 2", "opening_balance": Decimal("100")}
+    )
+    await db_session.commit()
+    assert account.currency is None
+
+    row = await TreasuryService.correct(
+        db_session, clinic_id, account, Decimal("12.345"), "out", "no currency correction", None
+    )
+    await db_session.commit()
+    row_id = row.id
+
+    rows = await _reread_entries(db_session, clinic_id, {row_id})
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_correct_usd_still_rounds_to_cents(db_session: AsyncSession, test_clinic: Clinic):
+    """A 2-decimal currency (USD) must still round to its own minor
+    unit (0.01) exactly as before. ROUND_HALF_EVEN rounds 12.345 ->
+    12.34 (same worked example as create_account's own USD test)."""
+    clinic_id = test_clinic.id
+    account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {
+            "name": "USD drawer 2",
+            "kind": "cash",
+            "currency": "USD",
+            "opening_balance": Decimal("100"),
+        },
+    )
+    await db_session.commit()
+
+    row = await TreasuryService.correct(
+        db_session, clinic_id, account, Decimal("12.345"), "out", "usd correction", None
+    )
+    await db_session.commit()
+    row_id = row.id
+
+    rows = await _reread_entries(db_session, clinic_id, {row_id})
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("12.34")
+
+
+@pytest.mark.asyncio
+async def test_correct_kwd_idempotent_replay_matches_on_original_amount(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Retrying a KWD correction with the same idempotency_key and the
+    SAME originally-submitted (pre-quantization) amount must be
+    recognized as a genuine replay, not a spurious 409 conflict."""
+    clinic_id = test_clinic.id
+    account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {
+            "name": "KWD drawer 3",
+            "kind": "cash",
+            "currency": "KWD",
+            "opening_balance": Decimal("100"),
+        },
+    )
+    await db_session.commit()
+
+    first = await TreasuryService.correct(
+        db_session,
+        clinic_id,
+        account,
+        Decimal("12.345"),
+        "out",
+        "replay",
+        None,
+        idempotency_key="co-kwd-replay",
+    )
+    await db_session.commit()
+
+    second = await TreasuryService.correct(
+        db_session,
+        clinic_id,
+        account,
+        Decimal("12.345"),
+        "out",
+        "replay",
+        None,
+        idempotency_key="co-kwd-replay",
+    )
+    await db_session.commit()
+
+    assert second.id == first.id
+    rows = await _reread_entries(db_session, clinic_id, {first.id})
+    assert len(rows) == 1
+    assert rows[0].amount == Decimal("12.345")
+
+
 @pytest.mark.asyncio
 async def test_treasury_permissions_include_confirm_and_reverse(
     client, db_session: AsyncSession, test_clinic: Clinic

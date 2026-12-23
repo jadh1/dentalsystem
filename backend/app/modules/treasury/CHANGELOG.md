@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- fix(financial architecture program, F6, follow-up to the `create_account` fix below):
+  `TreasuryService.transfer`/`.correct` had the exact same bug class as `create_account`'s
+  `opening_balance`, in four separate places — `transfer`'s idempotency-replay comparison and its
+  stored-value assignment both hardcoded `amount.quantize(Decimal("0.01"))`, and `correct`'s own
+  replay comparison and stored-value assignment did too. Harmless while `TreasuryEntry.amount`
+  was `Numeric(12, 2)`, but `tre_0006` widened it to `Numeric(13, 3)` for exactly this reason (a
+  3-decimal currency like KWD/BHD/OMR) — these four sites kept silently discarding the third
+  decimal on every transfer and manual correction, defeating that widening for the two write
+  paths that matter most. Fixed with two small helpers, `_transfer_quantized_amount`/
+  `_correction_quantized_amount`, each used identically for the stored value and the
+  idempotency-replay comparison (so a legitimate retry's pre-quantization amount is compared
+  against the exact same logic that quantized the original, never a spurious 409).
+  `_correction_quantized_amount` is `create_account`'s own rule verbatim: quantize to
+  `minor_unit(account.currency)` when `currency` is set, leave unquantized when it's `None`.
+  `_transfer_quantized_amount` resolves the minor unit from **both** legs, since `transfer` only
+  ever supports a same-currency movement today (cross-currency transfer is a separate,
+  not-yet-built F6 task) — quantizes only when `from_account.currency` and `to_account.currency`
+  are both set and equal; leaves the amount exactly as given when either is `None`, or (a
+  data-integrity case that shouldn't occur in practice, but must not crash or guess if it does)
+  the two disagree. Tests (`tests/modules/treasury/test_treasury.py`, 9 new): KWD-to-KWD transfer
+  keeps its third decimal on both legs (re-read fresh, not from a cached ORM object); a transfer
+  between two `currency=None` accounts round-trips exactly; a transfer between mismatched
+  currencies (USD/KWD) doesn't crash and doesn't guess, storing the amount unquantized; a
+  USD-to-USD transfer still rounds to cents exactly as before (`12.345` → `12.34`,
+  `ROUND_HALF_EVEN`); a KWD transfer's idempotent replay (same key, same pre-quantization amount)
+  is recognized as a genuine replay, not a 409; the same four scenarios (KWD round-trip,
+  `None`-currency round-trip, USD still-correct, idempotent replay) for `correct`. Full module
+  regression (excluding `alembic_roundtrip`): 93/93 passed, zero regressions — confirmed every
+  pre-existing transfer/correct test (almost all of which never set a `currency` on their
+  fixtures) sees byte-identical behavior under the new "don't quantize when currency is `None`"
+  rule.
+
 - feat(financial architecture program, F6, Task 11): `GET /accounts/eligible` (`method` +
   `currency` query params, mapped through `routing.METHOD_TO_KIND` then
   `routing.list_eligible_accounts` — reusing the same lookup automatic routing itself uses, not

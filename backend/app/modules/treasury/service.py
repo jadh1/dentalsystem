@@ -305,6 +305,29 @@ class TreasuryService:
             ) from exc
 
     @staticmethod
+    def _transfer_quantized_amount(
+        amount: Decimal, from_account: TreasuryAccount, to_account: TreasuryAccount
+    ) -> Decimal:
+        """tre_0006 widened ``TreasuryEntry.amount`` to ``Numeric(13, 3)``
+        specifically so a 3-decimal currency (KWD/BHD/OMR) doesn't
+        silently round — quantize to THIS transfer's own minor unit,
+        never a hardcoded 2 decimals (see CLAUDE.md's "Currency
+        decimal-precision convention"), and never guess at it either.
+        ``transfer`` only ever supports a same-currency movement today
+        (cross-currency is a separate, not-yet-built F6 task), so both
+        legs share one minor unit by construction — resolve it only when
+        both accounts agree on a currency; otherwise (either account has
+        no currency yet, or — a data-integrity case that shouldn't occur
+        in practice — the two disagree) there is no single correct
+        precision to assume, so leave the amount exactly as given rather
+        than rounding to the wrong one. Used identically for the
+        idempotency-replay comparison and the stored value, so a
+        legitimate retry can never spuriously conflict with itself."""
+        if from_account.currency is not None and from_account.currency == to_account.currency:
+            return amount.quantize(minor_unit(from_account.currency))
+        return amount
+
+    @staticmethod
     async def transfer(
         db: AsyncSession,
         clinic_id: UUID,
@@ -342,7 +365,9 @@ class TreasuryService:
                 .all()
             }
             if existing_by_key:
-                quantized = amount.quantize(Decimal("0.01"))
+                quantized = TreasuryService._transfer_quantized_amount(
+                    amount, from_account, to_account
+                )
                 out_row = existing_by_key.get(out_key)
                 in_row = existing_by_key.get(in_key)
                 if (
@@ -376,7 +401,7 @@ class TreasuryService:
                 status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Movement timestamp is in the future",
             )
-        amount = amount.quantize(Decimal("0.01"))
+        amount = TreasuryService._transfer_quantized_amount(amount, from_account, to_account)
         group_id = uuid4()
         legs = [
             TreasuryEntry(
@@ -444,6 +469,20 @@ class TreasuryService:
         return legs
 
     @staticmethod
+    def _correction_quantized_amount(amount: Decimal, account: TreasuryAccount) -> Decimal:
+        """Same reasoning as ``_transfer_quantized_amount``/
+        ``create_account``'s ``opening_balance`` fix: quantize to THIS
+        account's own minor unit, never a hardcoded 2 decimals. ``currency``
+        is nullable (an account created before currency reconciliation may
+        not have one yet); with no currency there is no correct precision
+        to assume, so leave the value exactly as given. Used identically
+        for the idempotency-replay comparison and the stored value, so a
+        legitimate retry can never spuriously conflict with itself."""
+        if account.currency is not None:
+            return amount.quantize(minor_unit(account.currency))
+        return amount
+
+    @staticmethod
     async def correct(
         db: AsyncSession,
         clinic_id: UUID,
@@ -468,7 +507,7 @@ class TreasuryService:
                 )
             ).scalar_one_or_none()
             if existing is not None:
-                quantized = amount.quantize(Decimal("0.01"))
+                quantized = TreasuryService._correction_quantized_amount(amount, account)
                 if (
                     existing.account_id != account.id
                     or existing.amount != quantized
@@ -496,7 +535,7 @@ class TreasuryService:
             account_id=account.id,
             group_id=uuid4(),
             kind=f"correction_{direction}",
-            amount=amount.quantize(Decimal("0.01")),
+            amount=TreasuryService._correction_quantized_amount(amount, account),
             at=stamp,
             memo=memo,
             created_by=created_by,
