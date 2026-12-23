@@ -48,6 +48,12 @@ class AccountResponse(BaseModel):
     opening_balance: Decimal
     is_active: bool
     balance: Decimal = Decimal("0")
+    # Task 11 (F6): surfaced so a client can render/consume routing state
+    # (eligible-accounts list, set-default confirmation) without a second
+    # round trip. Nullable currency mirrors the column itself (an account
+    # created before currency reconciliation may have none yet).
+    currency: str | None = None
+    is_default: bool = False
 
 
 class TransferRequest(BaseModel):

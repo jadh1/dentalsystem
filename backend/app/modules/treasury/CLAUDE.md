@@ -9,8 +9,16 @@ Routes mounted at `/api/v1/treasury/` (admin only, payroll-grade blast
 radius until clinics widen grants via roles).
 
 - `GET    /accounts` — list with derived balances; `treasury.read`
+- `GET    /accounts/eligible?method=&currency=` — active accounts eligible to receive a payment
+  of this method/currency, via `routing.METHOD_TO_KIND` + `list_eligible_accounts` (Task 11; an
+  unmapped `method` is 422, not a 500); `treasury.read`
 - `POST   /accounts` — create (409 on duplicate name); `treasury.write`
-- `PATCH  /accounts/{id}` — rename/deactivate (all-optional + `exclude_unset`); `treasury.write`
+- `PATCH  /accounts/{id}` — rename/deactivate (all-optional + `exclude_unset`); deactivating a
+  `card_clearing` account with a nonzero outstanding balance is rejected (409) — see "Account
+  routing" below; `treasury.write`
+- `PATCH  /accounts/{id}/set-default` — atomically make this account the routing default for its
+  own `(clinic_id, kind, currency)` triple, clearing the flag on every sibling in one
+  transaction (Task 11); 422 if the account has no `currency`; `treasury.write`
 - `DELETE /accounts/{id}` — delete only when the account has no entries (409 otherwise, deactivate instead); `treasury.write`
 - `GET    /accounts/{id}/entries` — statement; `treasury.read`
 - `POST   /transfers` — paired legs, same group; `treasury.write`
@@ -209,6 +217,33 @@ not just asserted: `tests/modules/treasury/test_routing.py::
 test_concurrent_default_creation_yields_exactly_one_account` (same shape as
 `tests/test_budget_number_lock.py`), and confirmed to actually depend on the lock by temporarily
 removing it and observing both sessions insert a duplicate default account.
+
+**`TreasuryService.set_default_account(db, clinic_id, account_id)` (Task 11)** — the write side
+of routing, letting an operator flip which account is "the" default for a `(clinic_id, kind,
+currency)` triple without first deleting/recreating anything. Loads the target, rejects (422) a
+deactivated account or one with no `currency` set (mirrors
+`ck_treasury_accounts_default_requires_currency` — the same courtesy `create_account` already
+extends for its own constraints), then takes **the exact same advisory lock key shape** as
+`_create_default_account` above (`f"{clinic_id}:{account.kind}:{account.currency}"`) before
+clearing `is_default` on every other account sharing that triple and setting it on the target —
+all inside the one transaction the lock scopes. This closes two different races with one lock:
+two concurrent `set_default_account` calls targeting different accounts of the same triple (only
+one ends up flagged), and a `set_default_account` call racing `_create_default_account`'s
+just-in-time creation for that same triple (they serialize against each other, never create a
+second competing default). Proven with a real two-connection test, same shape as the routing
+test above: `tests/modules/treasury/test_account_management.py::
+test_concurrent_set_default_yields_exactly_one_default`.
+
+**Deactivation guard (Task 11)** — `TreasuryService.update_account` rejects (409) setting
+`is_active=False` on a `kind='card_clearing'` account whose outstanding balance (`SUM(pending
+TreasuryEntry.amount for this account) - SUM(FundConsumption.amount joined through those
+entries)`) is nonzero — deactivating would otherwise strand unsettled card funds with no account
+left to settle them against. **This check is a deliberate, temporary inline duplication**: a
+later task's `SettlementService.outstanding_clearing_balance(account)` (Task 14, not built yet)
+is the intended eventual canonical home for this formula; this task does not import or guess at
+that interface, and the inline code carries an explicit comment flagging it for consolidation
+once that service exists. Every other `kind` is unaffected — existing deactivation behavior
+(always allowed) is unchanged.
 
 ## Dependencies
 

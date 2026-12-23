@@ -16,6 +16,7 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 
 from .models import TreasuryAccount
+from .routing import METHOD_TO_KIND, list_eligible_accounts
 from .schemas import (
     AccountCreate,
     AccountResponse,
@@ -51,6 +52,8 @@ async def _with_balance(
         opening_balance=row.opening_balance,
         is_active=row.is_active,
         balance=balance,
+        currency=row.currency,
+        is_default=row.is_default,
     )
 
 
@@ -64,6 +67,30 @@ async def list_accounts(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiResponse[list[AccountResponse]]:
     rows = await TreasuryService.list_accounts(db, ctx.clinic_id)
+    balances = await TreasuryService.balances(db, ctx.clinic_id)
+    return ApiResponse(data=[await _with_balance(db, r, balances) for r in rows])
+
+
+@router.get("/accounts/eligible", response_model=ApiResponse[list[AccountResponse]])
+async def eligible_accounts(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    method: str = Query(...),
+    currency: str = Query(..., min_length=3, max_length=3),
+) -> ApiResponse[list[AccountResponse]]:
+    """Task 11 (F6): active accounts eligible to receive a payment of
+    this ``method``/``currency``, via the same ``AccountRoutingService``
+    (``routing.list_eligible_accounts``) that automatic routing itself
+    uses — not a second, parallel query.
+    """
+    kind = METHOD_TO_KIND.get(method)
+    if kind is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown payment method: {method!r}",
+        )
+    rows = await list_eligible_accounts(db, ctx.clinic_id, kind, currency)
     balances = await TreasuryService.balances(db, ctx.clinic_id)
     return ApiResponse(data=[await _with_balance(db, r, balances) for r in rows])
 
@@ -95,6 +122,22 @@ async def update_account(
 ) -> ApiResponse[AccountResponse]:
     row = await _ensure_account(db, ctx.clinic_id, account_id)
     row = await TreasuryService.update_account(db, row, data.model_dump(exclude_unset=True))
+    await db.commit()
+    await db.refresh(row)
+    return ApiResponse(data=await _with_balance(db, row))
+
+
+@router.patch(
+    "/accounts/{account_id}/set-default",
+    response_model=ApiResponse[AccountResponse],
+)
+async def set_default_account(
+    account_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[AccountResponse]:
+    row = await TreasuryService.set_default_account(db, ctx.clinic_id, account_id)
     await db.commit()
     await db.refresh(row)
     return ApiResponse(data=await _with_balance(db, row))

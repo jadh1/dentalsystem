@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from fastapi import status as http_status
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import update as sa_update
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +25,7 @@ from app.core.events import EventType, event_bus
 from app.core.utils.currency import minor_unit
 from app.core.utils.dates import as_utc, clinic_zone_for
 
-from .models import TreasuryAccount, TreasuryEntry
+from .models import FundConsumption, TreasuryAccount, TreasuryEntry
 
 # Tolerance for device clock skew on manual timestamps. Anything further
 # ahead of now is a typo — same house rule as staff_attendance.
@@ -158,6 +159,35 @@ class TreasuryService:
 
     @staticmethod
     async def update_account(db: AsyncSession, row: TreasuryAccount, data: dict) -> TreasuryAccount:
+        if data.get("is_active") is False and row.kind == "card_clearing":
+            # Task 11 (F6): deliberate, temporary inline duplication of the
+            # balance check a later task's SettlementService
+            # .outstanding_clearing_balance(account) will formalize (Task
+            # 14 — not built yet). Do not treat this as the canonical
+            # implementation; consolidate into that helper once it exists,
+            # don't import/guess at it now.
+            pending_in = select(func.coalesce(func.sum(TreasuryEntry.amount), 0)).where(
+                TreasuryEntry.account_id == row.id,
+                TreasuryEntry.status == "pending",
+            )
+            consumed = (
+                select(func.coalesce(func.sum(FundConsumption.amount), 0))
+                .select_from(FundConsumption)
+                .join(TreasuryEntry, FundConsumption.source_entry_id == TreasuryEntry.id)
+                .where(TreasuryEntry.account_id == row.id)
+            )
+            outstanding = (await db.execute(pending_in)).scalar_one() - (
+                await db.execute(consumed)
+            ).scalar_one()
+            if outstanding != 0:
+                raise HTTPException(
+                    status_code=http_status.HTTP_409_CONFLICT,
+                    detail=(
+                        "Account has an outstanding card-clearing balance — "
+                        "settle it before deactivating"
+                    ),
+                )
+
         for key, value in data.items():
             setattr(row, key, value)
         try:
@@ -171,6 +201,63 @@ class TreasuryService:
                 detail="An account with this name already exists",
             ) from exc
         return row
+
+    @staticmethod
+    async def set_default_account(
+        db: AsyncSession, clinic_id: UUID, account_id: UUID
+    ) -> TreasuryAccount:
+        """Task 11 (F6): atomically make ``account_id`` the routing
+        default for its own ``(clinic_id, kind, currency)`` triple,
+        clearing the flag on every other account sharing that triple.
+
+        Takes the same deterministic Postgres advisory transaction lock
+        as ``routing._create_default_account`` (Task 9) — identical key
+        shape (``f"{clinic_id}:{kind}:{currency}"``) — so this and
+        just-in-time default auto-creation can never race each other for
+        the same triple. The lock is acquired before the clear-then-set
+        update so a second concurrent caller genuinely blocks until the
+        first commits, rather than both racing the UPDATE itself.
+        """
+        account = await TreasuryService.get_account(db, clinic_id, account_id)
+        if account is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND, detail="Account not found"
+            )
+        if not account.is_active:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Deactivated accounts cannot be set as the routing default",
+            )
+        if account.currency is None:
+            # Mirrors ck_treasury_accounts_default_requires_currency — give
+            # this courtesy before the DB does (same pattern create_account
+            # already extends for other constraints).
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Account has no currency set — cannot become a routing default",
+            )
+
+        await db.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtextextended(f"{clinic_id}:{account.kind}:{account.currency}", 0)
+                )
+            )
+        )
+        await db.execute(
+            sa_update(TreasuryAccount)
+            .where(
+                TreasuryAccount.clinic_id == clinic_id,
+                TreasuryAccount.kind == account.kind,
+                TreasuryAccount.currency == account.currency,
+                TreasuryAccount.id != account.id,
+                TreasuryAccount.is_default.is_(True),
+            )
+            .values(is_default=False)
+        )
+        account.is_default = True
+        await db.flush()
+        return account
 
     @staticmethod
     async def delete_account(db: AsyncSession, row: TreasuryAccount) -> None:

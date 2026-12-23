@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 11): `GET /accounts/eligible` (`method` +
+  `currency` query params, mapped through `routing.METHOD_TO_KIND` then
+  `routing.list_eligible_accounts` — reusing the same lookup automatic routing itself uses, not
+  a second parallel query; an unmapped `method` is a clear 422, not a 500); `PATCH
+  /accounts/{id}/set-default` (new `TreasuryService.set_default_account`) atomically clears
+  `is_default` on every other account sharing the target's `(clinic_id, kind, currency)` triple
+  and sets it on the target, inside one transaction — serialized by the exact same deterministic
+  Postgres advisory lock key shape as `routing._create_default_account` (Task 9,
+  `f"{clinic_id}:{kind}:{currency}"`) so set-default and just-in-time default auto-creation can
+  never race each other for the same triple; a target with no `currency` is rejected with a
+  clear 422 (mirrors `ck_treasury_accounts_default_requires_currency`, same courtesy
+  `create_account` already extends for other constraints). `AccountResponse` gained `currency`/
+  `is_default` so both new endpoints (and the existing `/accounts` list) can surface routing
+  state without a second round trip.
+- feat(financial architecture program, F6, Task 11): deactivation guard — `update_account`
+  rejects (409) setting `is_active=False` on a `kind='card_clearing'` account with a nonzero
+  outstanding balance (`SUM(pending TreasuryEntry.amount) - SUM(FundConsumption.amount joined
+  through those entries)`), so a clinic can't deactivate a clearing account while it still has
+  unsettled card funds sitting in it with no account left to settle them against. **Deliberate,
+  documented interim duplication**: the brief for this task named a not-yet-built
+  `SettlementService.outstanding_clearing_balance(account)` (Task 14) as the eventual canonical
+  home for this formula — this task does not import or guess at that interface; the check is
+  inlined here with an explicit code comment flagging it for consolidation once that service
+  exists. Every other `kind` is unaffected — existing deactivation behavior (always allowed,
+  regardless of balance) is preserved, confirmed by a dedicated regression test with a pending
+  entry on a `bank` account.
+  Tests (`tests/modules/treasury/test_account_management.py`, 9 new): eligible-accounts
+  filtering (inactive excluded, cross-clinic excluded, wrong kind/currency excluded) and an
+  unmapped-method 422; set-default over HTTP flips the flag; set-default with no currency is
+  422; set-default's atomicity under a **real two-connection race** (one session's write left
+  deliberately uncommitted while a second session's call is started on its own connection, so
+  the second genuinely blocks on `pg_advisory_xact_lock` rather than merely racing the first —
+  same proof shape as `test_routing.py::test_concurrent_default_creation_yields_exactly_one_
+  account`); the deactivation guard's 409/success/non-card_clearing cases. Full module
+  regression (including `alembic_roundtrip`-marked): 88/88 passed, zero regressions.
+
 - feat(financial architecture program, F6, Task 10): new permissions `treasury.confirm` and
   `treasury.reverse` added for settlement confirmation/reversal operations (D4 phase). These
   permissions are exposed alongside the existing `treasury.read` and `treasury.write`;
