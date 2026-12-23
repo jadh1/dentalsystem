@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-17 complete, Task 18 next
+## Status: IN PROGRESS — Tasks 0-18 complete, Task 19 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -115,7 +115,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 15 | **COMPLETE** | New `treasury/settlement.py` (`SettlementService.confirm_settlement`) — 3-leg accounting model derived from `CardSettlement`'s own conservation CHECK (`clearing_net`/`clearing_fee` outflows from card_clearing summing to `gross_amount`, one `bank_net` inflow to bank carrying the `source_type`/`status`/`origin_payment_id` Task 13's tier 2 depends on); new `tre_0012` migration (`settlement_out`/`settlement_in` kinds); CardSettlement-level idempotency + 3 derived leg keys; `TREASURY_FEE_RECORDED` payload-only, zero `expenses` import (beb7ba01). Proven against the real tier-2 consumer, not just in isolation: a genuine `posting.post_payment_refunded` call after a real settlement correctly draws from the new `bank_net` leg (single-payment case) and correctly falls through to tier 1 + tier 3 without touching the NULL `bank_net` leg (batch case, two different payments). **Review round 1**: Needs fixes — 2 real, live-reproduced findings exactly matching what the review brief asked to check: Critical, no validation that a selected source entry's own account matches the declared `card_clearing_account_id` (reproduced: an unbacked -50.000 balance on the wrong account, zero error); Important, a duplicate `source_entry_id` in one selections list crashed with an unhandled `NoResultFound` instead of a clean `ValueError` (the `consumptions` list used raw `selections` instead of the already-deduplicated `allocated` dict, colliding on `uq_fund_consumptions_source_consumer`). **Fix round**: account-membership check + kind checks + dedup fix, each with a test independently querying DB state rather than just catching the exception (97718c6d). **Review round 2**: Approved — all three fixes independently re-verified live, including re-running the full 20-test file. |
 | 16 | **COMPLETE** | `bank_transfer`/`direct_debit` can no longer be recorded directly — new `StagedCollection` model + `claim`/`cancel` (`payments/staged_collection.py`), `record_payment(..., pending_collection_id=None)` as the chokepoint: 4-field validation (clinic_id, patient_id, amount, currency, each with its own error), atomic confirm-flip inside the same transaction as the `Payment` insert, a stray id rejected for any non-staged method. New `payments/exceptions.py` resolving a real import-cycle. 6 required tests including a genuine 3-session atomicity/rollback proof and a real 2-connection concurrency proof (b5ced37e). One interrupted dispatch mid-task (an agent's own API session-usage limit, not a defect) and one process incident (an unintentional parallel-agent overlap, resolved without harm — both converged on identical work, independently re-verified) — both recorded in the SDD ledger for process learning. **Review**: Approved, 0 Critical, 0 Important — every spec element and both highest-risk tests independently re-verified live. 2 Minors deferred (pre-existing-pattern inheritances, not new gaps). |
 | 17 | **COMPLETE** | Verification-only, zero new production code: a `direct_debit` payment that later "returns" (bank bounce) is reversible via the existing `refund_payment` with `reason_code="payment_returned"` (added Task 3), with zero direct-debit-specific branching anywhere — confirmed by two genuinely discriminating end-to-end tests (full refund + partial/cap-enforcement), each with a same-amount cash payment+refund built alongside as a concrete control and explicit tier-1-not-tier-3 treasury-account verification (7d9b4836). Verified directly by controller (small, low-risk, no separate reviewer dispatch). |
-| 18–51 | not started | |
+| 18 | **COMPLETE** | `SettlementService.reverse_settlement` — type-distinguished (`correction`/`processor_reversal`), fee-reversibility table, positive `FundConsumption` sign (independently hand-traced against two concrete scenarios and confirmed correct), the double-counting fix (`outstanding_clearing_balance` formalized with zero special-case term), new `tre_0013` migration (`reversal_out`/`reversal_in` kinds, correctly added to `_SIGN`). 12 tests including a direct proof the persisted sign is positive and a direct numeric proof the double-counting defect can't recur (deba1c17). **Verified entirely directly by the controller — no reviewer agent dispatched**, per the new one-task-at-a-time-no-agents instruction: full code read, independent hand-trace of the signed equation against real numbers, and an independent full test-suite re-run (174/174, matching the implementer's claim exactly). |
+| 19–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -132,31 +133,32 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-17 complete. Proceed to Task 18: settlement reversal — type-distinguished (`correction`
-vs. `processor_reversal`), partial-fee-waiver-aware, patient-receivable-isolated. Check the plan
-file's own Task 18 brief text before dispatching (`task-brief` script); read it in full, and
-re-read `treasury/models.py`'s `CardSettlement` reversal fields (`reversed_amount`,
-`fee_reversed_amount`, `reversal_type`, `reversal_idempotency_key` — all already in the schema
-since Task 6, unused until now) plus the corrected-defects list above (item 5: a reversal's
-`FundConsumption` must be POSITIVE, same sign as an ordinary draw-down, never negative — this was
-a sign error caught and fixed in the plan text itself before any implementation began; re-derive
-it from first principles if touching this area, don't trust the English description alone) before
-writing the dispatch.
+Tasks 0-18 complete. Proceed to Task 19: Settlement API — `POST /treasury/settlements`
+(`treasury.confirm`), `POST /treasury/settlements/{id}/reverse` (`treasury.reverse`, body includes
+`reversal_type`/`reason`/`fee_was_incurred`/`fee_waived_amount` per Task 18's real signature — read
+it directly, don't guess the field names), `GET /treasury/settlements` (`treasury.read`); files
+`treasury/router.py`, `schemas.py`; an RBAC-boundary test and a schema-validation test that
+`reversal_type` is a required field at the API layer too, not optional/inferred. Then Task 20 (a
+structural regression guard — a static test asserting `treasury/settlement.py` and
+`treasury/posting.py` never import `app.modules.expenses` — should pass clean against the code
+Tasks 15/18 already wrote, proving the property rather than retrofitting it).
 
-**Process rule, effective 2026-12-24 (explicit user instruction)**: dispatch ONE agent at a time,
-never in parallel — wait for a dispatched agent's completion notification (and verify it's
-genuinely done, not just narrating a mid-task pause — confirm via `git log`/`git status` if a
-notification's own text is ambiguous, as happened once during Task 16) before dispatching the
-next. Task 16 had one incident where a second dispatch was mistakenly believed dead and a third
-was launched while the second was actually still running — both converged on identical work with
-no harm done, but this must not happen again.
+**Process rule, effective 2026-12-24 (explicit user instruction, superseding the one below it)**:
+**no more agent dispatches at all.** Every task from Task 19 onward is implemented, verified, and
+documented directly by the controller in this same session — read the code, write the code, run
+the real tests directly (`docker compose exec backend python -m pytest ...`), verify by hand-
+tracing the numbers, update the ledger. No `Agent` tool calls for implementation or review. Task
+18 was the last task that went through a dispatched implementer (its review, however, was already
+done directly by the controller per this same new rule — see that task's own ledger entry for the
+full direct-verification method, which is now the template for every task that follows: read the
+real code in full, hand-trace the signed arithmetic against concrete numbers before trusting a
+docstring's claim about it, run the actual test suite and cross-check the count, don't accept a
+claim without checking it against the file it's about).
 
-**Pattern established across Tasks 13-16, worth repeating**: read the actual framework/precedent
-code directly before dispatching (not just the plan's prose) — this caught a real prerequisite gap
-in Task 14 (`db=db` missing on `PAYMENT_RECORDED`), a real production defect in Task 14's review
-the implementer's own tests didn't catch (the B34-TX-class notification-rollback bug), shaped
-Task 15's dispatch with exact leg semantics derived from `CardSettlement`'s own CHECK constraint
-(a review still caught 2 real edge-case gaps in it, both exactly the scenarios flagged for
-scrutiny), and Task 16 landed clean on its first review specifically because the dispatch named
-the two defect classes (missing patient_id/currency check; stale in-memory read instead of a fresh
-DB query) to check for up front. Keep doing this for Task 17's refund-mechanism reuse claims.
+**Pattern established across Tasks 13-18, still worth repeating even without dispatches**: read
+the actual framework/precedent code directly before touching anything (not just the plan's prose)
+— this caught a real prerequisite gap in Task 14 (`db=db` missing on `PAYMENT_RECORDED`), a real
+production defect in Task 14's own work (the B34-TX-class notification-rollback bug), 2 real
+edge-case gaps in Task 15's first pass, and was the exact method that confirmed Task 18's sign-
+critical equation was correct by hand-tracing two concrete scenarios against the committed tests'
+own asserted numbers rather than trusting the docstring's prose alone.
