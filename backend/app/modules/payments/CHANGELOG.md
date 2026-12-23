@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- feat(F6 Task 3, financial-architecture program): `payment.refunded`'s payload gains `currency`
+  (the refunded `Payment`'s own currency, set from the row already held by `refund_payment` — no
+  extra query) — groundwork for a later F6 task that needs it to post a treasury-side journal
+  entry without re-deriving the currency itself. Also adds `"payment_returned"` to
+  `REFUND_REASON_CODES` (models) and the matching `RefundReason` Literal (schemas) for F6 Task
+  16's direct-debit-bounce path; the frontend `RefundReason` TS type and
+  `payments.refund.reasonCodes.payment_returned` i18n label (en/ar/fr) were updated in lockstep
+  to keep the closed list consistent end-to-end (same convention as `PAYMENT_METHODS`/
+  `PaymentMethod`) and to satisfy `tests/test_i18n_vocabulary_labels.py`'s label-coverage check.
+  Deliberately **not** added to `RefundConfirmModal.vue`'s manual-refund reason dropdown — this
+  code is for Task 16's automated flow, not a reason staff should pick by hand yet. Tests:
+  `tests/modules/payments/test_payment_create.py::test_refund_event_payload_includes_currency_and_accepts_payment_returned_reason`.
 - feat(GitHub #189): staff can now reserve, inspect, and release a patient advance from the
   collection UI — the capability existed end-to-end on the backend (SET-01, #185/#187/#188) with
   no UI at all. `PaymentCreateModal.vue`'s "a cuenta" destination gained an optional "reserve for

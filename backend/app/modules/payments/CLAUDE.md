@@ -70,7 +70,7 @@ returning. Enforced by tests in `tests/test_module_tools.py`.
 
 - `payment.recorded` — payload `{clinic_id, payment_id, patient_id, amount, currency, method, payment_date, occurred_at}`.
 - `payment.allocated` — payload `{clinic_id, payment_id, patient_id, actor_id, allocation_id, target_type, target_id, amount, previous_target_type, previous_target_id, context, occurred_at}`. Fired once per allocation row on create and on reallocate. **Published transactionally** (`db=db`, ADR 0019): billing's `payment_bridge` runs inside the same session and mirrors budget allocations onto the budget's invoices — a failure there rolls the payment back. `context` is an opaque dict echoed from `record_payment(context=...)`; this module never reads it.
-- `payment.refunded` — payload `{clinic_id, payment_id, refund_id, amount, reason_code, refunded_by, occurred_at}`. **Published transactionally** (billing recomputes invoice status in-tx).
+- `payment.refunded` — payload `{clinic_id, payment_id, refund_id, amount, currency, reason_code, refunded_by, occurred_at}`. **Published transactionally** (billing recomputes invoice status in-tx). `currency` is the refunded `Payment`'s own currency (added F6 Task 3, 2026-12-23) — a later consumer (treasury journal entry) needs it without re-querying the payment.
 
 ## Events consumed
 
@@ -147,6 +147,13 @@ the public endpoints.
   and the list's method filter show them only when the clinic's
   server-side country is `IN` (`useClinicCountry`). The refund modal
   always offers the source payment's method, whatever the country.
+- **Reason codes are a closed list too** — `REFUND_REASON_CODES` (models) and the `RefundReason`
+  Literal (schemas) must stay in sync, same convention as `PAYMENT_METHODS`/`PaymentMethod` above
+  (and the frontend `RefundReason` TS type in `frontend/app/types/index.ts`, plus an English label
+  under `payments.refund.reasonCodes.<code>` — `tests/test_i18n_vocabulary_labels.py` enforces the
+  label). `"payment_returned"` (added F6 Task 3) is reachable via the API today but intentionally
+  not offered in `RefundConfirmModal.vue`'s manual-refund dropdown — it's for Task 16's automated
+  direct-debit-bounce path, not a reason staff should pick by hand yet.
 - **`idempotency_key` short-circuits `record_payment`** (#365): a key
   hit returns the existing payment *before* any validation — the
   caller's retry gets the original row, allocations untouched. Unique
