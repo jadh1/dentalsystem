@@ -40,7 +40,11 @@ class TreasuryAccount(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(60))
     # cash | bank
     kind: Mapped[str] = mapped_column(String(8), default="cash")
-    opening_balance: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0"))
+    # Numeric(13, 3), not (12, 2) — tre_0006, F6: lines up with the rest of
+    # the financial-architecture program's precision widening (payments,
+    # treasury entries) so an account funded in a 3-decimal currency
+    # (KWD/BHD/OMR) never silently rounds its own opening balance.
+    opening_balance: Mapped[Decimal] = mapped_column(Numeric(13, 3), default=Decimal("0"))
     is_active: Mapped[bool] = mapped_column(default=True)
 
     __table_args__ = (
@@ -73,7 +77,10 @@ class TreasuryEntry(Base, TimestampMixin):
     )
     group_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), index=True)
     kind: Mapped[str] = mapped_column(String(16))
-    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    # Numeric(13, 3), not (12, 2) — tre_0006, F6: a 3-decimal currency
+    # (KWD/BHD/OMR) posting through treasury would otherwise be silently
+    # rounded to 2 decimals on every transfer/correction leg.
+    amount: Mapped[Decimal] = mapped_column(Numeric(13, 3))
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     memo: Mapped[str | None] = mapped_column(Text, default=None)
     # Acting user who recorded the movement (from auth, never the body).
@@ -87,6 +94,29 @@ class TreasuryEntry(Base, TimestampMixin):
     # (tre_0003); NULL (every movement without a caller-supplied key)
     # never collides.
     idempotency_key: Mapped[str | None] = mapped_column(String(100), default=None)
+    # tre_0006, F6: pending | confirmed. Lets a future card-clearing/
+    # pending-settlement state machine post an entry that doesn't yet
+    # count as settled cash, without changing the append-only shape above.
+    # server_default so every pre-tre_0006 insert path (which never
+    # mentions this column) keeps behaving exactly as before — already
+    # settled, confirmed cash.
+    status: Mapped[str] = mapped_column(String(10), server_default="confirmed")
+    # tre_0006, F6: polymorphic query metadata only (no FK — this module
+    # stays depends=[], so it can never FK into payments/expenses/its own
+    # future tables). source_type names which module/table source_id
+    # points into (e.g. "payment"); both are nullable because most entries
+    # (manual transfers/corrections/opening) have no external source at
+    # all.
+    source_type: Mapped[str | None] = mapped_column(String(20), default=None)
+    source_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
+    # tre_0006, F6: denormalized, no FK (same cross-module-dependency
+    # reasoning as source_type/source_id above — points at
+    # payments.Payment.id). Set to the originating payment's own id on the
+    # first posting and copied forward onto every descendant entry a later
+    # settlement/refund/reversal creates from it, so a refund-funding
+    # lookup can find every fund ever connected to a payment with one
+    # indexed query instead of a recursive lineage walk.
+    origin_payment_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), default=None)
 
     __table_args__ = (
         CheckConstraint(
@@ -94,11 +124,20 @@ class TreasuryEntry(Base, TimestampMixin):
             name="ck_treasury_entries_kind",
         ),
         CheckConstraint("amount > 0", name="ck_treasury_entries_amount_positive"),
+        CheckConstraint(
+            "status IN ('pending', 'confirmed')",
+            name="ck_treasury_entries_status",
+        ),
         Index(
             "uq_treasury_entries_clinic_idempotency",
             "clinic_id",
             "idempotency_key",
             unique=True,
             postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_treasury_entries_source",
+            "source_type",
+            "source_id",
         ),
     )
