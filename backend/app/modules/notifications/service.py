@@ -99,6 +99,28 @@ async def resolve_clinic_communication_locale(
     return lang or DEFAULT_COMMUNICATION_LOCALE
 
 
+def safe_internal_destination(path: str | None) -> str | None:
+    """Normalize a notification's click-through target to a genuinely
+    internal app route, or ``None`` if it isn't one.
+
+    Staff-push-infra follow-up (GitHub #59): a push payload's
+    ``destination_path`` is attacker-adjacent — it rides in a browser
+    push message and is read back by the service worker's
+    ``notificationclick`` handler to decide where to navigate. A caller
+    passing a scheme-qualified or protocol-relative value (``https://
+    evil.example``, ``//evil.example``) must never reach the payload,
+    or a compromised/careless handler could turn an arrival alert into
+    an open redirect. Only a path starting with exactly one ``/`` is
+    accepted; everything else (including empty/whitespace) is dropped.
+    Possessing a valid path here is still never authorization by
+    itself — the destination route re-checks access the normal way once
+    loaded (the frontend never trusts the payload for that).
+    """
+    if not path or not path.startswith("/") or path.startswith("//"):
+        return None
+    return path
+
+
 logger = logging.getLogger(__name__)
 
 

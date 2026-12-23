@@ -97,8 +97,27 @@ class PushAdapter:
                 provider="webpush",
                 error_message="WebPush is not configured (DENTISFLOW_VAPID_PRIVATE_KEY)",
             )
+        # Staff-push-infra follow-up (GitHub #59): the wire payload grows a
+        # generic "data" envelope (id, notification type, an internal
+        # destination path) the service worker's notificationclick handler
+        # reads to navigate — additive, so a {"title","body"}-only consumer
+        # (none exist today, but nothing is removed) keeps working.
+        # `destination_path` is caller-supplied via `context` (never a raw
+        # external URL — see `_internal_destination` in the handler that
+        # sets it), so the click target is always an internal app route,
+        # never something the payload itself could turn into an open
+        # redirect.
         payload = json.dumps(
-            {"title": msg.subject or msg.template_key, "body": body}, ensure_ascii=False
+            {
+                "title": msg.subject or msg.template_key,
+                "body": body,
+                "data": {
+                    "id": str(msg.id) if msg.id else None,
+                    "notification_type": msg.template_key,
+                    "destination_path": (msg.context or {}).get("destination_path"),
+                },
+            },
+            ensure_ascii=False,
         )
         payload = _fit_payload(payload)
         sent, pruned = 0, 0

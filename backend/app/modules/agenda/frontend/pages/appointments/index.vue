@@ -563,6 +563,19 @@ onMounted(async () => {
     openCreateModal()
     router.replace({ query: { ...route.query, new: undefined } })
   }
+  // GitHub #59 staff-push-infra follow-up: a notification's
+  // notificationclick handler navigates here with ?highlight=<id> —
+  // open that appointment the same way a card click would. Same
+  // same-window pattern as the `new` query above. Not found in the
+  // loaded day/week window (deleted, moved outside the visible range,
+  // or simply not accessible to this clinic context) is handled
+  // gracefully: nothing opens, no error — never treat mere possession
+  // of the id as proof it still exists or is authorized.
+  if (typeof route.query.highlight === 'string') {
+    const target = appointments.value.find(a => a.id === route.query.highlight)
+    if (target) handleAppointmentClick(target)
+    router.replace({ query: { ...route.query, highlight: undefined } })
+  }
 })
 
 // Reload on mobile/desktop toggle so we have the right data window
