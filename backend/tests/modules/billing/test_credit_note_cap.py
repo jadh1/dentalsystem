@@ -7,10 +7,18 @@ invoice, drafts included; voided and deleted ones are not.
 from __future__ import annotations
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from app.core.auth.models import Clinic
+from app.modules.billing.models import Invoice, InvoiceItem
+from app.modules.billing.workflow import InvoiceWorkflowService
+from app.modules.patients.models import Patient
 from tests.modules.billing.helpers import accepted_budget, invoice_from_budget
 
 B = "/api/v1/billing/invoices"
@@ -287,3 +295,141 @@ async def test_growing_a_partial_credit_notes_quantity_past_its_own_line_is_reje
     assert r.status_code == 200, r.text
     r = await client.post(f"{B}/{credit_note_id}/issue", json={}, headers=h)
     assert r.status_code == 200, r.text
+
+
+@pytest.mark.asyncio
+async def test_a_legitimate_own_clinic_credit_note_issues_normally_with_the_clinic_filter(
+    client: AsyncClient, auth_headers: dict, budget_clinic_setup: dict
+) -> None:
+    """Behavioral tenant-isolation test, part 1/2 (CI repair #203/#204/#384):
+    the `Invoice.clinic_id`/`InvoiceItem.clinic_id` filters added to
+    `assert_credit_note_quantities_within_line_caps` as defense-in-depth
+    must not break the ordinary, entirely-within-one-clinic workflow they
+    were added alongside. A same-clinic credit note within its own line's
+    quantity cap must issue cleanly.
+    """
+    h = auth_headers
+    inv = await _issued_two_line_invoice(client, h, budget_clinic_setup)
+    ten_dollar_item = next(i for i in inv["items"] if Decimal(i["unit_price"]) == Decimal("10.00"))
+
+    r = await client.post(
+        f"{B}/{inv['id']}/credit-note",
+        json={
+            "reason": "legitimate same-clinic credit",
+            "items": [{"invoice_item_id": ten_dollar_item["id"], "quantity": 1}],
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    credit_note_id = r.json()["data"]["id"]
+
+    r = await client.post(f"{B}/{credit_note_id}/issue", json={}, headers=h)
+    assert r.status_code == 200, (
+        f"a legitimate, within-cap same-clinic credit note must issue cleanly; got "
+        f"{r.status_code}: {r.text}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_another_clinics_rows_never_count_toward_this_clinics_credit_note_cap(
+    client: AsyncClient,
+    auth_headers: dict,
+    budget_clinic_setup: dict,
+    db_session: AsyncSession,
+) -> None:
+    """Behavioral tenant-isolation test, part 2/2 (CI repair #203/#204/#384).
+
+    `assert_credit_note_quantities_within_line_caps`'s two queries gained
+    explicit `clinic_id` filters as defense-in-depth (see billing's own
+    CHANGELOG) — reachable attacker input can't actually produce a
+    cross-clinic collision here, since `credit_note.clinic_id` is always
+    derived from an already clinic-authorized original invoice, never
+    attacker-supplied directly. That means the only way to prove the
+    filter actually matters is to construct the cross-clinic collision
+    directly at the ORM layer (bypassing the HTTP authorization boundary
+    on purpose) rather than through the API — exactly what this test does.
+
+    Builds a second clinic with its own `Invoice`/`InvoiceItem` row whose
+    `credit_note_for_id`/`credit_for_item_id` are deliberately set to
+    point at the FIRST clinic's own original invoice/item ids (nothing at
+    the FK level stops this — neither column is itself clinic-scoped).
+    The rogue row claims 5 units against a line whose own original
+    quantity is 1. Without the `clinic_id` filters, this would either let
+    another clinic's phantom quantity count against this clinic's cap, or
+    (as constructed here) inflate "already credited by others" so far
+    that crediting even 1 legitimate unit would wrongly be rejected.
+
+    Calls `assert_credit_note_quantities_within_line_caps` directly
+    (service layer) since no HTTP endpoint can produce this input shape.
+    """
+    h = auth_headers
+    inv = await _issued_two_line_invoice(client, h, budget_clinic_setup)
+    ten_dollar_item = next(i for i in inv["items"] if Decimal(i["unit_price"]) == Decimal("10.00"))
+
+    r = await client.post(
+        f"{B}/{inv['id']}/credit-note",
+        json={
+            "reason": "legitimate same-clinic credit",
+            "items": [{"invoice_item_id": ten_dollar_item["id"], "quantity": 1}],
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    credit_note_id = r.json()["data"]["id"]
+
+    # A second clinic, with its own patient, and a rogue "credit note"
+    # row that cross-references the FIRST clinic's own invoice/item ids.
+    other_clinic = Clinic(id=uuid4(), name="Other Clinic", tax_id="B-ISO-1")
+    db_session.add(other_clinic)
+    await db_session.flush()
+    other_patient = Patient(
+        id=uuid4(),
+        clinic_id=other_clinic.id,
+        first_name="Other",
+        last_name="Patient",
+        email="other@example.com",
+        phone="+34600000000",
+    )
+    db_session.add(other_patient)
+    await db_session.flush()
+    rogue_credit_note = Invoice(
+        id=uuid4(),
+        clinic_id=other_clinic.id,
+        patient_id=other_patient.id,
+        credit_note_for_id=inv["id"],  # points at clinic A's own original invoice
+        status="issued",
+        created_by=budget_clinic_setup["user_id"],  # real user id; not exercised by this check
+    )
+    db_session.add(rogue_credit_note)
+    await db_session.flush()
+    rogue_item = InvoiceItem(
+        id=uuid4(),
+        invoice_id=rogue_credit_note.id,
+        clinic_id=other_clinic.id,
+        description="rogue cross-clinic credit",
+        quantity=5,  # far more than the $10 line's own original quantity of 1
+        unit_price=Decimal("-10.00"),
+        credit_for_item_id=ten_dollar_item["id"],  # clinic A's own original item id
+    )
+    db_session.add(rogue_item)
+    await db_session.commit()
+
+    credit_note = (
+        await db_session.execute(
+            select(Invoice)
+            .options(selectinload(Invoice.items))
+            .where(Invoice.id == credit_note_id)
+        )
+    ).scalar_one()
+
+    # Must not raise: the other clinic's rogue 5-unit row must never be
+    # counted against this clinic's own 1-unit, within-cap credit note.
+    await InvoiceWorkflowService.assert_credit_note_quantities_within_line_caps(
+        db_session, credit_note
+    )
+
+    r = await client.post(f"{B}/{credit_note_id}/issue", json={}, headers=h)
+    assert r.status_code == 200, (
+        "another clinic's rows must never inflate this clinic's own credit-note cap "
+        f"calculation; got {r.status_code}: {r.text}"
+    )

@@ -13,6 +13,28 @@
   No behavior change (both IDs were already scoped by construction) — this closes the
   convention-guard gap, not a reachable cross-tenant leak.
 
+  **Behavioral verification follow-up, 2026-12-23 (CI repair #203/#204/#384):** the structural
+  guard only proves the filter text is present, not that it changes behavior. Found this
+  function had **zero existing test coverage of any kind** before this follow-up (confirmed by
+  grepping `tests/` for `assert_credit_note_quantities_within_line_caps`/`credit_for_item_id` —
+  the sibling file's prior tests exercised `create_credit_note`'s own creation-time cap, not
+  this issue-time re-check). Added two real tests to `tests/modules/billing/
+  test_credit_note_cap.py`: one confirms the filters don't break the ordinary same-clinic
+  workflow (a within-cap credit note still issues cleanly); the other constructs a genuine
+  cross-clinic collision directly at the ORM layer — a second clinic's own `Invoice`/
+  `InvoiceItem` row with `credit_note_for_id`/`credit_for_item_id` deliberately pointed at the
+  first clinic's own original invoice/item ids (neither FK is clinic-scoped, so nothing stops
+  this at the schema level) — and proves the rogue row's 5-unit claim never counts against the
+  first clinic's own 1-unit, within-cap credit note. Verified in both directions, not assumed:
+  temporarily removed the `Invoice.clinic_id` filter and confirmed the cross-clinic test fails
+  (the rogue row's quantity leaks in and the legitimate credit note is wrongly rejected);
+  restored it and confirmed all 8 tests in the file pass, plus the full `tests/modules/billing/`
+  suite (140 passed, 0 failed) to confirm no regressions. The HTTP endpoint itself can never
+  reach this exact cross-clinic shape — `credit_note.clinic_id` is always derived from an
+  already clinic-authorized original invoice — so the service-layer construction here is the
+  correct way to prove the defense-in-depth filter actually does something, not a false positive
+  from an unreachable path.
+
 - fix(GitHub #380): `CREDIT_NOTE_ISSUED`'s event payload now carries `currency` — the credit
   note's own snapshot (CUR-08), frozen at the *original* invoice's issue time, never the
   clinic's current currency. Before this, a clinic that changed its base currency between
