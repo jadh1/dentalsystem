@@ -21,7 +21,7 @@ import { test, expect } from './_fixtures'
 
 const PAGE_PATH = '/settings/integrations/whatsapp-kapso'
 
-// Root cause of every prior interception failure (confirmed via two real
+// Root cause of every prior interception failure (confirmed via three real
 // CI runs' network traces, not assumed): Playwright string/glob patterns
 // passed to `route()` are fully anchored start-to-end. A bare
 // `'**/.../connection'` glob with no trailing wildcard only matches a URL
@@ -33,12 +33,22 @@ const PAGE_PATH = '/settings/integrations/whatsapp-kapso'
 // the LEFT side (only an optional `$` after an optional query group)
 // match anywhere in the string regardless of a trailing query string —
 // used consistently below instead of bare glob strings for every mocked
-// endpoint, including the POST ones (unaffected by this exact bug today
-// since they carry no query string, but consistent/robust against ever
-// gaining one).
+// endpoint.
+//
+// This DOES apply to the POST endpoints too — confirmed by reading
+// `useApi.ts` directly: `clinic_id` (and `organization_id`, when set) is
+// appended to the query string of every authenticated call regardless of
+// HTTP method, not just GET. A first attempt at this fix assumed
+// otherwise without checking and left `ONBOARD_URL`/`DISCONNECT_URL`
+// anchored with a bare trailing `$` — confirmed via a real CI trace
+// (`waitForEvent('popup')` timing out, `onboardCalled` staying `false`
+// for the full poll window) that the mocked onboard/disconnect routes
+// never matched the real `?clinic_id=<uuid>`-suffixed POST requests
+// either. All three now consistently allow an optional trailing query
+// string.
 const CONNECTION_URL = /\/api\/v1\/whatsapp_kapso\/connection(\?.*)?$/
-const ONBOARD_URL = /\/api\/v1\/whatsapp_kapso\/onboard$/
-const DISCONNECT_URL = /\/api\/v1\/whatsapp_kapso\/onboard\/disconnect$/
+const ONBOARD_URL = /\/api\/v1\/whatsapp_kapso\/onboard(\?.*)?$/
+const DISCONNECT_URL = /\/api\/v1\/whatsapp_kapso\/onboard\/disconnect(\?.*)?$/
 
 function connectionFixture(overrides: Record<string, unknown> = {}) {
   return {
@@ -320,10 +330,20 @@ test.describe('WhatsApp Kapso settings — authorization', () => {
   test('a role without whatsapp_kapso.settings access cannot reach the page', async ({ page }) => {
     const { login } = await import('./_fixtures')
     await login(page, 'dentist')
-    await gotoKapsoSettings(page)
+    // Deliberately not gotoKapsoSettings(): confirmed via a real CI
+    // screenshot that a denied role never mounts KapsoSettingsPage.vue at
+    // all — it renders a permission-denied shell instead — so the
+    // /connection fetch that helper's waitForResponse depends on
+    // correctly never fires here. Waiting on it would time out by
+    // design, not reveal a defect.
+    await page.goto('/settings')
+    await page.waitForLoadState('networkidle')
+    await page.goto(PAGE_PATH)
+    await page.waitForLoadState('networkidle')
 
     // Either redirected away, or shown a permission-denied state — never
     // the actual settings content (business name / phone number fields).
     await expect(page.getByRole('button', { name: /connect/i })).not.toBeVisible()
+    await expect(page.getByText(/don.t have access/i)).toBeVisible()
   })
 })
