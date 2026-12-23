@@ -422,7 +422,9 @@ class Settings(BaseSettings):
     COPILOT_MODEL_CHAT_OPENAI: str = "gpt-5.4-mini"
     COPILOT_MODEL_CHAT_ANTHROPIC: str = "claude-sonnet-5"
     COPILOT_MODEL_CHAT_GEMINI: str = "gemini-3.5-flash"
-    COPILOT_MODEL_CHAT_OPENROUTER: str = "meta-llama/llama-3.3-70b-instruct"
+    # GitHub #206: DeepSeek via the existing OpenRouter pass-through — any
+    # model string works here already; this is just the fallback default.
+    COPILOT_MODEL_CHAT_OPENROUTER: str = "deepseek/deepseek-v4.1-flash"
     COPILOT_MODEL_CHAT_GROQ: str = "llama-3.3-70b-versatile"
     COPILOT_MODEL_CHAT_OLLAMA: str = "llama3.1:8b"
     COPILOT_MAX_TOKENS: int = 4096

@@ -514,6 +514,13 @@ def test_openrouter_groq_spec_shape() -> None:
         assert isinstance(spec.factory(ProviderConfig(api_key="test-key")), cls)
 
 
+def test_openrouter_default_model_is_deepseek() -> None:
+    """GitHub #206: DeepSeek is the fallback model, via plain OpenRouter pass-through."""
+    from app.config import settings
+
+    assert settings.COPILOT_MODEL_CHAT_OPENROUTER.startswith("deepseek/")
+
+
 # --- ollama provider --------------------------------------------------------
 
 
@@ -862,9 +869,7 @@ async def test_turn_usage_carries_the_providers_real_cost() -> None:
     """The provider's own reported cost (never a locally-estimated
     figure) must reach the TurnUsage event the surface persists from."""
     reg = _FakeRegistry({})
-    provider = _FakeProvider(
-        [[TextDelta("hola"), Usage(10, 5, cost_usd=0.00037), Done("stop")]]
-    )
+    provider = _FakeProvider([[TextDelta("hola"), Usage(10, 5, cost_usd=0.00037), Done("stop")]])
     history = [ProviderMessage(Role.USER, [TextBlock("hi")])]
 
     events = await _collect(

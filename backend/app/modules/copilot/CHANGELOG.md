@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- feat(GitHub #206, simplified scope): default OpenRouter model is now DeepSeek
+  (`deepseek/deepseek-v4.1-flash`, `app/config.py:COPILOT_MODEL_CHAT_OPENROUTER`) instead of
+  Llama 3.3. No new code: `OpenRouterProvider` already forwards any model string unchanged
+  (it's `OpenAIProvider` pointed at OpenRouter's endpoint), and `copilot_settings.model` was
+  already a free-text per-clinic override — any DeepSeek model already worked before this
+  change. This only moves the *fallback* a brand-new clinic gets. Clinical diagnosis, imaging
+  and MedGemma/Vertex AI remain explicitly out of scope — see the GitHub issue's updated body.
 - fix(GitHub #37, DF-36): real dollar-based AI cost accounting + concurrency-safe spending
   enforcement, superseding the always-zero `cost_cents`/`period_cost_cents` and the completely
   unenforced `monthly_cost_limit_cents` (confirmed by grep before this: zero write sites for
