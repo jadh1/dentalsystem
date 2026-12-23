@@ -301,6 +301,42 @@ async def list_phone_numbers(api_key: str, *, customer_id: str) -> list[dict]:
     return data.get("data") or []
 
 
+async def list_all_phone_numbers(api_key: str) -> list[dict]:
+    """GET every WhatsApp number in the project, unscoped by customer —
+    the authoritative, project-wide view ``KapsoCapacityAdmin`` needs.
+
+    Deliberately a separate function from :func:`list_phone_numbers`
+    above, not that function with ``customer_id=None``: that one's own
+    docstring and callers treat the customer-scoped filter as load-
+    bearing (recovering one specific clinic's own number), where this one
+    exists precisely to see numbers that may belong to NO tracked
+    customer at all (GitHub #389 reconciliation — the project's real
+    production number was connected outside Dentisflow's own onboarding
+    flow and has no matching local customer record).
+
+    Follows Kapso's own page-based pagination fully (``meta.total_pages``)
+    rather than trusting the first page alone — a project with more
+    connected numbers than one page would otherwise silently undercount.
+    Raises the same ``KapsoError``/``KapsoRateLimitedError`` as every
+    other call in this module on any transport/4xx/5xx/rate-limit
+    failure — callers must never treat a failure here as "zero numbers."
+    """
+    results: list[dict] = []
+    page = 1
+    while True:
+        data = await _get(
+            api_key,
+            f"{KAPSO_PLATFORM_BASE}/whatsapp/phone_numbers",
+            params={"page": page, "per_page": 100},
+        )
+        results.extend(data.get("data") or [])
+        total_pages = (data.get("meta") or {}).get("total_pages", 1)
+        if page >= total_pages:
+            break
+        page += 1
+    return results
+
+
 async def get_waba_usage(api_key: str, waba_id: str, *, start_time: str, end_time: str) -> dict:
     """GET Kapso's own Meta-billed usage for one WhatsApp Business
     Account over ``[start_time, end_time)`` (both ISO 8601; the window

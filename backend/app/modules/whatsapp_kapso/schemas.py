@@ -156,6 +156,15 @@ class PlatformQuotaDefaultUpdate(BaseModel):
     amount: int = Field(gt=0)
 
 
+class PlatformKapsoCapacityResponse(BaseModel):
+    capacity: int
+    provisioned_or_pending: int
+
+
+class PlatformKapsoCapacityUpdate(BaseModel):
+    capacity: int = Field(ge=0)
+
+
 class PlatformOrganizationQuotaResponse(BaseModel):
     organization_id: UUID
     organization_name: str

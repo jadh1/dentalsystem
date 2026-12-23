@@ -33,6 +33,17 @@ def _central_config(monkeypatch):
     monkeypatch.setattr(settings, "KAPSO_WEBHOOK_BASE_URL", "https://backend.example.com")
     monkeypatch.setattr(settings, "ENVIRONMENT", "test")
 
+    # GitHub #389 capacity-gate reconciliation: onboard_clinic now checks
+    # Kapso's own live, project-wide number list before creating a new
+    # customer. None of this file's tests are about capacity — default to
+    # "nothing provisioned yet" so every pre-existing onboarding test keeps
+    # its original behavior; capacity itself has its own dedicated test
+    # file (test_platform_admin_capacity.py).
+    async def _no_numbers_provisioned(api_key):
+        return []
+
+    monkeypatch.setattr(kapso_client, "list_all_phone_numbers", _no_numbers_provisioned)
+
 
 def _patch_onboarding(monkeypatch, *, setup_link_id="link_1", expires_at="2026-12-20T00:00:00Z"):
     async def fake_list_customers(api_key, *, external_customer_id):

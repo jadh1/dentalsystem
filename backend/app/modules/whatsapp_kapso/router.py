@@ -34,6 +34,7 @@ from app.core.utils.dates import usage_period_start_utc
 from app.database import get_db
 from app.modules.notifications.gateway import NotificationGateway
 
+from . import client
 from .models import WhatsappKapsoSettings
 from .readiness import DimensionStatus, derive_doctor_facing_status, get_readiness
 from .schemas import (
@@ -51,6 +52,8 @@ from .schemas import (
     KapsoTemplateMapRequest,
     KapsoTemplateResponse,
     KapsoTestRequest,
+    PlatformKapsoCapacityResponse,
+    PlatformKapsoCapacityUpdate,
     PlatformOrganizationQuotaResponse,
     PlatformOrganizationQuotaUpdate,
     PlatformQuotaDefaultResponse,
@@ -58,6 +61,7 @@ from .schemas import (
     PlatformWhatsappUsageResponse,
 )
 from .service import (
+    KapsoCapacityAdmin,
     KapsoNotConfiguredError,
     KapsoProviderUsageService,
     KapsoService,
@@ -438,6 +442,64 @@ async def set_platform_quota_default(
         db, data.amount, actor_user_id=ctx.user_id
     )
     return ApiResponse(data=PlatformQuotaDefaultResponse(amount=amount))
+
+
+@router.get(
+    "/platform/capacity",
+    response_model=ApiResponse[PlatformKapsoCapacityResponse],
+)
+async def get_platform_capacity(
+    _ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    __: Annotated[None, Depends(require_platform_permission("platform.whatsapp_quota.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformKapsoCapacityResponse]:
+    """GitHub #389 engineering item 2: how many centrally-managed numbers
+    the current Kapso subscription actually includes, and how many are
+    already provisioned or mid-onboarding against that limit. Reconciled
+    live against Kapso's own project-wide number list, not just this
+    app's local rows — see ``provisioned_or_pending_count``'s own
+    docstring for why a local-only count already proved unsafe."""
+    capacity = await KapsoCapacityAdmin.get_platform_capacity(db)
+    try:
+        current = await KapsoCapacityAdmin.provisioned_or_pending_count(db)
+    except client.KapsoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"could not verify WhatsApp number capacity against Kapso right now ({exc})",
+        ) from exc
+    return ApiResponse(
+        data=PlatformKapsoCapacityResponse(capacity=capacity, provisioned_or_pending=current)
+    )
+
+
+@router.put(
+    "/platform/capacity",
+    response_model=ApiResponse[PlatformKapsoCapacityResponse],
+)
+async def set_platform_capacity(
+    data: PlatformKapsoCapacityUpdate,
+    ctx: Annotated[PlatformContext, Depends(get_platform_context)],
+    _: Annotated[None, Depends(require_platform_permission("platform.whatsapp_quota.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[PlatformKapsoCapacityResponse]:
+    """Raise/lower the number of centrally-managed numbers `onboard_clinic`
+    is allowed to provision. This never touches the real Kapso subscription
+    itself — a platform admin sets this only AFTER actually upgrading (or
+    downgrading) the real plan, so onboarding capacity never silently
+    outruns what's actually paid for."""
+    capacity = await KapsoCapacityAdmin.set_platform_capacity(
+        db, data.capacity, actor_user_id=ctx.user_id
+    )
+    try:
+        current = await KapsoCapacityAdmin.provisioned_or_pending_count(db)
+    except client.KapsoError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"could not verify WhatsApp number capacity against Kapso right now ({exc})",
+        ) from exc
+    return ApiResponse(
+        data=PlatformKapsoCapacityResponse(capacity=capacity, provisioned_or_pending=current)
+    )
 
 
 @router.get(

@@ -1336,6 +1336,54 @@ class KapsoService:
             )
 
         if row.kapso_customer_id is None:
+            # GitHub #389 engineering item 2: block a brand-new centrally-
+            # managed connection once the configured Kapso plan capacity is
+            # already consumed/reserved, rather than silently attempting a
+            # Kapso API call that would either fail or exceed what's
+            # actually paid for. A clinic already mid-onboarding (handled
+            # above, via the self_managed/connected guards) or retrying with
+            # an existing customer never reaches this branch at all, so a
+            # retry/resume is never blocked by this check — only a
+            # genuinely new onboarding attempt is.
+            #
+            # Platform-wide serialization (same idiom as
+            # notifications.domain_reconciliation's "email_domain_create:
+            # platform" lock): no single row always exists to lock here —
+            # capacity is reserved by a *new* row not created yet — so an
+            # advisory lock keyed by a fixed namespace stands in. Held
+            # only until this method's own first commit just below
+            # (xact-scoped, released automatically there), so two
+            # concurrent onboarding attempts for two different clinics
+            # can never both read the same "capacity available" snapshot
+            # and both proceed — the second genuinely sees the first's
+            # committed reservation, not a stale read.
+            await db.execute(
+                select(
+                    func.pg_advisory_xact_lock(func.hashtextextended("whatsapp_kapso_capacity", 0))
+                )
+            )
+            capacity = await KapsoCapacityAdmin.get_platform_capacity(db)
+            try:
+                current = await KapsoCapacityAdmin.provisioned_or_pending_count(db)
+            except client.KapsoError as exc:
+                # Fail closed: a provider-side failure (timeout, 5xx, rate
+                # limit, transport error) must never be read as "capacity
+                # available." See provisioned_or_pending_count's own
+                # docstring for why the local-only count this replaced
+                # was provably unsafe to fall back to here.
+                raise KapsoNotConfiguredError(
+                    "could not verify WhatsApp number capacity against Kapso "
+                    f"right now ({exc}); please retry — onboarding is refused "
+                    "rather than risk exceeding the real plan limit."
+                ) from exc
+            if current >= capacity:
+                raise KapsoNotConfiguredError(
+                    f"centrally-managed WhatsApp capacity exhausted: {current}/{capacity} "
+                    "numbers already provisioned or in progress under the current Kapso plan. "
+                    "A platform admin must raise the configured capacity after actually "
+                    "upgrading the Kapso subscription before another clinic can onboard."
+                )
+
             from app.core.auth.models import Clinic
 
             clinic = await db.get(Clinic, clinic_id)
@@ -2119,6 +2167,19 @@ class KapsoService:
         }
 
 
+#: Platform setting key for how many centrally-managed numbers the current
+#: Kapso subscription actually includes (GitHub #389 engineering item 2).
+#: Read fresh on every onboarding attempt, no caching — same posture as
+#: ``QUOTA_DEFAULT_SETTING_KEY`` below. A platform admin raises this only
+#: after actually upgrading the real Kapso plan; this code never purchases
+#: or upgrades anything itself, it only ever blocks exceeding whatever
+#: number a human already paid for.
+CAPACITY_SETTING_KEY = "whatsapp_kapso.dedicated_number_capacity"
+#: Matches Kapso's real Free-plan limit (1 connected production number)
+#: confirmed against kapso.com/pricing — the safest default for a fresh
+#: deployment that hasn't explicitly recorded its actual plan yet.
+_DEFAULT_DEDICATED_NUMBER_CAPACITY = 1
+
 #: Platform setting key read by :class:`OrganizationWhatsappQuotaGuard`.
 #: A platform admin edits this via ``PUT /platform/whatsapp/quota/default``
 #: (Stage 4) — read fresh on every check, no caching, so an edit is live
@@ -2248,6 +2309,167 @@ class OrganizationWhatsappQuotaGuard:
             row.self_managed_messages_used = max(0, row.self_managed_messages_used - 1)
         else:
             row.centrally_managed_messages_used = max(0, row.centrally_managed_messages_used - 1)
+
+
+class KapsoCapacityAdmin:
+    """Platform-admin control + enforcement for how many centrally-managed
+    numbers the current Kapso subscription actually includes (GitHub #389
+    engineering item 2 — "implement subscription capacity checks and
+    prevent unauthorized provisioning"). Mirrors
+    :class:`OrganizationWhatsappQuotaAdmin`'s own PlatformSetting +
+    PlatformAuditLog shape exactly. This never purchases, upgrades, or
+    downgrades anything on Kapso's side — it only ever blocks
+    ``onboard_clinic`` from starting a brand-new centrally-managed
+    connection once the configured number is already consumed/reserved,
+    and reports the current count for the platform-admin UI."""
+
+    @staticmethod
+    async def get_platform_capacity(db: AsyncSession) -> int:
+        setting = await db.get(PlatformSetting, CAPACITY_SETTING_KEY)
+        if setting is None:
+            return _DEFAULT_DEDICATED_NUMBER_CAPACITY
+        try:
+            return int(setting.value["capacity"])
+        except (KeyError, TypeError, ValueError):
+            return _DEFAULT_DEDICATED_NUMBER_CAPACITY
+
+    @staticmethod
+    async def set_platform_capacity(db: AsyncSession, capacity: int, *, actor_user_id: UUID) -> int:
+        if capacity < 0:
+            raise ValueError("capacity must be >= 0")
+        existing = await db.get(PlatformSetting, CAPACITY_SETTING_KEY)
+        old_capacity = await KapsoCapacityAdmin.get_platform_capacity(db)
+        if existing is None:
+            db.add(
+                PlatformSetting(
+                    key=CAPACITY_SETTING_KEY,
+                    value={"capacity": capacity},
+                    updated_by_user_id=actor_user_id,
+                )
+            )
+        else:
+            existing.value = {"capacity": capacity}
+            existing.updated_by_user_id = actor_user_id
+        db.add(
+            PlatformAuditLog(
+                id=uuid4(),
+                actor_user_id=actor_user_id,
+                action="whatsapp_kapso.capacity.set",
+                details={"old": old_capacity, "new": capacity},
+            )
+        )
+        await db.commit()
+        return capacity
+
+    @staticmethod
+    async def _local_pending_unattached_count(db: AsyncSession) -> int:
+        """Local-only reservations invisible to Kapso's own number list:
+        a Kapso customer already created for a clinic, but no real Meta
+        phone number has attached yet (``phone_number_id IS NULL``).
+        Additive to the live count below, never a substitute for it —
+        see ``provisioned_or_pending_count``.
+
+        **Found by a genuine two-session concurrency test, not assumed
+        correct**: an earlier version of this filter required
+        ``connection_status == "pending"`` — but ``onboard_clinic``
+        commits right after setting ``kapso_customer_id`` (the point
+        where the advisory lock below releases), and
+        ``connection_status`` doesn't actually flip to ``"pending"``
+        until a LATER commit, after the ``create_setup_link`` call. A
+        second transaction racing in between saw ``kapso_customer_id``
+        already set but ``connection_status`` still at its default
+        (``"unconfigured"``) — missed by the ``"pending"``-only filter —
+        and incorrectly proceeded past a capacity=1 check that should
+        have blocked it. Both transactions committed a reservation
+        before either one reached ``"pending"``. Fixed: count ANY row
+        with ``kapso_customer_id`` set and no ``phone_number_id`` yet,
+        excluding only the terminal states that genuinely release the
+        slot (``disconnected``/``expired``/``error`` — confirmed against
+        every value this module's code ever assigns to
+        ``connection_status``, grepped directly, not guessed).
+
+        A row that already HAS a ``phone_number_id`` (``connected``, or
+        the brief window between ``_on_phone_number_created`` firing and
+        ``connection_status`` catching up) is excluded here regardless of
+        status — it's already visible in Kapso's own number list by that
+        same ``phone_number_id``, so counting it here too would
+        double-count one physical number.
+
+        ``credential_mode`` is a derived Python property, not a column
+        (see ``WhatsappKapsoSettings.credential_mode``'s own docstring) —
+        filter on ``kapso_customer_id IS NOT NULL`` directly, which is
+        exactly what that property checks for the ``centrally_managed``
+        case, and is mutually exclusive with ``api_key_encrypted`` by the
+        table's own ``ck_whatsapp_kapso_settings_single_credential_mode``
+        constraint.
+        """
+        return (
+            await db.execute(
+                select(func.count())
+                .select_from(WhatsappKapsoSettings)
+                .where(
+                    WhatsappKapsoSettings.kapso_customer_id.is_not(None),
+                    WhatsappKapsoSettings.phone_number_id.is_(None),
+                    WhatsappKapsoSettings.connection_status.not_in(
+                        ("disconnected", "expired", "error")
+                    ),
+                )
+            )
+        ).scalar_one()
+
+    @staticmethod
+    async def provisioned_or_pending_count(db: AsyncSession) -> int:
+        """Authoritative capacity consumption: Kapso's own live,
+        project-wide number list — the ground truth — plus local
+        in-flight reservations Kapso can't see yet.
+
+        **Root cause this replaces (GitHub #389 live-audit reconciliation,
+        2026-12-23)**: the original version of this method counted ONLY
+        local ``WhatsappKapsoSettings`` rows. A live Kapso MCP audit found
+        a real, Meta-approved production number connected to this exact
+        project with **zero** matching local rows — it was connected
+        directly against Kapso (dashboard/API) during an earlier live-
+        verification session and never reconciled into this app's own
+        database. Against that real account, the local-only version of
+        this method reported "0 of 1 provisioned" and would have let a
+        brand-new onboarding attempt proceed even though the real account
+        was already at its Free-plan number limit externally. Counting
+        only what Dentisflow's own code happens to know about is provably
+        insufficient — Kapso's own number list is the one source that
+        cannot drift from reality, so it is now the primary source, not a
+        fallback.
+
+        Three sources, combined without double counting:
+        1. Kapso's own ``list_all_phone_numbers`` (project-wide,
+           unscoped) — every entry with ``kind == "production"`` consumes
+           a real plan slot. ``kind == "sandbox"`` (the shared test
+           number every Kapso project gets) is excluded by construction:
+           it is never a connected, plan-counted number — confirmed via
+           Kapso's own live project data (the sandbox entry's
+           ``customer_id``/``status`` are both null, distinct from any
+           real connected number).
+        2. Local ``pending`` rows with no ``phone_number_id`` yet
+           (:meth:`_local_pending_unattached_count`) — additive, since
+           these are invisible to #1 until a real number attaches.
+        3. A local row's own ``phone_number_id``, if set, is NEVER added
+           on top of #1 — it is already counted there by construction
+           (the same physical number), which is exactly why
+           :meth:`_local_pending_unattached_count` filters to
+           ``phone_number_id IS NULL`` only.
+
+        **Fails closed, never silently available**: if the live Kapso
+        call fails for any reason (timeout, 5xx, rate limit, auth,
+        transport error — ``client.KapsoError``, including the
+        ``KapsoRateLimitedError`` subclass), this re-raises rather than
+        falling back to the local-only count, which has already been
+        proven to under-report real capacity. The caller
+        (``onboard_clinic``) must treat that as "capacity could not be
+        verified" and refuse to proceed — never as "capacity available."
+        """
+        live_numbers = await client.list_all_phone_numbers(settings.KAPSO_API_KEY)
+        live_production_count = sum(1 for n in live_numbers if n.get("kind") == "production")
+        local_pending_unattached = await KapsoCapacityAdmin._local_pending_unattached_count(db)
+        return live_production_count + local_pending_unattached
 
 
 class OrganizationWhatsappQuotaAdmin:
