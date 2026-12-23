@@ -416,9 +416,7 @@ async def test_another_clinics_rows_never_count_toward_this_clinics_credit_note_
 
     credit_note = (
         await db_session.execute(
-            select(Invoice)
-            .options(selectinload(Invoice.items))
-            .where(Invoice.id == credit_note_id)
+            select(Invoice).options(selectinload(Invoice.items)).where(Invoice.id == credit_note_id)
         )
     ).scalar_one()
 
