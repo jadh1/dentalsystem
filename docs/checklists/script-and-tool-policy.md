@@ -75,7 +75,7 @@ permission changes:
   investigated and documented as a false positive — see the job's own comment in `ci.yml` and
   `docs/technical/qa-semgrep-baseline-investigation.md`.
 - **Prevention — advisory only, by convention.** `.env.example` is the committed template; real
-  secrets live only in untracked `.env`/CI repository secrets (`${{ secrets.* }}` in workflow
+  secrets live only in untracked `.env`/CI repository secrets (<code v-pre>${{ secrets.* }}</code> in workflow
   files), never in source. Nothing currently scans **git history** for a secret that was
   committed and later removed, and nothing blocks a commit at write-time — a human (or an
   agent following CLAUDE.md's own "keep secrets out of logs, fixtures, prompts and commits"
