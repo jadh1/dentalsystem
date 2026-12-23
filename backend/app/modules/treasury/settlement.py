@@ -89,15 +89,41 @@ published with a plain dict (``clinic_id``, ``settlement_id``,
 ``fee_amount``, ``currency``, ``settled_at``) — never a direct call into
 ``expenses``' ``ExpenseService``. ``treasury.manifest.depends`` stays
 ``[]``.
+
+``reverse_settlement`` (F6 Task 18) is the counterpart: it undoes a
+settlement's ``bank_net`` deposit (a confirmed ``reversal_out`` outflow
+from ``bank_account_id``) and reopens the money the settlement drew down
+(a *new*, pending ``reversal_in`` inflow into ``card_clearing_account_id``
+— the one and only place reopened money is ever represented; never a
+sign-flipped mirror of the original consumption).
+
+**The sign that matters most in this module.** Restoring availability
+and consuming it are different operations with different signs on
+``FundConsumption.amount``. A reversal inserts a **positive** row
+(``consumer_type="settlement_reversal"``) against the settlement's own
+``bank_net`` leg — the same direction a settlement/refund draw-down
+uses — because "this leg is now fully spoken for by the reversal" is
+itself a consuming event: it is what drives that leg's own remaining
+availability to exactly zero, which is what makes a *second* reversal
+attempt against the same settlement correctly compute zero remaining
+and be rejected. A negative row here would do the opposite — increase
+remaining availability without bound on repeated calls, letting an
+unbounded number of "reversals" each believe there was still money
+left. Restoring availability is a **separate, distinct fact**: the new
+``reversal_in`` pending entry, never a second ``FundConsumption`` row
+and never a sign flip on the first one. See ``reverse_settlement``'s own
+docstring for the full worked derivation.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -147,6 +173,182 @@ def _settlement_matches(
         and existing.net_amount == net_amount
         and existing.currency == currency
     )
+
+
+class SettlementFullyConsumedError(ValueError):
+    """Raised by :func:`SettlementService.reverse_settlement` when the
+    settlement's own ``bank_net`` leg has zero remaining availability —
+    nothing left to reopen. Carries ``blocking_refund_ids`` (every
+    ``consumer_type='refund'`` row that drew from it) so a caller/UI can
+    show exactly why, rather than a bare "can't reverse this"."""
+
+    def __init__(
+        self, *, settlement_id: UUID, blocking_refund_ids: list[UUID], message: str
+    ) -> None:
+        super().__init__(message)
+        self.settlement_id = settlement_id
+        self.blocking_refund_ids = blocking_refund_ids
+
+
+@dataclass(frozen=True)
+class SettlementReversalResult:
+    """Return value of :func:`SettlementService.reverse_settlement` —
+    both for a genuinely new reversal and for an idempotent replay of one
+    already applied under this same ``reversal_idempotency_key``.
+
+    ``reopened_amount`` is ``B_remaining`` — the portion of the
+    settlement's own ``net_amount`` this call actually reopened (never
+    including ``fee_reversed``, which is tracked separately so a caller
+    can report the two halves distinctly, exactly as
+    ``CardSettlement.reversed_amount``/``fee_reversed_amount`` do).
+    ``partial`` mirrors ``settlement.status == 'partially_reversed'`` —
+    true whenever some of the settlement's ``net_amount`` had already
+    been drawn down by a refund (or a prior reversal) before this call,
+    so less than the full ``net_amount`` could be reopened.
+    ``blocking_refund_ids`` names every refund that already consumed part
+    of the settlement's ``bank_net`` leg — populated on a successful
+    *partial* reversal (which refund(s) are why it wasn't a full one),
+    not only on the rejected fully-consumed case.
+    """
+
+    settlement: CardSettlement
+    reopened_amount: Decimal
+    fee_reversed: Decimal
+    partial: bool
+    blocking_refund_ids: list[UUID]
+
+
+def _fee_to_reverse(
+    *,
+    reversal_type: Literal["correction", "processor_reversal"],
+    fee_was_incurred: bool | None,
+    fee_waived_amount: Decimal,
+    fee_amount: Decimal,
+) -> Decimal:
+    """The exact fee-reversibility-by-type table this task's brief names,
+    re-derived here rather than inlined at the call site so the rule
+    reads as one decision, not two branches split across the function.
+
+    ``correction`` (the settlement record itself was wrong — an operator
+    error): if the fee was never genuinely incurred, nothing real
+    happened and the fee is fully undone (``fee_amount``); if it *was*
+    genuinely incurred despite the record being wrong, the fee is a real,
+    sunk charge that correcting the record doesn't undo (``0``).
+    ``processor_reversal`` (the processor genuinely clawed the payout
+    back): the fee is sunk cost by default (``0``) unless staff confirm
+    an actual waiver via ``fee_waived_amount``, capped at ``fee_amount``
+    so a caller can never claim back more fee than was ever charged.
+    """
+    if reversal_type == "correction":
+        if fee_was_incurred is None:
+            raise ValueError("fee_was_incurred is required when reversal_type='correction'")
+        return Decimal("0") if fee_was_incurred else fee_amount
+    # reversal_type == "processor_reversal" — validated by the caller
+    # before this helper is reached.
+    return min(fee_waived_amount, fee_amount)
+
+
+async def _lock_settlement(
+    db: AsyncSession, clinic_id: UUID, settlement_id: UUID
+) -> CardSettlement | None:
+    stmt = (
+        select(CardSettlement)
+        .where(CardSettlement.clinic_id == clinic_id, CardSettlement.id == settlement_id)
+        .with_for_update()
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _lock_entry_by_key(
+    db: AsyncSession, clinic_id: UUID, idempotency_key: str
+) -> TreasuryEntry | None:
+    stmt = (
+        select(TreasuryEntry)
+        .where(
+            TreasuryEntry.clinic_id == clinic_id, TreasuryEntry.idempotency_key == idempotency_key
+        )
+        .with_for_update()
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _find_entry_by_key(
+    db: AsyncSession, clinic_id: UUID, idempotency_key: str
+) -> TreasuryEntry | None:
+    """Same lookup as :func:`_lock_entry_by_key`, without the lock — used
+    to read back a past reversal's own legs on an idempotent replay,
+    where nothing new is being written."""
+    stmt = select(TreasuryEntry).where(
+        TreasuryEntry.clinic_id == clinic_id, TreasuryEntry.idempotency_key == idempotency_key
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _blocking_refund_ids(
+    db: AsyncSession, clinic_id: UUID, source_entry_id: UUID
+) -> list[UUID]:
+    """Every refund (``consumer_type='refund'``) that has drawn down this
+    source entry, oldest first — named in a reversal's own result/error
+    so staff can see exactly why a settlement couldn't be (fully)
+    reversed, rather than a bare "can't reverse this"."""
+    stmt = (
+        select(FundConsumption.consumer_id)
+        .where(
+            FundConsumption.clinic_id == clinic_id,
+            FundConsumption.source_entry_id == source_entry_id,
+            FundConsumption.consumer_type == "refund",
+        )
+        .order_by(FundConsumption.consumed_at)
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _all_consumers(
+    db: AsyncSession, clinic_id: UUID, source_entry_id: UUID
+) -> list[FundConsumption]:
+    """Every consumption row against this source entry, of any
+    ``consumer_type`` — used only to build a human-readable "blocked by"
+    message when a reversal finds zero remaining availability; the
+    blocker may be a refund (the common case) or a prior reversal of the
+    same settlement (the sign-regression case this task's own named test
+    exists to catch)."""
+    stmt = (
+        select(FundConsumption)
+        .where(
+            FundConsumption.clinic_id == clinic_id,
+            FundConsumption.source_entry_id == source_entry_id,
+        )
+        .order_by(FundConsumption.consumed_at)
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _reversal_origin_payment_id(
+    db: AsyncSession, clinic_id: UUID, settlement_id: UUID
+) -> UUID | None:
+    """Single-vs-NULL ``origin_payment_id`` propagation for the new
+    ``reversal_in`` leg, mirroring ``confirm_settlement``'s own rule but
+    looking at the *original* entries (E1...En) this settlement drew
+    from — found via its own ``consumer_type='settlement'`` consumption
+    rows, not the settlement's ``bank_net`` leg (which already carries
+    one clinic-wide-resolved value that answers a different question).
+    If every one of those original entries shared one ``origin_payment_id``,
+    the reopened money inherits it; if they spanned more than one payment
+    (a batch settlement), it's ``NULL`` — same batch-settlement case
+    ``confirm_settlement`` itself already handles for its own ``bank_net``
+    leg.
+    """
+    stmt = (
+        select(TreasuryEntry.origin_payment_id)
+        .join(FundConsumption, FundConsumption.source_entry_id == TreasuryEntry.id)
+        .where(
+            FundConsumption.clinic_id == clinic_id,
+            FundConsumption.consumer_type == "settlement",
+            FundConsumption.consumer_id == settlement_id,
+        )
+    )
+    origin_ids = set((await db.execute(stmt)).scalars().all())
+    return next(iter(origin_ids)) if len(origin_ids) == 1 else None
 
 
 class SettlementService:
@@ -398,3 +600,375 @@ class SettlementService:
             ) from exc
 
         return settlement
+
+    @staticmethod
+    async def outstanding_clearing_balance(db: AsyncSession, account: TreasuryAccount) -> Decimal:
+        """How much of ``account`` (a ``card_clearing`` account) is still
+        unsettled: every *pending* entry on it, minus every
+        ``FundConsumption`` drawn against any of those entries.
+
+        Formalizes the exact formula ``TreasuryService.update_account``'s
+        deactivation guard inlined as a deliberate, temporary duplicate
+        back in Task 11 (that task's own comment named this method,
+        not-yet-built, as the eventual canonical home — see
+        ``update_account`` for the consolidation). **Deliberately carries
+        no special-cased term for a reversal's reopened money** — a
+        ``reverse_settlement`` call posts that reopened amount as an
+        ordinary new *pending* ``TreasuryEntry`` on this same account
+        (``reversal_in``, see that method's own docstring), which this
+        query already sums correctly like any other pending entry. Adding
+        a second term here for "plus reversed settlements" would double-
+        count it — the double-counting defect this task's brief names
+        explicitly and requires deleted, not patched.
+        """
+        pending_in = select(func.coalesce(func.sum(TreasuryEntry.amount), 0)).where(
+            TreasuryEntry.account_id == account.id,
+            TreasuryEntry.status == "pending",
+        )
+        consumed = (
+            select(func.coalesce(func.sum(FundConsumption.amount), 0))
+            .select_from(FundConsumption)
+            .join(TreasuryEntry, FundConsumption.source_entry_id == TreasuryEntry.id)
+            .where(TreasuryEntry.account_id == account.id)
+        )
+        return (await db.execute(pending_in)).scalar_one() - (
+            await db.execute(consumed)
+        ).scalar_one()
+
+    @staticmethod
+    async def reverse_settlement(
+        db: AsyncSession,
+        clinic_id: UUID,
+        settlement_id: UUID,
+        reversal_idempotency_key: str,
+        reversal_type: Literal["correction", "processor_reversal"],
+        reason: str,
+        reversed_by: UUID,
+        fee_was_incurred: bool | None = None,
+        fee_waived_amount: Decimal = Decimal(0),
+    ) -> SettlementReversalResult:
+        """Undo (fully or partially) a confirmed settlement's ``bank_net``
+        deposit, type-distinguished and fee-reversibility-aware (financial
+        architecture program, F6, Task 18).
+
+        **The equation, every leg, signed — re-derive this before
+        changing anything.** ``B_remaining = net_amount - Σ(fund_
+        consumptions against the bank_net leg)``. If ``B_remaining == 0``
+        the leg is fully spoken for (by refunds, or by an earlier
+        reversal of this same settlement) and there is nothing left to
+        reopen — :class:`SettlementFullyConsumedError`, naming every
+        blocking consumer. Otherwise:
+
+        1. Insert a **positive** ``FundConsumption`` of ``+B_remaining``
+           against the ``bank_net`` leg (``consumer_type=
+           "settlement_reversal"``, a fresh ``consumer_id`` per call).
+           **Why positive, not negative — the exact contradiction a
+           second design review caught**: ``remaining = net_amount -
+           Σ(signed consumptions)``, so a *positive* entry here is what
+           drives this leg's own remaining availability to exactly zero
+           — which is what makes a second, independent reversal attempt
+           against the same settlement correctly compute zero remaining
+           and be rejected (``test_a_second_independent_reversal_
+           attempt_after_the_first_succeeded_computes_zero_remaining_
+           and_is_rejected`` exists specifically to catch a regression of
+           this). A *negative* entry here would do the opposite —
+           increase remaining availability without bound on repeated
+           calls, letting an unlimited number of further "reversals"
+           each believe there was still money to reopen.
+        2. Post a confirmed ``reversal_out`` outflow of ``B_remaining``
+           from the settlement's own ``bank_account_id`` — real money
+           leaving the bank account, undoing the original deposit.
+        3. **Restore availability — a separate, distinct fact, never a
+           second ``FundConsumption`` row and never a sign-flipped
+           mirror of step 1's entry.** Post a new, *pending*
+           ``reversal_in`` inflow of ``B_remaining + fee_to_reverse``
+           into the settlement's own ``card_clearing_account_id``. This
+           is the one and only place reopened money is ever represented;
+           the original entries (E1...En) this settlement first drew
+           from are never touched — their own consumption-by-this-
+           settlement stays an accurate historical fact, and the
+           *current* availability of that value lives entirely in this
+           one new entry instead. ``outstanding_clearing_balance`` needs
+           no special-cased term for it: it is summed by the exact same
+           base query as every other pending entry on the account.
+
+        ``fee_to_reverse`` (see :func:`_fee_to_reverse` for the full
+        per-type table): ``correction`` + fee never incurred → the whole
+        ``fee_amount`` (nothing real happened); ``correction`` + fee
+        genuinely incurred → ``0`` (a record correction doesn't undo a
+        real charge); ``processor_reversal`` → ``fee_waived_amount``
+        (``0`` by default — sunk cost unless staff confirm an actual
+        waiver), capped at ``fee_amount``.
+
+        ``CardSettlement`` is updated with ``status`` (``'reversed'`` iff
+        ``B_remaining == net_amount`` — nothing was ever drawn down by a
+        refund or a prior reversal before this call; ``'partially_
+        reversed'`` otherwise), ``reversed_amount = B_remaining`` (this
+        call's own reopened amount, not a running total — see the task
+        brief's own wording), ``fee_reversed_amount += fee_to_reverse``
+        (additive — a settlement could in principle be partially reversed
+        more than once across its lifetime, though under this design a
+        reversal always drains the leg's remaining availability to
+        exactly zero, so a *further* reversal of the same settlement is
+        only ever reachable if a new refund first draws down the newly
+        reopened ``reversal_in`` entry), plus ``reversal_type``,
+        ``reversal_reason``, ``reversed_at``, ``reversed_by``,
+        ``reversal_idempotency_key``.
+
+        Publishes ``EventType.TREASURY_FEE_REVERSED`` (``fee_to_reverse``
+        equals the settlement's full ``fee_amount`` — the whole fee was
+        undone by this call) or ``EventType.TREASURY_FEE_ADJUSTED``
+        (anything less — a partial waiver) whenever ``fee_to_reverse >
+        0``, in the same transaction, payload-only
+        (``clinic_id``, ``settlement_id``, ``fee_amount`` — the reversed/
+        adjusted amount, deliberately the same key ``TREASURY_FEE_
+        RECORDED`` uses rather than a new one, so a future subscriber can
+        handle all three fee events generically — ``currency``,
+        ``settled_at``): zero import of, or call into, ``expenses``.
+
+        **``Payment``/``Refund`` are never touched** — this module has no
+        import of ``payments`` at all (``treasury.manifest.depends``
+        stays ``[]``); confirmed by a dedicated test
+        (``test_reversal_never_changes_payment_amount_or_refund_
+        totals``) that creates real rows and re-reads them after a real
+        reversal, not merely by absence of code.
+
+        **Idempotency, same shape as ``confirm_settlement``.** The
+        settlement row (and its ``bank_net`` leg) are locked ``FOR
+        UPDATE`` first; if ``settlement.reversal_idempotency_key``
+        already equals this call's key, this is a replay of an already-
+        applied reversal — its content (``reversal_type``, ``reason``,
+        and the recomputed ``fee_to_reverse``) is checked against what
+        was actually applied, and the original result is returned
+        without writing anything new. This check runs **before**
+        ``B_remaining`` is computed, for the same reason
+        ``confirm_settlement``'s own existing-settlement check runs
+        before its availability validation: the first successful call
+        already drove this leg's remaining availability to zero, so an
+        ordinary sequential retry would otherwise spuriously see "fully
+        consumed" instead of being recognized as the same request. A key
+        reused with different content, or reused for a different
+        settlement, raises :class:`TreasuryIdempotencyConflictError` —
+        including via the ``begin_nested()``/``IntegrityError`` catch
+        below, for the genuinely concurrent case.
+        """
+        if reversal_type not in ("correction", "processor_reversal"):
+            raise ValueError(
+                f"reversal_type must be 'correction' or 'processor_reversal', got {reversal_type!r}"
+            )
+        if fee_waived_amount < 0:
+            raise ValueError(f"fee_waived_amount must not be negative, got {fee_waived_amount}")
+
+        settlement = await _lock_settlement(db, clinic_id, settlement_id)
+        if settlement is None:
+            raise ValueError(f"settlement {settlement_id} does not exist for clinic {clinic_id}")
+
+        bank_leg = await _lock_entry_by_key(db, clinic_id, f"{settlement.idempotency_key}:bank_net")
+        if bank_leg is None:
+            # Only possible for an all-fee settlement (net_amount == 0,
+            # confirm_settlement omits the bank_net leg entirely) — there
+            # was never a deposit to undo.
+            raise ValueError(
+                f"settlement {settlement_id} has no bank_net leg to reverse "
+                "(net_amount was 0 at confirmation)"
+            )
+
+        fee_to_reverse = _fee_to_reverse(
+            reversal_type=reversal_type,
+            fee_was_incurred=fee_was_incurred,
+            fee_waived_amount=fee_waived_amount,
+            fee_amount=settlement.fee_amount,
+        )
+
+        # Idempotent replay check — before computing B_remaining, see the
+        # docstring above for why the order matters.
+        if settlement.reversal_idempotency_key == reversal_idempotency_key:
+            if settlement.reversal_type != reversal_type or settlement.reversal_reason != reason:
+                raise TreasuryIdempotencyConflictError(
+                    f"reversal_idempotency_key {reversal_idempotency_key!r} already used for "
+                    f"settlement {settlement_id} with different content"
+                )
+            return await _replay_reversal_result(
+                db, clinic_id, settlement, reversal_idempotency_key, fee_to_reverse
+            )
+
+        consumed = await _consumed_by_source(db, clinic_id, [bank_leg.id])
+        b_remaining = bank_leg.amount - consumed.get(bank_leg.id, Decimal("0"))
+
+        if b_remaining == 0:
+            rows = await _all_consumers(db, clinic_id, bank_leg.id)
+            refund_ids = [row.consumer_id for row in rows if row.consumer_type == "refund"]
+            blockers = [f"refund {rid}" for rid in refund_ids] + [
+                f"{row.consumer_type} {row.consumer_id}"
+                for row in rows
+                if row.consumer_type != "refund"
+            ]
+            raise SettlementFullyConsumedError(
+                settlement_id=settlement_id,
+                blocking_refund_ids=refund_ids,
+                message=(
+                    f"settlement {settlement_id}'s bank_net leg is fully consumed "
+                    f"(0 of {bank_leg.amount} remaining) — blocked by: "
+                    f"{'; '.join(blockers) or 'nothing recorded'}"
+                ),
+            )
+
+        status = "reversed" if b_remaining == settlement.net_amount else "partially_reversed"
+        reversed_at = datetime.now(UTC)
+        reversal_consumer_id = uuid4()
+        reversal_in_origin_payment_id = await _reversal_origin_payment_id(
+            db, clinic_id, settlement_id
+        )
+
+        consumption = FundConsumption(
+            clinic_id=clinic_id,
+            source_entry_id=bank_leg.id,
+            consumer_type="settlement_reversal",
+            consumer_id=reversal_consumer_id,
+            amount=b_remaining,
+            consumed_at=reversed_at,
+        )
+        reversal_out = TreasuryEntry(
+            clinic_id=clinic_id,
+            account_id=settlement.bank_account_id,
+            group_id=uuid4(),
+            kind="reversal_out",
+            amount=b_remaining,
+            at=reversed_at,
+            status="confirmed",
+            source_type="settlement_reversal",
+            source_id=settlement_id,
+            origin_payment_id=bank_leg.origin_payment_id,
+            idempotency_key=f"{reversal_idempotency_key}:reversal_out",
+        )
+        reversal_in = TreasuryEntry(
+            clinic_id=clinic_id,
+            account_id=settlement.card_clearing_account_id,
+            group_id=reversal_out.group_id,
+            kind="reversal_in",
+            amount=b_remaining + fee_to_reverse,
+            at=reversed_at,
+            status="pending",
+            source_type="settlement_reversal",
+            source_id=settlement_id,
+            origin_payment_id=reversal_in_origin_payment_id,
+            idempotency_key=f"{reversal_idempotency_key}:reversal_in",
+        )
+
+        # Every mutation below — including the settlement's own attribute
+        # updates, not just the new rows — happens *inside*
+        # begin_nested(), never before it. settlement is already a
+        # persistent object; dirtying it via plain attribute assignment
+        # makes it a pending change the same as a newly add()-ed object,
+        # and begin_nested() auto-flushes any pending change while
+        # establishing its SAVEPOINT, before the SAVEPOINT SQL is even
+        # sent (root CLAUDE.md's own documented trap) — mutating it
+        # earlier would risk the exact same "no SAVEPOINT ever existed to
+        # roll back to" failure mode that rule exists to prevent, just
+        # triggered by a dirty UPDATE instead of a new INSERT.
+        try:
+            async with db.begin_nested():
+                settlement.status = status
+                settlement.reversed_amount = b_remaining
+                settlement.fee_reversed_amount = settlement.fee_reversed_amount + fee_to_reverse
+                settlement.reversal_type = reversal_type
+                settlement.reversal_reason = reason
+                settlement.reversed_at = reversed_at
+                settlement.reversed_by = reversed_by
+                settlement.reversal_idempotency_key = reversal_idempotency_key
+                db.add(consumption)
+                db.add(reversal_out)
+                db.add(reversal_in)
+                await db.flush()
+                if fee_to_reverse > 0:
+                    is_full = fee_to_reverse == settlement.fee_amount
+                    await event_bus.publish(
+                        EventType.TREASURY_FEE_REVERSED
+                        if is_full
+                        else EventType.TREASURY_FEE_ADJUSTED,
+                        {
+                            "clinic_id": str(clinic_id),
+                            "settlement_id": str(settlement_id),
+                            "fee_amount": str(fee_to_reverse),
+                            "currency": settlement.currency,
+                            "settled_at": reversed_at.isoformat(),
+                        },
+                        db=db,
+                    )
+        except IntegrityError as exc:
+            winner = (
+                await db.execute(
+                    select(CardSettlement).where(
+                        CardSettlement.reversal_idempotency_key == reversal_idempotency_key
+                    )
+                )
+            ).scalar_one_or_none()
+            if (
+                winner is not None
+                and winner.id == settlement_id
+                and winner.reversal_type == reversal_type
+                and winner.reversal_reason == reason
+            ):
+                return await _replay_reversal_result(
+                    db, clinic_id, winner, reversal_idempotency_key, fee_to_reverse
+                )
+            raise TreasuryIdempotencyConflictError(
+                f"reversal_idempotency_key {reversal_idempotency_key!r} already used for a "
+                "settlement reversal with different content"
+            ) from exc
+
+        blocking_refund_ids = await _blocking_refund_ids(db, clinic_id, bank_leg.id)
+        return SettlementReversalResult(
+            settlement=settlement,
+            reopened_amount=b_remaining,
+            fee_reversed=fee_to_reverse,
+            partial=(status == "partially_reversed"),
+            blocking_refund_ids=blocking_refund_ids,
+        )
+
+
+async def _replay_reversal_result(
+    db: AsyncSession,
+    clinic_id: UUID,
+    settlement: CardSettlement,
+    reversal_idempotency_key: str,
+    expected_fee_to_reverse: Decimal,
+) -> SettlementReversalResult:
+    """Reconstruct the result of an already-applied reversal from its own
+    two legs (found by their derived idempotency keys), rather than
+    re-deriving it from the settlement's own possibly-cumulative
+    ``reversed_amount``/``fee_reversed_amount`` columns — robust even if
+    this settlement has since been reversed more than once.
+    """
+    reversal_out = await _find_entry_by_key(
+        db, clinic_id, f"{reversal_idempotency_key}:reversal_out"
+    )
+    reversal_in = await _find_entry_by_key(db, clinic_id, f"{reversal_idempotency_key}:reversal_in")
+    if reversal_out is None or reversal_in is None:
+        # Unreachable in practice: reversal_idempotency_key is only ever
+        # set on CardSettlement in the exact same transaction that posts
+        # both legs under derived keys sharing that same key.
+        raise TreasuryIdempotencyConflictError(
+            f"settlement {settlement.id} records reversal_idempotency_key "
+            f"{reversal_idempotency_key!r} but its reversal legs are missing"
+        )
+
+    fee_reversed = reversal_in.amount - reversal_out.amount
+    if fee_reversed != expected_fee_to_reverse:
+        raise TreasuryIdempotencyConflictError(
+            f"reversal_idempotency_key {reversal_idempotency_key!r} was already used for "
+            f"settlement {settlement.id} with a different fee_to_reverse ({fee_reversed} "
+            f"then, {expected_fee_to_reverse} now)"
+        )
+
+    bank_leg = await _find_entry_by_key(db, clinic_id, f"{settlement.idempotency_key}:bank_net")
+    blocking_refund_ids = (
+        await _blocking_refund_ids(db, clinic_id, bank_leg.id) if bank_leg is not None else []
+    )
+    return SettlementReversalResult(
+        settlement=settlement,
+        reopened_amount=reversal_out.amount,
+        fee_reversed=fee_reversed,
+        partial=(settlement.status == "partially_reversed"),
+        blocking_refund_ids=blocking_refund_ids,
+    )

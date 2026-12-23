@@ -283,12 +283,12 @@ test_concurrent_set_default_yields_exactly_one_default`.
 `is_active=False` on a `kind='card_clearing'` account whose outstanding balance (`SUM(pending
 TreasuryEntry.amount for this account) - SUM(FundConsumption.amount joined through those
 entries)`) is nonzero — deactivating would otherwise strand unsettled card funds with no account
-left to settle them against. **This check is a deliberate, temporary inline duplication**: a
-later task's `SettlementService.outstanding_clearing_balance(account)` (Task 14, not built yet)
-is the intended eventual canonical home for this formula; this task does not import or guess at
-that interface, and the inline code carries an explicit comment flagging it for consolidation
-once that service exists. Every other `kind` is unaffected — existing deactivation behavior
-(always allowed) is unchanged.
+left to settle them against. **Formalized, F6 Task 18**: the formula now lives in
+`SettlementService.outstanding_clearing_balance(db, account)` — see "Settlement reversal" below —
+and `update_account` calls it directly instead of duplicating it inline. (This section originally
+named the not-yet-built home as "Task 14," a stale renumbering artifact from this plan's own
+history corrected during Task 18 — the real task was always this one.) Every other `kind` is
+unaffected — existing deactivation behavior (always allowed) is unchanged.
 
 ## Payment posting (`posting.py`, financial architecture program F6, Task 12)
 
@@ -718,6 +718,135 @@ concurrency test above. Full module regression: `tests/modules/treasury/` 162 pa
    All three fixes are within `settlement.py` and its own test file only — no change to
    `posting.py`, `routing.py`, `service.py`, or any migration; the idempotency-replay ordering and
    locking shape above are both unchanged.
+
+## Settlement reversal (`settlement.py`, financial architecture program F6, Task 18)
+
+`SettlementService.reverse_settlement` is the counterpart to `confirm_settlement` — the highest-
+risk task in the F6 plan, because this exact equation went through two full architecture review
+rounds before any code was written, and the second review caught a genuine sign error in the
+first revision (marking a reversed leg "fully spoken for" with a **negative** `FundConsumption`
+instead of a positive one — which would let repeated reversal requests increase apparent
+availability without bound instead of being correctly rejected).
+
+**The equation, every leg, signed.** `B_remaining = net_amount - Σ(fund_consumptions against the
+bank_net leg)`. If `B_remaining == 0` the leg is fully spoken for — by a refund, or by an earlier
+reversal of this same settlement — and `SettlementFullyConsumedError` is raised, naming every
+blocking consumer (`blocking_refund_ids`, plus any non-refund consumer named in the message text).
+Otherwise:
+
+1. Insert a **positive** `FundConsumption` of `+B_remaining` against the `bank_net` leg
+   (`consumer_type="settlement_reversal"`, a fresh `consumer_id` per call — never the
+   settlement's own id, since `uq_fund_consumptions_source_consumer` would then refuse a second
+   reversal attempt against the same leg even if that attempt were legitimately a different call).
+   **Why positive, not negative — re-derived here, not assumed**: `remaining = net_amount -
+   Σ(signed consumptions)`, so a *positive* entry is what drives this leg's own remaining
+   availability to exactly zero — which is what makes a second, independent reversal attempt
+   against the same settlement correctly compute zero remaining and be rejected. A negative entry
+   would do the opposite: `remaining` would increase without bound on repeated calls, since each
+   wrongly-signed consumption pushes it *up* instead of down.
+2. Post a confirmed `reversal_out` outflow of `B_remaining` from the settlement's own
+   `bank_account_id` — real money leaving the bank, undoing the original `bank_net` deposit.
+3. **Restore availability — a separate, distinct fact, never a second `FundConsumption` row and
+   never a sign-flipped mirror of step 1's entry.** Post a new, *pending* `reversal_in` inflow of
+   `B_remaining + fee_to_reverse` into the settlement's own `card_clearing_account_id`. This is the
+   one and only place reopened money is ever represented — the original entries (E1...En) this
+   settlement first drew from are never touched; their own consumption-by-this-settlement stays an
+   accurate historical fact, and the *current* availability of that value lives entirely in this
+   one new entry instead. `outstanding_clearing_balance` (below) needs no special-cased term for
+   it — it is summed by the exact same base query as every other pending entry on the account. This
+   is **the fix for the double-counting defect** an earlier design revision had (a separate "+
+   reversed settlements gross" term in the balance formula) — that term is deleted outright, not
+   patched, because the whole point of this design is that the reopened money is just an ordinary
+   pending entry the formula already sums correctly.
+
+New migration `tre_0013` widens `ck_treasury_entries_kind` to add `reversal_out`/`reversal_in`
+(also mirrored in the model's own `CheckConstraint`). `TreasuryService._SIGN` gains `reversal_out`
+(load-bearing, negative) and `reversal_in` (documentation only, same shape as every prior inflow
+kind).
+
+**`fee_to_reverse`** (see `settlement.py`'s own `_fee_to_reverse` for the exact table):
+`reversal_type="correction"` + `fee_was_incurred=False` → the whole `fee_amount` (nothing real
+happened — the fee is fully undone too); `"correction"` + `fee_was_incurred=True` → `0` (the fee
+was genuinely charged even though the settlement *record* was wrong — correcting the record
+doesn't undo a real charge); `reversal_type="processor_reversal"` → `fee_waived_amount` (`0` by
+default — sunk cost unless staff confirm an actual waiver), capped at `fee_amount` so a caller can
+never claim back more fee than was ever charged. `fee_was_incurred` is required (raises
+`ValueError` if omitted) only for `"correction"` — `"processor_reversal"` never reads it.
+
+**`CardSettlement` is updated with**: `status` (`'reversed'` iff `B_remaining == net_amount` —
+nothing was ever drawn down by a refund or a prior reversal before this call; `'partially_
+reversed'` otherwise); `reversed_amount = B_remaining` (this call's own reopened amount, an
+assignment, not a running total — the task brief's own wording, verbatim); `fee_reversed_amount +=
+fee_to_reverse` (additive); `reversal_type`, `reversal_reason`, `reversed_at`, `reversed_by`,
+`reversal_idempotency_key`.
+
+**Event**: publishes `EventType.TREASURY_FEE_REVERSED` (`fee_to_reverse` equals the settlement's
+full `fee_amount` — the whole fee was undone by this call) or `EventType.TREASURY_FEE_ADJUSTED`
+(anything less — a partial waiver), whenever `fee_to_reverse > 0`, in the same transaction,
+payload-only: `clinic_id`, `settlement_id`, `fee_amount` (the reversed/adjusted amount —
+deliberately the same key `TREASURY_FEE_RECORDED` uses rather than a new one, so a future
+subscriber can handle all three fee events generically), `currency`, `settled_at`. Zero import of,
+or call into, `expenses`, same as `confirm_settlement`.
+
+**`Payment`/`Refund` are never touched** — this module has no import of `payments` at all.
+Confirmed by a dedicated test
+(`test_reversal_never_changes_payment_amount_or_refund_totals`) that creates real `Payment`/
+`Refund` rows (deliberately unrelated to the settlement being reversed, to prove the general
+claim) and re-reads them fresh after a real reversal — not merely by the absence of an import.
+
+**Idempotency, same shape as `confirm_settlement`.** The settlement row (and its `bank_net` leg)
+are locked `FOR UPDATE` first; if `settlement.reversal_idempotency_key` already equals this call's
+key, this is a replay of an already-applied reversal — its content (`reversal_type`, `reason`, and
+the recomputed `fee_to_reverse`, checked against the delta actually applied, read back from the
+reversal's own two legs rather than trusted from the settlement's own — possibly cumulative —
+`reversed_amount`/`fee_reversed_amount` columns) is checked, and the original result is returned
+without writing anything new. This check runs **before** `B_remaining` is computed — for the same
+reason `confirm_settlement`'s own existing-settlement check runs before its availability
+validation: the first successful call already drove this leg's remaining availability to zero, so
+an ordinary sequential retry would otherwise spuriously see "fully consumed" instead of being
+recognized as the same request. A key reused with different content, or reused for a different
+settlement, raises `TreasuryIdempotencyConflictError` — including via the
+`begin_nested()`/`IntegrityError` catch, for the genuinely concurrent case (in practice only
+reachable for two *different* settlements racing to reuse the same global `reversal_idempotency_
+key` — a same-settlement race is already serialized by the `FOR UPDATE` lock taken at the top, so
+that path is defensive, matching `confirm_settlement`'s own symmetric shape, rather than
+independently proven with a live two-connection test).
+
+**Load-bearing ordering inside the transaction, found during implementation — not in the task
+brief.** `CardSettlement`'s own attribute mutations (`status`, `reversed_amount`, …) happen
+*inside* `async with db.begin_nested():`, never before it — exactly the same rule root `CLAUDE.md`
+states for a new `db.add()`-ed row, generalized to an already-persistent object's dirtied
+attributes. `begin_nested()` auto-flushes any pending change (new *or* dirty) while establishing
+its SAVEPOINT, before the SAVEPOINT SQL is even sent; mutating `settlement` earlier would risk the
+exact same "no SAVEPOINT ever existed to roll back to" failure mode that rule exists to prevent,
+just triggered by a dirty UPDATE instead of a new INSERT, for an `IntegrityError` on the globally-
+unique `reversal_idempotency_key` column.
+
+**`SettlementService.outstanding_clearing_balance(db, account) -> Decimal`** — the formula
+`TreasuryService.update_account`'s `card_clearing` deactivation guard inlined as a deliberate,
+temporary duplicate back in Task 11 (that task's own comment named this method, not-yet-built, as
+the eventual canonical home — mistakenly citing "Task 14," a stale renumbering artifact from this
+plan's own history; fixed to say Task 18). `Σ(pending TreasuryEntry.amount for this account) -
+Σ(FundConsumption.amount joined through those entries)`, with **no special-cased term for a
+reversal's reopened money** — the whole point of this design is that the `reversal_in` entry it
+posts is just another ordinary pending entry this same query already sums correctly. `update_
+account` now calls this method directly (a local import inside the function, to break the circular
+import `settlement.py`→`service.py`→`settlement.py` that a top-level import would create — `
+settlement.py` already imports `TreasuryIdempotencyConflictError` from `service.py`).
+
+Tests: `tests/modules/treasury/test_settlement.py` (12 new, the 11 worked examples named in the
+task brief plus one — the brief's own prose runs to 12 distinct test names) — every correction/
+processor_reversal/fee-waiver combination with hand-computed expected amounts (a single $200/
+fee-$5/net-$195 settlement reused across most of them so the numbers stay comparable); a partial
+reversal after a real $50 refund (via `post_payment_refunded`, tier 2) naming the blocking refund;
+a fully-consumed rejection; a same-key replay that writes nothing a second time and never
+re-publishes the fee event; the direct sign-regression proof (reads the first reversal's own
+`FundConsumption` row and asserts it is `+100.000`, then shows a second, independent reversal
+attempt against the same settlement is correctly rejected); the `Payment`/`Refund`-untouched
+proof; the double-counting-defect-is-gone proof via `outstanding_clearing_balance`; and the
+`TREASURY_FEE_REVERSED`/`TREASURY_FEE_ADJUSTED` payload-only event proof. Full module regression
+after this task: `tests/modules/treasury/` 174 passed (169 fast + 5 `alembic_roundtrip`), zero
+regressions.
 
 ## Dependencies
 

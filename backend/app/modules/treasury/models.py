@@ -103,10 +103,17 @@ class TreasuryEntry(Base, TimestampMixin):
     ``settlement_out`` for both clearing-side outflows (``clearing_net``/
     ``clearing_fee`` — the purpose distinction lives in each leg's own
     derived idempotency-key suffix, not in ``kind``), ``settlement_in``
-    for the bank-side inflow). Transfer legs share a ``group_id`` so the
+    for the bank-side inflow) | reversal_out | reversal_in (added
+    ``tre_0013``, F6 Task 18 — ``SettlementService.reverse_settlement``'s
+    two legs: ``reversal_out`` undoes the original ``bank_net`` deposit
+    (a confirmed outflow from the settlement's own ``bank_account_id``),
+    ``reversal_in`` is the one and only place the reopened money is
+    represented — a new *pending* inflow into the settlement's own
+    ``card_clearing_account_id``, never a sign-flipped mirror of
+    anything already posted). Transfer legs share a ``group_id`` so the
     pair is auditable as one operation; so do every leg of one refund's
-    funding cascade, and every leg of one settlement. Amounts are always
-    positive; the sign lives in ``kind``.
+    funding cascade, every leg of one settlement, and every leg of one
+    reversal. Amounts are always positive; the sign lives in ``kind``.
     """
 
     __tablename__ = "treasury_entries"
@@ -184,7 +191,8 @@ class TreasuryEntry(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint(
             "kind IN ('transfer_out', 'transfer_in', 'correction_in', 'correction_out', "
-            "'opening', 'payment_in', 'payment_out', 'settlement_out', 'settlement_in')",
+            "'opening', 'payment_in', 'payment_out', 'settlement_out', 'settlement_in', "
+            "'reversal_out', 'reversal_in')",
             name="ck_treasury_entries_kind",
         ),
         CheckConstraint("amount > 0", name="ck_treasury_entries_amount_positive"),
@@ -213,8 +221,11 @@ class CardSettlement(Base, TimestampMixin):
 
     Added ``tre_0008`` (financial architecture program, F6) — schema only
     at that revision. ``SettlementService.confirm_settlement``
-    (``settlement.py``, F6 Task 15) is now the writer; ``reverse_
-    settlement`` remains a later task.
+    (``settlement.py``, F6 Task 15) writes the original confirmation;
+    ``SettlementService.reverse_settlement`` (F6 Task 18) is the writer
+    of everything below (``reversed_amount``, ``fee_reversed_amount``,
+    ``reversal_type``, ``reversal_reason``, ``reversed_at``,
+    ``reversed_by``, ``reversal_idempotency_key``).
 
     A settlement moves money out of a ``card_clearing`` account (where a
     card payment sits as pending, unsettled funds) and into a ``bank``

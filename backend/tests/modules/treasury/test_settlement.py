@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -34,6 +34,8 @@ from sqlalchemy.pool import NullPool
 
 from app.core.auth.models import Clinic, User
 from app.core.events import EventType, event_bus
+from app.modules.patients.models import Patient
+from app.modules.payments.models import Payment, Refund
 from app.modules.treasury.models import (
     CardSettlement,
     FundConsumption,
@@ -42,7 +44,10 @@ from app.modules.treasury.models import (
 )
 from app.modules.treasury.posting import post_payment_recorded, post_payment_refunded
 from app.modules.treasury.service import TreasuryIdempotencyConflictError, TreasuryService
-from app.modules.treasury.settlement import SettlementService
+from app.modules.treasury.settlement import (
+    SettlementFullyConsumedError,
+    SettlementService,
+)
 from tests.conftest import TEST_DATABASE_URL
 
 # --------------------------------------------------------------------------
@@ -1175,3 +1180,704 @@ async def test_concurrent_settlements_cannot_jointly_over_consume_the_same_pendi
         "FOR UPDATE row lock. Resolving immediately means the two were never actually "
         "serialized and only happened not to collide"
     )
+
+
+# --------------------------------------------------------------------------
+# SettlementService.reverse_settlement (F6, Task 18) — highest-risk task in
+# the financial architecture program's F6 phase. Every test below is one of
+# the 11 worked examples named explicitly in that task's own brief; several
+# exist specifically to catch the sign-error regression a second design
+# review caught in an earlier revision (a NEGATIVE FundConsumption marking
+# a reversed leg "fully spoken for" — which would let repeated reversal
+# requests increase apparent availability without bound instead of being
+# correctly rejected).
+# --------------------------------------------------------------------------
+
+
+async def _confirmed_settlement(
+    db: AsyncSession,
+    clinic: Clinic,
+    user: User,
+    *,
+    gross: str,
+    fee: str,
+    bank_name: str = "Settlement Bank",
+) -> tuple[CardSettlement, TreasuryEntry, TreasuryEntry, UUID]:
+    """Post one card payment of ``gross`` and settle it in full, keeping
+    ``fee``. Returns ``(settlement, pending_clearing_entry, bank_net_leg,
+    payment_id)`` — the fixture every reversal test below builds on;
+    ``payment_id`` is returned so a test can fund a refund against this
+    same payment's lineage (tier 2 of ``post_payment_refunded``'s
+    cascade) rather than an unrelated one."""
+    payment_id = uuid4()
+    pending = await post_payment_recorded(
+        db, _payment_payload(clinic.id, payment_id=payment_id, amount=gross)
+    )
+    bank = await _bank_account(db, clinic, bank_name)
+    await db.commit()
+
+    settlement = await SettlementService.confirm_settlement(
+        db,
+        clinic.id,
+        idempotency_key=f"settle-{uuid4()}",
+        card_clearing_account_id=pending.account_id,
+        bank_account_id=bank.id,
+        selections=[(pending.id, Decimal(gross))],
+        fee_amount=Decimal(fee),
+        confirmed_by=user.id,
+    )
+    await db.commit()
+    bank_net = await _entry_by_key(db, f"{settlement.idempotency_key}:bank_net")
+    return settlement, pending, bank_net, payment_id
+
+
+@pytest.mark.asyncio
+async def test_correction_with_fee_not_incurred_reverses_everything(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A $200.000 settlement (gross), fee 5.000, net 195.000. A
+    ``correction`` reversal with ``fee_was_incurred=False`` means nothing
+    real ever happened — the whole fee is undone too, so the new
+    ``reversal_in`` clearing entry is the full original gross:
+    ``195.000 (B_remaining) + 5.000 (fee_to_reverse) = 200.000``.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="correction",
+        reason="recorded against the wrong processor batch",
+        reversed_by=user.id,
+        fee_was_incurred=False,
+    )
+    await db_session.commit()
+
+    assert result.reopened_amount == Decimal("195.000")
+    assert result.fee_reversed == Decimal("5.000")
+    assert result.partial is False
+    assert result.blocking_refund_ids == []
+    assert result.settlement.status == "reversed"
+    assert result.settlement.reversed_amount == Decimal("195.000")
+    assert result.settlement.fee_reversed_amount == Decimal("5.000")
+    assert result.settlement.reversal_type == "correction"
+
+    reversal_out = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_out"
+    )
+    assert reversal_out.amount == Decimal("195.000")
+    assert reversal_out.account_id == settlement.bank_account_id
+    assert reversal_out.status == "confirmed"
+    assert reversal_out.kind == "reversal_out"
+
+    reversal_in = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_in"
+    )
+    assert reversal_in.amount == Decimal("200.000")
+    assert reversal_in.account_id == pending.account_id
+    assert reversal_in.status == "pending"
+    assert reversal_in.kind == "reversal_in"
+
+    balances = await TreasuryService.balances(db_session, test_clinic.id)
+    # Bank: +195.000 (settlement's bank_net) - 195.000 (reversal_out) = 0.
+    assert balances[settlement.bank_account_id] == Decimal("0.000")
+
+
+@pytest.mark.asyncio
+async def test_correction_with_fee_incurred_reverses_only_the_net_not_the_fee(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Same $200.000/5.000/195.000 settlement, but the fee *was* genuinely
+    charged even though the settlement record itself was wrong. Correcting
+    the record doesn't undo a real charge: only the 195.000 net is
+    reopened, the 5.000 fee stays a sunk cost — ``fee_reversed_amount``
+    stays 0 and no ``TREASURY_FEE_*`` event fires.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+    calls = _record_published(monkeypatch)
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="correction",
+        reason="recorded against the wrong processor batch, but the processor really did "
+        "charge the fee",
+        reversed_by=user.id,
+        fee_was_incurred=True,
+    )
+    await db_session.commit()
+
+    assert result.reopened_amount == Decimal("195.000")
+    assert result.fee_reversed == Decimal("0")
+    assert result.partial is False
+    assert result.settlement.status == "reversed"
+    assert result.settlement.fee_reversed_amount == Decimal("0")
+
+    reversal_in = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_in"
+    )
+    assert reversal_in.amount == Decimal("195.000")
+
+    fee_events = [
+        (t, d)
+        for t, d in calls
+        if t in (EventType.TREASURY_FEE_REVERSED, EventType.TREASURY_FEE_ADJUSTED)
+    ]
+    assert fee_events == [], "a 0 fee_to_reverse must never publish a fee event"
+
+
+@pytest.mark.asyncio
+async def test_processor_reversal_default_retains_the_fee(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Same settlement. A genuine ``processor_reversal`` with no explicit
+    ``fee_waived_amount`` (default 0) treats the fee as sunk cost — the
+    processor really kept it. Reopens exactly the 195.000 net; the fee is
+    untouched.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="processor_reversal",
+        reason="processor clawed back the payout",
+        reversed_by=user.id,
+    )
+    await db_session.commit()
+
+    assert result.reopened_amount == Decimal("195.000")
+    assert result.fee_reversed == Decimal("0")
+    assert result.settlement.fee_reversed_amount == Decimal("0")
+
+    reversal_in = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_in"
+    )
+    assert reversal_in.amount == Decimal("195.000")
+
+
+@pytest.mark.asyncio
+async def test_processor_reversal_with_full_fee_waiver(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Same settlement. ``fee_waived_amount=5.000`` (the whole fee) makes
+    this a full fee reversal: reopens 195.000 + 5.000 = 200.000.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="processor_reversal",
+        reason="processor clawed back the payout and waived its own fee",
+        reversed_by=user.id,
+        fee_waived_amount=Decimal("5.000"),
+    )
+    await db_session.commit()
+
+    assert result.reopened_amount == Decimal("195.000")
+    assert result.fee_reversed == Decimal("5.000")
+    assert result.settlement.fee_reversed_amount == Decimal("5.000")
+
+    reversal_in = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_in"
+    )
+    assert reversal_in.amount == Decimal("200.000")
+
+
+@pytest.mark.asyncio
+async def test_processor_reversal_with_partial_fee_waiver(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Same settlement. ``fee_waived_amount=2.000`` (less than the full
+    5.000 fee) reopens 195.000 + 2.000 = 197.000 — the remaining 3.000 of
+    the fee stays a sunk cost.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="processor_reversal",
+        reason="processor clawed back the payout and waived part of its fee",
+        reversed_by=user.id,
+        fee_waived_amount=Decimal("2.000"),
+    )
+    await db_session.commit()
+
+    assert result.reopened_amount == Decimal("195.000")
+    assert result.fee_reversed == Decimal("2.000")
+    assert result.settlement.fee_reversed_amount == Decimal("2.000")
+
+    reversal_in = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_in"
+    )
+    assert reversal_in.amount == Decimal("197.000")
+
+
+@pytest.mark.asyncio
+async def test_partial_reversal_after_a_refund_reopens_only_the_remainder_and_names_the_blocking_refund(  # noqa: E501
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Same $200.000/5.000/195.000 settlement, but 50.000 was already
+    refunded from its ``bank_net`` leg (tier 2 of the refund-funding
+    cascade — tier 1 is exhausted by the full settlement). A reversal can
+    only reopen what's left: ``B_remaining = 195.000 - 50.000 = 145.000``,
+    plus whatever fee portion this call's own params apply (here, a full
+    ``correction``/``fee_was_incurred=False`` reversal: +5.000). The
+    settlement is ``partially_reversed``, and the result names the
+    refund that blocked the full reopening.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    refund_id = uuid4()
+    await post_payment_refunded(
+        db_session,
+        _refund_payload(
+            test_clinic.id,
+            payment_id=payment_id,
+            refund_id=refund_id,
+            amount="50.000",
+        ),
+    )
+    await db_session.commit()
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="correction",
+        reason="recorded against the wrong processor batch",
+        reversed_by=user.id,
+        fee_was_incurred=False,
+    )
+    await db_session.commit()
+
+    assert result.reopened_amount == Decimal("145.000")
+    assert result.fee_reversed == Decimal("5.000")
+    assert result.partial is True
+    assert result.settlement.status == "partially_reversed"
+    assert result.blocking_refund_ids == [refund_id]
+
+    reversal_in = await _entry_by_key(
+        db_session, f"{result.settlement.reversal_idempotency_key}:reversal_in"
+    )
+    assert reversal_in.amount == Decimal("150.000")
+
+
+@pytest.mark.asyncio
+async def test_fully_consumed_settlement_reversal_is_rejected(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A $100.000 settlement (no fee), fully refunded before any
+    reversal is attempted: ``B_remaining = 100.000 - 100.000 = 0``. There
+    is nothing left to reopen — rejected outright, naming the refund that
+    consumed it. Nothing is written: the settlement, read fresh, is
+    untouched and no reversal legs exist.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="100.000", fee="0.000"
+    )
+
+    refund_id = uuid4()
+    await post_payment_refunded(
+        db_session,
+        _refund_payload(
+            test_clinic.id, payment_id=payment_id, refund_id=refund_id, amount="100.000"
+        ),
+    )
+    await db_session.commit()
+
+    with pytest.raises(SettlementFullyConsumedError) as exc_info:
+        await SettlementService.reverse_settlement(
+            db_session,
+            test_clinic.id,
+            settlement.id,
+            reversal_idempotency_key=f"rev-{uuid4()}",
+            reversal_type="processor_reversal",
+            reason="processor clawed back the payout",
+            reversed_by=user.id,
+        )
+
+    assert exc_info.value.settlement_id == settlement.id
+    assert exc_info.value.blocking_refund_ids == [refund_id]
+    assert "fully consumed" in str(exc_info.value)
+
+    # Capture the plain id first: expire_all() also expires settlement's
+    # own id attribute, and an async session can't lazy-load it inline.
+    settlement_id = settlement.id
+    db_session.expire_all()
+    fresh = await db_session.get(CardSettlement, settlement_id)
+    assert fresh.status == "confirmed"
+    assert fresh.reversed_amount == Decimal("0")
+    assert fresh.reversal_idempotency_key is None
+    reversal_legs = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(TreasuryEntry)
+            .where(TreasuryEntry.source_type == "settlement_reversal")
+        )
+    ).scalar_one()
+    assert reversal_legs == 0
+
+
+@pytest.mark.asyncio
+async def test_repeated_reversal_request_with_the_same_idempotency_key_returns_the_original_result_not_a_second_reversal(  # noqa: E501
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Same $200.000/5.000/195.000 settlement. Calling
+    ``reverse_settlement`` twice with the *exact same*
+    ``reversal_idempotency_key`` and the exact same content must return
+    the original result both times — no second ``FundConsumption`` row,
+    no second pair of legs, and the ``TREASURY_FEE_REVERSED`` event fires
+    exactly once, not twice.
+    """
+    calls = _record_published(monkeypatch)
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    key = f"rev-{uuid4()}"
+    kwargs = dict(
+        clinic_id=test_clinic.id,
+        settlement_id=settlement.id,
+        reversal_idempotency_key=key,
+        reversal_type="correction",
+        reason="recorded against the wrong processor batch",
+        reversed_by=user.id,
+        fee_was_incurred=False,
+    )
+
+    first = await SettlementService.reverse_settlement(db_session, **kwargs)
+    await db_session.commit()
+    second = await SettlementService.reverse_settlement(db_session, **kwargs)
+    await db_session.commit()
+
+    assert first.reopened_amount == second.reopened_amount == Decimal("195.000")
+    assert first.fee_reversed == second.fee_reversed == Decimal("5.000")
+    assert first.settlement.id == second.settlement.id == settlement.id
+
+    consumption_count = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(FundConsumption)
+            .where(
+                FundConsumption.source_entry_id == bank_net.id,
+                FundConsumption.consumer_type == "settlement_reversal",
+            )
+        )
+    ).scalar_one()
+    assert consumption_count == 1, "a replay must never write a second consumption row"
+
+    leg_count = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(TreasuryEntry)
+            .where(TreasuryEntry.source_type == "settlement_reversal")
+        )
+    ).scalar_one()
+    assert leg_count == 2, "a replay must never post a second pair of reversal legs"
+
+    fee_reversed_events = [(t, d) for t, d in calls if t == EventType.TREASURY_FEE_REVERSED]
+    assert len(fee_reversed_events) == 1, "a replay must never re-publish the fee event"
+
+
+@pytest.mark.asyncio
+async def test_a_second_independent_reversal_attempt_after_the_first_succeeded_computes_zero_remaining_and_is_rejected(  # noqa: E501
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The direct proof the consumption sign is correct — this is the
+    exact scenario a second design review caught a sign error in: marking
+    a reversed leg "fully spoken for" with a NEGATIVE ``FundConsumption``
+    instead of a positive one, which would let an unbounded number of
+    further "reversal" attempts against the same settlement each compute
+    a nonzero (growing) ``B_remaining`` and wrongly succeed again.
+
+    A $100.000 settlement (no fee) is reversed once, in full (no refund
+    ever touched it — ``B_remaining`` on the first call is the whole
+    100.000). A **second**, genuinely independent reversal attempt (a
+    different ``reversal_idempotency_key`` — not a replay of the first)
+    must compute ``B_remaining = 100.000 - 100.000 = 0`` and be rejected.
+
+    This test asserts the *mechanism*, not just the outcome: it reads the
+    first reversal's own ``FundConsumption`` row directly and confirms
+    its ``amount`` is **positive** 100.000 — the exact fact that drives
+    the second call's own recomputation to zero. If that sign had
+    regressed to negative, the persisted amount would read -100.000 and
+    the second call below would succeed (reopening *more* money, not
+    correctly being rejected) — this assertion would catch that before
+    the second call even runs.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="100.000", fee="0.000"
+    )
+
+    first = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-a-{uuid4()}",
+        reversal_type="correction",
+        reason="recorded against the wrong processor batch",
+        reversed_by=user.id,
+        fee_was_incurred=True,
+    )
+    await db_session.commit()
+    assert first.reopened_amount == Decimal("100.000")
+    assert first.settlement.status == "reversed"
+
+    # The mechanism: the first reversal's own consumption row must be
+    # positive, not negative.
+    consumption = (
+        await db_session.execute(
+            select(FundConsumption).where(
+                FundConsumption.source_entry_id == bank_net.id,
+                FundConsumption.consumer_type == "settlement_reversal",
+            )
+        )
+    ).scalar_one()
+    assert consumption.amount == Decimal("100.000"), (
+        "the first reversal's own consumption must be recorded as +100.000 (positive, "
+        "consuming availability) — a negative value here is exactly the sign regression "
+        "this test exists to catch, and would let the second, independent reversal "
+        "attempt below wrongly succeed instead of being rejected"
+    )
+
+    # The outcome: a second, independent attempt correctly computes zero
+    # remaining and is rejected.
+    with pytest.raises(SettlementFullyConsumedError) as exc_info:
+        await SettlementService.reverse_settlement(
+            db_session,
+            test_clinic.id,
+            settlement.id,
+            reversal_idempotency_key=f"rev-b-{uuid4()}",
+            reversal_type="correction",
+            reason="a second, unrelated attempt",
+            reversed_by=user.id,
+            fee_was_incurred=True,
+        )
+    assert "fully consumed" in str(exc_info.value)
+    # The blocker this time is the prior reversal's own consumption, not
+    # a refund — blocking_refund_ids is correctly empty, but the
+    # rejection itself is what matters here.
+    assert exc_info.value.blocking_refund_ids == []
+
+
+@pytest.mark.asyncio
+async def test_reversal_never_changes_payment_amount_or_refund_totals(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Review Focus #2: a settlement reversal must never touch
+    ``payments.Payment``/``payments.Refund`` rows — confirmed here by a
+    dedicated, live test that creates real rows and re-reads them fresh
+    after a real reversal, not merely by the absence of an import.
+
+    The payment/refund created here are deliberately **unrelated** to
+    the settlement being reversed — this proves the general claim
+    (``treasury`` touches no such table at all, ever), not merely "this
+    one reversal happened not to touch this one unrelated payment."
+    """
+    user = await _make_user(db_session)
+    patient = Patient(
+        id=uuid4(), clinic_id=test_clinic.id, first_name="Untouched", last_name="Patient"
+    )
+    db_session.add(patient)
+    await db_session.flush()
+    payment = Payment(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        amount=Decimal("500.000"),
+        currency="USD",
+        base_currency_equivalent=Decimal("500.000"),
+        method="cash",
+        payment_date=date.today(),
+        recorded_by=user.id,
+    )
+    db_session.add(payment)
+    await db_session.flush()
+    refund = Refund(
+        id=uuid4(),
+        clinic_id=test_clinic.id,
+        payment_id=payment.id,
+        amount=Decimal("50.000"),
+        method="cash",
+        reason_code="patient_request",
+        refunded_at=datetime.now(UTC),
+        refunded_by=user.id,
+    )
+    db_session.add(refund)
+    await db_session.commit()
+
+    settlement, pending, bank_net, settlement_payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="150.000", fee="4.000"
+    )
+    await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="processor_reversal",
+        reason="processor clawed back the payout",
+        reversed_by=user.id,
+        fee_waived_amount=Decimal("4.000"),
+    )
+    await db_session.commit()
+
+    # Capture plain ids first: expire_all() also expires the fixtures'
+    # own id attributes, and an async session can't lazy-load inline.
+    payment_pk, refund_pk = payment.id, refund.id
+    db_session.expire_all()
+    fresh_payment = await db_session.get(Payment, payment_pk)
+    fresh_refund = await db_session.get(Refund, refund_pk)
+    assert fresh_payment.amount == Decimal("500.000")
+    assert fresh_payment.base_currency_equivalent == Decimal("500.000")
+    assert fresh_refund.amount == Decimal("50.000")
+
+
+@pytest.mark.asyncio
+async def test_outstanding_clearing_balance_after_reversal_equals_the_simple_sum_with_no_special_case_term(  # noqa: E501
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """The direct proof the double-counting formula defect is gone.
+
+    A $200.000/5.000/195.000 settlement, fully reversed (correction,
+    fee never incurred): the new ``reversal_in`` pending entry on the
+    clearing account is 195.000 + 5.000 = 200.000, with zero consumption
+    against it yet. The *original* pending clearing entry is still fully
+    consumed (0 remaining, unchanged by the reversal — it is never
+    touched). ``outstanding_clearing_balance`` sums every pending entry
+    on the account minus every consumption against them — no special
+    term for "plus reversed settlements" — so the answer is exactly
+    ``0`` (the original entry, fully consumed) ``+ 200.000`` (the new
+    entry, fully available) ``= 200.000``. If a special-cased "+
+    reversed settlements gross" term existed on top of this (the
+    Revision 2 defect this task's brief requires deleted, not patched),
+    the same settlement's 200.000 gross would be counted a second time,
+    reading 400.000 instead of the correct 200.000.
+    """
+    user = await _make_user(db_session)
+    settlement, pending, bank_net, payment_id = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000"
+    )
+
+    result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        settlement.id,
+        reversal_idempotency_key=f"rev-{uuid4()}",
+        reversal_type="correction",
+        reason="recorded against the wrong processor batch",
+        reversed_by=user.id,
+        fee_was_incurred=False,
+    )
+    await db_session.commit()
+    assert result.reopened_amount == Decimal("195.000")
+
+    clearing_account = await db_session.get(TreasuryAccount, pending.account_id)
+    outstanding = await SettlementService.outstanding_clearing_balance(db_session, clearing_account)
+    assert outstanding == Decimal("200.000")
+
+
+@pytest.mark.asyncio
+async def test_reversal_publishes_treasury_fee_adjusted_or_reversed_with_a_payload_only_design(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Same shape as ``test_confirm_settlement_publishes_treasury_fee_
+    recorded_with_a_payload_only_design`` (Task 15) — asserts the event
+    and its exact payload, nothing about ``expenses``.
+
+    Two independent settlements: a full fee waiver publishes
+    ``TREASURY_FEE_REVERSED``; a partial waiver publishes
+    ``TREASURY_FEE_ADJUSTED``. Both payloads carry the same keys
+    ``TREASURY_FEE_RECORDED`` uses (``fee_amount`` is the reversed/
+    adjusted amount, deliberately the same key — a future subscriber can
+    handle all three fee events generically).
+    """
+    calls = _record_published(monkeypatch)
+    user = await _make_user(db_session)
+
+    full_settlement, _, _, _ = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000", bank_name="Bank Full"
+    )
+    full_result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        full_settlement.id,
+        reversal_idempotency_key=f"rev-full-{uuid4()}",
+        reversal_type="processor_reversal",
+        reason="processor clawed back the payout and waived its fee in full",
+        reversed_by=user.id,
+        fee_waived_amount=Decimal("5.000"),
+    )
+    await db_session.commit()
+
+    partial_settlement, _, _, _ = await _confirmed_settlement(
+        db_session, test_clinic, user, gross="200.000", fee="5.000", bank_name="Bank Partial"
+    )
+    partial_result = await SettlementService.reverse_settlement(
+        db_session,
+        test_clinic.id,
+        partial_settlement.id,
+        reversal_idempotency_key=f"rev-partial-{uuid4()}",
+        reversal_type="processor_reversal",
+        reason="processor clawed back the payout and waived part of its fee",
+        reversed_by=user.id,
+        fee_waived_amount=Decimal("2.000"),
+    )
+    await db_session.commit()
+
+    reversed_events = [(t, d) for t, d in calls if t == EventType.TREASURY_FEE_REVERSED]
+    adjusted_events = [(t, d) for t, d in calls if t == EventType.TREASURY_FEE_ADJUSTED]
+    assert len(reversed_events) == 1
+    assert len(adjusted_events) == 1
+
+    _, reversed_payload = reversed_events[0]
+    assert reversed_payload == {
+        "clinic_id": str(test_clinic.id),
+        "settlement_id": str(full_settlement.id),
+        "fee_amount": "5.000",
+        "currency": "USD",
+        "settled_at": full_result.settlement.reversed_at.isoformat(),
+    }
+
+    _, adjusted_payload = adjusted_events[0]
+    assert adjusted_payload == {
+        "clinic_id": str(test_clinic.id),
+        "settlement_id": str(partial_settlement.id),
+        "fee_amount": "2.000",
+        "currency": "USD",
+        "settled_at": partial_result.settlement.reversed_at.isoformat(),
+    }

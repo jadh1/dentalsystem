@@ -25,7 +25,7 @@ from app.core.events import EventType, event_bus
 from app.core.utils.currency import minor_unit
 from app.core.utils.dates import as_utc, clinic_zone_for
 
-from .models import FundConsumption, TreasuryAccount, TreasuryEntry
+from .models import TreasuryAccount, TreasuryEntry
 
 # Tolerance for device clock skew on manual timestamps. Anything further
 # ahead of now is a typo — same house rule as staff_attendance.
@@ -79,6 +79,14 @@ _SIGN = {
     # "payment_in" above — case()'s default already produces +1 for any
     # kind absent from the negative list.
     "settlement_in": Decimal("1"),
+    # tre_0013, F6 Task 18: reverse_settlement's bank-outflow leg
+    # (undoes the original bank_net deposit). Genuinely load-bearing,
+    # same reasoning as "payment_out"/"settlement_out" above.
+    "reversal_out": Decimal("-1"),
+    # tre_0013, F6 Task 18: reverse_settlement's clearing-inflow leg (the
+    # one and only place reopened money is represented). Documentation
+    # only, same as "payment_in"/"settlement_in" above.
+    "reversal_in": Decimal("1"),
 }
 
 
@@ -183,25 +191,18 @@ class TreasuryService:
     @staticmethod
     async def update_account(db: AsyncSession, row: TreasuryAccount, data: dict) -> TreasuryAccount:
         if data.get("is_active") is False and row.kind == "card_clearing":
-            # Task 11 (F6): deliberate, temporary inline duplication of the
-            # balance check a later task's SettlementService
-            # .outstanding_clearing_balance(account) will formalize (Task
-            # 14 — not built yet). Do not treat this as the canonical
-            # implementation; consolidate into that helper once it exists,
-            # don't import/guess at it now.
-            pending_in = select(func.coalesce(func.sum(TreasuryEntry.amount), 0)).where(
-                TreasuryEntry.account_id == row.id,
-                TreasuryEntry.status == "pending",
-            )
-            consumed = (
-                select(func.coalesce(func.sum(FundConsumption.amount), 0))
-                .select_from(FundConsumption)
-                .join(TreasuryEntry, FundConsumption.source_entry_id == TreasuryEntry.id)
-                .where(TreasuryEntry.account_id == row.id)
-            )
-            outstanding = (await db.execute(pending_in)).scalar_one() - (
-                await db.execute(consumed)
-            ).scalar_one()
+            # Task 18 (F6): formalized into SettlementService
+            # .outstanding_clearing_balance(db, account) — this used to be
+            # a deliberate, temporary inline duplication of that formula
+            # (see Task 11's own comment, which stated it would be
+            # consolidated once that helper existed; it mistakenly named
+            # "Task 14" rather than this task, a stale renumbering
+            # artifact from this plan's own history). Local import to
+            # avoid a circular import: settlement.py imports
+            # TreasuryIdempotencyConflictError from this module.
+            from .settlement import SettlementService
+
+            outstanding = await SettlementService.outstanding_clearing_balance(db, row)
             if outstanding != 0:
                 raise HTTPException(
                     status_code=http_status.HTTP_409_CONFLICT,

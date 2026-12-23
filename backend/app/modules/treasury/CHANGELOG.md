@@ -2,6 +2,70 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 18 — highest-risk task in the plan):
+  `SettlementService.reverse_settlement` (`settlement.py`) undoes a confirmed settlement's
+  `bank_net` deposit, type-distinguished (`correction` vs `processor_reversal`) and
+  fee-reversibility-aware. `B_remaining = net_amount - Σ(fund_consumptions against the bank_net
+  leg)`; zero remaining raises `SettlementFullyConsumedError` naming the blocking refund(s).
+  Otherwise: a **positive** `FundConsumption` (`consumer_type="settlement_reversal"`) against the
+  `bank_net` leg drives its own remaining availability to exactly zero (re-derived explicitly, not
+  assumed, after an earlier design revision used a negative entry there — the sign a second
+  architecture review caught as wrong, since a negative entry would let repeated reversal
+  requests increase apparent availability without bound instead of being rejected); a confirmed
+  `reversal_out` outflow undoes the bank deposit; a new, *pending* `reversal_in` inflow
+  (`B_remaining + fee_to_reverse`) on the clearing account is the one and only place reopened
+  money is represented — the original consumed entries are never touched, and
+  `outstanding_clearing_balance` needs no special-cased term for the reopened amount (the fix for
+  an earlier design's double-counting defect, deleted outright rather than patched). New migration
+  `tre_0013` widens `ck_treasury_entries_kind` for `reversal_out`/`reversal_in`;
+  `TreasuryService._SIGN` gains both (the outflow genuinely load-bearing).
+
+  `CardSettlement` gains writers for every reversal column that existed unused since Task 6:
+  `status` (`'reversed'`/`'partially_reversed'`), `reversed_amount` (this call's own `B_remaining`,
+  an assignment per the task brief's own wording, not a running total), `fee_reversed_amount`
+  (additive), `reversal_type`, `reversal_reason`, `reversed_at`, `reversed_by`,
+  `reversal_idempotency_key`. Publishes `EventType.TREASURY_FEE_REVERSED` (full fee reversal) or
+  `EventType.TREASURY_FEE_ADJUSTED` (partial waiver) whenever `fee_to_reverse > 0`, payload-only
+  (same `fee_amount`/`currency`/`settled_at` shape as `TREASURY_FEE_RECORDED`), zero import of or
+  call into `expenses`. `Payment`/`Refund` are never touched — no import of `payments` at all.
+
+  Idempotent the same shape as `confirm_settlement`: the settlement row and its `bank_net` leg are
+  locked `FOR UPDATE` first; a replay (same `reversal_idempotency_key`) is detected *before*
+  `B_remaining` is recomputed (otherwise an ordinary retry of a successful reversal would
+  spuriously see "fully consumed," since the first call already drove remaining availability to
+  zero) and returns the original result, reconstructed from the reversal's own two legs rather
+  than trusted from the settlement's possibly-cumulative columns. **Found while implementing, not
+  in the brief**: `CardSettlement`'s own attribute mutations must happen *inside*
+  `async with db.begin_nested():`, never before it — the same root-`CLAUDE.md` rule stated for a
+  new `db.add()`-ed row, generalized to an already-persistent object's dirtied attributes (
+  `begin_nested()` auto-flushes any pending change, new or dirty, while establishing its
+  SAVEPOINT, before the SAVEPOINT SQL is even sent).
+
+  **Task 11's `update_account` deactivation guard formalized**: its inline, deliberately temporary
+  `card_clearing` outstanding-balance duplicate is now a real
+  `SettlementService.outstanding_clearing_balance(db, account)` method (`Σ(pending
+  TreasuryEntry.amount) - Σ(FundConsumption.amount)`, no special term), called via a local import
+  (breaks the `settlement.py`↔`service.py` circular import). Fixed Task 11's own comment, which
+  mistakenly cited "Task 14" (a stale renumbering artifact) as the eventual canonical home — the
+  real task was always this one.
+
+  Tests (`tests/modules/treasury/test_settlement.py`, 12 new — the 11 worked examples the task
+  brief names, plus one; its own prose runs to 12 distinct test names): every
+  correction/processor_reversal/fee-waiver combination with hand-computed expected amounts (one
+  $200/fee-$5/net-$195 settlement reused across most of them so the numbers stay comparable); a
+  partial reversal after a real $50 refund (via `post_payment_refunded`, tier 2) naming the
+  blocking refund; a fully-consumed rejection (nothing written, settlement read back unchanged);
+  a same-key replay that writes nothing a second time and never re-publishes the fee event; the
+  direct sign-regression proof
+  (`test_a_second_independent_reversal_attempt_after_the_first_succeeded_computes_zero_remaining_
+  and_is_rejected` — reads the first reversal's own `FundConsumption` row and asserts it is
+  `+100.000`, then confirms a second, independent reversal attempt against the same settlement is
+  correctly rejected); the `Payment`/`Refund`-untouched proof (real rows, re-read fresh after a
+  real reversal); the double-counting-defect-is-gone proof via `outstanding_clearing_balance`; and
+  the `TREASURY_FEE_REVERSED`/`TREASURY_FEE_ADJUSTED` payload-only event proof. Full module
+  regression after this task: `tests/modules/treasury/` 174 passed (169 fast + 5
+  `alembic_roundtrip`), zero regressions.
+
 - fix(financial architecture program, F6, Task 15 review follow-up — two real bugs, Critical +
   Important, plus a secondary finding): `SettlementService.confirm_settlement` had three gaps a
   reviewer found and reproduced live after the initial Task 15 commit above.
