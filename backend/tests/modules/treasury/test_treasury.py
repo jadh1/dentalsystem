@@ -200,12 +200,26 @@ async def test_delete_account_with_entries_http_is_409(client, auth_headers, tes
 
 @pytest.mark.asyncio
 async def test_decimal_edges_are_422_not_500(client, auth_headers, test_clinic: Clinic):
-    fuzzy = await client.post(
+    """Schema boundary for ``AccountCreate.opening_balance``, widened to
+    match the DB column (``Numeric(13, 3)``, ``tre_0006``): a genuine
+    3-decimal value (what a KWD/BHD/OMR account's opening balance can
+    legitimately be) is now ACCEPTED at the schema layer — it used to be
+    a 422 here before the DB and the service layer (5b7cec37) were
+    widened to actually support it, which made the whole widening
+    unreachable from real HTTP traffic. A 4th decimal digit, and a value
+    too large for the column, are still rejected."""
+    three_decimals = await client.post(
         "/api/v1/treasury/accounts",
-        json={"name": "Fuzzy", "kind": "cash", "opening_balance": "10.005"},
+        json={"name": "Fuzzy3", "kind": "cash", "opening_balance": "10.005"},
         headers=auth_headers,
     )
-    assert fuzzy.status_code == 422
+    assert three_decimals.status_code == 201
+    four_decimals = await client.post(
+        "/api/v1/treasury/accounts",
+        json={"name": "Fuzzy4", "kind": "cash", "opening_balance": "10.0055"},
+        headers=auth_headers,
+    )
+    assert four_decimals.status_code == 422
     huge = await client.post(
         "/api/v1/treasury/accounts",
         json={"name": "Huge", "kind": "cash", "opening_balance": "9999999999999.99"},
@@ -1427,6 +1441,316 @@ async def test_correct_kwd_idempotent_replay_matches_on_original_amount(
     rows = await _reread_entries(db_session, clinic_id, {first.id})
     assert len(rows) == 1
     assert rows[0].amount == Decimal("12.345")
+
+
+# ---------------------------------------------------------------------------
+# Schema-layer precision widening (3rd layer of the KWD/BHD/OMR fix, after
+# tre_0006's DB column widening and the 5b7cec37/8017700f service-layer
+# quantize fixes): AccountCreate/TransferRequest/CorrectionRequest still
+# hardcoded max_digits=12, decimal_places=2, so a real HTTP client sending
+# a genuine 3-decimal amount got a 422 before the request ever reached the
+# already-fixed service layer. These are end-to-end HTTP tests proving the
+# full chain — schema -> service -> DB -> re-read — now actually works.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_create_account_http_accepts_three_decimal_opening_balance(
+    client, auth_headers, test_clinic: Clinic
+):
+    """A real POST /accounts with a genuine 3-decimal opening balance
+    must be accepted (not 422) and the full value persisted — proving
+    the schema widening reaches real HTTP traffic, not just direct
+    service calls.
+
+    ``AccountCreate`` has no ``currency`` field at all (a separate,
+    pre-existing gap: there is no public HTTP path to set an account's
+    currency at creation time — only ``TreasuryService.create_account``
+    called directly, e.g. by a reconciliation script, can). So a value
+    posted here always lands as ``currency=None``, and per that
+    already-fixed service logic (5b7cec37) stays unquantized — this
+    test therefore only proves the schema-level 3-decimal acceptance
+    and persistence. The currency-aware rounding half of
+    ``create_account``'s own fix (KWD keeps 3 decimals, USD rounds to
+    2) is already proven at the service level by
+    ``test_create_account_kwd_opening_balance_keeps_its_third_decimal``/
+    ``test_create_account_usd_opening_balance_still_rounds_to_cents``
+    above, which pass a currency explicitly via a raw dict rather than
+    through this HTTP-unreachable field."""
+    created = await client.post(
+        "/api/v1/treasury/accounts",
+        json={
+            "name": "3dec http drawer",
+            "kind": "cash",
+            "opening_balance": "12.345",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201
+    assert Decimal(created.json()["data"]["opening_balance"]) == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_create_account_http_rejects_four_decimal_opening_balance(
+    client, auth_headers, test_clinic: Clinic
+):
+    """A 4th decimal digit is still rejected — confirms the schema was
+    widened to exactly 3 decimal places, not unbounded."""
+    rejected = await client.post(
+        "/api/v1/treasury/accounts",
+        json={
+            "name": "Too precise",
+            "kind": "cash",
+            "opening_balance": "12.3456",
+        },
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_create_account_http_rejects_amount_over_new_bound(
+    client, auth_headers, test_clinic: Clinic
+):
+    """A value too large for the widened ``Numeric(13, 3)`` column is
+    still rejected — the widening raised the ceiling, it didn't remove
+    it."""
+    rejected = await client.post(
+        "/api/v1/treasury/accounts",
+        json={
+            "name": "Too big",
+            "kind": "cash",
+            "opening_balance": "99999999999999.999",
+        },
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_transfer_http_accepts_three_decimal_kwd_amount(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    """A real POST /transfers with a genuine 3-decimal KWD amount must
+    be accepted and persist the full precision on both legs — proving
+    the schema widening plus the already-fixed service-layer quantize
+    (8017700f) work together over real HTTP.
+
+    The two accounts are created via ``TreasuryService.create_account``
+    directly (not ``POST /accounts``) only because ``AccountCreate`` has
+    no ``currency`` field to set it through HTTP at all (see
+    ``test_create_account_http_accepts_three_decimal_opening_balance``'s
+    docstring) — this is purely test setup. The actual thing under test,
+    ``POST /transfers``' ``amount`` field, goes through the real HTTP
+    client exactly like a genuine request would."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD http cash", "kind": "cash", "currency": "KWD", "opening_balance": Decimal("100")},
+    )
+    bank = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD http bank", "kind": "bank", "currency": "KWD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    moved = await client.post(
+        "/api/v1/treasury/transfers",
+        json={"from_account_id": str(cash.id), "to_account_id": str(bank.id), "amount": "12.345"},
+        headers=auth_headers,
+    )
+    assert moved.status_code == 201
+    legs = moved.json()["data"]
+    assert len(legs) == 2
+    assert {Decimal(leg["amount"]) for leg in legs} == {Decimal("12.345")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_http_rounds_three_decimal_usd_amount(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    """Same 3-decimal input over HTTP, between two USD accounts: the
+    schema accepts it, but the service's currency-aware quantize rounds
+    it to cents before it is stored. Account setup goes through
+    ``TreasuryService.create_account`` directly for the same reason as
+    the KWD test above."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD http cash", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+    )
+    bank = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD http bank", "kind": "bank", "currency": "USD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    moved = await client.post(
+        "/api/v1/treasury/transfers",
+        json={"from_account_id": str(cash.id), "to_account_id": str(bank.id), "amount": "12.345"},
+        headers=auth_headers,
+    )
+    assert moved.status_code == 201
+    legs = moved.json()["data"]
+    assert len(legs) == 2
+    assert {Decimal(leg["amount"]) for leg in legs} == {Decimal("12.34")}
+
+
+@pytest.mark.asyncio
+async def test_transfer_http_rejects_four_decimal_amount(client, auth_headers, test_clinic: Clinic):
+    cash = (
+        await client.post(
+            "/api/v1/treasury/accounts",
+            json={"name": "4dec cash", "kind": "cash", "opening_balance": "100"},
+            headers=auth_headers,
+        )
+    ).json()["data"]
+    bank = (
+        await client.post(
+            "/api/v1/treasury/accounts",
+            json={"name": "4dec bank", "kind": "bank", "opening_balance": "0"},
+            headers=auth_headers,
+        )
+    ).json()["data"]
+
+    rejected = await client.post(
+        "/api/v1/treasury/transfers",
+        json={"from_account_id": cash["id"], "to_account_id": bank["id"], "amount": "12.3456"},
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_transfer_http_rejects_amount_over_new_bound(client, auth_headers, test_clinic: Clinic):
+    cash = (
+        await client.post(
+            "/api/v1/treasury/accounts",
+            json={"name": "overbound cash", "kind": "cash", "opening_balance": "100"},
+            headers=auth_headers,
+        )
+    ).json()["data"]
+    bank = (
+        await client.post(
+            "/api/v1/treasury/accounts",
+            json={"name": "overbound bank", "kind": "bank", "opening_balance": "0"},
+            headers=auth_headers,
+        )
+    ).json()["data"]
+
+    rejected = await client.post(
+        "/api/v1/treasury/transfers",
+        json={
+            "from_account_id": cash["id"],
+            "to_account_id": bank["id"],
+            "amount": "99999999999.999",
+        },
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_correction_http_accepts_three_decimal_kwd_amount(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    """A real POST /accounts/{id}/corrections with a genuine 3-decimal
+    KWD amount must be accepted and persist the full precision —
+    proving the schema widening plus the already-fixed service-layer
+    quantize (8017700f) work together over real HTTP.
+
+    The account is created via ``TreasuryService.create_account``
+    directly, not ``POST /accounts``, only because ``AccountCreate``
+    has no ``currency`` field to set it through HTTP at all (see
+    ``test_create_account_http_accepts_three_decimal_opening_balance``'s
+    docstring) — this is purely test setup. ``POST
+    /accounts/{id}/corrections``' ``amount`` field, the actual thing
+    under test, goes through the real HTTP client."""
+    clinic_id = test_clinic.id
+    account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD http drawer 2", "kind": "cash", "currency": "KWD", "opening_balance": Decimal("100")},
+    )
+    await db_session.commit()
+
+    corrected = await client.post(
+        f"/api/v1/treasury/accounts/{account.id}/corrections",
+        json={"amount": "12.345", "direction": "out", "memo": "kwd http correction"},
+        headers=auth_headers,
+    )
+    assert corrected.status_code == 201
+    assert Decimal(corrected.json()["data"]["amount"]) == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_correction_http_rounds_three_decimal_usd_amount(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    """Same 3-decimal input over HTTP, on a USD account: the schema
+    accepts it, but the service's currency-aware quantize rounds it to
+    cents before it is stored. Account setup goes through
+    ``TreasuryService.create_account`` directly for the same reason as
+    the KWD test above."""
+    clinic_id = test_clinic.id
+    account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD http drawer 2", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+    )
+    await db_session.commit()
+
+    corrected = await client.post(
+        f"/api/v1/treasury/accounts/{account.id}/corrections",
+        json={"amount": "12.345", "direction": "out", "memo": "usd http correction"},
+        headers=auth_headers,
+    )
+    assert corrected.status_code == 201
+    assert Decimal(corrected.json()["data"]["amount"]) == Decimal("12.34")
+
+
+@pytest.mark.asyncio
+async def test_correction_http_rejects_four_decimal_amount(
+    client, auth_headers, test_clinic: Clinic
+):
+    account = (
+        await client.post(
+            "/api/v1/treasury/accounts",
+            json={"name": "4dec drawer", "kind": "cash", "opening_balance": "100"},
+            headers=auth_headers,
+        )
+    ).json()["data"]
+
+    rejected = await client.post(
+        f"/api/v1/treasury/accounts/{account['id']}/corrections",
+        json={"amount": "12.3456", "direction": "out", "memo": "too precise"},
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_correction_http_rejects_amount_over_new_bound(
+    client, auth_headers, test_clinic: Clinic
+):
+    account = (
+        await client.post(
+            "/api/v1/treasury/accounts",
+            json={"name": "overbound drawer", "kind": "cash", "opening_balance": "100"},
+            headers=auth_headers,
+        )
+    ).json()["data"]
+
+    rejected = await client.post(
+        f"/api/v1/treasury/accounts/{account['id']}/corrections",
+        json={"amount": "99999999999.999", "direction": "out", "memo": "too big"},
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422
 
 
 @pytest.mark.asyncio

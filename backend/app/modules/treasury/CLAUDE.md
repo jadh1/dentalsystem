@@ -67,6 +67,33 @@ currency, or — a defended-against data-integrity case — the two disagree). B
 identically for the stored value and the replay comparison, so a legitimate retry's
 pre-quantization amount can never spuriously conflict.
 
+**Schema-layer precision widening — the third and closing layer of this same fix.**
+`tre_0006`'s DB widening and the two service-layer quantize fixes above were still unreachable
+from real HTTP traffic: `schemas.py`'s `AccountCreate.opening_balance`,
+`TransferRequest.amount`, and `CorrectionRequest.amount` all still hardcoded
+`max_digits=12, decimal_places=2` (the OLD precision), so Pydantic rejected a genuine
+3-decimal KWD/BHD/OMR amount with a 422 before the request ever reached the already-fixed
+service code. Widened all three to `max_digits=13, decimal_places=3` (matching the DB columns
+exactly) and raised `TransferRequest`/`CorrectionRequest`'s `le` bound to `9999999999.999`
+(10 integer digits + 3 decimals = 13, matching `max_digits`). **Division of responsibility**
+(documented in a comment at each field): the schema's only job is to stop rejecting a value
+the database can legitimately hold — it is deliberately NOT currency-aware, since no account
+is loaded yet at Pydantic-validation time. The real per-currency rounding (2 decimals for
+USD, 3 for KWD) is still applied afterward by the service-layer quantize logic above; the
+schema and the service have two different, complementary jobs.
+
+Also surfaced, not fixed here (separate, pre-existing, out-of-scope gap): `AccountCreate` has
+no `currency` field at all — there is no public HTTP path to set an account's currency at
+creation time; only `TreasuryService.create_account` called directly (e.g. a reconciliation
+script) can. Tests: `tests/modules/treasury/test_treasury.py` — `test_decimal_edges_are_422_
+not_500` updated to assert the new boundary (3 decimals accepted, 4 still rejected) rather
+than the old one; 12 new end-to-end HTTP tests covering all three endpoints' "3 decimals now
+accepted," "4 decimals still rejected," and "over-the-new-bound still rejected" cases, plus a
+currency-aware KWD/USD pair for the transfer and correction endpoints (whose fixture accounts
+are created via `TreasuryService.create_account` directly only because of the `AccountCreate`
+gap above — the actual field under test, `amount`, goes through the real HTTP client). Full
+module regression: 104/104 passed, zero regressions.
+
 `treasury_entries` also carries (added `tre_0006`, financial architecture
 program F6 — schema foundation only, nothing writes these yet):
 `status` (`pending`|`confirmed`, defaults `confirmed` so every existing row

@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- fix(financial architecture program, F6, third and final layer of the KWD/BHD/OMR precision
+  fix, after `tre_0006`'s DB widening and the `5b7cec37`/`8017700f` service-layer quantize
+  fixes below): `AccountCreate.opening_balance`, `TransferRequest.amount`, and
+  `CorrectionRequest.amount` in `app/modules/treasury/schemas.py` still hardcoded
+  `max_digits=12, decimal_places=2` — the OLD, narrower precision — even after
+  `TreasuryEntry.amount`/`TreasuryAccount.opening_balance` were widened to `Numeric(13, 3)`
+  and the service layer was fixed to quantize to the account's own currency precision. A real
+  HTTP client submitting a genuine 3-decimal KWD/BHD/OMR amount (e.g. `"12.345"`) got a 422
+  from Pydantic validation *before the request ever reached the already-fixed service-layer
+  code* — the entire widening effort (migration + two service fixes) was unreachable from real
+  traffic. Fixed by widening all three fields to `max_digits=13, decimal_places=3` (matching
+  the DB columns exactly) and raising `TransferRequest`/`CorrectionRequest`'s `le` bound from
+  `9999999999.99` to `9999999999.999` (still 10 integer digits + 3 decimals = 13 total,
+  matching `max_digits=13`). **Division of responsibility, stated explicitly in a comment at
+  each of the three fields**: the schema's only job is to stop rejecting a value the DATABASE
+  can legitimately hold — it is deliberately NOT currency-aware (no account is loaded yet at
+  Pydantic-validation time, so the schema cannot know a given amount's real currency). The
+  actual per-currency rounding (still 2 decimals for USD, 3 for KWD) is applied afterward by
+  the already-fixed service-layer quantize logic; the schema and the service have two
+  different, complementary jobs, and a future reader should not expect the schema alone to
+  enforce per-currency correctness.
+
+  Found via a pre-existing test, `test_decimal_edges_are_422_not_500`, which locked in the OLD
+  (wrong) boundary — a 3-decimal `"10.005"` was asserted to be a 422. Updated it to assert the
+  NEW boundary instead (3 decimals accepted, 4 decimals still rejected), rather than deleting
+  its coverage. Added 12 new tests (`tests/modules/treasury/test_treasury.py`), all real
+  end-to-end HTTP tests through `client`, not direct service calls — exactly the layer the bug
+  lived in: `POST /accounts`/`POST /transfers`/`POST /accounts/{id}/corrections` each get a
+  "3 decimals now accepted and persisted," a "4 decimals still rejected," and an
+  "over-the-new-bound still rejected" case; `POST /transfers`/`POST /accounts/{id}/corrections`
+  additionally get a currency-aware pair (KWD keeps its third decimal, USD still rounds to
+  cents) proving the full schema→service→DB→re-read chain now actually works over HTTP, which
+  is the entire point of this fix. **Incidental finding, not fixed here (separate, pre-existing
+  gap, out of scope for this precision fix)**: `AccountCreate` has no `currency` field at all —
+  there is no public HTTP path to set an account's currency at creation time; only
+  `TreasuryService.create_account` called directly (e.g. by a reconciliation script) can. The
+  two new `POST /accounts` tests above account for this directly in their own docstrings; the
+  two new `POST /transfers`/`POST /accounts/{id}/corrections` currency-aware pairs work around
+  it by creating their fixture accounts via `TreasuryService.create_account` directly (test
+  setup only) and then exercising the actual field under test — `TransferRequest.amount`/
+  `CorrectionRequest.amount` — through the real HTTP client. Full module regression (excluding
+  `alembic_roundtrip`): 104/104 passed, zero regressions.
+
 - fix(financial architecture program, F6, follow-up to the `create_account` fix below):
   `TreasuryService.transfer`/`.correct` had the exact same bug class as `create_account`'s
   `opening_balance`, in four separate places — `transfer`'s idempotency-replay comparison and its
