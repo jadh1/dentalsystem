@@ -35,9 +35,54 @@
       "transfer_in": "Entrée par virement",
       "correction_in": "Correction d'entrée",
       "correction_out": "Correction de sortie",
-      "opening": "Ouverture"
+      "opening": "Ouverture",
+      "payment_in": "Paiement reçu",
+      "payment_out": "Remboursement versé",
+      "settlement_out": "Sortie de règlement",
+      "settlement_in": "Dépôt de règlement",
+      "reversal_out": "Sortie d'annulation de règlement",
+      "reversal_in": "Réouverture d'annulation de règlement",
+      "expense_out": "Dépense payée",
+      "expense_in": "Dépense annulée"
     },
     "refreshFailedAfterWrite": "L'opération a été enregistrée, mais l'affichage n'a pas pu être actualisé — rechargez la page pour la voir.",
-    "loadMoreEntries": "Charger les mouvements plus anciens"
+    "loadMoreEntries": "Charger les mouvements plus anciens",
+    "currency": "Devise",
+    "default": "Par défaut",
+    "setDefault": "Définir par défaut",
+    "setDefaultSuccess": "Défini comme compte par défaut.",
+    "exchangeRate": "Taux de change",
+    "exchangeRateHint": "Requis car les deux comptes utilisent des devises différentes.",
+    "settlements": "Règlements",
+    "noSettlements": "Aucun règlement pour le moment.",
+    "confirmSettlement": "Confirmer un règlement",
+    "cardClearingAccount": "Compte de compensation carte",
+    "bankAccount": "Compte bancaire",
+    "pendingEntries": "Entrées en attente",
+    "noPendingEntries": "Aucune entrée en attente sur ce compte.",
+    "selectAtLeastOneEntry": "Sélectionnez au moins une entrée en attente.",
+    "feeAmount": "Frais du prestataire",
+    "grossAmount": "Brut",
+    "netAmount": "Net",
+    "settlementStatus": "Statut",
+    "settlementStatusValues": {
+      "confirmed": "Confirmé",
+      "reversed": "Annulé",
+      "partially_reversed": "Partiellement annulé"
+    },
+    "settledAt": "Réglé le",
+    "settlementConfirmed": "Règlement confirmé.",
+    "reverse": "Annuler",
+    "reverseSettlement": "Annuler le règlement",
+    "reversalType": "Type d'annulation",
+    "reversalTypeValues": {
+      "correction": "Correction (erreur d'enregistrement)",
+      "processor_reversal": "Annulation du prestataire (reprise par le prestataire)"
+    },
+    "reversalReason": "Motif",
+    "feeWasIncurred": "Les frais ont-ils réellement été facturés ?",
+    "feeWaivedAmount": "Frais remboursés par le prestataire (optionnel)",
+    "settlementReversed": "Règlement annulé.",
+    "settlementFullyReversed": "Entièrement annulé — plus rien à annuler."
   }
 }

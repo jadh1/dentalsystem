@@ -35,9 +35,54 @@
       "transfer_in": "Transfer in",
       "correction_in": "Correction in",
       "correction_out": "Correction out",
-      "opening": "Opening"
+      "opening": "Opening",
+      "payment_in": "Payment received",
+      "payment_out": "Refund paid",
+      "settlement_out": "Settlement outflow",
+      "settlement_in": "Settlement deposit",
+      "reversal_out": "Settlement reversal outflow",
+      "reversal_in": "Settlement reversal reopened",
+      "expense_out": "Expense paid",
+      "expense_in": "Expense reversed"
     },
     "refreshFailedAfterWrite": "The operation saved, but the view couldn't refresh — reload the page to see it.",
-    "loadMoreEntries": "Load older movements"
+    "loadMoreEntries": "Load older movements",
+    "currency": "Currency",
+    "default": "Default",
+    "setDefault": "Set as default",
+    "setDefaultSuccess": "Set as the default account.",
+    "exchangeRate": "Exchange rate",
+    "exchangeRateHint": "Required because the two accounts use different currencies.",
+    "settlements": "Settlements",
+    "noSettlements": "No settlements yet.",
+    "confirmSettlement": "Confirm settlement",
+    "cardClearingAccount": "Card clearing account",
+    "bankAccount": "Bank account",
+    "pendingEntries": "Pending entries",
+    "noPendingEntries": "No pending entries in this account.",
+    "selectAtLeastOneEntry": "Select at least one pending entry.",
+    "feeAmount": "Processor fee",
+    "grossAmount": "Gross",
+    "netAmount": "Net",
+    "settlementStatus": "Status",
+    "settlementStatusValues": {
+      "confirmed": "Confirmed",
+      "reversed": "Reversed",
+      "partially_reversed": "Partially reversed"
+    },
+    "settledAt": "Settled at",
+    "settlementConfirmed": "Settlement confirmed.",
+    "reverse": "Reverse",
+    "reverseSettlement": "Reverse settlement",
+    "reversalType": "Reversal type",
+    "reversalTypeValues": {
+      "correction": "Correction (we recorded it wrong)",
+      "processor_reversal": "Processor reversal (the processor clawed it back)"
+    },
+    "reversalReason": "Reason",
+    "feeWasIncurred": "Was the processor fee actually charged?",
+    "feeWaivedAmount": "Fee waived by the processor (optional)",
+    "settlementReversed": "Settlement reversed.",
+    "settlementFullyReversed": "Fully reversed — nothing left to reverse."
   }
 }

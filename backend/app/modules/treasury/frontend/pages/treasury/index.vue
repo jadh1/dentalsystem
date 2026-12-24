@@ -5,7 +5,7 @@
  * transfer-derived; payment/expense auto-posting is explicitly Later
  * (see module CLAUDE.md).
  */
-import type { TreasuryAccount, TreasuryEntry } from '../../composables/useTreasury'
+import type { Settlement, TreasuryAccount, TreasuryEntry } from '../../composables/useTreasury'
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { errorDetail } from '~~/app/utils/error'
 
@@ -13,12 +13,23 @@ definePageMeta({ middleware: ['auth'] })
 
 const { t } = useI18n()
 const { can } = usePermissions()
-const { listAccounts, createAccount, updateAccount, transfer, statement, correct } = useTreasury()
+const {
+  listAccounts,
+  createAccount,
+  updateAccount,
+  setDefaultAccount,
+  transfer,
+  statement,
+  correct,
+  listSettlements
+} = useTreasury()
 const { formatDateTime } = useOrgDateTime()
 const { format: formatMoney, symbol: currencySymbol } = useCurrency()
 const toast = useToast()
 
 const canWrite = computed(() => can(PERMISSIONS.treasury.write))
+const canConfirmSettlement = computed(() => can(PERMISSIONS.treasury.confirm))
+const canReverseSettlement = computed(() => can(PERMISSIONS.treasury.reverse))
 
 if (!can(PERMISSIONS.treasury.read)) await navigateTo('/')
 
@@ -44,11 +55,17 @@ const newName = ref('')
 const newKind = ref('cash')
 const newOpening = ref('')
 
+const settingDefaultId = ref<string | null>(null)
+
 const showTransferModal = ref(false)
 const transferFrom = ref<string | undefined>(undefined)
 const transferTo = ref<string | undefined>(undefined)
 const transferAmount = ref('')
 const transferMemo = ref('')
+// F6 Task 27/33: shown only when the two selected accounts' currencies
+// differ — the backend rejects (422) an fx_rate on a same-currency
+// transfer, and requires one when the currencies genuinely differ.
+const transferFxRate = ref('')
 // GitHub #193: one key per *attempt* — stable across a retry of the
 // same submission (double-click, lost-response resubmit) so the
 // backend's idempotency check can recognize it as the same operation;
@@ -65,8 +82,14 @@ const correctMemo = ref('')
 const correctIdempotencyKey = ref('')
 const isSubmittingCorrect = ref(false)
 
+const settlements = ref<Settlement[]>([])
+const settlementsLoading = ref(false)
+const showConfirmSettlementModal = ref(false)
+const reversingSettlement = ref<Settlement | null>(null)
+
 watch(showTransferModal, (open) => {
   if (open) transferIdempotencyKey.value = crypto.randomUUID()
+  else transferFxRate.value = ''
 })
 watch(showCorrectModal, (open) => {
   if (open) correctIdempotencyKey.value = crypto.randomUUID()
@@ -74,6 +97,20 @@ watch(showCorrectModal, (open) => {
 
 const selected = computed(() => accounts.value.find(a => a.id === selectedId.value))
 const activeAccounts = computed(() => accounts.value.filter(a => a.is_active))
+
+const transferFromAccount = computed(() => accounts.value.find(a => a.id === transferFrom.value))
+const transferToAccount = computed(() => accounts.value.find(a => a.id === transferTo.value))
+const transferIsCrossCurrency = computed(() => {
+  const from = transferFromAccount.value
+  const to = transferToAccount.value
+  return !!from?.currency && !!to?.currency && from.currency !== to.currency
+})
+// A same-currency pair never carries an fx_rate — the backend 422s if one
+// is sent, so clear it the moment the pair stops being cross-currency
+// instead of leaving a stale value a later submit would wrongly send.
+watch(transferIsCrossCurrency, (crossCurrency) => {
+  if (!crossCurrency) transferFxRate.value = ''
+})
 
 function fail(e: unknown) {
   const description = errorDetail(e) ?? String(e)
@@ -166,6 +203,28 @@ async function refresh() {
   }
 }
 
+async function loadSettlements() {
+  settlementsLoading.value = true
+  try {
+    settlements.value = await listSettlements()
+  } catch (e: unknown) {
+    fail(e)
+  } finally {
+    settlementsLoading.value = false
+  }
+}
+
+function onSettlementConfirmed() {
+  void loadSettlements()
+  void refresh()
+}
+
+function onSettlementReversed() {
+  reversingSettlement.value = null
+  void loadSettlements()
+  void refresh()
+}
+
 async function create() {
   if (!newName.value.trim()) return
   try {
@@ -186,12 +245,27 @@ async function toggleActive() {
   } catch (e: unknown) { fail(e) }
 }
 
+async function setAsDefault(account: TreasuryAccount) {
+  if (settingDefaultId.value) return
+  settingDefaultId.value = account.id
+  try {
+    await setDefaultAccount(account.id)
+    await refresh()
+    toast.add({ title: t('treasury.setDefault'), description: t('treasury.setDefaultSuccess'), color: 'success' })
+  } catch (e: unknown) {
+    fail(e)
+  } finally {
+    settingDefaultId.value = null
+  }
+}
+
 // GitHub #193: the write and the follow-up refresh() are deliberately
 // in separate try/catch blocks — a refresh() failure must never be
 // reported as if the transfer/correction itself failed; the money
 // movement already succeeded by that point.
 async function doTransfer() {
   if (!transferFrom.value || !transferTo.value || !transferAmount.value || isSubmittingTransfer.value) return
+  if (transferIsCrossCurrency.value && !transferFxRate.value) return
   isSubmittingTransfer.value = true
   try {
     await transfer(
@@ -199,7 +273,8 @@ async function doTransfer() {
       transferTo.value,
       normAmount(transferAmount.value),
       transferMemo.value || undefined,
-      transferIdempotencyKey.value
+      transferIdempotencyKey.value,
+      transferIsCrossCurrency.value ? normAmount(transferFxRate.value) : undefined
     )
   } catch (e: unknown) {
     isSubmittingTransfer.value = false
@@ -208,6 +283,7 @@ async function doTransfer() {
   }
   showTransferModal.value = false
   transferMemo.value = ''
+  transferFxRate.value = ''
   isSubmittingTransfer.value = false
   try {
     await refresh()
@@ -243,7 +319,16 @@ async function doCorrect() {
   }
 }
 
-onMounted(refresh)
+function settlementStatusColor(status: Settlement['status']): 'success' | 'error' | 'warning' {
+  if (status === 'confirmed') return 'success'
+  if (status === 'reversed') return 'error'
+  return 'warning'
+}
+
+onMounted(() => {
+  void refresh()
+  void loadSettlements()
+})
 </script>
 
 <template>
@@ -318,18 +403,45 @@ onMounted(refresh)
             v-for="account in accounts"
             :key="account.id"
           >
-            <button
-              type="button"
-              class="w-full flex justify-between rounded px-2 py-1 hover:bg-surface"
+            <div
+              class="w-full flex items-center justify-between gap-2 rounded px-2 py-1 hover:bg-surface"
               :class="{ 'bg-surface': account.id === selectedId }"
-              @click="selectAccount(account.id)"
             >
-              <span>{{ account.name }}</span>
+              <button
+                type="button"
+                class="flex min-w-0 flex-1 items-center gap-1.5 text-start"
+                @click="selectAccount(account.id)"
+              >
+                <span class="truncate">{{ account.name }}</span>
+                <UBadge
+                  v-if="account.is_default"
+                  size="xs"
+                  color="primary"
+                  variant="subtle"
+                >
+                  {{ t('treasury.default') }}
+                </UBadge>
+                <span
+                  v-else-if="account.currency"
+                  class="shrink-0 text-xs text-muted"
+                >{{ account.currency }}</span>
+              </button>
+              <UButton
+                v-if="canWrite && account.currency && !account.is_default"
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                :loading="settingDefaultId === account.id"
+                :disabled="settingDefaultId !== null"
+                @click="setAsDefault(account)"
+              >
+                {{ t('treasury.setDefault') }}
+              </UButton>
               <span
-                class="font-mono"
+                class="shrink-0 font-mono text-sm"
                 :class="{ 'text-[var(--color-danger-text)]': Number(account.balance) < 0 }"
               >{{ formatMoney(account.balance) }}</span>
-            </button>
+            </div>
           </li>
         </ul>
       </UCard>
@@ -414,6 +526,80 @@ onMounted(refresh)
         </div>
       </UCard>
     </div>
+
+    <UCard>
+      <template #header>
+        <div class="flex items-center justify-between gap-2">
+          <span>{{ t('treasury.settlements') }}</span>
+          <UButton
+            v-if="canConfirmSettlement"
+            size="xs"
+            icon="i-lucide-receipt-text"
+            @click="showConfirmSettlementModal = true"
+          >
+            {{ t('treasury.confirmSettlement') }}
+          </UButton>
+        </div>
+      </template>
+      <USkeleton
+        v-if="settlementsLoading"
+        class="h-16"
+      />
+      <p
+        v-else-if="settlements.length === 0"
+        class="text-sm text-muted"
+      >
+        {{ t('treasury.noSettlements') }}
+      </p>
+      <ul
+        v-else
+        class="divide-y divide-default text-sm"
+      >
+        <li
+          v-for="s in settlements"
+          :key="s.id"
+          class="flex items-center justify-between gap-2 py-2"
+        >
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="font-mono">{{ formatMoney(s.net_amount) }}</span>
+              <UBadge
+                size="xs"
+                :color="settlementStatusColor(s.status)"
+                variant="subtle"
+              >
+                {{ t(`treasury.settlementStatusValues.${s.status}`) }}
+              </UBadge>
+            </div>
+            <div class="truncate text-xs text-muted">
+              {{ formatDate(s.settled_at) }} · {{ t('treasury.feeAmount') }}: {{ formatMoney(s.fee_amount) }}
+            </div>
+          </div>
+          <UButton
+            v-if="canReverseSettlement && s.status !== 'reversed'"
+            size="xs"
+            color="error"
+            variant="ghost"
+            @click="reversingSettlement = s"
+          >
+            {{ t('treasury.reverse') }}
+          </UButton>
+        </li>
+      </ul>
+    </UCard>
+
+    <ConfirmSettlementModal
+      v-model:open="showConfirmSettlementModal"
+      :accounts="accounts"
+      @confirmed="onSettlementConfirmed"
+    />
+    <ReverseSettlementModal
+      v-if="reversingSettlement"
+      :open="!!reversingSettlement"
+      :settlement="reversingSettlement"
+      @update:open="(v: boolean) => { if (!v) reversingSettlement = null }"
+      @reversed="onSettlementReversed"
+    />
 
     <UModal
       v-model:open="showAccountModal"
@@ -503,6 +689,18 @@ onMounted(refresh)
               </template>
             </UInput>
           </UFormField>
+          <UFormField
+            v-if="transferIsCrossCurrency"
+            :label="t('treasury.exchangeRate')"
+            :hint="t('treasury.exchangeRateHint')"
+          >
+            <UInput
+              v-model="transferFxRate"
+              inputmode="decimal"
+              :placeholder="`1 ${transferFromAccount?.currency} = ? ${transferToAccount?.currency}`"
+              class="w-full"
+            />
+          </UFormField>
           <UFormField :label="t('treasury.memo')">
             <UInput
               v-model="transferMemo"
@@ -521,7 +719,7 @@ onMounted(refresh)
             {{ t('common.close') }}
           </UButton>
           <UButton
-            :disabled="isSubmittingTransfer"
+            :disabled="isSubmittingTransfer || (transferIsCrossCurrency && !transferFxRate)"
             :loading="isSubmittingTransfer"
             @click="doTransfer"
           >

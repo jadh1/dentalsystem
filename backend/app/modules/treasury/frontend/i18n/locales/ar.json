@@ -35,9 +35,54 @@
       "transfer_in": "تحويل وارد",
       "correction_in": "تسوية واردة",
       "correction_out": "تسوية صادرة",
-      "opening": "افتتاحي"
+      "opening": "افتتاحي",
+      "payment_in": "دفعة مستلمة",
+      "payment_out": "استرداد مدفوع",
+      "settlement_out": "صرف تسوية",
+      "settlement_in": "إيداع تسوية",
+      "reversal_out": "صرف إلغاء تسوية",
+      "reversal_in": "إعادة فتح إلغاء تسوية",
+      "expense_out": "مصروف مدفوع",
+      "expense_in": "مصروف ملغى"
     },
     "refreshFailedAfterWrite": "تم حفظ العملية، لكن تعذر تحديث العرض — أعد تحميل الصفحة لرؤيتها.",
-    "loadMoreEntries": "تحميل حركات أقدم"
+    "loadMoreEntries": "تحميل حركات أقدم",
+    "currency": "العملة",
+    "default": "افتراضي",
+    "setDefault": "تعيين كافتراضي",
+    "setDefaultSuccess": "تم تعيينه كحساب افتراضي.",
+    "exchangeRate": "سعر الصرف",
+    "exchangeRateHint": "مطلوب لأن الحسابين يستخدمان عملتين مختلفتين.",
+    "settlements": "التسويات",
+    "noSettlements": "لا توجد تسويات بعد.",
+    "confirmSettlement": "تأكيد تسوية",
+    "cardClearingAccount": "حساب مقاصة البطاقة",
+    "bankAccount": "الحساب البنكي",
+    "pendingEntries": "الحركات المعلّقة",
+    "noPendingEntries": "لا توجد حركات معلّقة في هذا الحساب.",
+    "selectAtLeastOneEntry": "اختر حركة معلّقة واحدة على الأقل.",
+    "feeAmount": "رسوم معالج الدفع",
+    "grossAmount": "الإجمالي",
+    "netAmount": "الصافي",
+    "settlementStatus": "الحالة",
+    "settlementStatusValues": {
+      "confirmed": "مؤكدة",
+      "reversed": "ملغاة",
+      "partially_reversed": "ملغاة جزئياً"
+    },
+    "settledAt": "تاريخ التسوية",
+    "settlementConfirmed": "تم تأكيد التسوية.",
+    "reverse": "إلغاء",
+    "reverseSettlement": "إلغاء التسوية",
+    "reversalType": "نوع الإلغاء",
+    "reversalTypeValues": {
+      "correction": "تصحيح (تم تسجيلها بشكل خاطئ)",
+      "processor_reversal": "إلغاء من المعالج (استرده المعالج)"
+    },
+    "reversalReason": "السبب",
+    "feeWasIncurred": "هل تم تحصيل رسوم المعالج فعلياً؟",
+    "feeWaivedAmount": "رسوم أعفاها المعالج (اختياري)",
+    "settlementReversed": "تم إلغاء التسوية.",
+    "settlementFullyReversed": "تم الإلغاء بالكامل — لا يوجد ما يمكن إلغاؤه."
   }
 }

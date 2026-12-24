@@ -66,18 +66,28 @@ function deferred<T>() {
 // composable's file path does not, since nothing in the compiled
 // output actually imports from that path (confirmed live:
 // `vi.mock` here threw `ReferenceError: useTreasury is not defined`).
-const { statementMock, listAccountsMock } = vi.hoisted(() => ({
+const { statementMock, listAccountsMock, listSettlementsMock } = vi.hoisted(() => ({
   statementMock: vi.fn(),
-  listAccountsMock: vi.fn()
+  listAccountsMock: vi.fn(),
+  listSettlementsMock: vi.fn()
 }))
 function stubUseTreasury() {
   vi.stubGlobal('useTreasury', () => ({
     listAccounts: listAccountsMock,
     createAccount: vi.fn(),
     updateAccount: vi.fn(),
+    // F6 Task 33: setDefaultAccount/listSettlements/confirmSettlement are
+    // called unconditionally on mount (the latter two by this page's own
+    // onMounted + the always-rendered ConfirmSettlementModal child, even
+    // while its own `open` prop is false) — must be present or mounting
+    // the page throws "... is not a function", not merely untested.
+    setDefaultAccount: vi.fn(),
     transfer: vi.fn(),
     statement: statementMock,
-    correct: vi.fn()
+    correct: vi.fn(),
+    listSettlements: listSettlementsMock,
+    confirmSettlement: vi.fn(),
+    reverseSettlement: vi.fn()
   }))
 }
 stubUseTreasury()
@@ -125,12 +135,16 @@ describe('treasury/index.vue account switching (GitHub #196)', () => {
     stubUseTreasury()
     statementMock.mockReset()
     listAccountsMock.mockReset()
+    listSettlementsMock.mockReset()
     listAccountsMock.mockResolvedValue([account('A', 'Caja A'), account('B', 'Caja B')])
+    listSettlementsMock.mockResolvedValue([])
   })
 
   it('loads the first account on mount without a duplicate statement call', async () => {
     statementMock.mockResolvedValueOnce(statementResult([entry('A', 'opening')]))
-    const wrapper = await mountSuspended(TreasuryIndexPage)
+    const wrapper = await mountSuspended(TreasuryIndexPage, {
+      global: { stubs: { ConfirmSettlementModal: true, ReverseSettlementModal: true } }
+    })
     await flushPromises()
 
     expect(statementMock).toHaveBeenCalledTimes(1)
@@ -141,7 +155,9 @@ describe('treasury/index.vue account switching (GitHub #196)', () => {
 
   it('an older in-flight request never overwrites a newer selection, however it resolves', async () => {
     statementMock.mockResolvedValueOnce(statementResult([entry('A', 'a-entry-1')])) // initial load of A
-    const wrapper = await mountSuspended(TreasuryIndexPage)
+    const wrapper = await mountSuspended(TreasuryIndexPage, {
+      global: { stubs: { ConfirmSettlementModal: true, ReverseSettlementModal: true } }
+    })
     await flushPromises()
     expect(wrapper.text()).toContain('a-entry-1')
 
@@ -174,7 +190,9 @@ describe('treasury/index.vue account switching (GitHub #196)', () => {
 
   it('a rejected request for the newly-selected account shows an error, not the previous account\'s stale entries', async () => {
     statementMock.mockResolvedValueOnce(statementResult([entry('A', 'a-entry')]))
-    const wrapper = await mountSuspended(TreasuryIndexPage)
+    const wrapper = await mountSuspended(TreasuryIndexPage, {
+      global: { stubs: { ConfirmSettlementModal: true, ReverseSettlementModal: true } }
+    })
     await flushPromises()
     expect(wrapper.text()).toContain('a-entry')
 
