@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-23 complete, Task 24 next
+## Status: IN PROGRESS — Tasks 0-24 complete, Task 25 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -123,7 +123,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 |  | **Process incident #2 (fully resolved, zero data loss)** | The branch switched out from under this session a second time, mid-task, to a different concurrent session's own feature branch (`feat/staff-push-notification-infra`) — caught this time by the now-standing practice of checking `git branch --show-current` before every commit, confirmed all uncommitted work survived untouched, switched back to `main` before committing anything. Confirms this is a recurring hazard in this shared sandbox, not a one-off — the check-before-commit practice is necessary and has now caught it cleanly twice. |
 | 22 | **COMPLETE** | `create_expense`/`mark_paid` publish `EXPENSE_RECORDED`; `delete_expense`/`paid_to_unpaid` publish `EXPENSE_REVERSED` (one reversal mechanism reused both ways, not two). New `correct_expense` (`POST /expenses/{id}/corrections`) reuses treasury's plain-update-vs-audited-correction split (plain `PATCH`/`update_expense` kept as ordinary edit — resolved directly, the plan left it open); idempotent via `ExpenseCorrection.idempotency_key`'s UNIQUE constraint through `begin_nested()`/`IntegrityError` recovery. New `SystemGeneratedExpenseError` (409) guards every lifecycle mutator against a `source_ref`-tagged row. **Real defect found and fixed during testing** (not in the brief): `EXPENSE_RECORDED`'s `amount` was read pre-DB-round-trip, serializing `"1200.00"` vs. `EXPENSE_REVERSED`'s post-lock `"1200.000"` (`Numeric(13,3)`'s true scale) for the same logical row — a genuine cross-event inconsistency, caught by a real test failure, fixed with an explicit `db.refresh()` before the publish. All 4 brief-named tests present (29 new total: 20 in `test_expenses.py` + 9 in new `test_expense_corrections.py`). Full module regression: 50 passed, 1 deselected, zero failures. Structural guards (`test_module_isolation`/`test_module_fk_isolation`/`test_manifest_validator`/`test_tenant_scope_convention`): 12 passed. `docs/events-catalog.md`/`modules-catalog.md` regenerated and diff-reviewed; `docs/technical/expenses/events.md` (previously stale — claimed zero events) and `CLAUDE.md`/`CHANGELOG.md` updated. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `28f9e438` on `main`. |
 | 23 | **COMPLETE** | Bidirectional event wiring. treasury subscribes to `EXPENSE_RECORDED`/`_CORRECTED`/`_REVERSED` (new `post_expense_recorded`/`_corrected`/`_reversed` in `posting.py`, new `EXPENSE_METHOD_TO_KIND` routing table, new `expense_out`/`expense_in` kinds via migration `tre_0014`) — a correction changing currency/method reverses the original account and reposts into the new one. `expenses` subscribes to `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` (new internal, non-public `record_fee_expense`/`reduce_fee_expense` in `service.py`, deliberately bypassing `SystemGeneratedExpenseError` and never re-publishing `EXPENSE_RECORDED` to avoid double-posting the fee treasury already ledgers via `confirm_settlement`'s `clearing_fee` leg). Required widening `EXPENSE_CORRECTED`'s payload (previously too thin for treasury's reversal) and `EXPENSE_REVERSED` with `method`. **Real defect found and fixed during testing**: `correct_expense`'s own `EXPENSE_CORRECTED` publish had the identical amount-precision-formatting gap Task 22 already fixed in `create_expense` — fixed with the same `db.refresh()`-before-publish pattern. 19 new tests across 3 files, including both plan-named required tests and a symmetric AST-based structural guard (expenses never imports `treasury.models`) mirroring treasury's own Task 20 guard. Full regression: 247 passed (treasury+expenses, fast) + 6 passed (`alembic_roundtrip`, confirming `tre_0014`), zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `3a71466b` on `main`. |
-| 24–51 | not started | |
+| 24 | **COMPLETE** | New `ExpenseReceipt` table (migration `exp_0007`): `clinic_id`, `expense_id` (FK `expenses.id`, CASCADE), `original_filename`, `storage_path` (globally unique), `mime_type`, `file_size`, `uploaded_by` (FK `users.id`, NOT NULL). `expenses.manifest.depends` gains `media` — resolved directly against real code (`media/models.py`, `media/storage/base.py`, `clinical_notes`' established attachment-registry precedent) rather than the unrecoverable "Revision 2" text: a bespoke table was chosen over the generic polymorphic `media.Document`/`MediaAttachment`/`AttachmentService` registry because `Document.patient_id` is a mandatory FK and a receipt has no patient at all. No FK into any `media` table — schema-only, write side is Task 25. 3 new schema-only tests. `test_uninstall_roundtrip.py` updated for seven revisions/three tables. Full regression: 61 passed (expenses) + 1 passed (`alembic_roundtrip`). Structural guards re-run after the `depends` change: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `faf5cc34` on `main`. |
+| 25–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -140,43 +141,36 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-**Task 23: COMPLETE** (commit `3a71466b` on `main`, implemented and verified entirely directly,
-no agent dispatch). Bidirectional event wiring between `treasury` and `expenses`: `treasury`
-subscribes to `EXPENSE_RECORDED`/`_CORRECTED`/`_REVERSED` (new `post_expense_recorded`/
-`_corrected`/`_reversed` in `posting.py`, new `EXPENSE_METHOD_TO_KIND` routing table, new
-`expense_out`/`expense_in` kinds via migration `tre_0014`); `expenses` subscribes to
-`TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` (new internal, non-public `record_fee_expense`/
-`reduce_fee_expense` in `service.py`, bypassing `SystemGeneratedExpenseError`, never
-re-publishing `EXPENSE_RECORDED` to avoid double-posting the fee). Required widening
-`EXPENSE_CORRECTED`'s payload and `EXPENSE_REVERSED` with `method` — both resolved directly
-(the plan's own Task 22 entry shipped these too thin for this task's "account-aware reversal"
-requirement). **Real defect found and fixed during testing**: `correct_expense`'s own
-`EXPENSE_CORRECTED` publish had the identical amount-precision-formatting gap Task 22 already
-fixed in `create_expense` — fixed with the same `db.refresh()`-before-publish pattern. 19 new
-tests across 3 files, including both plan-named required tests
-(`test_correcting_an_expenses_currency_reverses_the_original_account_and_posts_the_new_amount_to_a_different_one`,
-`test_treasury_fee_recorded_creates_a_reportable_expense_row_with_zero_cross_module_import`) and
-a symmetric AST-based structural guard mirroring treasury's own Task 20 guard. Full regression:
-247 passed (treasury+expenses, fast) + 6 passed (`alembic_roundtrip`), zero regressions.
-Structural guards: 12 passed. Full evidence in this ledger's own Task 23 entry above and the
-commit's own evidence block.
+**Task 24: COMPLETE** (commit `faf5cc34` on `main`, implemented and verified entirely directly,
+no agent dispatch). New `ExpenseReceipt` table (migration `exp_0007`); `expenses.manifest.depends`
+gains `media`. Design resolved directly against real code (not the unrecoverable "Revision 2"
+text): a bespoke table, not `media`'s generic polymorphic `Document`/`MediaAttachment`/
+`AttachmentService` registry, since `Document.patient_id` is a mandatory FK and a receipt has no
+patient. No FK into any `media` table — schema-only. 3 new schema-only tests; full regression
+61 passed + 1 `alembic_roundtrip` passed; structural guards 12 passed. Full evidence in this
+ledger's own Task 24 entry above and the commit's own evidence block.
 
-Proceed to Task 24: migration `exp_0007` — new `ExpenseReceipt` model, `expenses.manifest.depends`
-gains `media`. The plan's own text says "Unchanged from Revision 2" with no recoverable Revision
-2 text on disk — reconstruct the exact shape from Task 25/26's own briefs (`ExpenseReceiptService
-.upload(...)` does magic-byte content validation, uploads to the `media` module's storage
-abstraction, then inserts a DB row; on a DB-insert failure after a successful upload, a
-best-effort compensating `storage.delete(path)` — so `ExpenseReceipt` needs at least: an FK to
-`expenses.id`, whatever storage-path/filename/content-type/size fields `media`'s own existing
-attachment pattern uses, uploaded-by, uploaded-at). Before writing the migration, read
-`app/modules/media/storage/` and `app/modules/media/models.py`/`attachment_registry.py` directly
-to decide: reuse `media`'s own generic polymorphic `media_attachments` + `AttachmentService` (the
-established cross-module pattern — see `clinical_notes`'s own module docstring/CLAUDE.md for the
-precedent) vs. a bespoke `ExpenseReceipt` table as the plan's own task title names it — the task
-title choosing a dedicated model name over the generic registry is itself a signal worth weighing
-against the established pattern, not assumed away; this is an ordinary technical decision to
-resolve directly, not ask about, but should be decided with the real `media` module's API in
-front of you, not guessed. Then Task 25 (`ExpenseReceiptService`) and Task 26 (Receipt API).
+Proceed to Task 25: `ExpenseReceiptService` in new `expenses/receipts.py` (test file
+`test_receipts.py`). `upload(db, clinic_id, expense_id, user_id, file_data, original_filename,
+content_type) -> ExpenseReceipt`: (1) real magic-byte content sniffing on `file_data` itself —
+**not** `media.validation.validate_mime_type`, which only checks the client-supplied
+`Content-Type` header, not actual file bytes (confirmed by reading `media/validation.py`
+directly) — follow the established per-format sniff-function precedent in
+`imaging_viewer/service.py` (`_looks_like_dicom`, `DICM` at byte offset 128) and write an
+equivalent small check for whatever receipt formats are accepted (PDF `%PDF` magic, common image
+formats); (2) build a storage path via `media.storage.get_storage_backend()` (mirror
+`media.service.DocumentService.generate_storage_path`'s own `{clinic_id}/.../{YYYY-MM}/{uuid}.
+{ext}` shape, substituting `expense_receipts/{expense_id}` for the patient segment — there is no
+patient here) and call `storage.store(file_data, storage_path)`; (3) insert the `ExpenseReceipt`
+row — **if this insert fails**, the same function's own `except` block makes a best-effort
+`storage.delete(path)` call inline (not a new background job/reconciliation table — the smallest
+correct fix, per the task's own framing), logging at `ERROR` with the storage path if the
+compensating delete also fails, never silently swallowed. Required tests (don't skip):
+`test_db_insert_failure_after_successful_upload_triggers_a_compensating_storage_delete`,
+`test_compensating_delete_failure_is_logged_with_the_storage_path_not_silently_swallowed` — both
+need a way to force the DB insert to fail after a real `storage.store()` call succeeded (e.g. an
+invalid/nonexistent `expense_id` violating the FK, or a monkeypatched `db.flush()`). Then Task 26
+(Receipt API — HTTP surface over this service).
 
 **Before touching anything else in this shared sandbox**: run `git branch --show-current` and
 confirm it says `main` — this has now happened **twice** (Task 20's commit landing on
