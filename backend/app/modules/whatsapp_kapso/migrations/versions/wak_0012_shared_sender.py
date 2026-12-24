@@ -24,7 +24,9 @@ from alembic import op
 revision: str = "wak_0012"
 down_revision: str | None = "wak_0011"
 branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+# resolved_patient_id FKs into patients.id below (#507) -- same revision
+# this module's own wak_0002 already depends on for an identical FK.
+depends_on: str | Sequence[str] | None = ("pat_0003",)
 
 
 def upgrade() -> None:
