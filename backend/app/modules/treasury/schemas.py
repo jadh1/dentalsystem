@@ -87,6 +87,14 @@ class TransferRequest(BaseModel):
     # legs are returned. Capped shorter than payments' 100 to leave room
     # for the ":out"/":in" suffix derived in TreasuryService.transfer.
     idempotency_key: str | None = Field(default=None, max_length=94)
+    # F6 Task 27: required when from/to accounts' currencies differ,
+    # rejected otherwise — TreasuryService.transfer's own 422s enforce
+    # this (the two accounts aren't loaded yet at schema-validation
+    # time, so this field can't know which case applies). Numeric(18, 6)
+    # matches TreasuryEntry.fx_rate's own column precision exactly
+    # (tre_0009) — an exchange rate needs wider precision than a money
+    # amount's Numeric(13, 3).
+    fx_rate: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
 
 
 class CorrectionRequest(BaseModel):
@@ -119,6 +127,12 @@ class EntryResponse(BaseModel):
     at: datetime
     memo: str | None
     created_by: UUID | None = None
+    # F6 Task 27: a cross-currency transfer's own leg carries the OTHER
+    # currency's rate/amount on itself (tre_0009's own schema comment) —
+    # None for every same-currency entry (every kind before this task).
+    fx_rate: Decimal | None = None
+    counter_amount: Decimal | None = None
+    counter_currency: str | None = None
 
 
 class SettlementSelection(BaseModel):

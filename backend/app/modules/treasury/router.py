@@ -214,6 +214,7 @@ async def transfer(
             data.at,
             created_by=ctx.user_id,
             idempotency_key=data.idempotency_key,
+            fx_rate=data.fx_rate,
         )
     except TreasuryIdempotencyConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))

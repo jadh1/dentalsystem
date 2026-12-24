@@ -43,8 +43,10 @@ radius until clinics widen grants via roles).
 
 - `treasury.transferred` on every transfer — payload: `clinic_id`,
   `group_id` (shared by both legs), `from_account_id`,
-  `to_account_id`, `amount`, `created_by` (nullable). Consumed by
-  `activity_journal`.
+  `to_account_id`, `amount` (the `from_account`'s own amount, in its
+  currency), `created_by` (nullable), plus — cross-currency only (F6
+  Task 27) — `counter_amount`, `counter_currency`, `fx_rate`. Consumed
+  by `activity_journal`.
 - `treasury.corrected` on every manual correction — payload:
   `clinic_id`, `account_id`, `entry_id`, `amount`, `direction`
   (`in`/`out`), `memo`, `created_by` (nullable). Consumed by
@@ -242,9 +244,10 @@ amounts are `Numeric(13, 3)`, but a rate needs the wider exchange-rate precision
 already uses for `organization_exchange_rate_history.rate`/`Payment.fx_rate_applied`),
 `counter_amount` (`Numeric(13, 3)`, matching `amount` exactly — it's the other currency's own
 money amount on this same leg), `counter_currency` (`String(3)`, bare ISO 4217). No CHECK
-constraint and no index — these are read/displayed alongside the entry, never queried by it; the
-service that actually writes a cross-currency transfer (and any amount↔rate↔counter_amount
-arithmetic validation) is a later task, not this schema-only migration.
+constraint and no index — these are read/displayed alongside the entry, never queried by it.
+**Written since F6 Task 27**: `TreasuryService.transfer`'s own `fx_rate` parameter — see
+"Cross-currency transfers" below for the write side and its own amount↔rate↔counter_amount
+arithmetic.
 
 A violation surfaces to SQLAlchemy as a plain `sqlalchemy.exc.DBAPIError` wrapping
 `asyncpg.exceptions.RaiseError` (**not** `IntegrityError` — that is what a CHECK/UNIQUE violation
@@ -875,6 +878,51 @@ proof; the double-counting-defect-is-gone proof via `outstanding_clearing_balanc
 `TREASURY_FEE_REVERSED`/`TREASURY_FEE_ADJUSTED` payload-only event proof. Full module regression
 after this task: `tests/modules/treasury/` 174 passed (169 fast + 5 `alembic_roundtrip`), zero
 regressions.
+
+## Cross-currency transfers (`service.py`, financial architecture program F6, Task 27)
+
+`TreasuryService.transfer` gains an `fx_rate: Decimal | None` keyword parameter — the write side
+of `tre_0009`'s schema-only `fx_rate`/`counter_amount`/`counter_currency` fields (Task 7).
+**Required** when `from_account.currency` and `to_account.currency` are both set and differ;
+**rejected** (422) otherwise — a same-currency transfer carrying an `fx_rate` is a caller
+mistake, not something to silently ignore. `amount` is always what leaves `from_account`, in its
+own currency, quantized to its own minor unit; `to_account` receives `amount * fx_rate`,
+quantized to **its own** minor unit — never the same raw `amount` both legs share in the
+same-currency path. Each leg's own `fx_rate`/`counter_amount`/`counter_currency` record the
+*other* leg's currency/rate on itself, per `tre_0009`'s own schema comment: the `to_account`
+leg's `fx_rate` is the reciprocal of the caller's own rate, quantized to the column's own
+6-decimal scale (`Numeric(18, 6)`).
+
+**Deliberately not auto-resolved from `core.utils.currency.latest_exchange_rate`** — that
+organization-level historical rate exists for patient billing (CUR-04, a different real-world
+question: "what rate did the operator's own bank actually apply to this specific account-to-
+account movement, entered with the real receipt in hand"). Trusting the caller's own figure,
+validated for internal self-consistency via the quantization above (not cross-checked against
+any external rate source), is the correct contract here — this module has no FK/import into
+`organizations`'s exchange-rate history and this task doesn't add one.
+
+The idempotency-replay comparison (`idempotency_key`) now compares each leg against its **own**
+quantized amount (`from_amount`/`to_amount`) rather than one shared `quantized` value, since the
+two can legitimately differ for a cross-currency transfer. `TREASURY_TRANSFERRED`'s payload gains
+`counter_amount`/`counter_currency`/`fx_rate` — cross-currency only, additive, so
+`activity_journal`'s existing non-transactional subscriber is unaffected either way.
+`EntryResponse` (HTTP layer) gains `fx_rate`/`counter_amount`/`counter_currency` (`None` for
+every same-currency entry, including every kind that existed before this task) — these columns
+had been schema-only and un-serialized since `tre_0009`, a real pre-existing gap closed as part
+of this task.
+
+**Found and fixed in the same pass, not a separate follow-up**: the pre-existing
+`test_transfer_between_mismatched_currencies_does_not_guess_and_does_not_crash` test asserted the
+OLD (pre-Task-27) "leave the amount unconverted, don't crash" behavior as correct — that premise
+is now obsolete (silently accepting an unconverted amount across two different currencies would
+misstate the destination account's own balance in its own currency) and was rewritten to assert
+the new 422. Tests (`tests/modules/treasury/test_treasury.py`): the rewritten mismatched-currency
+test, a worked example (100 USD → 9,000,000 LBP at 90,000/USD, both legs' stored
+amount/fx_rate/counter_amount/counter_currency asserted, both accounts' resulting balances
+re-read fresh), a same-currency-with-fx_rate rejection, and two HTTP-level tests (a full
+round trip asserting the response body's cross-currency fields, and a 422 when `fx_rate` is
+omitted for a genuinely cross-currency pair). Full module regression: `tests/modules/treasury/`
+all green, zero regressions in every pre-existing transfer test.
 
 ## Dependencies
 

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 27): cross-currency transfers.
+  `TreasuryService.transfer` gains `fx_rate` — required when the two accounts' currencies differ,
+  rejected otherwise (422 either way it's wrong). `amount` leaves `from_account` in its own
+  currency; `to_account` receives `amount * fx_rate` quantized to its own minor unit — never the
+  same raw amount both legs share in the same-currency path. Each leg's own `fx_rate`/
+  `counter_amount`/`counter_currency` record the other leg's currency/rate on itself (`tre_0009`'s
+  own schema, Task 7 — schema-only until now); the `to_account` leg's `fx_rate` is the reciprocal,
+  quantized to the column's own 6-decimal scale. Deliberately not auto-resolved from
+  `core.utils.currency.latest_exchange_rate` (that's an organization-level historical rate for
+  patient billing, a different question from what an operator's own bank actually applied to this
+  specific movement) — the caller's own figure is trusted, validated only for internal
+  self-consistency via quantization. `EntryResponse` (HTTP layer) gains `fx_rate`/
+  `counter_amount`/`counter_currency` — these had been schema-only and un-serialized since
+  `tre_0009`, closed as part of this task. **Found and fixed in the same pass**: the pre-existing
+  `test_transfer_between_mismatched_currencies_does_not_guess_and_does_not_crash` asserted the now
+  -obsolete pre-Task-27 "leave it unconverted, don't crash" behavior — rewritten to assert the new
+  422. Tests: a worked example (100 USD → 9,000,000 LBP at 90,000/USD), a same-currency-with-
+  fx_rate rejection, 2 new HTTP-level tests. Full module regression: zero regressions in any
+  pre-existing transfer test.
+
 - test(financial architecture program, F6, Task 20): structural regression guard — new
   `test_settlement_no_expenses_import.py` (`test_settlement_module_never_imports_expenses`,
   `test_posting_module_never_imports_expenses`) AST-parses `settlement.py`/`posting.py` for any

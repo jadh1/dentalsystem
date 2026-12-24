@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.modules.treasury.models import TreasuryEntry
 from app.modules.treasury.service import TreasuryService
 
 
@@ -1181,16 +1182,16 @@ async def test_transfer_between_currency_less_accounts_does_not_quantize_at_all(
 
 
 @pytest.mark.asyncio
-async def test_transfer_between_mismatched_currencies_does_not_guess_and_does_not_crash(
+async def test_transfer_between_mismatched_currencies_with_no_fx_rate_is_422(
     db_session: AsyncSession, test_clinic: Clinic
 ):
-    """A data-integrity edge case, not a real same-currency transfer
-    (transfer only ever supports same-currency movement today —
-    cross-currency is a separate, not-yet-built F6 task). When the two
-    accounts' currencies disagree, the fix must not guess which one to
-    quantize to — leave the amount exactly as given rather than
-    silently rounding to the wrong currency's precision, and must not
-    raise."""
+    """F6 Task 27: a transfer between two accounts whose currencies
+    disagree now requires an explicit ``fx_rate`` — silently accepting
+    the raw amount unconverted (the pre-Task-27 "does not guess, does
+    not crash" behavior this test used to assert) would misstate the
+    destination account's balance in its own currency. See
+    ``test_cross_currency_transfer_converts_both_legs_correctly`` below
+    for the real, rate-supplied success path."""
     clinic_id = test_clinic.id
     usd_account = await TreasuryService.create_account(
         db_session,
@@ -1204,21 +1205,114 @@ async def test_transfer_between_mismatched_currencies_does_not_guess_and_does_no
     )
     await db_session.commit()
 
+    with pytest.raises(HTTPException) as exc_info:
+        await TreasuryService.transfer(
+            db_session,
+            clinic_id,
+            usd_account,
+            kwd_account,
+            Decimal("12.345"),
+            "mismatched currencies",
+            None,
+        )
+    assert exc_info.value.status_code == 422
+
+    rows = (
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == clinic_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_cross_currency_transfer_converts_both_legs_correctly(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """F6 Task 27's own worked example: 100 USD -> LBP at a rate of
+    90,000 LBP per USD. ``from_account`` (USD) leaves exactly 100.00;
+    ``to_account`` (LBP, 0 decimals) receives 9,000,000 — not the raw
+    100, and not left unconverted."""
+    clinic_id = test_clinic.id
+    usd_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD side", "kind": "cash", "currency": "USD", "opening_balance": Decimal("1000")},
+    )
+    lbp_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "LBP side", "kind": "bank", "currency": "LBP", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
     legs = await TreasuryService.transfer(
         db_session,
         clinic_id,
         usd_account,
-        kwd_account,
-        Decimal("12.345"),
-        "mismatched currencies",
+        lbp_account,
+        Decimal("100"),
+        "cross-currency transfer",
         None,
+        fx_rate=Decimal("90000"),
     )
     await db_session.commit()
-    leg_ids = {leg.id for leg in legs}
 
-    reread = await _reread_entries(db_session, clinic_id, leg_ids)
-    assert len(reread) == 2
-    assert {r.amount for r in reread} == {Decimal("12.345")}
+    out_leg, in_leg = legs
+    assert out_leg.account_id == usd_account.id
+    assert out_leg.amount == Decimal("100.00")
+    assert out_leg.fx_rate == Decimal("90000")
+    assert out_leg.counter_amount == Decimal("9000000")
+    assert out_leg.counter_currency == "LBP"
+
+    assert in_leg.account_id == lbp_account.id
+    assert in_leg.amount == Decimal("9000000")
+    assert in_leg.counter_amount == Decimal("100.00")
+    assert in_leg.counter_currency == "USD"
+    # Reciprocal rate, quantized to the column's own 6-decimal scale.
+    assert in_leg.fx_rate == (Decimal(1) / Decimal("90000")).quantize(Decimal("0.000001"))
+
+    usd_fresh = await TreasuryService.get_account(db_session, clinic_id, usd_account.id)
+    lbp_fresh = await TreasuryService.get_account(db_session, clinic_id, lbp_account.id)
+    assert await TreasuryService.balance(db_session, usd_fresh) == Decimal("900.00")
+    assert await TreasuryService.balance(db_session, lbp_fresh) == Decimal("9000000")
+
+
+@pytest.mark.asyncio
+async def test_same_currency_transfer_rejects_an_fx_rate(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """A same-currency transfer with an fx_rate attached is a caller
+    mistake, not something to silently ignore."""
+    clinic_id = test_clinic.id
+    cash = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD cash", "kind": "cash", "currency": "USD", "opening_balance": Decimal("100")},
+    )
+    bank = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD bank", "kind": "bank", "currency": "USD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    with pytest.raises(HTTPException) as exc_info:
+        await TreasuryService.transfer(
+            db_session,
+            clinic_id,
+            cash,
+            bank,
+            Decimal("10.00"),
+            "same currency",
+            None,
+            fx_rate=Decimal("1.5"),
+        )
+    assert exc_info.value.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -1674,6 +1768,80 @@ async def test_transfer_http_rejects_amount_over_new_bound(
         headers=auth_headers,
     )
     assert rejected.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_cross_currency_transfer_http_round_trip(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    """F6 Task 27, over real HTTP: a USD->LBP transfer with fx_rate
+    converts correctly and the response surfaces counter_amount/
+    counter_currency/fx_rate on each leg. Accounts created via the
+    service directly (same reason as
+    test_transfer_http_accepts_three_decimal_kwd_amount — AccountCreate
+    has no currency field over HTTP); the transfer itself goes through
+    the real client."""
+    clinic_id = test_clinic.id
+    usd = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "http usd", "kind": "cash", "currency": "USD", "opening_balance": Decimal("1000")},
+    )
+    lbp = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "http lbp", "kind": "bank", "currency": "LBP", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    moved = await client.post(
+        "/api/v1/treasury/transfers",
+        json={
+            "from_account_id": str(usd.id),
+            "to_account_id": str(lbp.id),
+            "amount": "100",
+            "fx_rate": "90000",
+        },
+        headers=auth_headers,
+    )
+    assert moved.status_code == 201, moved.text
+    legs = moved.json()["data"]
+    out_leg = next(leg for leg in legs if leg["account_id"] == str(usd.id))
+    in_leg = next(leg for leg in legs if leg["account_id"] == str(lbp.id))
+    assert Decimal(out_leg["amount"]) == Decimal("100.00")
+    assert Decimal(out_leg["counter_amount"]) == Decimal("9000000")
+    assert out_leg["counter_currency"] == "LBP"
+    assert Decimal(in_leg["amount"]) == Decimal("9000000")
+
+
+@pytest.mark.asyncio
+async def test_cross_currency_transfer_http_without_fx_rate_is_422(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    clinic_id = test_clinic.id
+    usd = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {
+            "name": "http usd 2",
+            "kind": "cash",
+            "currency": "USD",
+            "opening_balance": Decimal("1000"),
+        },
+    )
+    lbp = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "http lbp 2", "kind": "bank", "currency": "LBP", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    rejected = await client.post(
+        "/api/v1/treasury/transfers",
+        json={"from_account_id": str(usd.id), "to_account_id": str(lbp.id), "amount": "100"},
+        headers=auth_headers,
+    )
+    assert rejected.status_code == 422, rejected.text
 
 
 @pytest.mark.asyncio

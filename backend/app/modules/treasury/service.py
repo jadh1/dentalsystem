@@ -372,6 +372,7 @@ class TreasuryService:
         created_by: UUID | None = None,
         *,
         idempotency_key: str | None = None,
+        fx_rate: Decimal | None = None,
     ) -> list[TreasuryEntry]:
         """GitHub #193: ``idempotency_key`` makes a lost-response retry
         safe. The two legs get derived keys (``f"{key}:out"``/
@@ -380,7 +381,61 @@ class TreasuryService:
         mismatch) is rejected rather than guessed at. A genuine
         concurrent duplicate resolves via the same savepoint-then-reread
         pattern ``payments.record_payment`` uses.
+
+        **Cross-currency (F6 Task 27).** ``fx_rate`` is required when
+        ``from_account.currency`` and ``to_account.currency`` are both
+        set and differ, and rejected otherwise (a same-currency transfer
+        must not carry one — the caller is confused, not just wrong by
+        a rounding margin). ``amount`` is always what leaves
+        ``from_account``, in its own currency; ``to_account`` receives
+        ``amount * fx_rate``, quantized to *its own* minor unit — never
+        the same raw ``amount`` value the same-currency path shares
+        between both legs. Each leg's own ``counter_amount``/
+        ``counter_currency``/``fx_rate`` record the *other* leg's
+        currency/rate on itself (``tre_0009``'s own schema comment);
+        the ``to_account`` leg's ``fx_rate`` is the reciprocal, quantized
+        to the column's own 6-decimal scale — the rate to convert back
+        from its currency to ``from_account``'s.
+
+        Deliberately **not** auto-resolved from
+        ``core.utils.currency.latest_exchange_rate`` — that organization-
+        level historical rate exists for patient billing (CUR-04), a
+        different real-world question from "what rate did the bank
+        actually apply to this specific account-to-account movement,
+        entered by the operator who has the real receipt." Trusting the
+        caller's own figure, validated for internal consistency via the
+        quantization above, is the correct contract here.
         """
+        cross_currency = (
+            from_account.currency is not None
+            and to_account.currency is not None
+            and from_account.currency != to_account.currency
+        )
+        if cross_currency and fx_rate is None:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="fx_rate is required for a cross-currency transfer",
+            )
+        if not cross_currency and fx_rate is not None:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="fx_rate is only accepted for a cross-currency transfer",
+            )
+        if fx_rate is not None and fx_rate <= 0:
+            raise HTTPException(
+                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="fx_rate must be positive",
+            )
+
+        if cross_currency:
+            from_amount = amount.quantize(minor_unit(from_account.currency))
+            to_amount = (amount * fx_rate).quantize(minor_unit(to_account.currency))
+        else:
+            from_amount = TreasuryService._transfer_quantized_amount(
+                amount, from_account, to_account
+            )
+            to_amount = from_amount
+
         out_key = f"{idempotency_key}:out" if idempotency_key else None
         in_key = f"{idempotency_key}:in" if idempotency_key else None
         if idempotency_key:
@@ -398,9 +453,6 @@ class TreasuryService:
                 .all()
             }
             if existing_by_key:
-                quantized = TreasuryService._transfer_quantized_amount(
-                    amount, from_account, to_account
-                )
                 out_row = existing_by_key.get(out_key)
                 in_row = existing_by_key.get(in_key)
                 if (
@@ -408,8 +460,8 @@ class TreasuryService:
                     or in_row is None
                     or out_row.account_id != from_account.id
                     or in_row.account_id != to_account.id
-                    or out_row.amount != quantized
-                    or in_row.amount != quantized
+                    or out_row.amount != from_amount
+                    or in_row.amount != to_amount
                 ):
                     raise TreasuryIdempotencyConflictError(
                         "idempotency_key already used for a different transfer"
@@ -434,32 +486,37 @@ class TreasuryService:
                 status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Movement timestamp is in the future",
             )
-        amount = TreasuryService._transfer_quantized_amount(amount, from_account, to_account)
         group_id = uuid4()
-        legs = [
-            TreasuryEntry(
-                clinic_id=clinic_id,
-                account_id=from_account.id,
-                group_id=group_id,
-                kind="transfer_out",
-                amount=amount,
-                at=stamp,
-                memo=memo,
-                created_by=created_by,
-                idempotency_key=out_key,
-            ),
-            TreasuryEntry(
-                clinic_id=clinic_id,
-                account_id=to_account.id,
-                group_id=group_id,
-                kind="transfer_in",
-                amount=amount,
-                at=stamp,
-                memo=memo,
-                created_by=created_by,
-                idempotency_key=in_key,
-            ),
-        ]
+        out_leg = TreasuryEntry(
+            clinic_id=clinic_id,
+            account_id=from_account.id,
+            group_id=group_id,
+            kind="transfer_out",
+            amount=from_amount,
+            at=stamp,
+            memo=memo,
+            created_by=created_by,
+            idempotency_key=out_key,
+        )
+        in_leg = TreasuryEntry(
+            clinic_id=clinic_id,
+            account_id=to_account.id,
+            group_id=group_id,
+            kind="transfer_in",
+            amount=to_amount,
+            at=stamp,
+            memo=memo,
+            created_by=created_by,
+            idempotency_key=in_key,
+        )
+        if cross_currency:
+            out_leg.fx_rate = fx_rate
+            out_leg.counter_amount = to_amount
+            out_leg.counter_currency = to_account.currency
+            in_leg.fx_rate = (Decimal(1) / fx_rate).quantize(Decimal("0.000001"))
+            in_leg.counter_amount = from_amount
+            in_leg.counter_currency = from_account.currency
+        legs = [out_leg, in_leg]
         if idempotency_key:
             # Two concurrent identical transfers both miss the pre-check
             # above; the partial unique index arbitrates. Savepoint so
@@ -487,18 +544,19 @@ class TreasuryService:
         else:
             db.add_all(legs)
             await db.flush()
-        await event_bus.publish(
-            EventType.TREASURY_TRANSFERRED,
-            {
-                "clinic_id": str(clinic_id),
-                "group_id": str(group_id),
-                "from_account_id": str(from_account.id),
-                "to_account_id": str(to_account.id),
-                "amount": str(amount),
-                "created_by": str(created_by) if created_by else None,
-            },
-            db=db,
-        )
+        payload = {
+            "clinic_id": str(clinic_id),
+            "group_id": str(group_id),
+            "from_account_id": str(from_account.id),
+            "to_account_id": str(to_account.id),
+            "amount": str(from_amount),
+            "created_by": str(created_by) if created_by else None,
+        }
+        if cross_currency:
+            payload["counter_amount"] = str(to_amount)
+            payload["counter_currency"] = to_account.currency
+            payload["fx_rate"] = str(fx_rate)
+        await event_bus.publish(EventType.TREASURY_TRANSFERRED, payload, db=db)
         return legs
 
     @staticmethod
