@@ -106,4 +106,37 @@ describe('CorrectExpenseModal (F6 Task 34)', () => {
     expect(wrapper.emitted('corrected')).toBeTruthy()
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
   })
+
+  it('generates a real idempotency key even when mounted already open (the real app shape — root CLAUDE.md incident)', async () => {
+    // Unlike mountModal() above (mounts closed, then toggles to open —
+    // correctly fires a non-immediate `watch` on that transition), the
+    // real page mounts this component with `v-if="correctTarget"` — the
+    // component is created and destroyed each time `openCorrect()` runs,
+    // so its very first render already has `open === true` baked in. A
+    // non-immediate `watch(() => props.open, ...)` never fires for an
+    // already-true initial value, so `idempotencyKey` stayed at its
+    // initial `ref('')` on every expense's first-ever correction — and
+    // the real backend schema (`min_length=1`) correctly 422'd it. Same
+    // bug class found via a live Playwright E2E run first in treasury's
+    // ReverseSettlementModal (F6 Task 43); this is the second instance,
+    // caught by inspection of the identical mounting pattern rather than
+    // a second live repro.
+    correctMock.mockResolvedValue({ data: expense() })
+    const wrapper = await mountSuspended(CorrectExpenseModal, {
+      global: { stubs },
+      props: { open: true, expense: expense() }
+    })
+    await flushPromises()
+
+    const reason = wrapper.findAllComponents({ name: 'UTextarea' })[0]!
+    await reason.vm.$emit('update:modelValue', 'Wrong amount entered')
+    await flushPromises()
+    const submitBtn = wrapper.findAll('button').find(b => b.text().includes('expenses.correct'))!
+    await submitBtn.trigger('click')
+    await flushPromises()
+
+    expect(correctMock).toHaveBeenCalledTimes(1)
+    const call = correctMock.mock.calls[0]![1] as { idempotency_key: string }
+    expect(call.idempotency_key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  })
 })

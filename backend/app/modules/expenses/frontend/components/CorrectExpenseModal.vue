@@ -44,6 +44,16 @@ const idempotencyKey = ref('')
 const isSubmitting = ref(false)
 const errorMsg = ref<string | null>(null)
 
+// `immediate: true` is load-bearing, not stylistic — same fix as
+// treasury's `ReverseSettlementModal.vue` (F6 Task 43). The parent
+// mounts this component with `v-if="correctTarget"` (destroy/recreate
+// each time `openCorrect()` runs, both `correctTarget` and
+// `showCorrectModal` set together), so the very first render already
+// has `open === true` baked in — a non-immediate `watch` never fires
+// for that initial value. Without this, `idempotencyKey` stayed at its
+// initial `ref('')` on every expense's first-ever correction attempt,
+// and the backend's real `min_length=1` constraint on
+// `ExpenseCorrectionRequest.idempotency_key` correctly 422'd it.
 watch(() => props.open, (isOpen) => {
   if (isOpen) {
     category.value = props.expense.category
@@ -54,7 +64,7 @@ watch(() => props.open, (isOpen) => {
     idempotencyKey.value = crypto.randomUUID()
     errorMsg.value = null
   }
-})
+}, { immediate: true })
 
 const expenseDateModel = computed({
   get: () => expenseDate.value || null,

@@ -42,9 +42,20 @@ async function load() {
   }
 }
 
+// `immediate: true` is load-bearing, not stylistic — same bug class as
+// treasury's `ReverseSettlementModal.vue` and expenses' own
+// `CorrectExpenseModal.vue` (F6 Task 43). The parent mounts this
+// component with `v-if="receiptsTarget"` (destroy/recreate each time
+// `openReceipts()` runs), so the very first render already has
+// `open === true` baked in — a non-immediate `watch` never fires for
+// that initial value. Without this, `load()` never ran on an expense's
+// first-ever open of this modal: `receipts` stayed its initial `[]`,
+// showing the empty state even when real receipts already existed,
+// every single time, since `v-if` never leaves a persistent instance
+// for a later genuine open/close toggle to re-trigger correctly.
 watch(() => props.open, (isOpen) => {
   if (isOpen) void load()
-})
+}, { immediate: true })
 
 function triggerUpload() {
   fileInput.value?.click()

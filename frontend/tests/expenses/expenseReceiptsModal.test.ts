@@ -121,4 +121,28 @@ describe('ExpenseReceiptsModal (F6 Task 34)', () => {
     expect(listReceiptsMock).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('new-receipt.pdf')
   })
+
+  it('loads existing receipts even when mounted already open (the real app shape — root CLAUDE.md incident)', async () => {
+    // Unlike the other tests above (mount closed, then toggle to open —
+    // correctly fires a non-immediate `watch` on that transition), the
+    // real page mounts this component with `v-if="receiptsTarget"` — the
+    // component is created and destroyed each time `openReceipts()`
+    // runs, so its very first render already has `open === true` baked
+    // in. A non-immediate `watch(() => props.open, ...)` never fires
+    // for an already-true initial value, so `load()` never ran — every
+    // real first open of this modal showed the empty state even when
+    // receipts already existed. Same bug class as treasury's
+    // ReverseSettlementModal and expenses' own CorrectExpenseModal (F6
+    // Task 43) — this is the third instance, caught by inspection of
+    // the identical mounting pattern.
+    listReceiptsMock.mockResolvedValue({ data: [receipt('r1', 'invoice.pdf')] })
+    const wrapper = await mountSuspended(ExpenseReceiptsModal, {
+      global: { stubs },
+      props: { open: true, expense: expense() }
+    })
+    await flushPromises()
+
+    expect(listReceiptsMock).toHaveBeenCalledWith('exp-1')
+    expect(wrapper.text()).toContain('invoice.pdf')
+  })
 })
