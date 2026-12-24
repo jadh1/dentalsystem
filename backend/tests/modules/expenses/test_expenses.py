@@ -853,3 +853,72 @@ async def test_mark_paid_and_mark_unpaid_endpoints_over_http(
     unpaid = await client.post(f"/api/v1/expenses/{expense_id}/mark-unpaid", headers=auth_headers)
     assert unpaid.status_code == 200, unpaid.text
     assert unpaid.json()["data"]["payment_status"] == "unpaid"
+
+
+# --- F6 Task 41 (QA-06): RBAC, full matrix ---------------------------------
+
+
+@pytest.mark.asyncio
+async def test_denies_roles_without_expenses_grant(
+    client: AsyncClient, db_session: AsyncSession, test_clinic: Clinic
+):
+    """A clinic member whose role lacks ``expenses.read``/``expenses.write``
+    gets 403 on every route. Same shape as treasury's own
+    ``test_denies_roles_without_treasury_grant`` — this module had zero
+    HTTP-level permission-denial coverage before this task, despite
+    being admin-only by default (root CLAUDE.md's own "sensitive by
+    default" design) specifically because rent/salaries are
+    payroll-adjacent."""
+    from app.core.auth.models import ClinicMembership, User
+    from app.core.auth.service import create_access_token, hash_password
+
+    user = User(
+        id=uuid4(),
+        email=f"no-expenses-grant-{uuid4().hex[:6]}@t.c",
+        password_hash=hash_password("TestPass1234"),
+        first_name="N",
+        last_name="G",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=test_clinic.id, role="guest")
+    )
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(user.id, token_version=0)}"}
+
+    assert (await client.get("/api/v1/expenses/", headers=headers)).status_code == 403
+    assert (
+        await client.get("/api/v1/expenses/monthly-totals?year=2026&month=1", headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post(
+            "/api/v1/expenses/",
+            json={"category": "rent", "amount": "100.00", "expense_date": "2026-08-01"},
+            headers=headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(f"/api/v1/expenses/{uuid4()}", json={"amount": "5.00"}, headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/api/v1/expenses/{uuid4()}/corrections",
+            json={"amount": "5.00", "reason": "x", "idempotency_key": str(uuid4())},
+            headers=headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.post(f"/api/v1/expenses/{uuid4()}/mark-paid", headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post(f"/api/v1/expenses/{uuid4()}/mark-unpaid", headers=headers)
+    ).status_code == 403
+    assert (await client.delete(f"/api/v1/expenses/{uuid4()}", headers=headers)).status_code == 403
+    assert (
+        await client.get(f"/api/v1/expenses/{uuid4()}/receipts", headers=headers)
+    ).status_code == 403
+    assert (
+        await client.get(f"/api/v1/expenses/{uuid4()}/receipts/{uuid4()}/download", headers=headers)
+    ).status_code == 403

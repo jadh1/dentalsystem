@@ -762,3 +762,55 @@ async def test_list_staged_collections_is_clinic_scoped(
     ids = [r["id"] for r in resp.json()["data"]]
     assert own["id"] in ids
     assert str(other_staged.id) not in ids
+
+
+# --- F6 Task 41 (QA-06): RBAC, full matrix ---------------------------------
+
+
+@pytest.mark.asyncio
+async def test_denies_roles_without_payments_grant_on_staged_collection_routes(
+    client: AsyncClient, db_session: AsyncSession, test_clinic: Clinic
+):
+    """Same shape as treasury's own ``test_denies_roles_without_treasury_
+    grant``/expenses' own ``test_denies_roles_without_expenses_grant``.
+    The staged-collection routes reuse the module's pre-existing
+    ``payments.record.{read,write}`` permissions (not new ones), but a
+    new route can still wire the wrong permission string by typo — this
+    confirms the three routes this task added actually enforce it."""
+    from app.core.auth.models import ClinicMembership, User
+    from app.core.auth.service import create_access_token, hash_password
+
+    user = User(
+        id=uuid4(),
+        email=f"no-payments-grant-{uuid4().hex[:6]}@t.c",
+        password_hash=hash_password("TestPass1234"),
+        first_name="N",
+        last_name="G",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=test_clinic.id, role="guest")
+    )
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(user.id, token_version=0)}"}
+
+    assert (
+        await client.get("/api/v1/payments/staged-collections", headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post(
+            "/api/v1/payments/staged-collections",
+            json={
+                "patient_id": str(uuid4()),
+                "method": "bank_transfer",
+                "amount": 10,
+                "allocations": [{"target_type": "on_account", "amount": 10}],
+            },
+            headers=headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.post(f"/api/v1/payments/staged-collections/{uuid4()}/cancel", headers=headers)
+    ).status_code == 403

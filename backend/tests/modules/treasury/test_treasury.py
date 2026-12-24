@@ -312,6 +312,85 @@ async def test_denies_roles_without_treasury_grant(
 
 
 @pytest.mark.asyncio
+async def test_denies_roles_without_grant_on_settlement_and_reconciliation_routes(
+    client, db_session: AsyncSession, test_clinic: Clinic
+):
+    """F6 Task 41 (QA-06): the same guest-role-gets-403 proof as
+    ``test_denies_roles_without_treasury_grant`` above, extended to the
+    settlement/reconciliation routes that test never covered —
+    ``treasury.confirm``/``treasury.reverse`` are genuinely *new*
+    permissions this program introduced (D4), not a reuse of the
+    pre-existing ``treasury.read``/``.write``, so this is the one place
+    their own enforcement is proven at the HTTP level, not merely
+    `test_treasury_permissions_include_confirm_and_reverse`'s own
+    direct-call check (QA-01's own corrected matrix row, Task 36)."""
+    from app.core.auth.models import ClinicMembership, User
+    from app.core.auth.service import create_access_token, hash_password
+
+    user = User(
+        id=uuid4(),
+        email=f"no-settlement-grant-{uuid4().hex[:6]}@t.c",
+        password_hash=hash_password("TestPass1234"),
+        first_name="N",
+        last_name="G",
+        is_active=True,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(id=uuid4(), user_id=user.id, clinic_id=test_clinic.id, role="guest")
+    )
+    await db_session.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(user.id, token_version=0)}"}
+
+    assert (await client.get("/api/v1/treasury/settlements", headers=headers)).status_code == 403
+    assert (
+        await client.post(
+            "/api/v1/treasury/settlements",
+            json={
+                "idempotency_key": str(uuid4()),
+                "card_clearing_account_id": str(uuid4()),
+                "bank_account_id": str(uuid4()),
+                "selections": [{"source_entry_id": str(uuid4()), "amount": "1.00"}],
+                "fee_amount": "0.00",
+            },
+            headers=headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/api/v1/treasury/settlements/{uuid4()}/reverse",
+            json={
+                "reversal_idempotency_key": str(uuid4()),
+                "reversal_type": "correction",
+                "reason": "x",
+                "fee_was_incurred": False,
+            },
+            headers=headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.get("/api/v1/treasury/reconciliation/plan", headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post("/api/v1/treasury/reconciliation/apply", headers=headers)
+    ).status_code == 403
+    assert (
+        await client.post(
+            "/api/v1/treasury/reconciliation/resolve",
+            json={
+                "item_type": "unposted_payment",
+                "item_id": str(uuid4()),
+                "resolution_type": "marked_already_settled",
+                "reason": "x",
+                "idempotency_key": str(uuid4()),
+            },
+            headers=headers,
+        )
+    ).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_cross_clinic_accounts_are_invisible(
     client, db_session: AsyncSession, test_clinic: Clinic, auth_headers: dict
 ):
