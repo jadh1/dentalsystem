@@ -215,6 +215,94 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ): "currency_col = func.coalesce(Invoice.currency, default_currency) and the row.currency "
     "that consumes it — default_currency is itself effective_clinic_currency()'s output, so "
     "this mirrors the resolver for one query rather than bypassing it",
+    # -- F6 (financial architecture program, treasury module) + expenses:
+    #    these were a registration gap, not a real bypass -- found while
+    #    repairing main's CI (2026-12-24). Every hit below reads
+    #    Expense.currency or TreasuryAccount.currency/TreasuryEntry's own
+    #    counter_currency/TreasurySettlement.currency -- each a frozen
+    #    snapshot or an account's own denomination, never a Clinic/
+    #    Organization read. Verified individually, same as the existing
+    #    treasury/posting.py entry above.
+    (
+        "modules/expenses/service.py",
+        "create_expense",
+    ): "payload.currency / Expense.currency — the expense's own frozen currency field, not a Clinic/Organization read",
+    (
+        "modules/expenses/service.py",
+        "_publish_recorded",
+    ): "expense.currency — Expense's own frozen snapshot field",
+    (
+        "modules/expenses/service.py",
+        "_publish_reversed",
+    ): "expense.currency — Expense's own frozen snapshot field",
+    (
+        "modules/expenses/service.py",
+        "correct_expense",
+    ): "expense.currency / correction.previous_currency — Expense's own frozen snapshot field and its audit-correction mirror",
+    (
+        "modules/payments/router.py",
+        "create_staged_collection",
+    ): "payload.currency or effective_currency(ctx.clinic) — the resolver is already called here; the AST hit is on payload.currency, StagedCollection's own request field",
+    (
+        "modules/payments/staged_collection.py",
+        "claim",
+    ): "existing.currency / currency — StagedCollection's own frozen field, compared for idempotency-replay, same shape as payments/workflow.py's record_mixed_currency_checkout above",
+    (
+        "modules/payments/workflow.py",
+        "record_payment",
+    ): "staged.currency — StagedCollection's own frozen field, matched against the requested currency",
+    (
+        "modules/payments/workflow.py",
+        "refund_payment",
+    ): "payment.currency — Payment's own frozen snapshot field, same as payments/schemas.py's from_model above",
+    (
+        "modules/treasury/reconciliation.py",
+        "plan_activation",
+    ): "Payment.currency — Payment's own frozen snapshot field, checked against the org's base_currency for mismatch evidence (not itself a Clinic/Organization currency read)",
+    (
+        "modules/treasury/router.py",
+        "_with_balance",
+    ): "row.currency — TreasuryAccount's own denomination field",
+    (
+        "modules/treasury/routing.py",
+        "list_eligible_accounts",
+    ): "TreasuryAccount.currency — the account's own denomination, part of the routing key (clinic_id, kind, currency), same shape as posting.py's _validated_explicit_funding above",
+    (
+        "modules/treasury/routing.py",
+        "resolve_account",
+    ): "account.currency — TreasuryAccount's own denomination, validated against the caller's requested kind/currency for an explicit override",
+    (
+        "modules/treasury/service.py",
+        "create_account",
+    ): "row.currency — TreasuryAccount's own denomination, used to quantize opening_balance to its own minor unit",
+    (
+        "modules/treasury/service.py",
+        "set_default_account",
+    ): "account.currency — TreasuryAccount's own denomination, part of the (clinic_id, kind, currency) default-routing key",
+    (
+        "modules/treasury/service.py",
+        "_transfer_quantized_amount",
+    ): "from_account.currency / to_account.currency — each leg's own account denomination",
+    (
+        "modules/treasury/service.py",
+        "transfer",
+    ): "from_account.currency / to_account.currency / counter_currency — each leg's own account denomination and the cross-currency counter-leg snapshot (F6 Task 27), never a Clinic/Organization read",
+    (
+        "modules/treasury/service.py",
+        "_correction_quantized_amount",
+    ): "account.currency — TreasuryAccount's own denomination, same reasoning as _transfer_quantized_amount above",
+    (
+        "modules/treasury/settlement.py",
+        "_settlement_matches",
+    ): "existing.currency / currency — the settlement candidate's own frozen field, compared for idempotency",
+    (
+        "modules/treasury/settlement.py",
+        "confirm_settlement",
+    ): "clearing_account.currency / bank_account.currency — each TreasuryAccount's own denomination, required to match for a card-clearing settlement",
+    (
+        "modules/treasury/settlement.py",
+        "reverse_settlement",
+    ): "settlement.currency — TreasurySettlement's own frozen field, mirroring the accounts' shared currency at confirmation time",
 }
 
 
