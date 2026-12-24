@@ -20,6 +20,36 @@
       "insurance": "التأمين",
       "maintenance": "الصيانة",
       "other": "أخرى"
-    }
+    },
+    "method": "طريقة الدفع",
+    "methods": {
+      "cash": "نقداً",
+      "bank_transfer": "تحويل بنكي",
+      "card": "بطاقة",
+      "check": "شيك",
+      "other": "أخرى"
+    },
+    "paymentStatus": "الحالة",
+    "paymentStatusValues": {
+      "paid": "مدفوع",
+      "unpaid": "غير مدفوع"
+    },
+    "markPaid": "تحديد كمدفوع",
+    "markUnpaid": "تحديد كغير مدفوع",
+    "markPaidSuccess": "تم تحديده كمدفوع.",
+    "markUnpaidSuccess": "تم تحديده كغير مدفوع.",
+    "correct": "تصحيح",
+    "correctTitle": "تصحيح المصروف",
+    "correctReason": "السبب (مطلوب)",
+    "correctSuccess": "تم حفظ التصحيح.",
+    "systemGenerated": "تم إنشاؤه تلقائياً",
+    "systemGeneratedNote": "تم إنشاؤه تلقائياً من رسوم تسوية في الخزينة — غير قابل للتعديل أو الحذف هنا.",
+    "receipts": "الإيصالات",
+    "receiptsTitle": "الإيصالات",
+    "uploadReceipt": "رفع إيصال",
+    "noReceipts": "لم يتم رفع أي إيصال بعد.",
+    "uploadSuccess": "تم رفع الإيصال.",
+    "uploadError": "تعذّر رفع الإيصال.",
+    "downloadError": "تعذّر تنزيل الإيصال."
   }
 }

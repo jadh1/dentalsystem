@@ -20,6 +20,36 @@
       "insurance": "Assurance",
       "maintenance": "Entretien",
       "other": "Autre"
-    }
+    },
+    "method": "Mode de paiement",
+    "methods": {
+      "cash": "Espèces",
+      "bank_transfer": "Virement bancaire",
+      "card": "Carte",
+      "check": "Chèque",
+      "other": "Autre"
+    },
+    "paymentStatus": "Statut",
+    "paymentStatusValues": {
+      "paid": "Payée",
+      "unpaid": "Impayée"
+    },
+    "markPaid": "Marquer comme payée",
+    "markUnpaid": "Marquer comme impayée",
+    "markPaidSuccess": "Marquée comme payée.",
+    "markUnpaidSuccess": "Marquée comme impayée.",
+    "correct": "Corriger",
+    "correctTitle": "Corriger la dépense",
+    "correctReason": "Motif (requis)",
+    "correctSuccess": "Correction enregistrée.",
+    "systemGenerated": "Générée automatiquement",
+    "systemGeneratedNote": "Créée automatiquement à partir des frais d'un règlement de trésorerie — non modifiable ni supprimable ici.",
+    "receipts": "Justificatifs",
+    "receiptsTitle": "Justificatifs",
+    "uploadReceipt": "Importer un justificatif",
+    "noReceipts": "Aucun justificatif importé pour le moment.",
+    "uploadSuccess": "Justificatif importé.",
+    "uploadError": "Impossible d'importer le justificatif.",
+    "downloadError": "Impossible de télécharger le justificatif."
   }
 }

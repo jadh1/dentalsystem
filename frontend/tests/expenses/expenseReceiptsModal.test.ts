@@ -1,0 +1,124 @@
+import { defineComponent, h } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+// Module-layer Vue SFC, same convention as other treasury/payments tests.
+import ExpenseReceiptsModal from '../../module_layers/expenses/frontend/components/ExpenseReceiptsModal.vue'
+
+/**
+ * F6 Task 34: receipts are append-only (no replace/delete) — this test
+ * covers listing on open, upload calling useExpenses().uploadReceipt,
+ * and a refreshed list afterward.
+ */
+
+const stubs = {
+  UModal: defineComponent({
+    setup(_props, { slots }) {
+      return () => h('div', [slots.body?.(), slots.footer?.()])
+    }
+  })
+}
+
+mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
+mockNuxtImport('useOrgDateTime', () => () => ({ formatDateTime: (iso: string) => iso }))
+mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
+
+const { listReceiptsMock, uploadReceiptMock, downloadReceiptMock } = vi.hoisted(() => ({
+  listReceiptsMock: vi.fn(),
+  uploadReceiptMock: vi.fn(),
+  downloadReceiptMock: vi.fn()
+}))
+function stubUseExpenses() {
+  vi.stubGlobal('useExpenses', () => ({
+    listReceipts: listReceiptsMock,
+    uploadReceipt: uploadReceiptMock,
+    downloadReceipt: downloadReceiptMock
+  }))
+}
+stubUseExpenses()
+
+function expense() {
+  return {
+    id: 'exp-1',
+    clinic_id: 'clinic-1',
+    category: 'rent',
+    amount: '1200.000',
+    expense_date: '2026-01-01',
+    description: null,
+    created_by: 'user-1',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    currency: 'USD',
+    method: 'bank_transfer',
+    payment_status: 'paid',
+    source_ref: null
+  }
+}
+
+function receipt(id: string, filename: string) {
+  return {
+    id,
+    expense_id: 'exp-1',
+    original_filename: filename,
+    mime_type: 'application/pdf',
+    file_size: 1024,
+    uploaded_by: 'user-1',
+    created_at: '2026-01-01T00:00:00Z'
+  }
+}
+
+describe('ExpenseReceiptsModal (F6 Task 34)', () => {
+  beforeEach(() => {
+    stubUseExpenses()
+    listReceiptsMock.mockReset()
+    uploadReceiptMock.mockReset()
+    downloadReceiptMock.mockReset()
+  })
+
+  it('lists existing receipts when opened', async () => {
+    listReceiptsMock.mockResolvedValue({ data: [receipt('r1', 'invoice.pdf')] })
+    const wrapper = await mountSuspended(ExpenseReceiptsModal, {
+      global: { stubs },
+      props: { open: false, expense: expense() }
+    })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    expect(listReceiptsMock).toHaveBeenCalledWith('exp-1')
+    expect(wrapper.text()).toContain('invoice.pdf')
+  })
+
+  it('shows the empty state when there are no receipts', async () => {
+    listReceiptsMock.mockResolvedValue({ data: [] })
+    const wrapper = await mountSuspended(ExpenseReceiptsModal, {
+      global: { stubs },
+      props: { open: false, expense: expense() }
+    })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('expenses.noReceipts')
+  })
+
+  it('uploads a selected file through useExpenses().uploadReceipt and refreshes the list', async () => {
+    listReceiptsMock.mockResolvedValueOnce({ data: [] })
+    uploadReceiptMock.mockResolvedValue(receipt('r2', 'new-receipt.pdf'))
+    listReceiptsMock.mockResolvedValueOnce({ data: [receipt('r2', 'new-receipt.pdf')] })
+    const wrapper = await mountSuspended(ExpenseReceiptsModal, {
+      global: { stubs },
+      props: { open: false, expense: expense() }
+    })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    const fileInput = wrapper.find('input[type="file"]')
+    const file = new File(['content'], 'new-receipt.pdf', { type: 'application/pdf' })
+    Object.defineProperty(fileInput.element, 'files', { value: [file] })
+    await fileInput.trigger('change')
+    await flushPromises()
+
+    expect(uploadReceiptMock).toHaveBeenCalledWith('exp-1', file)
+    expect(listReceiptsMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('new-receipt.pdf')
+  })
+})

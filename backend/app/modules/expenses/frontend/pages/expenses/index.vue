@@ -2,13 +2,15 @@
 import { PERMISSIONS } from '~~/app/config/permissions'
 import { useExpenses, type Expense, type ExpenseCategory, type ExpenseMonthlyTotal } from '../../composables/useExpenses'
 import { toISODate } from '~~/app/utils/wallClock'
+import { errorDetail } from '~~/app/utils/error'
 
 definePageMeta({ middleware: ['auth'] })
 
 const { t } = useI18n()
 const { can } = usePermissions()
-const { format: formatCurrency } = useCurrency()
+const { format: formatCurrency, step: currencyStep } = useCurrency()
 const expensesApi = useExpenses()
+const toast = useToast()
 
 if (!can(PERMISSIONS.expenses.read)) {
   await navigateTo('/')
@@ -135,10 +137,66 @@ async function handleDelete() {
   }
 }
 
+// --- Mark paid / unpaid (F6 Task 34) ---------------------------------------
+// System-generated rows (source_ref set — a treasury settlement-fee
+// expense, never user-created) must render fully read-only: no
+// mark-paid/unpaid, correct, or delete control at all, not merely a
+// disabled one, matching ExpenseService's own SystemGeneratedExpenseError
+// guard. Receipts stay off the actions row for these too — there is no
+// human paper trail to attach to a row the system itself generated.
+function isSystemGenerated(expense: Expense): boolean {
+  return expense.source_ref !== null
+}
+
+const togglingPaidId = ref<string | null>(null)
+
+async function toggleMarkPaid(expense: Expense) {
+  if (togglingPaidId.value) return
+  togglingPaidId.value = expense.id
+  try {
+    if (expense.payment_status === 'paid') {
+      await expensesApi.markUnpaid(expense.id)
+      toast.add({ title: t('expenses.markUnpaid'), description: t('expenses.markUnpaidSuccess'), color: 'success' })
+    } else {
+      await expensesApi.markPaid(expense.id)
+      toast.add({ title: t('expenses.markPaid'), description: t('expenses.markPaidSuccess'), color: 'success' })
+    }
+    await Promise.all([load(), loadMonthlyTotals()])
+  } catch (e: unknown) {
+    toast.add({ title: t('expenses.title'), description: errorDetail(e) ?? String(e), color: 'error' })
+  } finally {
+    togglingPaidId.value = null
+  }
+}
+
+// --- Correct modal (F6 Task 34) ---------------------------------------
+const showCorrectModal = ref(false)
+const correctTarget = ref<Expense | null>(null)
+
+function openCorrect(expense: Expense) {
+  correctTarget.value = expense
+  showCorrectModal.value = true
+}
+
+async function onCorrected() {
+  await Promise.all([load(), loadMonthlyTotals()])
+}
+
+// --- Receipts modal (F6 Task 34) ---------------------------------------
+const showReceiptsModal = ref(false)
+const receiptsTarget = ref<Expense | null>(null)
+
+function openReceipts(expense: Expense) {
+  receiptsTarget.value = expense
+  showReceiptsModal.value = true
+}
+
 const columns = [
   { accessorKey: 'expense_date', header: t('expenses.date') },
   { accessorKey: 'category', header: t('expenses.category') },
   { accessorKey: 'amount', header: t('expenses.amount') },
+  { accessorKey: 'method', header: t('expenses.method') },
+  { accessorKey: 'payment_status', header: t('expenses.paymentStatus') },
   { accessorKey: 'description', header: t('expenses.description') },
   { accessorKey: 'actions', header: '' }
 ]
@@ -186,16 +244,71 @@ const columns = [
       <template #amount-cell="{ row }">
         <span class="tnum">{{ formatCurrency(row.original.amount) }}</span>
       </template>
-      <template #actions-cell="{ row }">
-        <UButton
-          v-if="canWrite"
-          icon="i-lucide-trash-2"
-          variant="ghost"
-          color="error"
+      <template #method-cell="{ row }">
+        {{ t(`expenses.methods.${row.original.method}`) }}
+      </template>
+      <template #payment_status-cell="{ row }">
+        <UBadge
           size="xs"
-          :aria-label="t('expenses.delete')"
-          @click="confirmDelete(row.original)"
-        />
+          :color="row.original.payment_status === 'paid' ? 'success' : 'warning'"
+          variant="subtle"
+        >
+          {{ t(`expenses.paymentStatusValues.${row.original.payment_status}`) }}
+        </UBadge>
+      </template>
+      <template #actions-cell="{ row }">
+        <div
+          v-if="isSystemGenerated(row.original)"
+          class="flex items-center gap-1"
+        >
+          <UBadge
+            size="xs"
+            color="neutral"
+            variant="subtle"
+            :title="t('expenses.systemGeneratedNote')"
+          >
+            {{ t('expenses.systemGenerated') }}
+          </UBadge>
+        </div>
+        <div
+          v-else
+          class="flex items-center gap-1"
+        >
+          <UButton
+            v-if="canWrite"
+            size="xs"
+            variant="ghost"
+            :loading="togglingPaidId === row.original.id"
+            :disabled="togglingPaidId !== null"
+            @click="toggleMarkPaid(row.original)"
+          >
+            {{ t(row.original.payment_status === 'paid' ? 'expenses.markUnpaid' : 'expenses.markPaid') }}
+          </UButton>
+          <UButton
+            v-if="canWrite"
+            icon="i-lucide-pencil"
+            variant="ghost"
+            size="xs"
+            :aria-label="t('expenses.correct')"
+            @click="openCorrect(row.original)"
+          />
+          <UButton
+            icon="i-lucide-paperclip"
+            variant="ghost"
+            size="xs"
+            :aria-label="t('expenses.receipts')"
+            @click="openReceipts(row.original)"
+          />
+          <UButton
+            v-if="canWrite"
+            icon="i-lucide-trash-2"
+            variant="ghost"
+            color="error"
+            size="xs"
+            :aria-label="t('expenses.delete')"
+            @click="confirmDelete(row.original)"
+          />
+        </div>
       </template>
     </UTable>
 
@@ -225,7 +338,7 @@ const columns = [
               <UInput
                 v-model.number="form.amount"
                 type="number"
-                step="0.01"
+                :step="currencyStep()"
                 class="w-full"
               />
             </UFormField>
@@ -285,5 +398,20 @@ const columns = [
         </div>
       </template>
     </UModal>
+
+    <CorrectExpenseModal
+      v-if="correctTarget"
+      :open="showCorrectModal"
+      :expense="correctTarget"
+      @update:open="showCorrectModal = $event"
+      @corrected="onCorrected"
+    />
+
+    <ExpenseReceiptsModal
+      v-if="receiptsTarget"
+      :open="showReceiptsModal"
+      :expense="receiptsTarget"
+      @update:open="showReceiptsModal = $event"
+    />
   </div>
 </template>

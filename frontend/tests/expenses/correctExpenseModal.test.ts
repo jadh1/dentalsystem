@@ -1,0 +1,109 @@
+import { defineComponent, h } from 'vue'
+import { flushPromises } from '@vue/test-utils'
+import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+// Module-layer Vue SFC, same convention as
+// tests/treasury/confirmSettlementModal.test.ts.
+import CorrectExpenseModal from '../../module_layers/expenses/frontend/components/CorrectExpenseModal.vue'
+
+/**
+ * F6 Task 34: correcting an expense must go through the audited
+ * POST /{id}/corrections chokepoint (useExpenses().correct), never a
+ * plain PATCH — and must never submit with an empty reason, matching
+ * the backend's own ExpenseCorrectionRequest.reason (required,
+ * non-empty).
+ */
+
+const stubs = {
+  UModal: defineComponent({
+    setup(_props, { slots }) {
+      return () => h('div', [slots.body?.(), slots.footer?.()])
+    }
+  })
+}
+
+mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
+mockNuxtImport('useCurrency', () => () => ({ step: () => 0.01 }))
+mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
+
+const { correctMock } = vi.hoisted(() => ({ correctMock: vi.fn() }))
+function stubUseExpenses() {
+  vi.stubGlobal('useExpenses', () => ({ correct: correctMock }))
+}
+stubUseExpenses()
+
+function expense(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: 'exp-1',
+    clinic_id: 'clinic-1',
+    category: 'rent',
+    amount: '1200.000',
+    expense_date: '2026-01-01',
+    description: 'January rent',
+    created_by: 'user-1',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    currency: 'USD',
+    method: 'bank_transfer',
+    payment_status: 'paid',
+    source_ref: null,
+    ...overrides
+  }
+}
+
+describe('CorrectExpenseModal (F6 Task 34)', () => {
+  beforeEach(() => {
+    stubUseExpenses()
+    correctMock.mockReset()
+  })
+
+  async function mountModal(expenseOverrides: Partial<Record<string, unknown>> = {}) {
+    const wrapper = await mountSuspended(CorrectExpenseModal, {
+      global: { stubs },
+      props: { open: false, expense: expense(expenseOverrides) }
+    })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('disables submit until a non-empty reason is typed', async () => {
+    const wrapper = await mountModal()
+    const submitBtn = wrapper.findAll('button').find(b => b.text().includes('expenses.correct'))!
+    expect(submitBtn.attributes('disabled')).toBeDefined()
+
+    const reason = wrapper.findAllComponents({ name: 'UTextarea' })[0]!
+    await reason.vm.$emit('update:modelValue', 'Wrong amount entered')
+    await flushPromises()
+
+    expect(submitBtn.attributes('disabled')).toBeUndefined()
+    expect(correctMock).not.toHaveBeenCalled()
+  })
+
+  it('submits the audited correction with the edited fields and reason', async () => {
+    correctMock.mockResolvedValue({ data: expense({ amount: '1300.000' }) })
+    const wrapper = await mountModal()
+
+    const amountInput = wrapper.findAllComponents({ name: 'UInput' })[0]!
+    await amountInput.vm.$emit('update:modelValue', 1300)
+    const reason = wrapper.findAllComponents({ name: 'UTextarea' })[0]!
+    await reason.vm.$emit('update:modelValue', 'Wrong amount entered')
+    await flushPromises()
+
+    const submitBtn = wrapper.findAll('button').find(b => b.text().includes('expenses.correct'))!
+    await submitBtn.trigger('click')
+    await flushPromises()
+
+    expect(correctMock).toHaveBeenCalledWith(
+      'exp-1',
+      expect.objectContaining({
+        category: 'rent',
+        amount: 1300,
+        method: 'bank_transfer',
+        reason: 'Wrong amount entered'
+      })
+    )
+    expect(wrapper.emitted('corrected')).toBeTruthy()
+    expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
+  })
+})

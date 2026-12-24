@@ -20,6 +20,36 @@
       "insurance": "Insurance",
       "maintenance": "Maintenance",
       "other": "Other"
-    }
+    },
+    "method": "Method",
+    "methods": {
+      "cash": "Cash",
+      "bank_transfer": "Bank transfer",
+      "card": "Card",
+      "check": "Check",
+      "other": "Other"
+    },
+    "paymentStatus": "Status",
+    "paymentStatusValues": {
+      "paid": "Paid",
+      "unpaid": "Unpaid"
+    },
+    "markPaid": "Mark as paid",
+    "markUnpaid": "Mark as unpaid",
+    "markPaidSuccess": "Marked as paid.",
+    "markUnpaidSuccess": "Marked as unpaid.",
+    "correct": "Correct",
+    "correctTitle": "Correct expense",
+    "correctReason": "Reason (required)",
+    "correctSuccess": "Correction saved.",
+    "systemGenerated": "System-generated",
+    "systemGeneratedNote": "Created automatically from a treasury settlement fee — not editable or deletable here.",
+    "receipts": "Receipts",
+    "receiptsTitle": "Receipts",
+    "uploadReceipt": "Upload receipt",
+    "noReceipts": "No receipts uploaded yet.",
+    "uploadSuccess": "Receipt uploaded.",
+    "uploadError": "Could not upload the receipt.",
+    "downloadError": "Could not download the receipt."
   }
 }
