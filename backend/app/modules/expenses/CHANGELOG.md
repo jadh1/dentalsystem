@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 34): expenses UI — mark-paid/correct/receipts
+  screens, all backed by already-existing endpoints (Tasks 21/22/24/25/26). The list page's
+  `useExpenses.ts` composable, stale since before F6 (missing `currency`/`method`/
+  `payment_status`/`source_ref` entirely), gained the widened `Expense`/`ExpenseCreatePayload`
+  shapes plus `markPaid`/`markUnpaid`/`correct`/`listReceipts`/`uploadReceipt`/`downloadReceipt`.
+  New `CorrectExpenseModal.vue` (audited correction — category/amount/date/method, reason
+  always required, via `POST /{id}/corrections`, never a plain PATCH) and
+  `ExpenseReceiptsModal.vue` (list/upload/download, append-only — no replace/delete, matching
+  the backend). **System-generated rows (`source_ref` set — a treasury settlement-fee expense,
+  never user-created) now render fully read-only**: no mark-paid/unpaid, correct, receipts, or
+  delete control at all, not merely a disabled one, matching `ExpenseService`'s own
+  `SystemGeneratedExpenseError` guard — shown instead with a single explanatory badge. Also
+  fixed, in the same file already being rewritten, a real pre-existing drift from root
+  CLAUDE.md's currency-decimal-precision convention: the "Add expense" modal's amount input had
+  `step="0.01"` hardcoded since before this column's own `Numeric(13,3)` widening (F6 Task 21) —
+  now `useCurrency().step()`, matching the convention's own regression-guard pattern. 8 new
+  frontend tests across 3 files (`correctExpenseModal.test.ts`, `expenseReceiptsModal.test.ts`,
+  `expensesPageSystemGenerated.test.ts` — the expenses module had zero frontend tests before
+  this task). i18n: new `expenses.{method,methods,paymentStatus,markPaid,correct,
+  systemGenerated,receipts,...}` keys, en/fr/ar only. Screen docs updated in all three required
+  locales (`docs/user-manual/{en,fr,ar}/expenses/{index,screens/index}.md`) — fr/ar created from
+  scratch, a pre-existing legacy gap (this module previously had only en/es). Full regression:
+  backend `tests/modules/expenses` 72 passed/1 deselected/0 failed (unaffected — this was a
+  frontend-only task); frontend expenses suite 8/8 passed; locale-parity 4/4; lint clean;
+  `npx vue-tsc --noEmit` clean. See `docs/superpowers/plans/f6-execution-ledger.md`'s own Task 34
+  row for the full evidence block.
+
 - feat(financial architecture program, F6, Task 26): Receipt API — `POST /expenses/{id}/receipts`
   (multipart, bounded read before calling `ExpenseReceiptService.upload`), `GET
   /expenses/{id}/receipts` (list, no pagination — low-volume, same judgment call Task 19's

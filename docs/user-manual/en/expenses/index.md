@@ -1,6 +1,6 @@
 ---
 module: expenses
-last_verified_commit: 3d0fc1d1
+last_verified_commit: 54c6eff1
 ---
 
 # Expenses
@@ -18,7 +18,10 @@ UI.
 ## Screens
 
 - [Expense list](./screens/index.md): category filter, expense
-  creation, monthly per-category totals and delete with confirmation.
+  creation, monthly per-category totals, mark-paid/unpaid, audited
+  corrections, receipt upload/download, and delete with confirmation.
+  A row created automatically from a treasury settlement fee renders
+  fully read-only (no correct/mark-paid/delete control at all).
 
 ## Importing from CSV
 
