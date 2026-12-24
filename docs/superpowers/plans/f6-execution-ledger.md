@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-21 complete, Task 22 next
+## Status: IN PROGRESS — Tasks 0-22 complete, Task 23 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -121,7 +121,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 |  | **Process incident (fully resolved, zero data loss)** | This commit was first made while a different concurrent session's `git checkout` on this shared working tree had silently switched the branch to `feat/patient-arrival-v1-checkin-notify` (between Task 19 and Task 20) — caught immediately by reading `git commit`'s own echoed branch name, fixed via `git cherry-pick` onto `main` (confirmed byte-identical by diffing each commit against its own parent) plus `git branch -f` to restore the other session's branch pointer without ever checking it out. **Lesson, now standing practice**: check `git branch --show-current` immediately before every commit in this shared sandbox. |
 | 21 | **COMPLETE** | `Expense` gains `currency`/`method`/`payment_status`/`source_ref` (`exp_0005`), new `ExpenseCorrection` audit table (`exp_0006`), `amount` widened to `Numeric(13,3)`. Found and fixed two real gaps in the same pass: `ExpenseCreate`/`ExpenseUpdate`'s own `amount` field was still bounded at the old precision (the exact DB-widened-but-schema-unreachable gap this program already hit twice on treasury); `ExpensesModule.get_models()` omitted `ExpenseCorrection` (load-bearing here since `expenses` is `removable=True`). 9 new tests including a real end-to-end precision round-trip and 3 schema-only `ExpenseCorrection` tests. Full regression: 29 passed + 1 `alembic_roundtrip` passed (real migrations verified against real Postgres), zero regressions. **Implemented entirely directly by the controller — no agent dispatch.** Commit `1b0d447e` on `main`. |
 |  | **Process incident #2 (fully resolved, zero data loss)** | The branch switched out from under this session a second time, mid-task, to a different concurrent session's own feature branch (`feat/staff-push-notification-infra`) — caught this time by the now-standing practice of checking `git branch --show-current` before every commit, confirmed all uncommitted work survived untouched, switched back to `main` before committing anything. Confirms this is a recurring hazard in this shared sandbox, not a one-off — the check-before-commit practice is necessary and has now caught it cleanly twice. |
-| 22–51 | not started | |
+| 22 | **COMPLETE** | `create_expense`/`mark_paid` publish `EXPENSE_RECORDED`; `delete_expense`/`paid_to_unpaid` publish `EXPENSE_REVERSED` (one reversal mechanism reused both ways, not two). New `correct_expense` (`POST /expenses/{id}/corrections`) reuses treasury's plain-update-vs-audited-correction split (plain `PATCH`/`update_expense` kept as ordinary edit — resolved directly, the plan left it open); idempotent via `ExpenseCorrection.idempotency_key`'s UNIQUE constraint through `begin_nested()`/`IntegrityError` recovery. New `SystemGeneratedExpenseError` (409) guards every lifecycle mutator against a `source_ref`-tagged row. **Real defect found and fixed during testing** (not in the brief): `EXPENSE_RECORDED`'s `amount` was read pre-DB-round-trip, serializing `"1200.00"` vs. `EXPENSE_REVERSED`'s post-lock `"1200.000"` (`Numeric(13,3)`'s true scale) for the same logical row — a genuine cross-event inconsistency, caught by a real test failure, fixed with an explicit `db.refresh()` before the publish. All 4 brief-named tests present (29 new total: 20 in `test_expenses.py` + 9 in new `test_expense_corrections.py`). Full module regression: 50 passed, 1 deselected, zero failures. Structural guards (`test_module_isolation`/`test_module_fk_isolation`/`test_manifest_validator`/`test_tenant_scope_convention`): 12 passed. `docs/events-catalog.md`/`modules-catalog.md` regenerated and diff-reviewed; `docs/technical/expenses/events.md` (previously stale — claimed zero events) and `CLAUDE.md`/`CHANGELOG.md` updated. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `28f9e438` on `main`. |
+| 23–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -138,29 +139,30 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-Tasks 0-21 complete. Proceed to Task 22: expense lifecycle service — `expenses/service.py`,
-`schemas.py`, `router.py`, `CLAUDE.md`. `create_expense`/`mark_paid` publish `EXPENSE_RECORDED`
-only when `payment_status == "paid"` and `source_ref is None`. New
-`correct_expense(db, clinic_id, expense_id, changes, actor, reason, idempotency_key)` — locks the
-`Expense` row `FOR UPDATE` first; rejects any correction where `source_ref IS NOT NULL`
-(system-generated); the correction insert runs inside `begin_nested()` keyed by
-`idempotency_key`. `unpaid_to_paid`/`paid_to_unpaid` are **not** separate mechanisms —
-`mark_paid` already covers the first; the second reuses the **existing** reversal path
-(`delete_expense`'s own `EXPENSE_REVERSED` publish), then resets `payment_status='unpaid'` on the
-same row rather than soft-deleting it. `delete_expense` rejects a `source_ref IS NOT NULL` row
-through the ordinary endpoint; publishes `EXPENSE_REVERSED` only if posted and not already
-reversed. Decide explicitly whether the EXISTING `update_expense`/`PATCH /expenses/{id}` stays as
-a plain edit or gets superseded/wired through `correct_expense` — the plan doesn't say, and this
-is exactly the kind of ordinary technical decision to resolve directly, not ask about. Named tests
-(don't skip): `test_correcting_a_system_generated_fee_expense_is_rejected`,
-`test_deleting_a_system_generated_fee_expense_is_rejected`,
-`test_paid_to_unpaid_reuses_the_existing_reversal_event_not_a_new_one`,
-`test_repeated_correction_request_with_the_same_idempotency_key_does_not_duplicate_the_audit_row`.
-Then Task 23 (treasury subscribes to expense **and** fee events — `treasury/events.py`'s existing
-`get_event_handlers()` dict gains three keys; new `treasury/posting.py` functions
+**Task 22: COMPLETE** (commit `28f9e438` on `main`, implemented and verified entirely directly,
+no agent dispatch). `create_expense`/`mark_paid` publish `EXPENSE_RECORDED` (the latter reusing
+the former's publish, not a second mechanism); `delete_expense`/`paid_to_unpaid` publish
+`EXPENSE_REVERSED` (one reversal mechanism reused both ways). New `correct_expense` (`POST
+/expenses/{id}/corrections`) — plain `PATCH`/`update_expense` was kept as-is for ordinary edits
+(resolved directly per the brief's own "decide explicitly" note, reusing treasury's established
+plain-update-vs-audited-correction split); locks the row `FOR UPDATE` first, rejects
+`source_ref IS NOT NULL` rows, the correction insert runs inside `begin_nested()` keyed by
+`idempotency_key`. New `SystemGeneratedExpenseError` (409) guards `update_expense`/
+`correct_expense`/`delete_expense`/`mark_paid`/`paid_to_unpaid` alike. All 4 brief-named tests
+present and passing. **Real defect found and fixed during testing** (not in the brief): `amount`
+in `EXPENSE_RECORDED`'s payload was read from a pre-DB-round-trip Decimal, serializing
+differently (`"1200.00"`) than `EXPENSE_REVERSED`'s post-lock read of the same row
+(`"1200.000"`, `Numeric(13,3)`'s true scale) — fixed with an explicit `db.refresh()` before the
+publish. Full module regression: 50 passed. Structural guards: 12 passed. Full evidence in this
+ledger's own Task 22 entry below and the commit's own evidence block.
+
+Proceed to Task 23 (treasury subscribes to expense **and** fee events — `treasury/events.py`'s
+existing `get_event_handlers()` dict gains three keys; new `treasury/posting.py` functions
 `post_expense_recorded`/`_corrected`/`_reversed`; new `expenses/events.py` subscribing to
 `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` via the **internal**, non-public service path that
-bypasses Task 22's own system-generated-row guard specifically for this path).
+bypasses Task 22's own system-generated-row guard specifically for this path — this is the point
+where `source_ref`-tagged `Expense` rows actually start getting created, and where `TREASURY_FEE_*`
+finally gets a real subscriber).
 
 **Before touching anything else in this shared sandbox**: run `git branch --show-current` and
 confirm it says `main` — this has now happened **twice** (Task 20's commit landing on
