@@ -37,6 +37,8 @@ import logging
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -170,4 +172,36 @@ class ExpenseReceiptService:
                     storage_path,
                 )
             raise
+        return receipt
+
+    @staticmethod
+    async def list_receipts(
+        db: AsyncSession, clinic_id: UUID, expense_id: UUID
+    ) -> list[ExpenseReceipt]:
+        """All receipts for one expense, newest first. 404s via
+        ``ExpenseService.get_expense`` if the expense doesn't resolve for
+        this clinic — same "validate the owner before touching its
+        children" convention as ``upload`` itself. No pagination: a
+        receipt list is per-expense and low-volume, the same judgment
+        call ``SettlementService.list_settlements`` (F6 Task 19) already
+        made for a structurally similar low-volume table."""
+        await ExpenseService.get_expense(db, clinic_id, expense_id)
+        stmt = (
+            select(ExpenseReceipt)
+            .where(ExpenseReceipt.clinic_id == clinic_id, ExpenseReceipt.expense_id == expense_id)
+            .order_by(ExpenseReceipt.created_at.desc(), ExpenseReceipt.id.desc())
+        )
+        return list((await db.execute(stmt)).scalars().all())
+
+    @staticmethod
+    async def get_receipt(db: AsyncSession, clinic_id: UUID, receipt_id: UUID) -> ExpenseReceipt:
+        """One receipt, clinic-scoped. 404s uncaught (never a bare
+        ``None`` return) — same convention as ``ExpenseService
+        .get_expense``."""
+        stmt = select(ExpenseReceipt).where(
+            ExpenseReceipt.id == receipt_id, ExpenseReceipt.clinic_id == clinic_id
+        )
+        receipt = (await db.execute(stmt)).scalar_one_or_none()
+        if receipt is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Receipt not found")
         return receipt

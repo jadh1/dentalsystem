@@ -18,6 +18,9 @@ Routes mounted at `/api/v1/expenses/`.
 - `POST   /expenses/{id}/mark-paid`   — `unpaid`→`paid` (F6 Task 22, idempotent); `expenses.write`
 - `POST   /expenses/{id}/mark-unpaid` — `paid`→`unpaid` (F6 Task 22, idempotent, reuses the reversal event); `expenses.write`
 - `DELETE /expenses/{id}`             — soft delete; `expenses.write`
+- `POST   /expenses/{id}/receipts`                      — upload (F6 Task 26, see "Data model" below); `expenses.write`
+- `GET    /expenses/{id}/receipts`                      — list, newest first, no pagination; `expenses.read`
+- `GET    /expenses/{id}/receipts/{receipt_id}/download` — stream the stored file; `expenses.read`
 
 ## Dependencies
 
@@ -171,8 +174,20 @@ header), 404s via `ExpenseService.get_expense` if the expense doesn't resolve fo
 insert fails after a successful store, the same function makes a best-effort compensating
 `storage.delete()` call inline (not a new background job — the smallest correct fix for this
 one two-step operation); a failed compensating delete is logged at `ERROR` with the storage path
-rather than silently swallowed. No HTTP surface yet — `GET`/`POST /expenses/{id}/receipts` is F6
-Task 26.
+rather than silently swallowed. HTTP surface (F6 Task 26, `router.py`): `POST
+/expenses/{id}/receipts` (multipart, bounded read at `settings.STORAGE_MAX_FILE_SIZE + 1` bytes
+before calling `upload` — the same cap-then-check idiom `csv_import.read_upload_limited` uses for
+CSV, inlined here rather than reused since that helper is CSV-specific), `GET
+/expenses/{id}/receipts` (list), `GET /expenses/{id}/receipts/{receipt_id}/download` (plain
+`Response`, same shape as `media.router.download_document` — `Content-Length` + a sanitized
+`Content-Disposition` filename; a receipt whose `expense_id` doesn't match the URL's own `{id}`
+404s, since the two are independently addressable). `ReceiptTooLargeError`/
+`UnrecognizedReceiptContentError` both map to 422 — the established convention for an
+oversize/malformed upload in *this* module (`import.csv`'s own
+`test_oversize_upload_422s_not_500s`), not `media`'s separate 400 convention for the same class
+of error on its own, unrelated endpoints. `_safe_receipt_filename` is a deliberate small
+duplicate of `media.router`'s own private `_safe_filename` (issue #560's header-injection guard)
+— reused by value, not by importing a leading-underscore name across a module boundary.
 
 ## Lifecycle
 
@@ -230,6 +245,18 @@ Task 26.
   failed. Any new code in this module that adds an object to the session and then may raise
   before committing must expunge it in the failure path, not just rely on the exception
   propagating.
+- **`from app.modules.expenses import router as x` (or `import app.modules.expenses.router as
+  x`) binds `x` to the `APIRouter` *instance*, not the submodule, and `monkeypatch.setattr(x,
+  ...)` fails with a confusing `AttributeError` (F6 Task 26).** This module's own `__init__.py`
+  does `from .router import router`, rebinding the attribute `router` on the package to the
+  `APIRouter()` instance — both of the import forms above resolve through that same
+  attribute-shadowing path, dotted `as`-import included (confirmed live: both failed identically
+  before the fix). A test (or any code) needing the real `router.py` *module* — e.g. to
+  monkeypatch something it imported, like `get_storage_backend` for the receipt-download
+  endpoint — must fetch it via `importlib.import_module("app.modules.expenses.router")`, which
+  goes through `sys.modules` directly and is immune to the shadowing. See
+  `tests/modules/expenses/test_receipts.py`'s own `router_module` assignment for the live
+  example and the comment explaining it.
 
 ## CHANGELOG
 

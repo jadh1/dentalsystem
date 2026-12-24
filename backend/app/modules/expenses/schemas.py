@@ -177,3 +177,17 @@ class ExpenseImportReport(BaseModel):
     valid: int
     created: int
     errors: list[CsvRowError]
+
+
+class ExpenseReceiptResponse(BaseModel):
+    """F6 Task 26 — mirrors ``ExpenseResponse``'s own ``from_attributes`` shape."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    expense_id: UUID
+    original_filename: str
+    mime_type: str
+    file_size: int
+    uploaded_by: UUID
+    created_at: datetime

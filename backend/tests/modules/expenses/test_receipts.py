@@ -1,24 +1,26 @@
 """``ExpenseReceiptService.upload`` — magic-byte content validation,
 storage, and inline compensating cleanup (financial architecture
-program, F6, Task 25).
+program, F6, Task 25); plus the HTTP surface over it (F6, Task 26).
 
 Storage is faked in-memory (same convention
 ``tests/modules/imaging_viewer/test_imaging_viewer.py`` already
 established for this exact seam) rather than exercising the real
 local-filesystem backend — this file proves ``receipts.py``'s own
 logic (validation, path-building, the insert-then-compensate
-ordering), not ``media``'s storage backends, which have their own
-tests.
+ordering) and ``router.py``'s wiring, not ``media``'s storage
+backends, which have their own tests.
 """
 
 from __future__ import annotations
 
+import importlib
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +34,15 @@ from app.modules.expenses.receipts import (
 )
 from app.modules.expenses.schemas import ExpenseCreate
 from app.modules.expenses.service import ExpenseService
+
+# ``app.modules.expenses``'s own __init__.py does ``from .router import
+# router``, which rebinds the attribute ``router`` on the *package* to
+# the APIRouter instance — so ``import app.modules.expenses.router as x``
+# (and ``from app.modules.expenses import router as x``) both resolve
+# ``x`` to that instance, not the submodule, via the same attribute-
+# shadowing path. ``importlib.import_module`` goes through
+# ``sys.modules`` directly and is immune to it.
+router_module = importlib.import_module("app.modules.expenses.router")
 
 
 class _FakeStorage:
@@ -63,6 +74,18 @@ class _FakeStorage:
 def fake_storage(monkeypatch: pytest.MonkeyPatch) -> _FakeStorage:
     storage = _FakeStorage()
     monkeypatch.setattr(receipts_module, "get_storage_backend", lambda: storage)
+    return storage
+
+
+@pytest.fixture()
+def fake_storage_everywhere(monkeypatch: pytest.MonkeyPatch) -> _FakeStorage:
+    """Same fake, patched into both ``receipts.py`` (upload) and
+    ``router.py`` (download) — each module imported its own reference
+    to ``get_storage_backend``, so an HTTP-level round trip needs both
+    patched to the same instance."""
+    storage = _FakeStorage()
+    monkeypatch.setattr(receipts_module, "get_storage_backend", lambda: storage)
+    monkeypatch.setattr(router_module, "get_storage_backend", lambda: storage)
     return storage
 
 
@@ -273,3 +296,119 @@ async def test_compensating_delete_failure_is_logged_with_the_storage_path_not_s
     logged_message = error_records[0].getMessage()
     assert "storage_path=" in logged_message
     assert "expense_receipts" in logged_message  # the real path, not a placeholder
+
+
+# --------------------------------------------------------------------------
+# F6 Task 26: the HTTP surface over ExpenseReceiptService.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_receipt_upload_download_round_trip_over_http(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    fake_storage_everywhere: _FakeStorage,
+):
+    created = await client.post(
+        "/api/v1/expenses/",
+        json={"category": "rent", "amount": "1200.00", "expense_date": "2026-08-01"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    expense_id = created.json()["data"]["id"]
+
+    uploaded = await client.post(
+        f"/api/v1/expenses/{expense_id}/receipts",
+        files={"file": ("invoice.pdf", b"%PDF-1.4\nreal-enough test content", "application/pdf")},
+        headers=auth_headers,
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    body = uploaded.json()["data"]
+    assert body["mime_type"] == "application/pdf"
+    assert body["original_filename"] == "invoice.pdf"
+    receipt_id = body["id"]
+
+    listed = await client.get(f"/api/v1/expenses/{expense_id}/receipts", headers=auth_headers)
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()["data"]) == 1
+    assert listed.json()["data"][0]["id"] == receipt_id
+
+    downloaded = await client.get(
+        f"/api/v1/expenses/{expense_id}/receipts/{receipt_id}/download", headers=auth_headers
+    )
+    assert downloaded.status_code == 200, downloaded.text
+    assert downloaded.content == b"%PDF-1.4\nreal-enough test content"
+    assert downloaded.headers["content-type"] == "application/pdf"
+    assert 'filename="invoice.pdf"' in downloaded.headers["content-disposition"]
+
+
+@pytest.mark.asyncio
+async def test_receipt_upload_rejects_unrecognized_content_over_http(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    fake_storage_everywhere: _FakeStorage,
+):
+    created = await client.post(
+        "/api/v1/expenses/",
+        json={"category": "rent", "amount": "1200.00", "expense_date": "2026-08-01"},
+        headers=auth_headers,
+    )
+    expense_id = created.json()["data"]["id"]
+
+    response = await client.post(
+        f"/api/v1/expenses/{expense_id}/receipts",
+        files={"file": ("notes.txt", b"not a receipt at all", "text/plain")},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+async def test_uploading_to_a_nonexistent_expense_404s_over_http(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    fake_storage_everywhere: _FakeStorage,
+):
+    response = await client.post(
+        f"/api/v1/expenses/{uuid4()}/receipts",
+        files={"file": ("invoice.pdf", b"%PDF-1.4 fake pdf content", "application/pdf")},
+        headers=auth_headers,
+    )
+    assert response.status_code == 404, response.text
+    assert fake_storage_everywhere.files == {}
+
+
+@pytest.mark.asyncio
+async def test_downloading_a_receipt_through_the_wrong_expense_id_404s_over_http(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    fake_storage_everywhere: _FakeStorage,
+):
+    first = await client.post(
+        "/api/v1/expenses/",
+        json={"category": "rent", "amount": "1200.00", "expense_date": "2026-08-01"},
+        headers=auth_headers,
+    )
+    second = await client.post(
+        "/api/v1/expenses/",
+        json={"category": "utilities", "amount": "50.00", "expense_date": "2026-08-01"},
+        headers=auth_headers,
+    )
+    first_id = first.json()["data"]["id"]
+    second_id = second.json()["data"]["id"]
+
+    uploaded = await client.post(
+        f"/api/v1/expenses/{first_id}/receipts",
+        files={"file": ("invoice.pdf", b"%PDF-1.4 fake pdf content", "application/pdf")},
+        headers=auth_headers,
+    )
+    receipt_id = uploaded.json()["data"]["id"]
+
+    response = await client.get(
+        f"/api/v1/expenses/{second_id}/receipts/{receipt_id}/download", headers=auth_headers
+    )
+    assert response.status_code == 404, response.text

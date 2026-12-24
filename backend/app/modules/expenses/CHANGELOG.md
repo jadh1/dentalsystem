@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 26): Receipt API — `POST /expenses/{id}/receipts`
+  (multipart, bounded read before calling `ExpenseReceiptService.upload`), `GET
+  /expenses/{id}/receipts` (list, no pagination — low-volume, same judgment call Task 19's
+  `list_settlements` made), `GET /expenses/{id}/receipts/{receipt_id}/download` (plain
+  `Response`, same shape as `media.router.download_document`). `ReceiptTooLargeError`/
+  `UnrecognizedReceiptContentError` map to 422, matching this module's own established
+  oversize-upload convention (`import.csv`), not `media`'s separate 400. New
+  `ExpenseReceiptResponse` schema; `_safe_receipt_filename` is a deliberate small duplicate of
+  `media.router`'s own private `_safe_filename` (issue #560's header-injection guard), not a
+  cross-module import of a leading-underscore name. **Found and fixed while writing the HTTP
+  tests**: `from app.modules.expenses import router as x` (and the dotted `import ... as x`
+  form) both resolve `x` to the `APIRouter` instance, not the `router.py` module, because this
+  module's own `__init__.py` rebinds the package's `router` attribute — fixed by fetching the
+  real module via `importlib.import_module`. Tests: 4 new HTTP-level tests in `test_receipts.py`
+  (upload→list→download round trip, 422 on unrecognized content, 404 on a nonexistent expense
+  without touching storage, 404 when a receipt's real `expense_id` doesn't match the URL's).
+  Full module regression: 72 passed, zero regressions.
+
 - feat(financial architecture program, F6, Task 25): new `ExpenseReceiptService.upload` (new
   file `receipts.py`) — the write side of Task 24's `ExpenseReceipt` schema. Real magic-byte
   content sniffing on the file's own bytes (PDF/JPEG/PNG), deliberately not

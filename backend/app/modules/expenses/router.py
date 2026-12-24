@@ -4,19 +4,23 @@ from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.auth.dependencies import ClinicContext, get_clinic_context, require_permission
 from app.core.schemas import ApiResponse, PaginatedApiResponse
 from app.database import get_db
+from app.modules.media.storage import get_storage_backend
 
 from .csv_import import CsvImportError, import_expenses, read_upload_limited, validate_expense_csv
+from .receipts import ExpenseReceiptService, ReceiptTooLargeError, UnrecognizedReceiptContentError
 from .schemas import (
     ExpenseCorrectionRequest,
     ExpenseCreate,
     ExpenseImportReport,
     ExpenseMonthlyTotal,
+    ExpenseReceiptResponse,
     ExpenseResponse,
     ExpenseUpdate,
 )
@@ -210,3 +214,80 @@ async def delete_expense(
         await ExpenseService.delete_expense(db, ctx.clinic_id, expense_id)
     except SystemGeneratedExpenseError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+def _safe_receipt_filename(name: str | None) -> str:
+    """Strip header-breaking characters from a stored filename before it
+    ever reaches ``Content-Disposition`` — same small, deliberate
+    duplication of ``media.router``'s own private ``_safe_filename``
+    (issue #560) rather than importing a leading-underscore name across
+    a module boundary; the logic is generic string sanitization, not
+    business logic worth a shared cross-module API for."""
+    cleaned = "".join(c for c in (name or "") if c.isprintable() and c not in '"\\')
+    return cleaned.strip() or "receipt"
+
+
+@router.post(
+    "/{expense_id}/receipts",
+    response_model=ApiResponse[ExpenseReceiptResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_receipt(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("expenses.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    expense_id: UUID,
+    file: Annotated[UploadFile, File()],
+) -> ApiResponse[ExpenseReceiptResponse]:
+    # Bounded read (cap+1, same idiom as csv_import.read_upload_limited)
+    # so an oversized upload is rejected without buffering an
+    # arbitrarily large file first — ExpenseReceiptService.upload's own
+    # size check (ReceiptTooLargeError) is what actually enforces the
+    # real limit against this content.
+    content = await file.read(settings.STORAGE_MAX_FILE_SIZE + 1)
+    try:
+        receipt = await ExpenseReceiptService.upload(
+            db,
+            ctx.clinic_id,
+            expense_id,
+            ctx.user_id,
+            content,
+            file.filename or "receipt",
+        )
+    except (ReceiptTooLargeError, UnrecognizedReceiptContentError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return ApiResponse(data=ExpenseReceiptResponse.model_validate(receipt))
+
+
+@router.get("/{expense_id}/receipts", response_model=ApiResponse[list[ExpenseReceiptResponse]])
+async def list_receipts(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("expenses.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    expense_id: UUID,
+) -> ApiResponse[list[ExpenseReceiptResponse]]:
+    receipts = await ExpenseReceiptService.list_receipts(db, ctx.clinic_id, expense_id)
+    return ApiResponse(data=[ExpenseReceiptResponse.model_validate(r) for r in receipts])
+
+
+@router.get("/{expense_id}/receipts/{receipt_id}/download")
+async def download_receipt(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("expenses.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    expense_id: UUID,
+    receipt_id: UUID,
+) -> Response:
+    receipt = await ExpenseReceiptService.get_receipt(db, ctx.clinic_id, receipt_id)
+    if receipt.expense_id != expense_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Receipt not found")
+
+    storage = get_storage_backend()
+    content = await storage.retrieve(receipt.storage_path)
+    headers = {
+        "Content-Length": str(len(content)),
+        "Content-Disposition": f'attachment; filename="{_safe_receipt_filename(receipt.original_filename)}"',
+    }
+    return Response(content=content, media_type=receipt.mime_type, headers=headers)
