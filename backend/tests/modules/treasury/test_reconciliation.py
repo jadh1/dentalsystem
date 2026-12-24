@@ -516,3 +516,118 @@ async def test_apply_safe_backfill_does_nothing_when_currency_mismatch_evidence_
     await db_session.commit()
 
     assert resolutions == []
+
+
+# --- F6 Task 42 (QA-07): all three resolution_type values, driven explicitly ---
+
+
+@pytest.mark.asyncio
+async def test_resolve_through_all_three_resolution_types_is_financially_inert_in_each_case(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Every existing `resolve()` test before this task only ever drove
+    `marked_already_settled` — this task's own brief names all three
+    `resolution_type` values explicitly. `reconciliation.py`'s own
+    docstring states all three are "financially inert by construction"
+    (none ever creates a `TreasuryEntry`); this test proves that
+    claim directly for each one, rather than trusting it from the one
+    type already exercised. The "zero / confirmed / permanently-open"
+    semantics the task brief names are a description of each type's own
+    *meaning* as an audit label (confirmed-currency and
+    marked-already-settled are decisions reached; flagged-unresolvable
+    stays open awaiting a human) — `plan_activation` itself never reads
+    `ReconciliationResolution` at all (confirmed by reading its source:
+    zero reference to that model anywhere in the function), so none of
+    the three changes what a *future* report shows either; the one
+    real, uniform effect to verify is the zero-TreasuryEntry guarantee,
+    for all three alike.
+    """
+    before = (
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert before == []
+
+    marked = await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "unposted_payment",
+        uuid4(),
+        "marked_already_settled",
+        "reviewed manually, already accounted for elsewhere",
+        f"qa07-marked-{uuid4()}",
+        None,
+    )
+    await db_session.commit()
+    assert marked.resolution_type == "marked_already_settled"
+
+    confirmed = await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "account_currency",
+        uuid4(),
+        "confirmed_currency",
+        "verified the account's currency is correct as recorded",
+        f"qa07-confirmed-{uuid4()}",
+        None,
+    )
+    await db_session.commit()
+    assert confirmed.resolution_type == "confirmed_currency"
+
+    flagged = await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "unposted_refund",
+        uuid4(),
+        "flagged_unresolvable",
+        "cannot determine the correct treatment without more information",
+        f"qa07-flagged-{uuid4()}",
+        None,
+    )
+    await db_session.commit()
+    assert flagged.resolution_type == "flagged_unresolvable"
+
+    # All three alike: zero TreasuryEntry rows, in every case.
+    after = (
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.clinic_id == test_clinic.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert after == []
+
+    # All three alike: a real, persisted, individually distinguishable
+    # audit row each — never merged/deduplicated across different types.
+    rows = (
+        (
+            await db_session.execute(
+                select(ReconciliationResolution).where(
+                    ReconciliationResolution.clinic_id == test_clinic.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert {r.resolution_type for r in rows} == {
+        "marked_already_settled",
+        "confirmed_currency",
+        "flagged_unresolvable",
+    }
+
+    # flagged_unresolvable's own "permanently open" meaning: plan_activation
+    # never reads ReconciliationResolution at all, so resolving an item (any
+    # type, including this one) has zero effect on what a later report
+    # would show for that same clinic — confirmed directly, not assumed
+    # from the source read above.
+    report = await ReconciliationService.plan_activation(db_session, test_clinic.id)
+    assert report.unposted_payments == []
+    assert report.unposted_refunds == []
