@@ -178,6 +178,14 @@ row.
 (the task's own scope). **`REFUND_REASON_CODES`'s `"payment_returned"` stays unwired** here — see
 the Gotchas entry below; it's reserved for a later, separate automated direct-debit-bounce task.
 
+**Claiming from the UI (F6 Task 31)**: `usePayments().claimStagedCollection`/
+`cancelStagedCollection` wrap the two endpoints above — thin, no logic duplicated.
+`CollectAmountModal`/`BudgetCollectModal`/billing's `InvoiceCollectModal` all call `claim()` on
+submit for a staged method instead of recording directly; nothing in this codebase yet calls
+`confirm` (plain `POST /payments` with `pending_collection_id` set) from a UI — that's Task 32's
+own staged-collections list/confirm screen, not yet built. No `GET /staged-collections` list
+endpoint exists yet either — Task 32 will need to add one.
+
 ## Gotchas
 
 - **Static-prefix routes (`/reports/*`, `/summary/*`, `/filters/*`) must stay registered *before*

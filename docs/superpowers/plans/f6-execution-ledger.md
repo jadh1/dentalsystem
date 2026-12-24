@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-30 complete, Task 31 next (frontend begins)
+## Status: IN PROGRESS — Tasks 0-31 complete, Task 32 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -130,7 +130,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 28 | **COMPLETE** | Reconciliation evidence-gathering. `ReconciliationService.plan_activation` reports currency-mismatch evidence (real historical `Payment` rows, not just rate-history existence), manual entries (`source_type IS NULL`), and gap-scoped unposted payments/refunds — the same shape found after the clinic's current activation period is reported as a `defect` instead. New `TreasuryModuleActivation` table (`tre_0015`), written by new `install()`/`uninstall()` lifecycle hooks. New `ReconciliationResolution` table (`resolve`/`apply_safe_backfill` land in Task 29). **Real architectural decision, made directly and documented**: `treasury.manifest.depends` gains `payments` (judged safe — `removable=False`/`auto_install=True`, formalizes an existing reality); `expenses` deliberately NOT added (genuinely optional) — `unposted_expenses` is a documented, surfaced gap, not silently guessed past. **Found and fixed a real structural-guard finding**: `uninstall()`'s global query needed the same `ALLOWLIST` exemption other modules' uninstall hooks already use. 9 new tests, including both plan-named required tests and one driving the real install/uninstall hooks end to end. Full regression: 294 passed (treasury+payments) + 5 `alembic_roundtrip` passed (re-verified after correcting the uninstall-roundtrip test's own table set), zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `a9797191` on `main`. |
 | 29 | **COMPLETE** | `resolve`/`apply_safe_backfill`, extending Task 28's `reconciliation.py`. `resolve` validates against the real CHECK-constrained enums, idempotent via the real UNIQUE constraint (a mismatch raises new `ReconciliationConflictError`, 409). `apply_safe_backfill` never posts a `TreasuryEntry` — auto-resolves gap-scoped items as `marked_already_settled` only when `currency_mismatch_evidence` is `False`, does nothing otherwise. New `GET`/`POST /reconciliation/{plan,apply,resolve}`. 7 new tests, both plan-named required tests. Full regression: 209 passed + 5 `alembic_roundtrip` passed, zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `fd12d6b9` on `main`. |
 | 30 | **COMPLETE** | Currency-literal regression guard — new `tests/test_f6_currency_literal_regression_guard.py`, AST-scanning `treasury`/`expenses` (not a repo-wide sweep — a codebase-wide grep for hardcoded `Decimal("0.01")` found 40+ pre-existing, unrelated hits elsewhere that would need their own allowlist) for a hardcoded `"EUR"` literal or a hardcoded `Decimal("0.01")`/`Decimal(".01")`. Zero allowlist entries needed. **Verified genuinely discriminating before trusting it green**: injected both violation classes into a scratch fake module inside the running container, confirmed the real detection function catches both with correct attribution, then confirmed the real `treasury`/`expenses` trees are clean. Full guard suite: 14 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `f0d9b70b` on `main`. |
-| 31–51 | not started | |
+| 31 | **COMPLETE** | Frontend begins. Product-owner decision via `AskUserQuestion` (display-only account preview, no override, no backend routing-contract change) — followed verbatim. `CollectAmountModal.vue` (shared, host `frontend/app`) gained a read-only treasury-account preview mirroring `AccountRoutingService.resolve_account`'s own 3-case contract against `GET /treasury/accounts/eligible`: 0 eligible → auto-assign copy; 1 eligible, or >1 with one `is_default` → names it; >1 with none default → a distinct "ambiguous routing" warning (this is `resolve_account`'s own `ValueError` data-integrity case, not an auto-create — found and corrected before shipping a first draft that wrongly collapsed it into the 0-eligible case). `isStaged`/`STAGED_METHODS` added; `submitText` now lets the staged copy win over a caller-supplied `submit-label` (fixes dead code from the original draft — both existing callers always pass one). **Second real backend gap found and fixed while wiring the frontend, not in the original ask**: `billing/router.py`'s `apply_payment_to_invoice` (`POST /invoices/{id}/payments`) is a *second* entry point into `payments.workflow.record_payment`'s staged-collection chokepoint and never threaded `pending_collection_id` through at all — any staged bank_transfer/direct_debit confirmed via `InvoiceCollectModal` would have unconditionally 422ed. Fixed: `InvoicePaymentApply.pending_collection_id: UUID \| None`, threaded into the `record_payment(...)` call. `usePayments()` gained `claimStagedCollection`/`cancelStagedCollection` (thin wrappers, Task 16's existing endpoints); `BudgetCollectModal.vue`/`InvoiceCollectModal.vue` both branch their submit handler on `STAGED_METHODS` to call the claim instead of recording directly — confirming the claim later is Task 32's own screen, not this task's. New `patientId` prop on `InvoiceCollectModal`/the invoice detail page (needed for the claim call, didn't exist before). i18n: `shared.collect.{stage,accountPreview,accountAutoAssigned,accountRoutingAmbiguous}`, `invoice.collect.stagedSuccess`, `payments.budgetCollect.stagedSuccess` in en/ar/fr (+ `PARTIAL_TRANSLATION_EXCEPTIONS`/`F6_TASK31_STAGED_COLLECTION_KEYS` registered for the 9 legacy host locales so `locale-parity.test.ts` stays green without translating them). Tests: `backend/tests/modules/billing/test_invoice_staged_collection_payment.py` (3 — pre-fix 422 baseline, real claim-then-confirm round trip, stray-id-for-cash rejection), `frontend/tests/components/collectAmountModalAccountPreview.test.ts` (10), `frontend/tests/payments/budgetCollectModalStaging.test.ts` (2), `frontend/tests/billing/invoiceCollectModalStaging.test.ts` (2). Full regression: backend `tests/modules/billing tests/modules/payments` 235 passed; frontend full `vitest run` 834 passed (102 files), 0 failed; `npm run lint` 0 errors; `npx vue-tsc --noEmit` clean. **Live-browser verified against the real running app** (Chromium via Playwright, real login, real invoice `FAC-2026-0007`): cash shows "Collect €410.00"; switching to Transfer shows "Account will be assigned automatically" (0 eligible accounts in this clinic/currency, matching `resolve_account`'s own real behavior) and the submit button becomes "Stage transfer €410.00"; submitting fires a real `POST /staged-collections` (201), creates a genuine `pending` `StagedCollection` row with the correct method/amount/allocations, shows the staged toast, closes the modal — the test row was cancelled afterward via the real cancel endpoint to leave the demo DB clean. One incidental, unrelated finding recorded, not chased: a `Hydration completed but contains mismatches` console warning on the dashboard page load (before any Task 31 code runs) — pre-existing, not caused by this task. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit pending on `main`. |
+| 32–51 | not started | Task 32 (staged-collection list/confirm screen) will also need a new `GET /staged-collections` list endpoint — confirmed via direct grep of `payments/router.py` that none exists yet. |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -147,40 +148,28 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-**Tasks 26, 27, 28: all COMPLETE** (commits `5602bdc2`, `fd7d0d0a`, `a9797191` on `main`,
-implemented and verified entirely directly, no agent dispatch — see each task's own row in the
-table above and its own commit's evidence block for full detail). In short: Task 26 built the
-Receipt API; Task 27 built real cross-currency treasury transfers (`fx_rate`, found and fixed a
-pre-existing un-serialized-field gap and a now-obsolete test along the way); Task 28 built
-`ReconciliationService.plan_activation` plus the `TreasuryModuleActivation`/
-`ReconciliationResolution` tables and install/uninstall lifecycle hooks, and made the real,
-documented architectural call to widen `treasury.manifest.depends` to `["payments"]` (not
-`expenses` — a deliberately surfaced, not silently decided, scope boundary).
+**Task 31: COMPLETE** (commit pending on `main` — see its own row in the table above for the
+full evidence block, including the live-browser verification). In short: the shared
+`CollectAmountModal`'s display-only treasury-account preview, the staged-vs-direct submit
+branching in both `BudgetCollectModal`/`InvoiceCollectModal`, and a second real backend gap
+found and fixed along the way (`billing/router.py`'s invoice-payment orchestrator never threaded
+`pending_collection_id` through to `record_payment` at all).
 
-Proceed to Task 29: `apply_safe_backfill` + `resolve`, extending `treasury/reconciliation.py`
-(same file Task 28 built), plus `router.py`/`schemas.py`. `resolve(db, clinic_id, item_type,
-item_id, resolution_type, reason, idempotency_key, approved_by) -> ReconciliationResolution` is
-already fully designed from Task 28's own work (the exact signature was drafted and then
-deliberately held back out of Task 28's commit to keep that task scoped to `plan_activation` and
-the schema/lifecycle) — re-add it to `reconciliation.py` basically as already drafted: validates
-`item_type`/`resolution_type` against the real CHECK-constrained enums
-(`RESOLUTION_ITEM_TYPES`/`RESOLUTION_TYPES`, already defined at module level in
-`reconciliation.py`), idempotent via the real UNIQUE constraint on `idempotency_key`. For
-`apply_safe_backfill` (no recoverable spec beyond "high-confidence only, idempotent, never
-creates a `TreasuryEntry`"), the most defensible direct interpretation: for each gap-scoped
-`unposted_payment`/`unposted_refund` from a fresh `plan_activation` call, when
-`currency_mismatch_evidence` is `False` (no real currency complexity for this clinic — the
-"high confidence" signal `plan_activation` itself already computes), auto-create a
-`marked_already_settled` `ReconciliationResolution` with a deterministic idempotency key (e.g.
-`f"safe-backfill:{item_type}:{item_id}"`) unless one already exists for that item; when
-`currency_mismatch_evidence` is `True`, do nothing — too ambiguous to auto-resolve. Never posts a
-`TreasuryEntry` either way. `POST /treasury/reconciliation/{plan,apply,resolve}`
-(`treasury.read`/`treasury.confirm`/`treasury.confirm` respectively — note `plan` is a read-only
-report but the brief names it `treasury.read`, consistent with every other read-only GET in this
-module). Required tests (don't skip):
-`test_resolve_rejects_an_invalid_resolution_type_at_the_schema_layer`,
-`test_marked_already_settled_creates_zero_treasury_entries` (a direct row-count assertion, not
-an indirect proof).
+Proceed to Task 32: the staged-collection list/confirm screen. This needs a new backend
+`GET /staged-collections` endpoint first (confirmed via direct grep of `payments/router.py` that
+none exists — only `POST /staged-collections` (claim) and `POST .../cancel` do) — clinic-scoped,
+likely filterable by `status`/`patient_id`/`method`, paginated like every other list endpoint in
+this codebase (`PaginatedApiResponse`). The confirm action itself is already fully built
+end-to-end (Task 16's `record_payment(pending_collection_id=...)`, reachable today via the raw
+`POST /payments` / `POST /invoices/{id}/payments` endpoints) — Task 32's job is the UI surface
+(a list of `pending` staged collections per patient or clinic-wide, a "confirm" action that opens
+the same amount/date/reference form and calls through to one of those two existing endpoints with
+`pending_collection_id` set, and a "cancel" action wired to the existing cancel endpoint) plus
+whatever new list endpoint that UI needs to populate itself. Decide list scope (clinic-wide
+staff-facing screen vs. a per-patient panel) by reading how `PendingCharge`/other per-patient
+lists in this module are currently surfaced (`usePayments.ts`'s existing `fetchPendingCharges`
+pattern) before choosing a shape — don't duplicate an existing list mechanism if one already
+fits.
 
 **Before touching anything else in this shared sandbox**: run `git branch --show-current` and
 confirm it says `main` — this has now happened **twice** (Task 20's commit landing on

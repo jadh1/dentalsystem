@@ -2067,6 +2067,10 @@
       "referencePlaceholder": "e.g. POS transaction number",
       "notesLabel": "Internal notes",
       "submit": "Collect",
+      "stage": "Stage transfer",
+      "accountPreview": "Will post to {account}",
+      "accountAutoAssigned": "Account will be assigned automatically",
+      "accountRoutingAmbiguous": "Multiple treasury accounts match — ask a treasury admin to set a default",
       "cancel": "Cancel"
     },
     "datePicker": {
@@ -3291,6 +3295,7 @@
     "collect": {
       "title": "Collect invoice",
       "submit": "Collect",
+      "stagedSuccess": "Transfer staged — confirm once received",
       "noteAppliedToInvoice": "applied to this invoice.",
       "notePendingAfter": "Remaining balance",
       "noteFullySettled": "This payment fully settles the invoice.",

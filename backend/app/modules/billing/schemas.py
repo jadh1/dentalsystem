@@ -309,6 +309,13 @@ class InvoicePaymentApply(BaseModel):
     payment_date: date = Field(default_factory=date.today)
     reference: str | None = Field(default=None, max_length=100)
     notes: str | None = None
+    # F6 Task 31: required when `method` is `bank_transfer`/`direct_debit` —
+    # `record_payment` (payments.workflow, the one chokepoint this
+    # endpoint itself calls) rejects those two methods without a valid
+    # staged row. The id of a StagedCollection already claimed via
+    # `POST /api/v1/payments/staged-collections`. Never set for any
+    # other method.
+    pending_collection_id: UUID | None = None
 
     @field_validator("reference", "notes", mode="before")
     @classmethod

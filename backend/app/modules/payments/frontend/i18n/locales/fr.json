@@ -164,6 +164,7 @@
       "submit": "Encaisser",
       "cancel": "Annuler",
       "success": "Paiement enregistré",
+      "stagedSuccess": "Virement mis en attente — à confirmer une fois reçu",
       "errorGeneric": "Impossible d'enregistrer le paiement",
       "noteAppliedToBudget": "appliqué au devis.",
       "notePendingAfter": "Restant",

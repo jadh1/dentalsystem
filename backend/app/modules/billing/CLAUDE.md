@@ -55,6 +55,13 @@ that event was never published.
 
 ## Gotchas
 
+- **`POST /invoices/{id}/payments` (`apply_payment_to_invoice`) is a second entry point into
+  `payments.workflow.record_payment`'s staged-collection chokepoint, not a parallel one (F6 Task
+  31).** `InvoicePaymentApply.pending_collection_id` threads straight into `record_payment(...)` —
+  any new field this endpoint's payload needs to pass through to that function must be added to
+  both the schema and the call site together; they drifted apart once already (this field existed
+  nowhere on this side until Task 31, so every `bank_transfer`/`direct_debit` payment confirmed via
+  `InvoiceCollectModal` 422ed unconditionally until fixed).
 - **`on_treatment_reversed` is the one event handler in this module that raises `HTTPException`
   directly, not `ValueError` (FIN-13, closed 2026-12-17).** Every other handler in this file
   raises `ValueError` on a malformed payload, which a global handler would turn into a 500 if

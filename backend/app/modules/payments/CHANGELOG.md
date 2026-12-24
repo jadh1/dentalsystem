@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- feat(F6 Task 31, financial architecture program): `usePayments()` gains `claimStagedCollection`/
+  `cancelStagedCollection` wrappers around the existing `POST /staged-collections` and
+  `POST /staged-collections/{id}/cancel` endpoints (Task 16) — no new backend endpoints, no new
+  business logic. `BudgetCollectModal.vue`'s submit handler now branches: `bank_transfer`/
+  `direct_debit` call `claimStagedCollection` (stages the claim, never records a `Payment` —
+  confirming it once the transfer actually clears is a separate action, Task 32's own screen,
+  not this modal's submit); every other method is unchanged (`create()`).
+  - The shared `CollectAmountModal.vue` (frontend/app, consumed by both this module's
+    `BudgetCollectModal` and billing's `InvoiceCollectModal`) gained a read-only treasury-account
+    preview — display-only by explicit product decision (master ledger F6 Task 31): never an
+    override, never a duplicate of `treasury.routing.resolve_account`'s own logic. Mirrors that
+    function's exact three-case contract against `GET /treasury/accounts/eligible`'s own data: 0
+    eligible → "will be assigned automatically" (resolve_account's own just-in-time default
+    creation); 1 eligible, or >1 with exactly one `is_default` → names that account; >1 with no
+    default → a distinct "ambiguous routing, ask a treasury admin" warning, never the calm
+    auto-assign copy — that case is `resolve_account`'s own data-integrity `ValueError`, not an
+    auto-create, found and fixed before shipping (the first draft collapsed it into the 0-eligible
+    case). Silently renders nothing when `treasury` isn't installed or the request fails — never a
+    guessed account name. Tests:
+    `frontend/tests/components/collectAmountModalAccountPreview.test.ts` (10 cases, all 4 routing
+    branches + not-installed + request-failure + method-change re-resolution + submit-label
+    precedence), `frontend/tests/payments/budgetCollectModalStaging.test.ts` (2, the staged-vs-
+    direct branch itself).
 - test(F6 Task 17, financial architecture program): verification-only — no production code
   changed. Confirmed that a `direct_debit` payment confirmed via Task 16's staged-collection
   mechanism, and later "returned" (bounced back by the patient's bank), is reversible through the

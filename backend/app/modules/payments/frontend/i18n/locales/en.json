@@ -164,6 +164,7 @@
       "submit": "Collect",
       "cancel": "Cancel",
       "success": "Payment recorded",
+      "stagedSuccess": "Transfer staged — confirm once received",
       "errorGeneric": "Could not record payment",
       "noteAppliedToBudget": "applied to the budget.",
       "notePendingAfter": "Remaining",

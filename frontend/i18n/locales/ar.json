@@ -2067,6 +2067,10 @@
       "referencePlaceholder": "مثال: رقم عملية نقاط البيع",
       "notesLabel": "ملاحظات داخلية",
       "submit": "تحصيل",
+      "stage": "تعليق التحويل",
+      "accountPreview": "سيُسجَّل في {account}",
+      "accountAutoAssigned": "سيتم تعيين الحساب تلقائيًا",
+      "accountRoutingAmbiguous": "توجد عدة حسابات خزينة مطابقة — يُرجى مطالبة مسؤول الخزينة بتعيين حساب افتراضي",
       "cancel": "إلغاء"
     },
     "datePicker": {
@@ -3291,6 +3295,7 @@
     "collect": {
       "title": "تحصيل الفاتورة",
       "submit": "تحصيل",
+      "stagedSuccess": "تم تعليق التحويل — أكّد عند استلامه",
       "noteAppliedToInvoice": "طُبقت على هذه الفاتورة.",
       "notePendingAfter": "الرصيد المتبقي",
       "noteFullySettled": "يسدد هذا الدفع الفاتورة بالكامل.",

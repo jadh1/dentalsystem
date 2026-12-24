@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- feat(F6 Task 31, financial architecture program): `InvoicePaymentApply` gains
+  `pending_collection_id: UUID | None`, threaded through to `record_payment(...)` in
+  `apply_payment_to_invoice` (`POST /invoices/{id}/payments`). Found while implementing the
+  frontend side of this task: that endpoint is a *second* entry point into
+  `payments.workflow.record_payment`'s staged-collection chokepoint (the first is
+  `POST /payments` directly) — before this fix it never threaded the field through at all, so
+  any `bank_transfer`/`direct_debit` payment confirmed via `InvoiceCollectModal` would
+  unconditionally 422 even with a valid, already-claimed `StagedCollection` in hand. `record_payment`
+  itself is unchanged — `None` for every non-staged method is correctly ignored, same validation
+  as the direct `POST /payments` path. `InvoiceCollectModal.vue` now branches its submit handler
+  the same way `BudgetCollectModal.vue` does (payments' own CHANGELOG): staged methods call
+  `usePayments().claimStagedCollection` directly (billing depends on payments, so a cross-module
+  composable call here is legitimate — same precedent as this router's own lazy import of
+  `payments.workflow`), every other method is unchanged (`useInvoices().recordPayment`). New
+  `patient-id` prop (from `Invoice.patient_id`, passed by the invoice detail page) — the staged
+  claim call needs it and the modal never had it before.
+  - Tests: `backend/tests/modules/billing/test_invoice_staged_collection_payment.py` (3 — the
+    pre-fix 422 baseline is unchanged, the actual claim-then-confirm round trip now succeeds and
+    flips the `StagedCollection` to `confirmed`, and a stray `pending_collection_id` for `cash`
+    is still rejected). `frontend/tests/billing/invoiceCollectModalStaging.test.ts` (2, the
+    staged-vs-direct branch). Full regression: `tests/modules/billing` + `tests/modules/payments`
+    — 235 passed, 0 failed.
 - fix(CI repair, #203/#204/#384): `assert_credit_note_quantities_within_line_caps`'s two
   `InvoiceItem` queries had no `clinic_id` filter reachable — flagged by
   `tests/test_tenant_scope_convention.py`'s repo-wide structural guard. Both already resolved

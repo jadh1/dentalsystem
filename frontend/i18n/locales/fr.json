@@ -2067,6 +2067,10 @@
       "referencePlaceholder": "ex. numéro de transaction POS",
       "notesLabel": "Notes internes",
       "submit": "Encaisser",
+      "stage": "Mettre en attente le virement",
+      "accountPreview": "Sera enregistré sur {account}",
+      "accountAutoAssigned": "Le compte sera attribué automatiquement",
+      "accountRoutingAmbiguous": "Plusieurs comptes de trésorerie correspondent — demandez à un administrateur de trésorerie de définir un compte par défaut",
       "cancel": "Annuler"
     },
     "datePicker": {
@@ -3291,6 +3295,7 @@
     "collect": {
       "title": "Encaisser la facture",
       "submit": "Encaisser",
+      "stagedSuccess": "Virement mis en attente — à confirmer une fois reçu",
       "noteAppliedToInvoice": "appliqué à cette facture.",
       "notePendingAfter": "Solde restant",
       "noteFullySettled": "Ce paiement règle intégralement la facture.",

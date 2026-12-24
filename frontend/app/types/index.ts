@@ -1480,6 +1480,42 @@ export interface PaymentRecordCreate {
   reference?: string
   notes?: string
   allocations: PaymentAllocationCreate[]
+  // F6 Task 16/31: required when `method` is `bank_transfer`/
+  // `direct_debit` (the backend chokepoint rejects those two methods
+  // without a valid staged row) -- the id of a StagedCollection already
+  // claimed via POST /staged-collections. Confirms it atomically with
+  // this Payment's own creation; never set for any other method.
+  pending_collection_id?: string
+}
+
+// F6 Task 16/31 -- the two methods that must stage before they can
+// confirm, mirroring the backend's own STAGED_COLLECTION_METHODS.
+export type StagedCollectionMethod = 'bank_transfer' | 'direct_debit'
+
+export interface StagedCollectionCreate {
+  patient_id: string
+  method: StagedCollectionMethod
+  amount: number
+  currency?: string
+  allocations: PaymentAllocationCreate[]
+  idempotency_key?: string
+}
+
+export interface StagedCollectionResponse {
+  id: string
+  clinic_id: string
+  patient_id: string
+  method: StagedCollectionMethod
+  amount: number
+  currency: string
+  allocations: Record<string, unknown>[]
+  status: 'pending' | 'confirmed' | 'cancelled'
+  claimed_at: string
+  claimed_by: string
+  confirmed_payment_id?: string | null
+  confirmed_at?: string | null
+  cancelled_by?: string | null
+  cancelled_at?: string | null
 }
 
 export interface PaymentReallocate {
@@ -1646,6 +1682,10 @@ export interface InvoicePaymentApply {
   payment_date?: string
   reference?: string
   notes?: string
+  // F6 Task 31: required when `method` is `bank_transfer`/`direct_debit`
+  // -- the id of a StagedCollection already claimed via
+  // POST /payments/staged-collections. Never set for any other method.
+  pending_collection_id?: string
 }
 
 export type SeriesType = 'invoice' | 'credit_note'

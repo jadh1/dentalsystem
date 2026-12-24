@@ -1005,6 +1005,7 @@ function goToCreditNoteFor() {
       v-model:open="showPaymentModal"
       :invoice-id="invoiceId"
       :invoice-number="currentInvoice.invoice_number"
+      :patient-id="currentInvoice.patient_id"
       :patient-name="currentInvoice.patient
         ? `${currentInvoice.patient.first_name} ${currentInvoice.patient.last_name}`
         : undefined"

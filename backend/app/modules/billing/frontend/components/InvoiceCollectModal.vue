@@ -7,13 +7,21 @@
  * server-side (creates on-account balance for the patient).
  */
 
-import type { InvoicePayment, PaymentMethod } from '~~/app/types'
+import type { InvoicePayment, PaymentMethod, StagedCollectionMethod } from '~~/app/types'
 import { errorMessage } from '~~/app/utils/error'
+
+// F6 Task 31: bank_transfer/direct_debit only ever *stage* here --
+// confirming the claim once the transfer actually clears is a
+// separate action (Task 32's staged-collections screen), not this
+// modal's submit. Mirrors CollectAmountModal/BudgetCollectModal's own
+// STAGED_METHODS set.
+const STAGED_METHODS = new Set<PaymentMethod>(['bank_transfer', 'direct_debit'])
 
 const props = withDefaults(defineProps<{
   open: boolean
   invoiceId: string
   invoiceNumber?: string | null
+  patientId: string
   patientName?: string
   balanceDue: number
   total: number
@@ -29,6 +37,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { recordPayment } = useInvoices()
+// billing depends on payments (manifest.depends) -- a direct import of
+// the payments module's own composable here is legitimate, same as
+// billing/router.py's own lazy import of payments.workflow.
+const { claimStagedCollection } = usePayments()
 const { format: formatCurrency } = useCurrency()
 const toast = useToast()
 
@@ -55,6 +67,26 @@ async function handleSubmit(payload: {
   errorMsg.value = null
   isSubmitting.value = true
   try {
+    if (STAGED_METHODS.has(payload.method)) {
+      const staged = await claimStagedCollection({
+        patient_id: props.patientId,
+        method: payload.method as StagedCollectionMethod,
+        amount: payload.amount,
+        allocations: [{ target_type: 'on_account', amount: payload.amount }]
+      })
+      if (staged) {
+        toast.add({
+          title: t('invoice.collect.stagedSuccess'),
+          description: fmt(payload.amount),
+          color: 'success'
+        })
+        emit('update:open', false)
+      } else {
+        errorMsg.value = t('invoice.errors.recordPayment')
+      }
+      return
+    }
+
     const recorded = await recordPayment(props.invoiceId, {
       amount: payload.amount,
       method: payload.method,

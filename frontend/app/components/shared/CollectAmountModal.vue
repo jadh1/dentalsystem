@@ -10,8 +10,16 @@
  * invoice). The modal exposes computed `amount` via the slot.
  */
 
-import type { PaymentMethod } from '~~/app/types'
+import type { ApiResponse, PaymentMethod } from '~~/app/types'
 import { clinicToday } from '~~/app/utils/wallClock'
+
+// F6 Task 31: bank_transfer/direct_debit must stage (claim) rather
+// than collect immediately — the backend chokepoint
+// (payments.workflow.record_payment) rejects these two methods
+// without a valid StagedCollection id. The host decides which API
+// call to make based on the emitted payload's own `method`; this
+// modal only adjusts its own copy/preview, never the API contract.
+const STAGED_METHODS = new Set<PaymentMethod>(['bank_transfer', 'direct_debit'])
 
 interface Props {
   open: boolean
@@ -69,6 +77,63 @@ const METHODS = computed<MethodOption[]>(() => [
   { value: 'other', icon: 'i-lucide-more-horizontal' }
 ])
 
+// F6 Task 31: read-only preview of which treasury account this
+// payment will post to — display-only, by explicit product decision:
+// this modal never offers an override, and never duplicates
+// treasury's own routing logic. Mirrors
+// AccountRoutingService.resolve_account()'s own three-case logic
+// (routing.py) against the exact same data it reads (GET
+// /treasury/accounts/eligible's `is_default` flag + candidate count):
+//   0 eligible   -> resolve_account just-in-time creates a default
+//                   account; genuinely "will be assigned automatically".
+//   1 eligible   -> that account, named.
+//   >1, 1 default -> that default account, named.
+//   >1, 0 default -> resolve_account itself raises ValueError (a
+//                   data-integrity state, never an auto-create) -- a
+//                   real misconfiguration, not a benign "automatic"
+//                   case, so it gets its own distinct warning rather
+//                   than the calm auto-assign copy.
+// Silently skipped entirely when the `treasury` module isn't
+// installed (this shared component is used by every clinic,
+// regardless of which optional modules they have) or the request
+// fails for any reason.
+interface _EligibleAccount {
+  id: string
+  name: string
+  is_default: boolean
+}
+
+const { modules } = useModules()
+const { currency: clinicCurrencyCode } = useCurrency()
+const treasuryInstalled = computed(() => modules.value.some(m => m.name === 'treasury'))
+const resolvedAccountName = ref<string | null>(null)
+const accountRoutingAmbiguous = ref(false)
+
+async function refreshAccountPreview() {
+  resolvedAccountName.value = null
+  accountRoutingAmbiguous.value = false
+  if (!treasuryInstalled.value) return
+  try {
+    const api = useApi()
+    const resp = await api.get<ApiResponse<_EligibleAccount[]>>(
+      `/api/v1/treasury/accounts/eligible?method=${form.value.method}&currency=${clinicCurrencyCode.value}`
+    )
+    const eligible = resp.data
+    if (eligible.length === 1) {
+      resolvedAccountName.value = eligible[0]!.name
+    } else if (eligible.length > 1) {
+      const defaultAccount = eligible.find(a => a.is_default)
+      if (defaultAccount) {
+        resolvedAccountName.value = defaultAccount.name
+      } else {
+        accountRoutingAmbiguous.value = true
+      }
+    }
+  } catch {
+    resolvedAccountName.value = null
+  }
+}
+
 // Clinic-local calendar date, not the browser's UTC date (#439/#445
 // review follow-up) — a UTC-based default can silently roll to the
 // wrong day near local midnight when device and clinic timezone differ.
@@ -90,12 +155,16 @@ watch(() => props.open, (isOpen) => {
   if (isOpen) {
     form.value = buildInitial()
     showDetails.value = false
+    refreshAccountPreview()
   }
 })
+
+watch(() => form.value.method, refreshAccountPreview)
 
 const pending = computed(() => Math.max(0, Number(props.pendingAmount || 0)))
 const amount = computed(() => Number(form.value.amount || 0))
 const isValid = computed(() => amount.value > 0)
+const isStaged = computed(() => STAGED_METHODS.has(form.value.method))
 
 // DatePicker's v-model is `string | null`; payment_date must never go
 // empty (it's always submitted), so a clear falls back to today rather
@@ -128,7 +197,17 @@ function submit() {
   })
 }
 
-const submitText = computed(() => props.submitLabel ?? t('shared.collect.submit'))
+// F6 Task 31: staged copy always wins over a caller-supplied label.
+// Both existing callers pass a fixed "Cobrar"/"Collect" label meant
+// for the immediate-collection case — showing it for bank_transfer/
+// direct_debit would misstate what submit actually does right now
+// (nothing is collected yet, the transfer is only staged pending
+// confirmation). The caller's label still wins for every
+// non-staged method.
+const submitText = computed(() => {
+  if (isStaged.value) return t('shared.collect.stage')
+  return props.submitLabel || t('shared.collect.submit')
+})
 </script>
 
 <template>
@@ -219,6 +298,42 @@ const submitText = computed(() => props.submitLabel ?? t('shared.collect.submit'
             </button>
           </div>
         </section>
+
+        <!-- F6 Task 31: read-only treasury-account preview — display
+             only, never an override (see refreshAccountPreview's own
+             comment for the resolution rule and why no treasury
+             module / no reliably-resolvable account both render no
+             guess). -->
+        <p
+          v-if="treasuryInstalled && resolvedAccountName"
+          class="flex items-center gap-1.5 text-sm text-subtle"
+        >
+          <UIcon
+            name="i-lucide-landmark"
+            class="h-4 w-4 shrink-0"
+          />
+          {{ t('shared.collect.accountPreview', { account: resolvedAccountName }) }}
+        </p>
+        <p
+          v-else-if="treasuryInstalled && accountRoutingAmbiguous"
+          class="flex items-center gap-1.5 text-sm text-amber-600 dark:text-amber-400"
+        >
+          <UIcon
+            name="i-lucide-triangle-alert"
+            class="h-4 w-4 shrink-0"
+          />
+          {{ t('shared.collect.accountRoutingAmbiguous') }}
+        </p>
+        <p
+          v-else-if="treasuryInstalled"
+          class="flex items-center gap-1.5 text-sm text-subtle"
+        >
+          <UIcon
+            name="i-lucide-landmark"
+            class="h-4 w-4 shrink-0"
+          />
+          {{ t('shared.collect.accountAutoAssigned') }}
+        </p>
 
         <!-- Date -->
         <section class="space-y-2">

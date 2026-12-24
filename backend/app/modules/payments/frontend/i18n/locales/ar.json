@@ -164,6 +164,7 @@
       "submit": "تحصيل",
       "cancel": "إلغاء",
       "success": "تم تسجيل الدفعة",
+      "stagedSuccess": "تم تعليق التحويل — أكّد عند استلامه",
       "errorGeneric": "تعذر تسجيل الدفعة",
       "noteAppliedToBudget": "طُبقت على عرض السعر.",
       "notePendingAfter": "المتبقي",

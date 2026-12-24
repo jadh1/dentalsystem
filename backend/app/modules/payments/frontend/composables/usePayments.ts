@@ -13,7 +13,9 @@ import type {
   ProfessionalBreakdown,
   AgingBuckets,
   RefundsReport,
-  PaymentAllocation
+  PaymentAllocation,
+  StagedCollectionCreate,
+  StagedCollectionResponse
 } from '~~/app/types'
 
 export interface PaymentListParams {
@@ -94,6 +96,40 @@ export function usePayments() {
     try {
       // Create/collect modals render the failure inline (errorToast off).
       const resp = await api.post<ApiResponse<PaymentRecord>>('/api/v1/payments', payload, { errorToast: false })
+      return resp.data
+    } catch (e) {
+      error.value = (e as Error).message
+      return null
+    }
+  }
+
+  // F6 Task 31: claim a bank_transfer/direct_debit collection as
+  // pending (staged_collection.claim()) — the money is only initiated,
+  // not yet confirmed. Confirming it later is still `create()` above,
+  // with `pending_collection_id` set to this row's own id.
+  async function claimStagedCollection(
+    payload: StagedCollectionCreate
+  ): Promise<StagedCollectionResponse | null> {
+    try {
+      const resp = await api.post<ApiResponse<StagedCollectionResponse>>(
+        '/api/v1/payments/staged-collections',
+        payload,
+        { errorToast: false }
+      )
+      return resp.data
+    } catch (e) {
+      error.value = (e as Error).message
+      return null
+    }
+  }
+
+  async function cancelStagedCollection(id: string): Promise<StagedCollectionResponse | null> {
+    try {
+      const resp = await api.post<ApiResponse<StagedCollectionResponse>>(
+        `/api/v1/payments/staged-collections/${id}/cancel`,
+        {},
+        { errorToast: false }
+      )
       return resp.data
     } catch (e) {
       error.value = (e as Error).message
@@ -249,7 +285,9 @@ export function usePayments() {
     fetchBudgetSummaries,
     fetchPatientDebtSummaries,
     fetchBudgetIdsByPaymentStatus,
-    fetchPatientIdsWithDebt
+    fetchPatientIdsWithDebt,
+    claimStagedCollection,
+    cancelStagedCollection
   }
 }
 

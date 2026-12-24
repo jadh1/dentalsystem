@@ -5,7 +5,12 @@
  * + on-account excess narration. Optimised for receptionists.
  */
 
-import type { PaymentMethod, PaymentRecord, PaymentAllocationCreate } from '~~/app/types'
+import type { PaymentMethod, PaymentRecord, PaymentAllocationCreate, StagedCollectionMethod } from '~~/app/types'
+
+// F6 Task 31: bank_transfer/direct_debit must be claimed (staged),
+// never recorded directly -- mirrors CollectAmountModal's own
+// STAGED_METHODS set.
+const STAGED_METHODS = new Set<PaymentMethod>(['bank_transfer', 'direct_debit'])
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -25,7 +30,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const { create } = usePayments()
+const { create, claimStagedCollection } = usePayments()
 const { format: formatCurrency } = useCurrency()
 const toast = useToast()
 
@@ -64,6 +69,31 @@ async function handleSubmit(payload: {
   errorMsg.value = null
   isSubmitting.value = true
   try {
+    // F6 Task 31: bank_transfer/direct_debit only ever *stage* here --
+    // the money isn't in hand yet, so there's no Payment to create.
+    // Confirming the claim once the transfer actually clears is a
+    // separate action (Task 32's staged-collections screen), not this
+    // modal's submit.
+    if (STAGED_METHODS.has(payload.method)) {
+      const staged = await claimStagedCollection({
+        patient_id: props.patientId,
+        method: payload.method as StagedCollectionMethod,
+        amount: payload.amount,
+        allocations: buildAllocations(payload.amount)
+      })
+      if (staged) {
+        toast.add({
+          title: t('payments.budgetCollect.stagedSuccess'),
+          description: fmt(payload.amount),
+          color: 'success'
+        })
+        emit('update:open', false)
+      } else {
+        errorMsg.value = t('payments.budgetCollect.errorGeneric')
+      }
+      return
+    }
+
     const created = await create({
       patient_id: props.patientId,
       amount: payload.amount,
