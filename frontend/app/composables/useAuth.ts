@@ -76,6 +76,21 @@ export function useAuth() {
 
   async function logout(): Promise<void> {
     if (import.meta.client) {
+      // GitHub #59/staff-push-infra (§8, shared-device security): drop
+      // this device's push subscription (browser + backend row) and the
+      // persisted alert list BEFORE clearing auth state below — a shared
+      // clinic computer must not keep receiving this account's arrival
+      // alerts, nor show a stale flash of their inbox to whoever logs
+      // in next. Best-effort: a logout must never be blocked by this.
+      try {
+        await useStaffPush().disable()
+      } catch {
+        // Best-effort — logout proceeds regardless.
+      }
+      const staffAlertsList = useState<unknown[]>('staffAlerts:list', () => [])
+      const staffAlertsUnread = useState<number>('staffAlerts:unread', () => 0)
+      staffAlertsList.value = []
+      staffAlertsUnread.value = 0
       try {
         await $fetch('/api/v1/auth/logout', {
           baseURL: apiBaseUrl.value,
@@ -185,6 +200,14 @@ export function useAuth() {
       timezone.value = response.data.timezone
       dateFormat.value = response.data.date_format
       timeFormat.value = response.data.time_format
+      // GitHub #59/staff-push-infra: covers both a fresh login and a
+      // returning session restored on page load — the one place both
+      // paths already converge. Best-effort; a slow/failed reconcile or
+      // alert fetch must never block resolving the session.
+      if (import.meta.client) {
+        void useStaffAlerts().fetchAlerts()
+        void useStaffPush().reconcile()
+      }
     } catch (error: unknown) {
       const fetchError = error as { statusCode?: number }
       // Only try refresh on 401 (expired token), not on other errors

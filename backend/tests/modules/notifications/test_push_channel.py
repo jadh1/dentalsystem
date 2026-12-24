@@ -830,3 +830,105 @@ async def test_staff_vapid_public_key_endpoint_needs_no_push_permission(
     )
     assert response.status_code == 200
     assert response.json()["data"]["public_key"]
+
+
+@pytest.mark.asyncio
+async def test_active_for_user_excludes_a_deactivated_staff_member(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """Staff-push-infra follow-up (GitHub #59 §8): a disabled/terminated
+    staff member's subscription row is never used for real delivery,
+    even though the row itself was never explicitly unsubscribed."""
+    staff = User(
+        id=uuid4(),
+        email="terminated@example.com",
+        password_hash="x",
+        first_name="T",
+        last_name="S",
+        is_active=True,
+    )
+    db_session.add(staff)
+    await db_session.flush()
+    db_session.add(
+        ClinicMembership(id=uuid4(), user_id=staff.id, clinic_id=test_clinic.id, role="assistant")
+    )
+    await db_session.commit()
+    await PushSubscriptionService.subscribe_staff(
+        db_session, test_clinic.id, staff.id, "https://push.example/terminated-1", {"p256dh": "p", "auth": "a"}
+    )
+    await db_session.commit()
+
+    before = await PushSubscriptionService.active_for_user(db_session, test_clinic.id, staff.id)
+    assert len(before) == 1
+
+    staff.is_active = False
+    await db_session.commit()
+
+    after = await PushSubscriptionService.active_for_user(db_session, test_clinic.id, staff.id)
+    assert after == []
+    # The self-service listing (not the delivery path) still shows it —
+    # it's the person's own data, not a delivery decision.
+    still_listed = await PushSubscriptionService.list_for_user(db_session, test_clinic.id, staff.id)
+    assert len(still_listed) == 1
+
+
+@pytest.mark.asyncio
+async def test_active_for_user_excludes_a_revoked_clinic_membership(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """A staff member who still has an active User row but no longer
+    belongs to this clinic (reassigned, offboarded) must not keep
+    receiving this clinic's push alerts."""
+    staff = User(
+        id=uuid4(),
+        email="reassigned@example.com",
+        password_hash="x",
+        first_name="R",
+        last_name="S",
+        is_active=True,
+    )
+    db_session.add(staff)
+    await db_session.flush()
+    membership = ClinicMembership(
+        id=uuid4(), user_id=staff.id, clinic_id=test_clinic.id, role="receptionist"
+    )
+    db_session.add(membership)
+    await db_session.commit()
+    await PushSubscriptionService.subscribe_staff(
+        db_session, test_clinic.id, staff.id, "https://push.example/reassigned-1", {"p256dh": "p", "auth": "a"}
+    )
+    await db_session.commit()
+
+    before = await PushSubscriptionService.active_for_user(db_session, test_clinic.id, staff.id)
+    assert len(before) == 1
+
+    await db_session.delete(membership)
+    await db_session.commit()
+
+    after = await PushSubscriptionService.active_for_user(db_session, test_clinic.id, staff.id)
+    assert after == []
+
+
+@pytest.mark.asyncio
+async def test_staff_push_test_notification_targets_only_the_caller(
+    db_session: AsyncSession, client: AsyncClient, auth_headers: dict, test_clinic: Clinic
+) -> None:
+    """GitHub #59/staff-push-infra: the settings card's test button goes
+    through the real enqueue/dispatch path, addressed only to the caller."""
+    from sqlalchemy import select
+
+    from app.modules.notifications.models import CommunicationMessage
+
+    response = await client.post("/api/v1/notifications/push/test", headers=auth_headers)
+    assert response.status_code == 200
+    message_id = response.json()["data"]["message_id"]
+
+    row = (
+        await db_session.execute(
+            select(CommunicationMessage).where(CommunicationMessage.id == message_id)
+        )
+    ).scalar_one()
+    me = await client.get("/api/v1/auth/me", headers=auth_headers)
+    assert str(row.recipient_user_id) == me.json()["data"]["user"]["id"]
+    assert row.channel == "push"
+    assert row.is_test_send is True

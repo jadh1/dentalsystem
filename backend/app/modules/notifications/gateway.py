@@ -567,6 +567,44 @@ class NotificationGateway:
         await NotificationGateway._publish(msg, EventType.NOTIFICATION_QUEUED)
         return msg
 
+    # ------------------------------------------------------- staff push test-send
+    @staticmethod
+    async def enqueue_staff_push_test(
+        db: AsyncSession,
+        clinic_id: UUID,
+        user_id: UUID,
+    ) -> CommunicationMessage:
+        """Staff-push-infra follow-up (GitHub #59): the settings card's
+        "send a test notification" button.
+
+        Same shape as ``enqueue_test_send`` (no consent gate — an
+        explicit "send a test now" action an admin/staff member just
+        clicked should not wait for anything), but through the real
+        ``dispatch_outbox`` -> ``_dispatch_one`` -> ``PushAdapter``
+        path, not a parallel send — a successful test is genuine proof
+        the whole pipeline (VAPID configured, this device's subscription
+        still valid) works, not just that the subscribe step did.
+        """
+        msg = CommunicationMessage(
+            clinic_id=clinic_id,
+            channel=Channel.PUSH.value,
+            to_address="",
+            patient_id=None,
+            recipient_user_id=user_id,
+            template_key="staff_push_test",
+            message_kind="template",
+            subject="Dentisflow",
+            body_text="This is a test notification from Dentisflow.",
+            status="queued",
+            is_test_send=True,
+            triggered_by_event="staff_push_test",
+            next_attempt_at=datetime.now(UTC),
+        )
+        db.add(msg)
+        await db.flush()
+        await NotificationGateway._publish(msg, EventType.NOTIFICATION_QUEUED)
+        return msg
+
     # ------------------------------------------------------------------ retraction
     @staticmethod
     async def retract_appointment_reminders(

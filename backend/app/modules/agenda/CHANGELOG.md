@@ -28,6 +28,14 @@
   why native OS push (the architecturally "real" answer) is backend-ready but not wired to any
   frontend subscribe flow yet, anywhere in this app.
 
+  **Superseded by the staff-push-infra follow-up (same ticket series)**: a staff push-subscribe
+  flow now exists (`useStaffPush.ts`, host layer) — `_toastNewArrivals` checks
+  `useStaffPush().isSubscribed` and suppresses the toast when this browser has an active
+  subscription, since the OS-level push notification already represents the same arrival
+  (avoiding the exact "unnecessary duplicate alert for the same event" the ticket calls out).
+  The toast remains the fallback for every browser/staff member that hasn't enabled push (most,
+  by default — push requires an explicit opt-in).
+
   Verification found the live waiting-room queue itself
   (`AppointmentKanbanView.vue`'s "waiting" column — longest-wait-first sort, live avg-wait
   counter, 30s polling) already existed and needed no new work; this correction mechanism was

@@ -32,25 +32,29 @@ export function useAppointments() {
     }
   }
 
-  // GitHub #59: no backend-pushed real-time transport exists for staff
-  // yet (no service worker/subscribe UI wired to the existing staff
-  // PUSH channel — see notifications/CLAUDE.md B35a-dep.multichannel).
-  // This is the "smallest compatible solution" for an immediate in-app
-  // signal: a toast fired off the data this view already polls every
-  // 30s (AppointmentKanbanView.vue), the instant a poll notices a
-  // transition INTO checked_in. Deliberately scoped to `fetchAppointments`
-  // only, not a generic watch on `appointments` — `transition()`'s own
-  // optimistic + confirmed updates also reassign that ref, and the
-  // person who just clicked "mark as arrived" must not get a second,
-  // redundant toast for their own action (ticket's own "no duplicate
-  // notification" requirement). A poll never runs from `transition()`,
-  // so the actor's own check-in is naturally excluded here.
+  // GitHub #59/staff-push-infra: the toast is this view's own stopgap
+  // signal (fires off data this page already polls every 30s —
+  // AppointmentKanbanView.vue — the instant a poll notices a transition
+  // INTO checked_in), deliberately independent of whether real staff
+  // Web Push (useStaffPush.ts) is now also wired up. When this browser
+  // has an active push subscription, the OS-level notification already
+  // represents the same arrival — showing the toast too would be the
+  // exact "unnecessary duplicate alert for the same event" the ticket
+  // calls out, so the toast is suppressed in that case and the push
+  // notification (plus the bell inbox, independent of both) carries it
+  // instead. Deliberately scoped to `fetchAppointments` only, not a
+  // generic watch on `appointments` — `transition()`'s own optimistic +
+  // confirmed updates also reassign that ref, and the person who just
+  // clicked "mark as arrived" must not get a second, redundant toast
+  // for their own action. A poll never runs from `transition()`, so the
+  // actor's own check-in is naturally excluded here.
   // Diff/relevance logic lives in arrivalAlerts.ts as plain functions
   // (unit-tested there); this is just the live-composable glue.
   function _toastNewArrivals(previous: Appointment[], next: Appointment[]) {
     if (!import.meta.client) return
     const arrivals = detectNewArrivals(previous, next)
     if (arrivals.length === 0) return
+    if (useStaffPush().isSubscribed.value) return
     const { user, clinics } = useAuth()
     const { currentClinic } = useClinic()
     const membership = clinics.value.find(c => c.id === currentClinic.value?.id)

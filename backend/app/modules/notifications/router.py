@@ -1764,6 +1764,21 @@ async def get_vapid_public_key_for_staff(
     return ApiResponse(data={"public_key": public_key})
 
 
+@router.post("/push/test", response_model=ApiResponse[dict])
+async def send_staff_push_test(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[dict]:
+    """Send a one-off test push to the caller's own subscription(s)
+    (GitHub #59/staff-push-infra). No permission gate beyond clinic
+    membership — same posture as the subscribe endpoints; this never
+    targets anyone but the caller."""
+    msg = await NotificationGateway.enqueue_staff_push_test(db, ctx.clinic_id, current_user.id)
+    await db.commit()
+    return ApiResponse(data={"message_id": str(msg.id)})
+
+
 def _to_my_alert_response(msg: Any) -> MyAlertResponse:
     return MyAlertResponse(
         id=msg.id,
@@ -1815,7 +1830,9 @@ async def mark_my_alert_read(
             db, ctx.clinic_id, current_user.id, alert_id
         )
     except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found"
+        ) from exc
     await db.commit()
     return ApiResponse(data=_to_my_alert_response(msg))
 
