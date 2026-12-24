@@ -242,11 +242,7 @@ async def test_bundle_added_handler_never_crashes_on_a_missing_bundle_price(
     await _sync(db_session)
 
     rows = (
-        (
-            await db_session.execute(
-                select(BudgetItem).where(BudgetItem.budget_id == budget_id)
-            )
-        )
+        (await db_session.execute(select(BudgetItem).where(BudgetItem.budget_id == budget_id)))
         .scalars()
         .all()
     )
