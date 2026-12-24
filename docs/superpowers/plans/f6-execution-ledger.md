@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-31 complete, Task 32 next
+## Status: IN PROGRESS — Tasks 0-32 complete, Task 33 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -131,7 +131,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 29 | **COMPLETE** | `resolve`/`apply_safe_backfill`, extending Task 28's `reconciliation.py`. `resolve` validates against the real CHECK-constrained enums, idempotent via the real UNIQUE constraint (a mismatch raises new `ReconciliationConflictError`, 409). `apply_safe_backfill` never posts a `TreasuryEntry` — auto-resolves gap-scoped items as `marked_already_settled` only when `currency_mismatch_evidence` is `False`, does nothing otherwise. New `GET`/`POST /reconciliation/{plan,apply,resolve}`. 7 new tests, both plan-named required tests. Full regression: 209 passed + 5 `alembic_roundtrip` passed, zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `fd12d6b9` on `main`. |
 | 30 | **COMPLETE** | Currency-literal regression guard — new `tests/test_f6_currency_literal_regression_guard.py`, AST-scanning `treasury`/`expenses` (not a repo-wide sweep — a codebase-wide grep for hardcoded `Decimal("0.01")` found 40+ pre-existing, unrelated hits elsewhere that would need their own allowlist) for a hardcoded `"EUR"` literal or a hardcoded `Decimal("0.01")`/`Decimal(".01")`. Zero allowlist entries needed. **Verified genuinely discriminating before trusting it green**: injected both violation classes into a scratch fake module inside the running container, confirmed the real detection function catches both with correct attribution, then confirmed the real `treasury`/`expenses` trees are clean. Full guard suite: 14 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `f0d9b70b` on `main`. |
 | 31 | **COMPLETE** | Frontend begins. Product-owner decision via `AskUserQuestion` (display-only account preview, no override, no backend routing-contract change) — followed verbatim. `CollectAmountModal.vue` (shared, host `frontend/app`) gained a read-only treasury-account preview mirroring `AccountRoutingService.resolve_account`'s own 3-case contract against `GET /treasury/accounts/eligible`: 0 eligible → auto-assign copy; 1 eligible, or >1 with one `is_default` → names it; >1 with none default → a distinct "ambiguous routing" warning (this is `resolve_account`'s own `ValueError` data-integrity case, not an auto-create — found and corrected before shipping a first draft that wrongly collapsed it into the 0-eligible case). `isStaged`/`STAGED_METHODS` added; `submitText` now lets the staged copy win over a caller-supplied `submit-label` (fixes dead code from the original draft — both existing callers always pass one). **Second real backend gap found and fixed while wiring the frontend, not in the original ask**: `billing/router.py`'s `apply_payment_to_invoice` (`POST /invoices/{id}/payments`) is a *second* entry point into `payments.workflow.record_payment`'s staged-collection chokepoint and never threaded `pending_collection_id` through at all — any staged bank_transfer/direct_debit confirmed via `InvoiceCollectModal` would have unconditionally 422ed. Fixed: `InvoicePaymentApply.pending_collection_id: UUID \| None`, threaded into the `record_payment(...)` call. `usePayments()` gained `claimStagedCollection`/`cancelStagedCollection` (thin wrappers, Task 16's existing endpoints); `BudgetCollectModal.vue`/`InvoiceCollectModal.vue` both branch their submit handler on `STAGED_METHODS` to call the claim instead of recording directly — confirming the claim later is Task 32's own screen, not this task's. New `patientId` prop on `InvoiceCollectModal`/the invoice detail page (needed for the claim call, didn't exist before). i18n: `shared.collect.{stage,accountPreview,accountAutoAssigned,accountRoutingAmbiguous}`, `invoice.collect.stagedSuccess`, `payments.budgetCollect.stagedSuccess` in en/ar/fr (+ `PARTIAL_TRANSLATION_EXCEPTIONS`/`F6_TASK31_STAGED_COLLECTION_KEYS` registered for the 9 legacy host locales so `locale-parity.test.ts` stays green without translating them). Tests: `backend/tests/modules/billing/test_invoice_staged_collection_payment.py` (3 — pre-fix 422 baseline, real claim-then-confirm round trip, stray-id-for-cash rejection), `frontend/tests/components/collectAmountModalAccountPreview.test.ts` (10), `frontend/tests/payments/budgetCollectModalStaging.test.ts` (2), `frontend/tests/billing/invoiceCollectModalStaging.test.ts` (2). Full regression: backend `tests/modules/billing tests/modules/payments` 235 passed; frontend full `vitest run` 834 passed (102 files), 0 failed; `npm run lint` 0 errors; `npx vue-tsc --noEmit` clean. **Live-browser verified against the real running app** (Chromium via Playwright, real login, real invoice `FAC-2026-0007`): cash shows "Collect €410.00"; switching to Transfer shows "Account will be assigned automatically" (0 eligible accounts in this clinic/currency, matching `resolve_account`'s own real behavior) and the submit button becomes "Stage transfer €410.00"; submitting fires a real `POST /staged-collections` (201), creates a genuine `pending` `StagedCollection` row with the correct method/amount/allocations, shows the staged toast, closes the modal — the test row was cancelled afterward via the real cancel endpoint to leave the demo DB clean. One incidental, unrelated finding recorded, not chased: a `Hydration completed but contains mismatches` console warning on the dashboard page load (before any Task 31 code runs) — pre-existing, not caused by this task. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit pending on `main`. |
-| 32–51 | not started | Task 32 (staged-collection list/confirm screen) will also need a new `GET /staged-collections` list endpoint — confirmed via direct grep of `payments/router.py` that none exists yet. |
+| 32 | **COMPLETE** | New `GET /staged-collections` (`staged_collection.list_staged_collections`, clinic-scoped, paginated, filterable by `status`/`method`/`patient_id`) — registered before `GET /{payment_id}` per the documented routing gotcha. `StagedCollectionResponse.from_model(row, include_patient=...)` replaces the two existing claim/cancel endpoints' bare `model_validate` calls — they never eager-load `.patient`, so touching it unconditionally would crash with `MissingGreenlet`. Frontend: `/payments/staged-collections` list page (linked from `/payments`), `ConfirmStagedCollectionModal.vue` (patient/method/amount/currency read-only, destination/date/reference/notes editable, confirms via the exact same `usePayments().create(..., pending_collection_id)` chokepoint any other confirmation uses), cancel wired to the existing cancel endpoint with a `useConfirm()` dialog. 3 new backend tests + 4 new frontend tests. Full regression: payments 95 passed; frontend `vitest run` 843 passed (103 files), 0 failed; lint/typecheck clean. **Live-browser verified**: claimed two fresh bank_transfer collections via the real API, confirmed both through the actual UI end to end, re-read via the new list endpoint afterward and confirmed both flipped to `status=confirmed` with a real `confirmed_payment_id` each. One of this task's own files (`staged_collection.py`) landed in a concurrent session's unrelated commit (`e28e3866`, a `populate_existing=True` fix touching the same file) — verified byte-identical against this session's own working tree before proceeding, nothing lost or duplicated. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `e83181c7` on `main`. |
+| 33–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -148,28 +149,28 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-**Task 31: COMPLETE** (commit pending on `main` — see its own row in the table above for the
-full evidence block, including the live-browser verification). In short: the shared
-`CollectAmountModal`'s display-only treasury-account preview, the staged-vs-direct submit
-branching in both `BudgetCollectModal`/`InvoiceCollectModal`, and a second real backend gap
-found and fixed along the way (`billing/router.py`'s invoice-payment orchestrator never threaded
-`pending_collection_id` through to `record_payment` at all).
+**Task 32: COMPLETE** (commit `e83181c7` on `main` — see its own row in the table above for the
+full evidence block, including the live-browser verification). In short: the new
+`GET /staged-collections` list endpoint, the `/payments/staged-collections` screen, and
+`ConfirmStagedCollectionModal.vue` — the staging lifecycle Task 16 (backend)/Task 31 (claim UI)
+started is now closed end-to-end through the UI.
 
-Proceed to Task 32: the staged-collection list/confirm screen. This needs a new backend
-`GET /staged-collections` endpoint first (confirmed via direct grep of `payments/router.py` that
-none exists — only `POST /staged-collections` (claim) and `POST .../cancel` do) — clinic-scoped,
-likely filterable by `status`/`patient_id`/`method`, paginated like every other list endpoint in
-this codebase (`PaginatedApiResponse`). The confirm action itself is already fully built
-end-to-end (Task 16's `record_payment(pending_collection_id=...)`, reachable today via the raw
-`POST /payments` / `POST /invoices/{id}/payments` endpoints) — Task 32's job is the UI surface
-(a list of `pending` staged collections per patient or clinic-wide, a "confirm" action that opens
-the same amount/date/reference form and calls through to one of those two existing endpoints with
-`pending_collection_id` set, and a "cancel" action wired to the existing cancel endpoint) plus
-whatever new list endpoint that UI needs to populate itself. Decide list scope (clinic-wide
-staff-facing screen vs. a per-patient panel) by reading how `PendingCharge`/other per-patient
-lists in this module are currently surfaced (`usePayments.ts`'s existing `fetchPendingCharges`
-pattern) before choosing a shape — don't duplicate an existing list mechanism if one already
-fits.
+**Also done, same session, at the product owner's own direct instruction (not an F6 task) — the
+`docs/user-manual/` locale migration from en/es to en/fr/ar.** Commit `d8c90fce` on `main`. Touches
+real infrastructure (portal theme/RTL/nginx fallback/help-drawer, `useHelp.ts`, `check_docs_
+coverage.py`'s baseline-aware gate), not just policy text — see that commit's own evidence block
+for the full list. Mentioned here only because it landed in the same window and is relevant
+context for any future doc-touching F6 task (every *new* screen's docs must now ship en/fr/ar,
+not en/es — see CLAUDE.md's own checklist table and `documentation-portal.md` §8).
+
+Proceed to Task 33: treasury settlement UI — explicit selection, a reversal form requiring
+`reversal_type` + conditional `fee_was_incurred`/`fee_waived_amount` fields (the UI must not let
+staff skip stating the type — read `SettlementService.reverse_settlement`'s own signature, Task
+18, before designing the form so the required/conditional fields match exactly), cross-currency
+transfer (Task 27's `fx_rate` support needs a UI), and set-default (Task 11's `PATCH /accounts/
+{id}/set-default`). All the backend endpoints already exist (Tasks 15/18/19/27/11) — this is a
+pure frontend task, same shape as Tasks 31/32. Per the now-updated policy above, any new screen
+doc this task adds goes in `docs/user-manual/{en,fr,ar}/treasury/screens/`, not `{en,es}`.
 
 **Before touching anything else in this shared sandbox**: run `git branch --show-current` and
 confirm it says `main` — this has now happened **twice** (Task 20's commit landing on
