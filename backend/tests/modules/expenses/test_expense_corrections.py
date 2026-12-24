@@ -8,6 +8,8 @@ covered in ``test_expenses.py`` — same split ``treasury``'s own
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -15,7 +17,8 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.auth.models import Clinic
 from app.core.events import event_bus
@@ -335,3 +338,164 @@ async def test_correction_endpoint_requires_a_reason_at_the_schema_layer(
         headers=auth_headers,
     )
     assert response.status_code == 422
+
+
+# --- F6 Task 38 (QA-03): database integrity, real two-connection concurrency ---
+
+_HOLD_SECONDS = 1.0
+_HEAD_START_SECONDS = 0.3
+
+
+async def _correct_on_its_own_connection(
+    engine,
+    *,
+    clinic_id,
+    expense_id,
+    changes: dict,
+    reason: str,
+    idempotency_key: str,
+    delay_before_start: float,
+    label: str,
+    results: dict[str, dict],
+) -> None:
+    if delay_before_start:
+        await asyncio.sleep(delay_before_start)
+    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with maker() as db:
+        started_at = time.monotonic()
+        expense = await ExpenseService.correct_expense(
+            db, clinic_id, expense_id, changes, None, reason, idempotency_key
+        )
+        resolved_at = time.monotonic()
+        results[label] = {
+            "amount": expense.amount,
+            "started_at": started_at,
+            "resolved_at": resolved_at,
+        }
+
+
+@pytest.mark.asyncio
+async def test_concurrent_corrections_on_the_same_expense_serialize_correctly(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Two genuinely concurrent corrections, each on its own connection
+    and transaction, targeting the *same* expense.
+
+    ``correct_expense`` checks its ``idempotency_key`` (a plain SELECT,
+    no lock) *before* taking ``_lock_expense``'s ``FOR UPDATE`` — using
+    two distinct keys here deliberately, so that pre-check can never
+    short-circuit either call; the real serialization point under test
+    is the row lock itself.
+
+    **Found while writing this test, not assumed**: unlike
+    ``SettlementService.confirm_settlement``/``reverse_settlement``
+    (which leave the commit to their caller), ``correct_expense``
+    **commits internally** (``service.py``'s own final ``await
+    db.commit()``) — so there is no way to hold its row lock open from
+    *outside* the call by sleeping after it returns; by the time it
+    returns, the lock is already released. The hold has to happen
+    *inside* the call instead, at a point already reached while the
+    lock is still held and before that internal commit: the
+    ``EXPENSE_CORRECTED`` publish, called from inside
+    ``begin_nested()``. Confirmed via a real ``echo=True`` trace before
+    settling on this fix — the first draft of this test (holding via
+    an external ``asyncio.sleep`` after the call returned) showed
+    ``COMMIT`` in the SQL log *before* the call even returned, and
+    consequently B never blocked on A's lock at all.
+
+    Worked example: the expense starts at 1200.00. Correction A changes
+    it to 1300.00; its own ``EXPENSE_CORRECTED`` publish is patched to
+    sleep for ``_HOLD_SECONDS`` before delegating to the real publish,
+    holding its row lock open throughout. Correction B, given a head
+    start before A even starts the critical section, changes it to
+    1400.00. B must genuinely block until A's hold ends and commits;
+    B's own ``previous_amount`` snapshot must then reflect A's new
+    value (1300.00), never the stale original (1200.00).
+    """
+    from tests.conftest import TEST_DATABASE_URL
+
+    expense = await _create(db_session, test_clinic)
+    await db_session.commit()
+    expense_id, clinic_id = expense.id, test_clinic.id
+
+    real_publish = event_bus.publish
+
+    async def _holding_publish(event_type, data, **kwargs):
+        if data.get("reason") == "correction A":
+            await asyncio.sleep(_HOLD_SECONDS)
+        return await real_publish(event_type, data, **kwargs)
+
+    monkeypatch.setattr(event_bus, "publish", _holding_publish)
+
+    engine_a = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    engine_b = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    results: dict[str, dict] = {}
+    try:
+        await asyncio.gather(
+            _correct_on_its_own_connection(
+                engine_a,
+                clinic_id=clinic_id,
+                expense_id=expense_id,
+                changes={"amount": Decimal("1300.00")},
+                reason="correction A",
+                idempotency_key=f"qa03-correct-a-{uuid4()}",
+                delay_before_start=0.0,
+                label="a",
+                results=results,
+            ),
+            _correct_on_its_own_connection(
+                engine_b,
+                clinic_id=clinic_id,
+                expense_id=expense_id,
+                changes={"amount": Decimal("1400.00")},
+                reason="correction B",
+                idempotency_key=f"qa03-correct-b-{uuid4()}",
+                delay_before_start=_HEAD_START_SECONDS,
+                label="b",
+                results=results,
+            ),
+        )
+    finally:
+        await engine_a.dispose()
+        await engine_b.dispose()
+
+    assert set(results) == {"a", "b"}
+    # A holds its own row lock open for _HOLD_SECONDS (the patched publish's
+    # sleep) before its call even returns — so A's own "resolved_at" already
+    # reflects the full hold, and is not useful as B's comparison point. The
+    # real evidence B genuinely blocked (rather than resolving independently
+    # in well under 0.1s, as the first, buggy draft of this test showed via
+    # a real echo=True trace) is B's *own* elapsed time: it must be close to
+    # the remaining hold after its head start (_HOLD_SECONDS -
+    # _HEAD_START_SECONDS ≈ 0.7s), not near-instant.
+    b_elapsed = results["b"]["resolved_at"] - results["b"]["started_at"]
+    assert b_elapsed >= (_HOLD_SECONDS - _HEAD_START_SECONDS) * 0.5, (
+        f"B must have blocked on A's row lock, not resolved independently: {results}"
+    )
+
+    # db_session still has the original expense object in its identity
+    # map from _create() above — without this, the SELECT below would
+    # silently return that same cached, stale object instead of the
+    # real persisted row (root CLAUDE.md's own "stored value re-read
+    # after expire_all()" convention).
+    db_session.expire_all()
+    final = (await db_session.execute(select(Expense).where(Expense.id == expense_id))).scalar_one()
+    assert final.amount == Decimal("1400.00")
+
+    corrections = (
+        (
+            await db_session.execute(
+                select(ExpenseCorrection)
+                .where(ExpenseCorrection.expense_id == expense_id)
+                .order_by(ExpenseCorrection.corrected_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(corrections) == 2
+    by_reason = {c.reason: c for c in corrections}
+    assert by_reason["correction A"].previous_amount == Decimal("1200.00")
+    # B resolved after A committed — its own snapshot must reflect A's
+    # new value, never the stale original.
+    assert by_reason["correction B"].previous_amount == Decimal("1300.00")

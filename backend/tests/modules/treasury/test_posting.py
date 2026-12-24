@@ -19,6 +19,7 @@ correctly describes a payment inflow. Migration ``tre_0010`` adds
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -453,3 +454,74 @@ async def test_correcting_an_unpaid_expense_posts_nothing(
 
     count = (await db_session.execute(select(func.count()).select_from(TreasuryEntry))).scalar_one()
     assert count == 0
+
+
+# --- F6 Task 38 (QA-03): two workers genuinely receiving the same event delivery ---
+
+
+@pytest.mark.asyncio
+async def test_two_workers_posting_the_same_payment_concurrently_post_exactly_once(
+    test_clinic: Clinic,
+):
+    """The existing ``test_duplicate_delivery_posts_once_via_the_real_
+    unique_constraint_inside_begin_nested`` (above) deliberately calls
+    ``post_payment_recorded`` twice, sequentially, on *one* session —
+    its own docstring explains why that still exercises the real
+    ``IntegrityError`` branch (Postgres's unique index fires at
+    flush/statement time, not only at commit). This test instead
+    proves the scenario QA-03 names literally: two independent workers
+    (each its own connection, each its own transaction) receiving a
+    genuinely duplicated delivery of the *same* ``payment.recorded``
+    event, running concurrently, neither one ever waiting its turn.
+
+    Mechanically different from the sequential case: Postgres makes
+    the second INSERT with a colliding unique key *block* until the
+    first transaction resolves, rather than raising immediately — only
+    once the first commits does the second see the conflict and raise.
+    ``post_payment_recorded``'s own ``except IntegrityError`` handler
+    must correctly recover in that genuinely-concurrent shape too, not
+    merely in the already-proven same-session one.
+    """
+    from app.database import async_session_maker
+
+    # Pre-create the destination account on its own connection so this
+    # test exercises only the payment-posting race, not also racing
+    # resolve_account's own just-in-time default-account creation
+    # (already covered by test_routing.py's own concurrency test).
+    async with async_session_maker() as db:
+        await TreasuryService.create_account(
+            db, test_clinic.id, {"name": "QA-03 cash", "kind": "cash", "currency": "USD"}
+        )
+        await db.commit()
+
+    payment_id = uuid4()
+    payload = _payload(test_clinic.id, payment_id=payment_id, method="cash", amount="88.000")
+    idempotency_key = f"payment:{payment_id}"
+
+    async def _post_on_its_own_connection(label: str, results: dict) -> None:
+        async with async_session_maker() as db:
+            try:
+                entry = await post_payment_recorded(db, payload)
+            except Exception as exc:  # noqa: BLE001 — recorded, asserted on below
+                results[label] = {"outcome": "error", "error": repr(exc)}
+                await db.rollback()
+                return
+            await db.commit()
+            results[label] = {"outcome": "committed", "entry_id": entry.id}
+
+    results: dict[str, dict] = {}
+    await asyncio.gather(
+        _post_on_its_own_connection("worker_1", results),
+        _post_on_its_own_connection("worker_2", results),
+    )
+
+    assert set(results) == {"worker_1", "worker_2"}
+    assert results["worker_1"]["outcome"] == "committed", results
+    assert results["worker_2"]["outcome"] == "committed", results
+    # Both workers must resolve to the *same* entry — one genuinely
+    # inserted it, the other recovered it via the IntegrityError path.
+    assert results["worker_1"]["entry_id"] == results["worker_2"]["entry_id"]
+
+    async with async_session_maker() as verify_db:
+        count = await _count_entries(verify_db, idempotency_key)
+    assert count == 1

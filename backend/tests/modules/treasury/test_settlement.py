@@ -1881,3 +1881,182 @@ async def test_reversal_publishes_treasury_fee_adjusted_or_reversed_with_a_paylo
         "currency": "USD",
         "settled_at": partial_result.settlement.reversed_at.isoformat(),
     }
+
+
+# --- F6 Task 38 (QA-03): database integrity and transactional failure injection ---
+
+
+@pytest.mark.asyncio
+async def test_confirm_settlement_failure_after_legs_are_written_rolls_back_everything(
+    test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """A forced failure inside ``confirm_settlement``'s own
+    ``begin_nested()`` block, triggered right after ``db.flush()`` has
+    already sent the three legs' INSERT statements to Postgres within
+    the open SAVEPOINT — not before them. Confirmed by reading the
+    source first, not assumed: ``clearing_net``/``clearing_fee``/
+    ``bank_net`` are all ``db.add_all()``-ed together and flushed by one
+    shared ``await db.flush()`` call (settlement.py:586-590), so there is
+    no code-level seam *between* the clearing and bank legs for a forced
+    exception to land on — Postgres flushes that one call's INSERTs
+    atomically. The equivalent, and strictly stronger, guarantee this
+    test actually proves instead: a failure occurring *after* all three
+    legs are already visible within the open transaction, but before the
+    operation as a whole completes, must still roll back every one of
+    them, plus the settlement row and every ``FundConsumption`` — none
+    partially survive. ``event_bus.publish`` (the statement immediately
+    following the flush, still inside the same ``begin_nested()`` block)
+    is the forced failure point.
+
+    Verified via a second, independent connection (``async_session_
+    maker``, not the shared ``db_session`` fixture) — not merely absent
+    from one session's identity map.
+    """
+    from app.database import async_session_maker
+
+    async def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("simulated post-flush failure inside confirm_settlement")
+
+    monkeypatch.setattr("app.modules.treasury.settlement.event_bus.publish", _boom)
+
+    async with async_session_maker() as db:
+        user = await _make_user(db)
+        payment_id = uuid4()
+        pending = await post_payment_recorded(
+            db, _payment_payload(test_clinic.id, payment_id=payment_id, amount="100.000")
+        )
+        bank = await _bank_account(db, test_clinic, "QA-03 confirm bank")
+        await db.commit()
+        # Captured before the rollback below — an expired attribute
+        # accessed via bare (non-awaited) attribute syntax raises
+        # MissingGreenlet, not a silent stale read (same gotcha Task 37
+        # hit in test_treasury.py).
+        pending_id, bank_id = pending.id, bank.id
+
+        with pytest.raises(RuntimeError, match="simulated post-flush failure"):
+            await SettlementService.confirm_settlement(
+                db,
+                test_clinic.id,
+                idempotency_key=f"qa03-confirm-{uuid4()}",
+                card_clearing_account_id=pending.account_id,
+                bank_account_id=bank.id,
+                selections=[(pending.id, Decimal("100.000"))],
+                fee_amount=Decimal("5.000"),
+                confirmed_by=user.id,
+            )
+        await db.rollback()
+
+    async with async_session_maker() as verify_db:
+        settlement_count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(CardSettlement)
+                .where(CardSettlement.bank_account_id == bank_id)
+            )
+        ).scalar_one()
+        legs_count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(TreasuryEntry)
+                .where(
+                    TreasuryEntry.clinic_id == test_clinic.id,
+                    TreasuryEntry.kind.in_(["settlement_out", "settlement_in"]),
+                )
+            )
+        ).scalar_one()
+        consumption_count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(FundConsumption)
+                .where(FundConsumption.source_entry_id == pending_id)
+            )
+        ).scalar_one()
+        assert settlement_count == 0
+        # Zero settlement_out/settlement_in legs posted anywhere for this
+        # clinic — the original pending entry itself (payment_in) is
+        # untouched and deliberately not part of this count.
+        assert legs_count == 0
+        assert consumption_count == 0
+
+
+@pytest.mark.asyncio
+async def test_reverse_settlement_failure_after_rows_are_written_rolls_back_everything(
+    test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Same shape as the ``confirm_settlement`` test above, for
+    ``reverse_settlement``. Read the source first: the new
+    ``FundConsumption``, ``reversal_out``, and ``reversal_in`` rows are
+    all ``db.add()``-ed together and flushed by one shared ``await
+    db.flush()`` call (settlement.py:901-904) — no code-level seam
+    between "the FundConsumption insert" and "the TreasuryEntry insert"
+    either, for the identical reason. This proves the strictly stronger
+    atomicity guarantee: a failure immediately after that shared flush
+    (``event_bus.publish``, reached only when ``fee_to_reverse > 0`` —
+    this reversal uses ``reversal_type="correction"``,
+    ``fee_was_incurred=False``, which always reverses the full fee) rolls
+    back the ``FundConsumption``, both new ``TreasuryEntry`` rows, and
+    the settlement's own dirtied attributes (status/reversed_amount/...)
+    together — the settlement row must still read exactly as it did
+    before this call was ever attempted.
+    """
+    from app.database import async_session_maker
+
+    async with async_session_maker() as db:
+        user = await _make_user(db)
+        settlement, _pending, _bank_net, _payment_id = await _confirmed_settlement(
+            db, test_clinic, user, gross="200.000", fee="5.000", bank_name="QA-03 reverse bank"
+        )
+        settlement_id = settlement.id
+        pre_status = settlement.status
+        pre_reversed_amount = settlement.reversed_amount
+        pre_fee_reversed = settlement.fee_reversed_amount
+
+    async def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("simulated post-flush failure inside reverse_settlement")
+
+    monkeypatch.setattr("app.modules.treasury.settlement.event_bus.publish", _boom)
+
+    async with async_session_maker() as db:
+        user2 = await _make_user(db)
+        with pytest.raises(RuntimeError, match="simulated post-flush failure"):
+            await SettlementService.reverse_settlement(
+                db,
+                test_clinic.id,
+                settlement_id,
+                reversal_idempotency_key=f"qa03-reverse-{uuid4()}",
+                reversal_type="correction",
+                reason="forced-failure rollback proof",
+                reversed_by=user2.id,
+                fee_was_incurred=False,
+            )
+        await db.rollback()
+
+    async with async_session_maker() as verify_db:
+        fresh = (
+            await verify_db.execute(
+                select(CardSettlement).where(CardSettlement.id == settlement_id)
+            )
+        ).scalar_one()
+        assert fresh.status == pre_status
+        assert fresh.reversed_amount == pre_reversed_amount
+        assert fresh.fee_reversed_amount == pre_fee_reversed
+        assert fresh.reversal_type is None
+        assert fresh.reversed_at is None
+
+        consumption_count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(FundConsumption)
+                .where(FundConsumption.consumer_type == "settlement_reversal")
+            )
+        ).scalar_one()
+        assert consumption_count == 0
+
+        reversal_leg_count = (
+            await verify_db.execute(
+                select(func.count())
+                .select_from(TreasuryEntry)
+                .where(TreasuryEntry.kind.in_(["reversal_out", "reversal_in"]))
+            )
+        ).scalar_one()
+        assert reversal_leg_count == 0
