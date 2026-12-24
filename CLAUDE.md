@@ -1705,3 +1705,80 @@ above:
 - TypeScript: strict mode, ESLint.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`).
 - No over-engineering. No tech debt. Refactor when it pays off, not preemptively.
+
+---
+
+## Strict type safety (mandatory, 2026-12-24 — Pyright remediation program)
+
+Established after a draft fix for the `ToolHandler` contravariance finding (QA governance
+program, Pyright investigation) widened a parameter type from `BaseModel` to `Any` to silence
+Pyright rather than fixing the underlying generic-typing gap. Reverted before merge; this section
+exists so the same shortcut is never taken again, by a human or an agent.
+
+**Prohibited, no exceptions without the process below:**
+- Introducing a new explicit `Any` annotation (including importing/aliasing one, or widening an
+  existing concrete type to `Any`) to resolve a static-analysis error.
+- Propagating an existing `Any` into a new or modified interface.
+- Using `object`, an untyped interface, or an unconstrained generic as an `Any`-equivalent
+  bypass.
+- Adding `cast()`, `# type: ignore`, `# pyright: ignore`, or an equivalent suppression without it
+  being individually justified and recorded (same exception-card discipline as
+  `check_pip_audit_exceptions.py`/`check_semgrep_exceptions.py` — a dated card, not a blanket
+  comment).
+- Disabling, weakening, or narrowing a Pyright/Ruff rule's scope to make a check pass.
+- Reducing validation or analysis coverage to make a diagnostic disappear.
+
+**Required instead:**
+- Fix the real type contract. For a registry/plugin pattern storing heterogeneous callables (the
+  `ToolHandler` case), reach for `Generic`/`TypeVar`/`Protocol`/`TypedDict`/discriminated unions
+  before reaching for `Any` — e.g. making the container type itself generic
+  (`Tool[ParamsT: BaseModel]`) lets every *construction* site (a module's own `tools.py`, where
+  the concrete params type is known) be checked precisely; only a genuine heterogeneous-storage
+  boundary (the registry holding many different concrete `Tool[X]` instances at once) is a
+  candidate for the exception process below — never assume the construction sites need `Any` too.
+  Required reading before touching this: `app/core/agents/tools/tool.py`,
+  `app/core/agents/tools/registry.py`.
+- Validate dynamically-typed/external input (request bodies, registry lookups, agent tool
+  arguments) at the boundary before it becomes a strongly-typed object — this repo's tool
+  registry already does this correctly (`tool.parameters.model_validate(arguments)` before
+  calling `tool.handler`); match that shape rather than loosening the handler's own signature.
+  Agent tool parameters specifically: **type natively** (`UUID`, `date`, `Literal`), per the
+  existing "New agent-exposed capability" rule in the checklist table above — never `str` with the
+  real shape only in the description.
+  
+- Preserve type relationships across module boundaries rather than erasing them at the first
+  inconvenient call site.
+- Every fix that touches typing must include a negative test proving the old, incompatible
+  pattern is now rejected (by Pyright, by the new convention test, or both) — not just a positive
+  test that the new code works.
+
+**Exception policy:** if a third-party dependency's own stubs, or a genuinely unavoidable dynamic
+boundary (Python has no existential types — a registry holding many distinct concrete generic
+instantiations at once is the recurring real example), makes strict compliance technically
+impossible, **stop and present the evidence for explicit approval** before adding the exception.
+No agent may self-authorize one. Record an approved exception the same way a dependency
+vulnerability exception is recorded: a dated card (an ADR, or a named entry in the enforcement
+script below) with the reachability/necessity analysis, never a bare inline comment.
+
+**Mechanical enforcement — designed, not yet implemented (corrected 2026-12-24, CI repair /
+worktree recovery pass).** This section originally described `check_type_safety_regressions.py`,
+its CI wiring, and its test file as already existing. **None of the three exist anywhere in this
+repo** — confirmed by direct search before this correction. Recovering a paused worktree is not
+license to merge a false "already built" claim; this is the honest status instead:
+- **Planned, not built**: `backend/scripts/qa/check_type_safety_regressions.py`, reusing the same
+  trusted-base-ref diffing mechanism as `scripts/qa/check_script_policy.py` (never the
+  candidate's own diff, so a PR can't self-approve). Would fail the build on any **newly
+  introduced** line in the diff containing an explicit `Any` type annotation, `cast(Any`,
+  `# type: ignore`, or `# pyright: ignore` not listed in that script's own dated exception map —
+  forward-only, not a retroactive flag on pre-existing occurrences (the "count-only baseline"
+  this program explicitly rejected for the Pyright diagnostic count, applied to the wrong
+  problem here too).
+- **Planned, not built**: wired as a required CI step (`static-analysis.yml`) — blocking from day
+  one, since a forward-only gate has no pre-existing backlog to ratchet against.
+- **Planned, not built**: `backend/tests/test_check_type_safety_regressions.py` proving both
+  directions — a compliant diff passes, and a diff reintroducing this session's
+  `ToolHandler`-style shortcut (`BaseModel` → `Any`) fails.
+- **Until this is built**, the only enforcement is the human/agent review discipline in the
+  "Prohibited"/"Required instead" lists above — real, but not mechanical. Tracked as its own
+  scoped follow-up (same shape as the Semgrep/Schemathesis report-only-to-blocking conversions
+  already done in this program).
