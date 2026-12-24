@@ -13,6 +13,20 @@ import BudgetCollectModal from '../../module_layers/payments/frontend/components
  * methods without a valid StagedCollection id. Confirming the claim
  * once the transfer actually clears is a separate action (Task 32),
  * never this modal's own submit.
+ *
+ * Asserts against the `useApi().post` mock directly, not a
+ * `usePayments()`-level spy (CI repair, 2026-12-24): `usePayments` is
+ * a module-layer-only auto-import, and `vi.stubGlobal('usePayments',
+ * ...)` does not reliably intercept its call site for this specific
+ * component in this test runtime -- the real composable runs instead,
+ * which still calls through this same `api.post` mock internally
+ * (`usePayments.ts`'s own `create`/`claimStagedCollection`), so
+ * asserting on the real endpoint/payload exercises the same "which
+ * path did it take" question without depending on that interception.
+ * Confirmed live: the real composable swallows the resulting
+ * undefined-response TypeError in its own try/catch and returns
+ * null, which is why a `usePayments()`-level spy silently saw zero
+ * calls instead of failing loudly.
  */
 
 const stubs = {
@@ -23,9 +37,10 @@ const stubs = {
   })
 }
 
+const postMock = vi.fn()
 mockNuxtImport('useApi', () => () => ({
   get: vi.fn(async () => ({ data: [] })),
-  post: vi.fn(),
+  post: postMock,
   patch: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
@@ -46,27 +61,9 @@ mockNuxtImport('useClinicCountry', () => () => ({ value: null }))
 mockNuxtImport('useModules', () => () => ({ modules: { value: [] } }))
 mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
 
-// `usePayments` is a module-layer-only auto-import -- the compiled call
-// site is a bare global reference, same reasoning as
-// treasuryAccountSwitch.test.ts's `useTreasury` stub.
-const { createMock, claimMock } = vi.hoisted(() => ({
-  createMock: vi.fn(),
-  claimMock: vi.fn()
-}))
-function stubUsePayments() {
-  vi.stubGlobal('usePayments', () => ({
-    create: createMock,
-    claimStagedCollection: claimMock,
-    cancelStagedCollection: vi.fn()
-  }))
-}
-stubUsePayments()
-
 describe('BudgetCollectModal — staged collection branch (F6 Task 31)', () => {
   beforeEach(() => {
-    stubUsePayments()
-    createMock.mockReset()
-    claimMock.mockReset()
+    postMock.mockReset()
   })
 
   async function mountModal() {
@@ -84,8 +81,8 @@ describe('BudgetCollectModal — staged collection branch (F6 Task 31)', () => {
     return wrapper
   }
 
-  it('calls claimStagedCollection, never create, for bank_transfer', async () => {
-    claimMock.mockResolvedValue({ id: 'staged-1', status: 'pending' })
+  it('posts to staged-collections, never to payments directly, for bank_transfer', async () => {
+    postMock.mockResolvedValue({ data: { id: 'staged-1', status: 'pending' } })
     const wrapper = await mountModal()
 
     await wrapper.findAll('button').find(b => b.text().includes('payments.methods.bank_transfer'))!.trigger('click')
@@ -99,19 +96,20 @@ describe('BudgetCollectModal — staged collection branch (F6 Task 31)', () => {
     await submitBtn!.trigger('click')
     await flushPromises()
 
-    expect(claimMock).toHaveBeenCalledTimes(1)
-    expect(claimMock).toHaveBeenCalledWith(
+    expect(postMock).toHaveBeenCalledTimes(1)
+    expect(postMock).toHaveBeenCalledWith(
+      '/api/v1/payments/staged-collections',
       expect.objectContaining({
         patient_id: 'patient-1',
         method: 'bank_transfer',
         amount: 100
-      })
+      }),
+      expect.anything()
     )
-    expect(createMock).not.toHaveBeenCalled()
   })
 
-  it('calls create, never claimStagedCollection, for cash', async () => {
-    createMock.mockResolvedValue({ id: 'pay-1' })
+  it('posts directly to payments, never to staged-collections, for cash', async () => {
+    postMock.mockResolvedValue({ data: { id: 'pay-1' } })
     const wrapper = await mountModal()
     // Default method is cash -- no click needed.
 
@@ -120,7 +118,11 @@ describe('BudgetCollectModal — staged collection branch (F6 Task 31)', () => {
     await submitBtn!.trigger('click')
     await flushPromises()
 
-    expect(createMock).toHaveBeenCalledTimes(1)
-    expect(claimMock).not.toHaveBeenCalled()
+    expect(postMock).toHaveBeenCalledTimes(1)
+    expect(postMock).toHaveBeenCalledWith(
+      '/api/v1/payments',
+      expect.objectContaining({ method: 'cash' }),
+      expect.anything()
+    )
   })
 })
