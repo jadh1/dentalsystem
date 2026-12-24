@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 33): treasury settlement UI — the four pieces
+  named in the task brief, all backed by already-existing endpoints (Tasks 11/15/18/19/27).
+  Set-default (accounts list, `PATCH /accounts/{id}/set-default`); cross-currency transfer (an
+  Exchange rate field appears/is required only when the two selected accounts' currencies
+  genuinely differ, mirroring the backend's own 422); settlement confirmation (new
+  `ConfirmSettlementModal.vue` — explicit selection of pending card_clearing entries, never an
+  implicit "settle everything"); settlement reversal (new `ReverseSettlementModal.vue` —
+  `reversal_type` has no default anywhere in the form, matching `SettlementReverseRequest`'s own
+  no-default; choosing "correction" additionally requires an explicit yes/no answer to whether the
+  fee was incurred before submit unlocks). `EntryResponse` now serializes `TreasuryEntry.status`
+  (existed since `tre_0006`, never serialized until this task — a real prerequisite gap, fixed and
+  tested separately first). Also closed a separate pre-existing i18n gap in the same pass:
+  `treasury.kind.{payment_in,payment_out,settlement_out,settlement_in,reversal_out,reversal_in,
+  expense_out,expense_in}` had never been given a label since Tasks 12/15/18/23 shipped those
+  entry kinds — the statement table would have rendered the raw i18n key for any such entry.
+  See `docs/superpowers/plans/f6-execution-ledger.md`'s own Task 33 row for the full evidence
+  block, including two bugs found and fixed before anything was committed and a pre-existing,
+  unrelated test failure confirmed (via a clean `git stash` against pristine `main`) and
+  documented rather than silently absorbed into this task's own scope.
+
 - test(financial architecture program, F6, Task 30): new
   `tests/test_f6_currency_literal_regression_guard.py` — AST-scans `treasury`/`expenses` for a
   hardcoded `"EUR"` literal (root CLAUDE.md's "Default currency is USD, never EUR," caught three
