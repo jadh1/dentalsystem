@@ -40,6 +40,21 @@ jobs:
     # throughput — a cost worth avoiding on every PR once it's cached once.
     # Informational only, same posture as semgrep/coverage above — this is
     # a new scan category with no existing baseline to gate on yet.
+    #
+    # Fixed 2026-12-24 (QA/CI governance mandate): the frontend build below
+    # used to be `docker build ./frontend`, which — with no `-f`/`file:`
+    # given — defaults to `frontend/Dockerfile` (the **dev** image: a full
+    # `npm ci` node_modules tree, hot-reload tooling, every devDependency).
+    # `release.yml`'s own matrix (the thing that actually ships) builds
+    # `frontend/Dockerfile.prod` from the **repo root** context instead — a
+    # multi-stage build whose final stage copies in only the built `.output`
+    # bundle, no node_modules, no npm metadata at all, running as the
+    # non-root `node` user. This job was never scanning what gets released;
+    # every npm-package-level finding it ever reported (tar, cross-spawn,
+    # brace-expansion, nuxt, vue-i18n, tinypool, simple-git, …) was scanning
+    # dev-only tooling that never reaches the shipped artifact. Switched to
+    # build the exact same target release.yml does, so this job's findings
+    # finally reflect the real attack surface.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -47,8 +62,8 @@ jobs:
       - name: Build backend image
         run: docker build -t dentalpin-backend:ci ./backend
 
-      - name: Build frontend image
-        run: docker build -t dentalpin-frontend:ci ./frontend
+      - name: Build frontend image (the real production target, not the dev image)
+        run: docker build -f frontend/Dockerfile.prod -t dentalpin-frontend:ci .
 
       - name: Scan backend image
         uses: aquasecurity/trivy-action@v0.36.0
