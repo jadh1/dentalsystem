@@ -175,17 +175,41 @@ reproducing them with this session's changes fully `git stash`-ed away. Lint cle
 once during this cluster's work (confirmed via `docker-compose ps` showing `unhealthy` + a `curl`
 500 before restarting, same standing remedy as cluster 1).
 
-**Remaining for Task 43**: staged collections (`bank_transfer` and `direct_debit` claim, confirm,
-cancel — the task brief's own explicitly-named pair; no dedicated "New payment" entry point for
-these two methods exists — they're claimed via `CollectAmountModal`/`BudgetCollectModal`/
-`InvoiceCollectModal` from a budget's or invoice's own "Collect" action, so the fixture setup
-needs an existing accepted budget or issued/partial invoice — the demo seed already has several,
-e.g. budget `aa00bc99-9c0b-4ef8-bb6d-6bb9bd380b02` (accepted) and invoice
-`fb00bc99-9c0b-4ef8-bb6d-6bb9bd380f03` (issued) — no need to build one from scratch), expenses
-(create/list/filter, mark-paid/unpaid, correct, receipts upload/download, system-generated
-read-only) — each needs the same desktop+mobile+RTL treatment. The task brief's own wording also
-calls for running against "both the dev-server and the separate production-build CI flow" — not
-yet started/addressed for any cluster. |
+**Cluster 3 of ~4 done**: `frontend/tests/e2e/f6-payments-staged-collections.spec.ts`
+(bank_transfer/direct_debit staged-collection lifecycle — Tasks 16, 31, 32) — 4 tests: claim a
+`bank_transfer` collection from a budget's own "Collect" action and confirm it, claim a
+`direct_debit` collection and cancel it (the task brief's own explicitly-named required pair),
+mobile viewport, Arabic/RTL. No dedicated "New payment" entry point exists for these two methods
+— reused two already-accepted demo-seed budgets (David Martín López, Elena Ruiz Hernández) as
+fixtures rather than building one from scratch through the UI, the same "arrange via existing
+data, act+assert via UI" approach cluster 2 used for its `card_clearing` account. 4/4 passed on a
+clean full-file run. Three real E2E-only issues found and fixed in the test itself (no app bugs
+this time): (1) the staged-collections list's row wrapper (`DataListItem`) is plain, role-less
+`<div>`s — never `<li>` — and renders both a desktop "row" slot and a mobile "card" slot
+*simultaneously* in the DOM (toggled by `hidden md:flex`/`md:hidden` CSS, not `v-if`), so a
+patient's name genuinely appears twice at any viewport; fixed with a `div`-based
+`.filter({hasText}).filter({visible:true}).last()` helper that lands on the one visible slot's
+own wrapper rather than assuming a semantic list; (2) the list defaults to `status=pending`
+(`useListQuery`'s own `defaults`), so a row that just moved to confirmed/cancelled drops out of
+the *fetched* set entirely, not merely out of view — fixed by actually switching the status
+filter chip before checking for it, discovering along the way that `FilterBar.vue`'s mobile
+trigger button has **zero accessible name** when no filter is counted as "active" (`pending` is
+the default, so it never counts) — a real, if minor, a11y gap in a widely-shared component well
+outside this task's own scope to fix, so the test targets it by icon instead and the gap is
+recorded here rather than silently worked around with no note; (3) the same cold-route-hydration
+click race hit throughout this program, now also on the status-filter popover's own trigger
+button and the mobile "Filters" slideover trigger — fixed with the same retry-until-opened
+pattern used everywhere else in this cluster set. The frontend container hit its documented
+recurring memory-pressure condition once during this cluster's own work (confirmed via `docker
+stats` showing 97% of its 3GB limit, immediately before — not after — an otherwise-unexplained
+single-test failure; proactively restarted rather than waiting for a hard crash, then confirmed
+the failing test alone was clean on the fresh container before re-running the full file). Lint
+clean. Commit `3992344a` on `main` (pushed).
+
+**Remaining for Task 43**: expenses (create/list/filter, mark-paid/unpaid, correct, receipts
+upload/download, system-generated read-only) — needs the same desktop+mobile+RTL treatment. The
+task brief's own wording also calls for running against "both the dev-server and the separate
+production-build CI flow" — not yet started/addressed for any cluster. |
 | 44–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
