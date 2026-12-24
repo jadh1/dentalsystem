@@ -1,4 +1,4 @@
-name: API contract testing (Schemathesis, report only)
+name: API contract testing (Schemathesis)
 on:
   workflow_dispatch:
   pull_request:
@@ -118,7 +118,7 @@ jobs:
           echo "--- /health right after the failed attempt ---"
           curl -v http://localhost:8000/health || true
 
-      - name: Run Schemathesis (report-only findings, execution failures still fail the step)
+      - name: Run Schemathesis (findings are enforced by the exception-gate step below)
         env:
           SCHEMATHESIS_HYPOTHESIS_DATABASE: "none"
         run: |
@@ -163,9 +163,13 @@ jobs:
           test -s schemathesis-report.xml
           python -c 'import xml.etree.ElementTree as ET; ET.parse("schemathesis-report.xml")'
           case "$status" in
-            0|1) ;;  # 1 = checks found violations, a finding not a crash
+            0|1) ;;  # 1 = checks found violations — judged below, not here
             *) exit "$status" ;;
           esac
+
+      - name: Enforce the reviewed baseline (new contract violations fail the build)
+        working-directory: backend
+        run: python scripts/check_schemathesis_exceptions.py --junit-xml ../schemathesis-report.xml
 
       - uses: actions/upload-artifact@v4
         if: always()

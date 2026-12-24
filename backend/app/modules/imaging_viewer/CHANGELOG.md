@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- docs(GitHub #384, Schemathesis QA gate): `POST /rvg/scan` now documents its existing 503
+  response (`responses={503: ...}`) — it already correctly returns 503 when
+  `DENTISFLOW_RVG_WATCH_DIR` is unset; the OpenAPI schema just never said so, which
+  Schemathesis's contract check (correctly) flagged as an undocumented status code. No
+  behavior change.
+
 - fix(E10, Revised Phase 3): multi-replica file-claim atomicity for
   `rvg_watch_tick`. Two scheduler replicas ticking the same clinic
   concurrently could both `os.listdir` the same files and both start

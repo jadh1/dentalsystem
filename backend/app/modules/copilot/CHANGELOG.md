@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- fix(GitHub #384, Schemathesis QA gate): `fetch_key_info` could crash with an unhandled
+  `UnicodeEncodeError` instead of the documented `OpenRouterKeyInfoError` family when a stored
+  clinic API key contains non-ASCII characters — `PATCH /settings`' `api_key` field has no
+  charset restriction, so a malformed/fuzzed stored key reaches `POST /provider-usage/refresh`'s
+  real outbound call, where httpx's own header encoding raises `UnicodeEncodeError` (a
+  `ValueError` subclass, not `httpx.HTTPError`) while building the `Authorization` header —
+  previously uncaught, surfacing as a bare 500 instead of the graceful-degrade error path this
+  service exists to guarantee. Fixed by widening `fetch_key_info`'s exception handling to also
+  catch `UnicodeEncodeError` and translate it into `OpenRouterUnavailableError`, honoring the
+  function's own documented contract. See `provider_usage.py`'s `fetch_key_info`.
+
 - feat(GitHub #206, simplified scope): default OpenRouter model is now DeepSeek
   (`deepseek/deepseek-v4.1-flash`, `app/config.py:COPILOT_MODEL_CHAT_OPENROUTER`) instead of
   Llama 3.3. No new code: `OpenRouterProvider` already forwards any model string unchanged

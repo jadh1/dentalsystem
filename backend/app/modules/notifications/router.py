@@ -1737,7 +1737,11 @@ async def delete_my_push_subscription(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
 
 
-@router.get("/push/staff-vapid-public-key", response_model=ApiResponse[dict])
+@router.get(
+    "/push/staff-vapid-public-key",
+    response_model=ApiResponse[dict],
+    responses={503: {"description": "WebPush is not configured on this deployment"}},
+)
 async def get_vapid_public_key_for_staff(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
 ) -> ApiResponse[dict]:
@@ -1758,7 +1762,11 @@ async def get_vapid_public_key_for_staff(
     return ApiResponse(data={"public_key": public_key})
 
 
-@router.get("/push/vapid-public-key", response_model=ApiResponse[dict])
+@router.get(
+    "/push/vapid-public-key",
+    response_model=ApiResponse[dict],
+    responses={503: {"description": "WebPush is not configured on this deployment"}},
+)
 async def get_vapid_public_key(
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
     _: Annotated[None, Depends(require_permission("notifications.push.read"))],

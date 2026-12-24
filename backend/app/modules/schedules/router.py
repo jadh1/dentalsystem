@@ -430,6 +430,25 @@ async def delete_professional_override(
 
 # --- Availability -----------------------------------------------------
 
+# AvailabilityService.resolve walks the range one calendar day at a time
+# (no DB access inside that loop, so nothing bounds it on its own). A
+# multi-century range — reachable from any client, not just a malicious
+# one — ties up a worker for minutes doing pure in-process iteration,
+# blocking the event loop for every other request on that worker the
+# whole time (found via Schemathesis property-based fuzzing: a
+# start=5856-01-01 request round-tripped through a 344s timeout before
+# this bound existed, GitHub #384). A year covers every real caller —
+# the calendar UI only ever requests a single day/week/month.
+MAX_AVAILABILITY_RANGE_DAYS = 366
+
+
+def _reject_oversized_range(start: date, end: date) -> None:
+    if (end - start).days > MAX_AVAILABILITY_RANGE_DAYS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"date range may not exceed {MAX_AVAILABILITY_RANGE_DAYS} days",
+        )
+
 
 @router.get("/availability", response_model=ApiResponse[AvailabilityResponse])
 async def get_availability(
@@ -442,6 +461,7 @@ async def get_availability(
 ) -> ApiResponse[AvailabilityResponse]:
     if end < start:
         raise HTTPException(status_code=400, detail="end must be on or after start")
+    _reject_oversized_range(start, end)
     timezone, ranges = await AvailabilityService.resolve(
         db, ctx.clinic_id, start, end, professional_id
     )
@@ -476,6 +496,7 @@ async def get_occupancy(
 ) -> ApiResponse[OccupancyResponse]:
     if end < start:
         raise HTTPException(status_code=400, detail="end must be on or after start")
+    _reject_oversized_range(start, end)
     rows = await AnalyticsService.occupancy(db, ctx.clinic_id, start, end, cabinet_id)
     return ApiResponse(
         data=OccupancyResponse(
@@ -497,6 +518,7 @@ async def get_utilization(
 ) -> ApiResponse[UtilizationResponse]:
     if end < start:
         raise HTTPException(status_code=400, detail="end must be on or after start")
+    _reject_oversized_range(start, end)
     rows = await AnalyticsService.utilization(db, ctx.clinic_id, start, end, professional_id)
     return ApiResponse(
         data=UtilizationResponse(
