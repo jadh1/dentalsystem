@@ -172,7 +172,7 @@ async function submit() {
             >
               <UCheckbox
                 :model-value="isSelected(entry.id)"
-                @update:model-value="(v: boolean) => toggleEntry(entry, v)"
+                @update:model-value="(v: boolean | 'indeterminate') => { if (typeof v === 'boolean') toggleEntry(entry, v) }"
               />
               <span class="flex-1 truncate text-sm">
                 {{ t(`treasury.kind.${entry.kind}`) }} · {{ formatMoney(entry.amount) }}
