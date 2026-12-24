@@ -206,10 +206,51 @@ single-test failure; proactively restarted rather than waiting for a hard crash,
 the failing test alone was clean on the fresh container before re-running the full file). Lint
 clean. Commit `3992344a` on `main` (pushed).
 
-**Remaining for Task 43**: expenses (create/list/filter, mark-paid/unpaid, correct, receipts
-upload/download, system-generated read-only) — needs the same desktop+mobile+RTL treatment. The
-task brief's own wording also calls for running against "both the dev-server and the separate
-production-build CI flow" — not yet started/addressed for any cluster. |
+**Cluster 4 of 4 done**: `frontend/tests/e2e/f6-expenses.spec.ts` (Tasks 21-26, 34) — 6 tests:
+create an expense then correct it and attach a receipt, mark paid/unpaid, filter by category, a
+system-generated row (reused real data — the settlements cluster's own card-settlement fees
+already created several `source_ref`-tagged rows, confirmed via a direct DB check rather than
+built as a fixture) renders fully read-only, mobile viewport, Arabic/RTL. 6/6 passed on a clean
+full-file run. **Two more real production defects found and fixed while writing this cluster**:
+(1)/(2) `CorrectExpenseModal.vue` and `ExpenseReceiptsModal.vue` both mount via
+`v-if="correctTarget"`/`"receiptsTarget"` with the identical missing-`{immediate:true}` watcher
+gap already fixed in treasury's `ReverseSettlementModal` (cluster 2, commit `326951e8`) — found
+this time by inspection (a targeted repo-wide grep for the same `v-if`-mount +
+`watch(() => props.open, ...)` shape) rather than a second live repro. `CorrectExpenseModal`:
+every expense's first-ever correction attempt 422'd on an empty `idempotency_key`, same mechanism
+as the treasury bug. `ExpenseReceiptsModal`: `load()` never ran at all on first open (no
+`onMounted` fallback) — every real first open of the Receipts modal showed the empty state even
+when receipts already existed. The same grep surfaced 5 more `v-if`+`watch`-shaped candidates,
+all confirmed **safe** on inspection, not just assumed: `ConfirmSettlementModal`/
+`PaymentCreateModal`/`CollectAmountModal` mount via `v-model:open` (persistent, not `v-if`);
+`ConfirmStagedCollectionModal`/`PaymentReallocateModal`/`RefundConfirmModal`/`SetRecallModal` are
+`v-if`-mounted but their watcher resets to a value their own `ref()` initializer already computes
+correctly at creation time, so the missing `immediate` has zero effect there. (3) **A third,
+independent defect, not the same bug class**: the expenses table's category column had no
+`#category-cell` template (unlike amount/method/payment_status, which all translate), so every
+row showed the literal lowercase stored value (`"rent"`) instead of a localized label
+(`"Rent"`) — found live by the category-filter test reading a real row's text, fixed with the
+same `t(...)` pattern the sibling columns already use. All three fixes carry new regression
+tests, each independently confirmed to fail pre-fix and pass post-fix (temporarily reverting,
+re-running, then restoring). Full `tests/expenses/` + `tests/treasury/` unit regression: 34/34
+passed. Lint clean. Commit `49ddb314` (the two watcher fixes) and `da7925b3` (the category fix +
+this cluster) on `main` (pushed). The frontend container hit its documented memory-pressure
+condition once more during this cluster's own work (confirmed via `docker stats` at 93% of its
+3GB limit immediately before 3 of 6 tests failed on login/navigation timeouts — the same
+signature as every prior occurrence this task, not a new finding); proactively restarted, then
+confirmed all 6 passed cleanly on the fresh container.
+
+**Production-build CI flow — resolved, not deferred.** The task brief's own wording calls for
+running the E2E suite "against both the dev-server and the separate production-build CI flow."
+`.github/workflows/ci.yml`'s existing `e2e` job already builds a production bundle and runs the
+full `frontend/tests/e2e/*.spec.ts` suite against it on every push touching relevant paths
+(its own comment: "Prod-build e2e is more representative than nuxt dev") — every commit in this
+task already triggered it automatically; nothing further needed building or configuring locally.
+All four new spec files are picked up by the job's existing glob, with no per-file registration
+step. **Task 43 (QA-08) is now complete in full** — pending only confirming the actual CI run
+result for the final commit (`da7925b3`), tracked as this task's own closing step rather than
+assumed green from the job merely having started.
+
 | 44–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
