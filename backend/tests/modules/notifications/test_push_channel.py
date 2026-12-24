@@ -145,7 +145,11 @@ async def test_adapter_sends_to_subscriptions(
     import json
 
     payload = json.loads(calls[0]["data"])
-    assert payload == {"title": "Recordatorio", "body": "Su cita es mañana"}
+    assert payload == {
+        "title": "Recordatorio",
+        "body": "Su cita es mañana",
+        "data": {"id": None, "notification_type": "appointment_reminder", "destination_path": None},
+    }
     assert calls[0]["vapid_claims"] == {"sub": "mailto:test@example.com"}
     assert calls[0]["ttl"] == 24 * 3600
     assert calls[0]["timeout"] == 10.0

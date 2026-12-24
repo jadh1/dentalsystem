@@ -1579,6 +1579,108 @@ class NotificationService:
         return page, has_more
 
     # ========================================================================
+    # Persistent staff-facing alert inbox (GitHub #59/staff-push-infra)
+    # ========================================================================
+    #
+    # Reuses CommunicationMessage — the existing outbox/audit row — rather
+    # than a new table: every staff-targeted send (``recipient_user_id``
+    # set) already persists subject/body_text/context_data regardless of
+    # whether push itself could be delivered (``_skip`` was fixed to do
+    # this as part of this same program; see gateway.py). This is "the
+    # smallest shared persistent notification capability necessary to
+    # satisfy #59" the module's own CLAUDE.md describes — not a parallel
+    # notification system.
+
+    @staticmethod
+    async def list_my_alerts(
+        db: AsyncSession,
+        clinic_id: UUID,
+        user_id: UUID,
+        limit: int = 50,
+        before_id: UUID | None = None,
+    ) -> tuple[list[CommunicationMessage], int, bool]:
+        """Newest-first page of alerts addressed to ``user_id`` in this
+        clinic, plus the unread count. Same cursor shape as
+        ``list_conversation`` — no ``before_id`` returns the most recent
+        page; passing the id of the oldest alert already seen pages
+        further into history.
+        """
+        conditions = [
+            CommunicationMessage.clinic_id == clinic_id,
+            CommunicationMessage.recipient_user_id == user_id,
+        ]
+        if before_id is not None:
+            anchor = await db.get(CommunicationMessage, before_id)
+            if (
+                anchor is not None
+                and anchor.clinic_id == clinic_id
+                and anchor.recipient_user_id == user_id
+            ):
+                conditions.append(
+                    or_(
+                        CommunicationMessage.created_at < anchor.created_at,
+                        and_(
+                            CommunicationMessage.created_at == anchor.created_at,
+                            CommunicationMessage.id < anchor.id,
+                        ),
+                    )
+                )
+
+        query = (
+            select(CommunicationMessage)
+            .where(*conditions)
+            .order_by(CommunicationMessage.created_at.desc(), CommunicationMessage.id.desc())
+            .limit(limit + 1)
+        )
+        rows = list((await db.execute(query)).scalars().all())
+        has_more = len(rows) > limit
+        page = rows[:limit]
+
+        unread_count = (
+            await db.execute(
+                select(func.count())
+                .select_from(CommunicationMessage)
+                .where(
+                    CommunicationMessage.clinic_id == clinic_id,
+                    CommunicationMessage.recipient_user_id == user_id,
+                    CommunicationMessage.read_at.is_(None),
+                )
+            )
+        ).scalar_one()
+        return page, unread_count, has_more
+
+    @staticmethod
+    async def mark_alert_read(
+        db: AsyncSession,
+        clinic_id: UUID,
+        user_id: UUID,
+        message_id: UUID,
+    ) -> CommunicationMessage:
+        """Mark one of ``user_id``'s own alerts read. Ownership-scoped —
+        raises :class:`LookupError` for a missing id, another clinic's
+        row, or (most importantly) another staff member's alert, so one
+        account can never mark-read on another's behalf. ``status`` is
+        deliberately untouched: "read" here is this inbox's own concept,
+        independent of the row's actual delivery outcome (a ``skipped``
+        push attempt is just as markable-read as a ``sent`` one).
+        """
+        row = (
+            await db.execute(
+                select(CommunicationMessage).where(
+                    CommunicationMessage.id == message_id,
+                    CommunicationMessage.clinic_id == clinic_id,
+                    CommunicationMessage.recipient_user_id == user_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise LookupError("Alert not found")
+        if row.read_at is None:
+            row.read_at = datetime.now(UTC)
+            await db.flush()
+        return row
+
+    # ========================================================================
     # Consent gate (used by the gateway)
     # ========================================================================
 

@@ -49,6 +49,8 @@ from .schemas import (
     EmailUsageResponse,
     ManualSendRequest,
     ManualSendResponse,
+    MyAlertResponse,
+    MyAlertsPageResponse,
     NotificationPreferenceResponse,
     NotificationPreferenceUpdate,
     PlatformDomainCapResponse,
@@ -1760,6 +1762,62 @@ async def get_vapid_public_key_for_staff(
             detail="WebPush is not configured (DENTISFLOW_VAPID_PRIVATE_KEY)",
         )
     return ApiResponse(data={"public_key": public_key})
+
+
+def _to_my_alert_response(msg: Any) -> MyAlertResponse:
+    return MyAlertResponse(
+        id=msg.id,
+        notification_type=msg.template_key,
+        subject=msg.subject,
+        body_text=msg.body_text,
+        status=msg.status,
+        created_at=msg.created_at,
+        read_at=msg.read_at,
+        destination_path=(msg.context_data or {}).get("destination_path"),
+    )
+
+
+@router.get("/my-alerts", response_model=ApiResponse[MyAlertsPageResponse])
+async def list_my_alerts(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=50, ge=1, le=100),
+    before_id: UUID | None = Query(default=None),
+) -> ApiResponse[MyAlertsPageResponse]:
+    """The caller's own persistent in-app alert inbox (GitHub #59/
+    staff-push-infra). No permission gate beyond clinic membership —
+    this only ever returns alerts addressed to the caller, same posture
+    as the push self-service endpoints above."""
+    items, unread_count, has_more = await NotificationService.list_my_alerts(
+        db, ctx.clinic_id, current_user.id, limit=limit, before_id=before_id
+    )
+    return ApiResponse(
+        data=MyAlertsPageResponse(
+            items=[_to_my_alert_response(m) for m in items],
+            unread_count=unread_count,
+            has_more=has_more,
+        )
+    )
+
+
+@router.post("/my-alerts/{alert_id}/read", response_model=ApiResponse[MyAlertResponse])
+async def mark_my_alert_read(
+    alert_id: UUID,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    current_user: Annotated[Any, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[MyAlertResponse]:
+    """Mark one of the caller's own alerts read. Ownership-scoped in the
+    service layer — never reachable for another staff member's alert."""
+    try:
+        msg = await NotificationService.mark_alert_read(
+            db, ctx.clinic_id, current_user.id, alert_id
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found") from exc
+    await db.commit()
+    return ApiResponse(data=_to_my_alert_response(msg))
 
 
 @router.get(
