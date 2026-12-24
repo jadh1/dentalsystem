@@ -141,9 +141,7 @@ async def test_cannot_mark_another_staff_members_alert_read(
     )
     await db_session.commit()
 
-    r = await client.post(
-        f"/api/v1/notifications/my-alerts/{msg.id}/read", headers=auth_headers
-    )
+    r = await client.post(f"/api/v1/notifications/my-alerts/{msg.id}/read", headers=auth_headers)
     assert r.status_code == 404
 
     # Confirm it genuinely stayed unread.

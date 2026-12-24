@@ -15,13 +15,13 @@
  * the same page at once never double-subscribes.
  */
 
-export type StaffPushState =
-  | 'unsupported'
-  | 'permission-denied'
-  | 'permission-not-requested'
-  | 'disabled'
-  | 'enabled'
-  | 'unavailable'
+export type StaffPushState
+  = | 'unsupported'
+    | 'permission-denied'
+    | 'permission-not-requested'
+    | 'disabled'
+    | 'enabled'
+    | 'unavailable'
 
 export function useStaffPush() {
   const api = useApi()
@@ -41,10 +41,10 @@ export function useStaffPush() {
 
   const isSupported = computed(
     () =>
-      import.meta.client &&
-      'serviceWorker' in navigator &&
-      'PushManager' in window &&
-      'Notification' in window
+      import.meta.client
+        && 'serviceWorker' in navigator
+        && 'PushManager' in window
+        && 'Notification' in window
   )
 
   const state = computed<StaffPushState>(() => {
@@ -58,12 +58,18 @@ export function useStaffPush() {
 
   // Standard Web Push helper: the VAPID public key arrives as an
   // unpadded base64url string; `PushManager.subscribe` needs it as a
-  // raw `Uint8Array`.
-  function urlBase64ToUint8Array(base64: string): Uint8Array {
+  // raw `Uint8Array<ArrayBuffer>` — `BufferSource` excludes the wider
+  // `Uint8Array<ArrayBufferLike>` the static `.from()` method infers
+  // (its backing buffer type includes `SharedArrayBuffer`, which
+  // `ArrayBuffer`-only `BufferSource` rejects). The `new Uint8Array(n)`
+  // constructor form is always backed by a real `ArrayBuffer`.
+  function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
     const padding = '='.repeat((4 - (base64.length % 4)) % 4)
     const normalized = (base64 + padding).replace(/-/g, '+').replace(/_/g, '/')
     const raw = atob(normalized)
-    return Uint8Array.from([...raw].map(c => c.charCodeAt(0)))
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    return bytes
   }
 
   async function getRegistration(): Promise<ServiceWorkerRegistration | null> {
@@ -155,12 +161,12 @@ export function useStaffPush() {
       vapidUnavailable.value = false
 
       const existing = await registration.pushManager.getSubscription()
-      const subscription =
-        existing ??
-        (await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyResponse.data.public_key)
-        }))
+      const subscription
+        = existing
+          ?? (await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(keyResponse.data.public_key)
+          }))
 
       await registerWithBackend(subscription)
       isSubscribed.value = true

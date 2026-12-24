@@ -854,7 +854,11 @@ async def test_active_for_user_excludes_a_deactivated_staff_member(
     )
     await db_session.commit()
     await PushSubscriptionService.subscribe_staff(
-        db_session, test_clinic.id, staff.id, "https://push.example/terminated-1", {"p256dh": "p", "auth": "a"}
+        db_session,
+        test_clinic.id,
+        staff.id,
+        "https://push.example/terminated-1",
+        {"p256dh": "p", "auth": "a"},
     )
     await db_session.commit()
 
@@ -895,7 +899,11 @@ async def test_active_for_user_excludes_a_revoked_clinic_membership(
     db_session.add(membership)
     await db_session.commit()
     await PushSubscriptionService.subscribe_staff(
-        db_session, test_clinic.id, staff.id, "https://push.example/reassigned-1", {"p256dh": "p", "auth": "a"}
+        db_session,
+        test_clinic.id,
+        staff.id,
+        "https://push.example/reassigned-1",
+        {"p256dh": "p", "auth": "a"},
     )
     await db_session.commit()
 

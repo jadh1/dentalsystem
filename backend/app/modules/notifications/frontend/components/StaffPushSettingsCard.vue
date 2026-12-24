@@ -10,12 +10,12 @@ const toast = useToast()
 const { isSupported, isSubscribed, isLoading, state, enable, disable } = useStaffPush()
 
 const stateMessageKey: Record<string, string> = {
-  unsupported: 'notifications.staffPush.state.unsupported',
+  'unsupported': 'notifications.staffPush.state.unsupported',
   'permission-denied': 'notifications.staffPush.state.permissionDenied',
   'permission-not-requested': 'notifications.staffPush.state.permissionNotRequested',
-  disabled: 'notifications.staffPush.state.disabled',
-  enabled: 'notifications.staffPush.state.enabled',
-  unavailable: 'notifications.staffPush.state.unavailable'
+  'disabled': 'notifications.staffPush.state.disabled',
+  'enabled': 'notifications.staffPush.state.enabled',
+  'unavailable': 'notifications.staffPush.state.unavailable'
 }
 
 const stateMessage = computed(() => t(stateMessageKey[state.value] ?? stateMessageKey.disabled!))
