@@ -60,7 +60,22 @@ def _review_date_from_adr(card: str) -> dt.date:
 # CLAUDE.md), for a finding that is confirmed not a real defect (e.g. a
 # documented, intentional response Schemathesis can't be taught about any
 # other way) — never to silently wave through a reachable bug.
-ACCEPTED_EXCEPTIONS: dict[str, dict] = {}
+ACCEPTED_EXCEPTIONS: dict[str, dict] = {
+    # ADR 0059: all three are a deliberate, hand-written 503 guard naming
+    # the exact missing optional env var (DENTISFLOW_VAPID_PRIVATE_KEY /
+    # DENTISFLOW_RVG_WATCH_DIR) - not a crash, not an undocumented failure
+    # mode. Landed on main after this PR's own original 5-finding baseline
+    # was taken (all 5 of which were fixed directly, not excepted).
+    "POST /api/v1/imaging_viewer/rvg/scan": {
+        "card": "docs/adr/0059-schemathesis-service-unavailable-exceptions.md",
+    },
+    "GET /api/v1/notifications/push/staff-vapid-public-key": {
+        "card": "docs/adr/0059-schemathesis-service-unavailable-exceptions.md",
+    },
+    "GET /api/v1/notifications/push/vapid-public-key": {
+        "card": "docs/adr/0059-schemathesis-service-unavailable-exceptions.md",
+    },
+}
 
 
 def _failing_operations(junit_path: Path) -> list[str]:
