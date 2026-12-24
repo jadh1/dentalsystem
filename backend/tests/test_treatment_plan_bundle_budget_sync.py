@@ -202,3 +202,74 @@ async def test_plan_add_bundle_event_handler_failure_rolls_back_the_whole_reques
     # Only the original seed item from plan creation -- the failed
     # bundle add left nothing behind.
     assert len(listing.json()["data"]["items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_bundle_added_handler_never_crashes_on_a_missing_bundle_price(
+    client: AsyncClient, auth_headers: dict, setup: dict, db_session: AsyncSession
+) -> None:
+    """Confirmed runtime defect (QA governance program, 2026-12-24):
+    ``_on_bundle_added_to_plan`` passed ``data.get("bundle_price")``
+    straight into ``Decimal(...)`` with no guard, unlike every other
+    required field in the same payload (``budget_id``, ``clinic_id``,
+    ``members``), which the handler already early-returns on. The one
+    real publisher (``treatment_plan.service.add_bundle``) always sets
+    it from ``TreatmentBundle.bundle_price`` (NOT NULL) today, but this
+    is a snapshot-only cross-module event with no schema enforcement at
+    the bus boundary (see this module's own CLAUDE.md) -- nothing
+    guarantees every future publisher, or a hand-built event, keeps
+    doing so. Invokes the handler directly with a payload that omits
+    the field, the same way a future caller's bug would, rather than
+    trying to coerce the real publisher into skipping it.
+    """
+    from app.modules.budget import BudgetModule
+    from app.modules.budget.models import BudgetItem
+
+    cleaning = await _seed_global_catalog_item(
+        db_session, setup["clinic_id"], "SYNC-NOPRICE", "Limpieza", "60.00"
+    )
+    bundle_id = await _create_bundle(db_session, setup["clinic_id"], [(cleaning, 1)], 50.00)
+    plan_id, budget_id = await _create_confirmed_plan_with_budget(
+        client, auth_headers, setup, db_session
+    )
+
+    added = await client.post(
+        f"{BASE}/treatment-plans/{plan_id}/items/bundle",
+        headers=auth_headers,
+        json={"bundle_id": bundle_id},
+    )
+    assert added.status_code == 201, added.text
+    await _sync(db_session)
+
+    rows = (
+        (
+            await db_session.execute(
+                select(BudgetItem).where(BudgetItem.budget_id == budget_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    member_item = next(i for i in rows if str(i.bundle_id) == bundle_id)
+    discount_before = member_item.discount_value
+
+    module = BudgetModule()
+    # Must not raise -- pre-fix, Decimal(None) crashed with TypeError.
+    await module._on_bundle_added_to_plan(
+        {
+            "plan_id": plan_id,
+            "clinic_id": setup["clinic_id"],
+            "budget_id": budget_id,
+            "bundle_id": bundle_id,
+            "bundle_price": None,
+            "bundle_name_snapshot": {"en": "Broken payload bundle"},
+            "bundle_instance_id": str(member_item.bundle_instance_id),
+            "members": [{"treatment_id": str(member_item.treatment_id)}],
+        },
+        db=db_session,
+    )
+
+    await db_session.refresh(member_item)
+    # No discount was (re-)distributed from the malformed event -- the
+    # handler no-op'd instead of crashing or applying a bogus discount.
+    assert member_item.discount_value == discount_before
