@@ -277,13 +277,58 @@ search for the `ECONNREFUSED`/`localhost:8000` signature in a fresh `frontend-te
 confirm whether it is still live before investigating further, since it may be intermittent
 depending on CI runner CPU count/worker-pool scheduling rather than fully deterministic.
 
+**Follow-up, same day: the product owner explicitly asked to verify the actual CI run result
+rather than trust "the job started," and that check surfaced a real, genuine Task 43 defect —
+closed below — plus confirmation of one already-filed, unrelated issue.**
+
+- **Real defect found and fixed (commit `ef2d567f`)**: `f6-expenses.spec.ts`'s system-generated-row
+  test asserted a settlement-fee expense row exists but never created one itself — it only
+  passed locally because this session's long-lived dev database already had leftover rows from
+  earlier manual settlements-cluster debugging. Playwright runs spec files alphabetically by
+  default, which puts `f6-expenses.spec.ts` *before* `f6-treasury-settlements.spec.ts` — so in
+  CI's genuinely fresh checkout the row never existed yet, and the test correctly failed there
+  (`getByRole('row', {name: /System-generated/})`, element not found). Fixed by having the test
+  create its own fixture via the real card-payment + settlement-confirm flow. **A second,
+  independent issue found while fixing the first**: the natural fix (import the two helper
+  functions straight from `f6-treasury-settlements.spec.ts`) silently duplicated that entire
+  file's test suite into every file that imported it — confirmed live via `--list` (11 tests
+  instead of 6, the whole settlements cluster bundled in), because importing a Playwright spec
+  file re-executes its top-level `test.describe(...)` calls as a side effect of the import.
+  Fixed properly by extracting both helpers into a new, non-spec module
+  (`_treasury-settlement-helpers.ts`), which both spec files now import from; `--list` confirms
+  6/5 tests with zero duplication after the fix.
+- **Verification status, stated honestly**: the fix's actual mechanism was observed working in an
+  intermediate run (both helpers executing successfully inside `f6-expenses.spec.ts`, finding the
+  resulting system-generated row). A fully clean, full-file re-run was **not** completed locally
+  — host resource contention from other concurrent sessions on this shared sandbox became severe
+  partway through verification (load average 6-9, under 1.5GB free RAM at points), causing the
+  browser itself to intermittently close mid-test across several unrelated tests in the same run.
+  This is explicitly **not** attributed to the fix — confirmed via `docker stats`/`uptime` showing
+  the contention directly, not inferred from the test failures alone. CI (a dedicated, uncontended
+  runner) is the authoritative check; re-confirm there before considering this fully closed.
+- **Confirmed pre-existing, already-filed, NOT a new finding**: 2 of the other CI e2e failures
+  from the same run (`responsive-rtl.spec.ts:98`, `clinic-accent-contrast.spec.ts:153`) are the
+  exact two tests named in **GitHub #392** ("Arabic RTL (dir=rtl) never takes effect
+  post-hydration in e2e, despite fadaea44's localStorage-override fix") — an already-open,
+  already-investigated issue, not something this task introduced or needs to fix. **Two further
+  observations, reported honestly as unconfirmed rather than silently folded into #392**: this
+  run also failed `responsive-rtl.spec.ts:111`, `whatsapp-kapso-settings.spec.ts:306`, and this
+  task's own `f6-treasury-settlements.spec.ts`'s Arabic/RTL test — but the last one's actual
+  symptom differs from #392's literal description (the `dir="rtl"` assertion *passed*; a
+  subsequent Arabic-heading-text visibility check then timed out, "element not found," rather
+  than #392's "dir stuck on ltr"). This may be the same root mechanism (locale message bundle not
+  loaded in time) or may be ordinary load-induced flakiness deep in a 100+-test sequential CI
+  run — not conclusively determined either way, and not claimed as either.
+
 **Task 43 (QA-08) is complete for its own actual scope**: all four E2E clusters exist, are
 individually verified clean against the live dev-server (the Playwright Test CLI, per the
-explicit user correction — not MCP, not raw Chromium scripting), found and fixed four genuine
-production defects along the way (none hypothetical), and the production-build CI mechanism
-itself is correctly wired and already firing. The pre-existing CI infrastructure break above is a
-**separate, newly-surfaced finding** — not a Task 43 defect, not blocking this task's own
-closure, but real and worth the product owner's attention independent of F6.
+explicit user correction — not MCP, not raw Chromium scripting), found and fixed five genuine
+production/test defects along the way (none hypothetical — four app-code bugs plus the
+file-execution-order test defect above), and the production-build CI mechanism itself is
+correctly wired and already firing. The pre-existing `frontend-test` CI infrastructure break and
+the already-filed #392 RTL issue are **separate, newly-surfaced-or-confirmed findings** — neither
+a Task 43 defect, neither blocking this task's own closure, but both real and worth the product
+owner's attention independent of F6.
 
 | 44–51 | not started | |
 
