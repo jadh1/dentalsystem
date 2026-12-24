@@ -160,9 +160,19 @@ Written by `ExpenseService.correct_expense` (F6 Task 22) — see "Events emitted
 HTTP call, unlike `Expense.created_by` which can be NULL for a system-generated row). Append-only
 — no "replace the receipt" operation, same "never silently rewrite financial history" convention
 as `ExpenseCorrection`. No FK into any `media` table — see "Dependencies" above for why.
-Schema-only as of Task 24 — nothing writes it yet (`ExpenseReceiptService.upload` is F6 Task 25);
-`tests/modules/expenses/test_expenses.py`'s own receipt tests construct rows ORM-direct, same
-pattern `ExpenseCorrection`'s own schema-only tests used before Task 22 built its write side.
+**Written by `ExpenseReceiptService.upload` (`receipts.py`, F6 Task 25).** `upload(db, clinic_id,
+expense_id, user_id, file_data, original_filename) -> ExpenseReceipt`: validates size
+(`settings.STORAGE_MAX_FILE_SIZE`), sniffs the real content type via magic bytes on `file_data`
+itself (`sniff_receipt_mime_type` — PDF/JPEG/PNG only; deliberately **not**
+`media.validation.validate_mime_type`, which only trusts the client-supplied `Content-Type`
+header), 404s via `ExpenseService.get_expense` if the expense doesn't resolve for this clinic
+(**before** any storage write — an invalid `expense_id` must never cost a real upload), then
+`storage.store()`s the file via `media.storage.get_storage_backend()` and inserts the row. If the
+insert fails after a successful store, the same function makes a best-effort compensating
+`storage.delete()` call inline (not a new background job — the smallest correct fix for this
+one two-step operation); a failed compensating delete is logged at `ERROR` with the storage path
+rather than silently swallowed. No HTTP surface yet — `GET`/`POST /expenses/{id}/receipts` is F6
+Task 26.
 
 ## Lifecycle
 
@@ -207,6 +217,19 @@ pattern `ExpenseCorrection`'s own schema-only tests used before Task 22 built it
   for the exact same row serializes `"1200.000"` — a real cross-event inconsistency, found while
   writing this task's own tests, not a hypothetical. If you add another code path that publishes
   straight off a freshly-constructed (never-refreshed) ORM object, check this first.
+- **A failed `db.flush()` must `db.expunge()` the pending object before re-raising, or autoflush
+  can silently resurrect it later (F6 Task 25).** `ExpenseReceiptService.upload`'s own
+  compensating-cleanup `except` block does this. Found via a genuine test failure, not
+  hypothesized: monkeypatching `AsyncSession.flush` to simulate a DB failure made the surrounding
+  test's own later `select(ExpenseReceipt)` query return the "failed" row anyway — because
+  SQLAlchemy's autoflush-before-query mechanism operates on the underlying *sync* session
+  directly and does **not** go through `AsyncSession.flush()` at all, so the still-pending,
+  never-expunged object got flushed for real on the next unrelated query. In production this
+  would mean a caller that catches `upload`'s exception and keeps using the same session could
+  end up with a receipt row silently persisted despite the upload having been reported as
+  failed. Any new code in this module that adds an object to the session and then may raise
+  before committing must expunge it in the failure path, not just rely on the exception
+  propagating.
 
 ## CHANGELOG
 

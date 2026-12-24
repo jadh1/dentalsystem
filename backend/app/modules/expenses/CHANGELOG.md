@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 25): new `ExpenseReceiptService.upload` (new
+  file `receipts.py`) — the write side of Task 24's `ExpenseReceipt` schema. Real magic-byte
+  content sniffing on the file's own bytes (PDF/JPEG/PNG), deliberately not
+  `media.validation.validate_mime_type` (header-trust only). 404s via `ExpenseService
+  .get_expense` before any storage write. Smallest-correct-fix compensating cleanup: if the DB
+  insert fails after a successful `storage.store()`, a best-effort `storage.delete()` runs
+  inline; a failed compensating delete logs at `ERROR` with the storage path rather than being
+  silently swallowed. **Real bug found and fixed while writing the required tests**: the
+  compensating-cleanup `except` block didn't `db.expunge()` the never-flushed `ExpenseReceipt`
+  object before re-raising — SQLAlchemy's autoflush-before-query mechanism (which bypasses
+  `AsyncSession.flush()` entirely, operating on the underlying sync session directly) could
+  silently persist it on a later, unrelated query, despite the upload having been reported as
+  failed. Confirmed via a genuine test failure (not hypothesized): the exact required test for
+  this scenario initially failed with the "failed" row present in the DB. Tests: 7 new in
+  `test_receipts.py`, including both plan-named required tests
+  (`test_db_insert_failure_after_successful_upload_triggers_a_compensating_storage_delete`,
+  `test_compensating_delete_failure_is_logged_with_the_storage_path_not_silently_swallowed`).
+  Storage faked in-memory (same convention `imaging_viewer`'s own tests already established for
+  this exact seam), not the real filesystem backend. Full module regression: zero regressions.
+
 - feat(financial architecture program, F6, Task 24): new `ExpenseReceipt` table (migration
   `exp_0007`) — one row per uploaded receipt/invoice file for an `Expense`. `manifest.depends`
   gains `media` — the one exception to this module's otherwise-standalone design, reusing only
