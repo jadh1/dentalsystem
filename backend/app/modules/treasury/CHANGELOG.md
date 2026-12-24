@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- test(financial architecture program, F6, Task 30): new
+  `tests/test_f6_currency_literal_regression_guard.py` — AST-scans `treasury`/`expenses` for a
+  hardcoded `"EUR"` literal (root CLAUDE.md's "Default currency is USD, never EUR," caught three
+  times during this program) or a hardcoded `Decimal("0.01")`/`Decimal(".01")` (should always go
+  through `core.utils.currency.minor_unit(currency)` instead). Scoped to the two modules this
+  program actually touched, not a repo-wide sweep — a codebase-wide audit for hardcoded
+  `Decimal("0.01")` turns up dozens of pre-existing, legitimate hits in modules F6 never touched
+  (ratio/percentage math, other programs' own already-reviewed rounding), a separate, much larger
+  undertaking this task's own placement doesn't call for. Confirmed genuinely discriminating, not
+  vacuous: verified live against a scratch fake module with both violation classes injected,
+  confirmed the guard catches both with correct file/line/function attribution, before confirming
+  the real `treasury`/`expenses` trees are clean (zero allowlist entries needed).
+
 - feat(financial architecture program, F6, Task 29): `ReconciliationService.resolve`/
   `apply_safe_backfill` + the reconciliation router/schemas, extending Task 28's own file.
   `resolve` validates `item_type`/`resolution_type` against the real CHECK-constrained enums
