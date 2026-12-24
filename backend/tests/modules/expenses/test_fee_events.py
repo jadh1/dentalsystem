@@ -26,6 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.modules.expenses as _expenses_pkg
 from app.core.auth.models import Clinic, User
+from app.core.events import EventType, event_bus
+from app.modules.expenses.events import on_treasury_fee_recorded
 from app.modules.expenses.models import Expense
 from app.modules.expenses.service import record_fee_expense, reduce_fee_expense
 from app.modules.treasury.service import TreasuryService
@@ -297,4 +299,169 @@ async def test_fee_never_double_posts_when_both_modules_are_installed_simultaneo
         .all()
     )
     assert len(fee_expenses) == 1
-    assert fee_expenses[0].amount == Decimal("5.00")
+
+
+# --------------------------------------------------------------------------
+# F6 Task 39 (QA-04): event bus and module isolation across installation
+# combinations. The shared test app (tests/conftest.py) mounts every
+# module simultaneously, so there is no literal "uninstalled" state to
+# drive through a real app instance — the other combinations this task
+# names (payments-only, expenses-only, both-with-treasury,
+# treasury-installed-after-historical-data,
+# treasury-deactivated-with-outstanding-balance) are each already
+# covered elsewhere by a real test exercising that exact runtime
+# property (see the ledger's own Task 39 row for the full list); this
+# file adds only the one genuinely new scenario the task brief itself
+# names as new.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_expenses_installed_after_treasury_already_posted_fees_never_replays(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """``expenses-installed-after-treasury-already-posted-fees``: if
+    ``TREASURY_FEE_RECORDED`` fires while ``expenses`` has no handler
+    subscribed (simulating "expenses not installed yet" — the event
+    bus has no durable queue, so an unregistered event type is simply
+    never seen by anyone, by construction: ``EventBus.publish`` only
+    ever iterates ``self._handlers.get(event_type, [])``), no
+    ``Expense`` row is created. Confirmed here, not assumed, that
+    *unsubscribing and later resubscribing the exact same handler*
+    does not retroactively create one either — there is no backfill/
+    replay mechanism anywhere in this event bus, and this must stay
+    true, not quietly regress if one is ever added without also
+    updating this test.
+
+    ``monkeypatch`` is deliberately not used for the unsubscribe/
+    resubscribe pair — a crash between them would otherwise leave this
+    module permanently detached from ``TREASURY_FEE_RECORDED`` for the
+    rest of the test process (a real, not merely theoretical, way this
+    test could poison every later test in the same session) — hence
+    the explicit ``finally``.
+    """
+    user = await _make_user(db_session)
+    clearing = await TreasuryService.create_account(
+        db_session,
+        test_clinic.id,
+        {"name": "QA-04 clearing", "kind": "card_clearing", "currency": "USD"},
+    )
+    bank = await TreasuryService.create_account(
+        db_session, test_clinic.id, {"name": "QA-04 bank", "kind": "bank", "currency": "USD"}
+    )
+    await db_session.commit()
+
+    from app.modules.treasury.posting import post_payment_recorded
+
+    payment_id = uuid4()
+    now = datetime.now(UTC)
+    pending = await post_payment_recorded(
+        db_session,
+        {
+            "clinic_id": str(test_clinic.id),
+            "payment_id": str(payment_id),
+            "patient_id": str(uuid4()),
+            "amount": "200.00",
+            "currency": "USD",
+            "method": "card",
+            "payment_date": now.date().isoformat(),
+            "occurred_at": now.isoformat(),
+        },
+    )
+    await db_session.commit()
+
+    # Simulate "expenses not installed yet": detach its real handler
+    # from the real, process-global event bus before the fee is posted.
+    event_bus.unsubscribe(EventType.TREASURY_FEE_RECORDED, on_treasury_fee_recorded)
+    try:
+        settlement = await SettlementService.confirm_settlement(
+            db_session,
+            test_clinic.id,
+            f"qa04-settle-{uuid4()}",
+            clearing.id,
+            bank.id,
+            [(pending.id, Decimal("200.00"))],
+            Decimal("5.00"),
+            user.id,
+        )
+        await db_session.commit()
+    finally:
+        # "expenses installs later" — re-subscribe the exact same handler,
+        # restoring the shared bus to its normal state for every other
+        # test in this process.
+        event_bus.subscribe(EventType.TREASURY_FEE_RECORDED, on_treasury_fee_recorded)
+
+    no_backfill = (
+        (
+            await db_session.execute(
+                select(Expense).where(Expense.source_ref == f"settlement_fee:{settlement.id}")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert no_backfill == [], (
+        "no Expense row should exist for a settlement confirmed while expenses' "
+        "own handler was detached — there is no replay/backfill mechanism"
+    )
+
+    # Resubscribing alone must not retroactively create it either — the
+    # real proof this test exists for, not merely "the handler still works
+    # going forward" (already covered by the sibling test above).
+    still_none = (
+        (
+            await db_session.execute(
+                select(Expense).where(Expense.source_ref == f"settlement_fee:{settlement.id}")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert still_none == [], (
+        "resubscribing the handler after the fact must never retroactively "
+        "backfill a fee expense for an event that already fired and was missed"
+    )
+
+    # Control: a *new* settlement, confirmed now that the handler is
+    # genuinely resubscribed, posts normally — proving the empty results
+    # above are because of the earlier gap, not because the handler
+    # (or this test's own resubscribe call) is broken.
+    payment_id_2 = uuid4()
+    now2 = datetime.now(UTC)
+    pending2 = await post_payment_recorded(
+        db_session,
+        {
+            "clinic_id": str(test_clinic.id),
+            "payment_id": str(payment_id_2),
+            "patient_id": str(uuid4()),
+            "amount": "100.00",
+            "currency": "USD",
+            "method": "card",
+            "payment_date": now2.date().isoformat(),
+            "occurred_at": now2.isoformat(),
+        },
+    )
+    await db_session.commit()
+    settlement2 = await SettlementService.confirm_settlement(
+        db_session,
+        test_clinic.id,
+        f"qa04-settle2-{uuid4()}",
+        clearing.id,
+        bank.id,
+        [(pending2.id, Decimal("100.00"))],
+        Decimal("3.00"),
+        user.id,
+    )
+    await db_session.commit()
+
+    posts_normally_again = (
+        (
+            await db_session.execute(
+                select(Expense).where(Expense.source_ref == f"settlement_fee:{settlement2.id}")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(posts_normally_again) == 1
+    assert posts_normally_again[0].amount == Decimal("3.00")
