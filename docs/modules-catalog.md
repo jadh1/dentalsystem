@@ -64,7 +64,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `supplier_ratings` | 0.1.0 | official | contacts, purchase_orders | manual | yes | 2 | 0 | 0 | no |
 | `suppliers` | 0.1.0 | official | contacts | manual | yes | 2 | 0 | 0 | no |
 | `telephony` | 0.1.0 | community | patients, staff_tasks | manual | yes | 4 | 5 | 1 | yes |
-| `treasury` | 0.1.0 | community | — | manual | yes | 4 | 4 | 5 | yes |
+| `treasury` | 0.1.0 | community | payments | manual | yes | 4 | 4 | 5 | yes |
 | `treatment_consumables` | 0.1.0 | community | catalog, inventory | manual | yes | 2 | 0 | 1 | yes |
 | `treatment_plan` | 0.1.0 | official | patients, agenda, odontogram, catalog, budget, media | auto | no | 5 | 14 | 8 | yes |
 | `verifactu` | 0.1.0 | official | billing, catalog, notifications | manual | yes | 5 | 1 | 2 | yes |
@@ -1312,7 +1312,7 @@ Cash/bank accounts, transfers, and manual corrections.
 - **License:** BSL-1.1
 - **Category:** community
 - **Install policy:** installable=True · auto_install=False · removable=True
-- **Depends:** —
+- **Depends:** `payments`
 - **Frontend layer:** `frontend`
 - **Permissions:**
   - `treasury.confirm`

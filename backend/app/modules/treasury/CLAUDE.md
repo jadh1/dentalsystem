@@ -924,15 +924,77 @@ round trip asserting the response body's cross-currency fields, and a 422 when `
 omitted for a genuinely cross-currency pair). Full module regression: `tests/modules/treasury/`
 all green, zero regressions in every pre-existing transfer test.
 
+## Reconciliation (`reconciliation.py`, financial architecture program F6, Task 28)
+
+`ReconciliationService.plan_activation(db, clinic_id) -> ReconciliationReport` — evidence
+gathering only, never creates or mutates a `TreasuryEntry`/`TreasuryModuleActivation`/
+`ReconciliationResolution` row. Three pieces of evidence:
+
+- **`currency_mismatch_evidence`** — `True` only when this clinic has a real, historical
+  `Payment` row in a currency other than its organization's own `base_currency`
+  (`core.utils.currency.organization_currency_pair`) — evidence-based, not merely "an
+  exchange-rate-history row happens to exist" (a clinic can configure a secondary currency and a
+  rate history and never actually use it).
+- **`manual_entries`** — every `TreasuryEntry` with `source_type IS NULL`: a manual
+  transfer/correction/opening-balance entry, as opposed to one an automated posting (Tasks
+  12-23) created. Not "missing" anything — surfaced for a human reviewing this clinic's books.
+- **`unposted_payments`/`unposted_refunds`** — `Payment`/`Refund` rows with no matching
+  `TreasuryEntry` (`source_type`/`source_id`) whose own timestamp falls inside a real
+  **activation gap**: before the clinic's first `TreasuryModuleActivation` row, or strictly
+  between a deactivation and the next reactivation. A matching item found **after** the clinic's
+  current (open) activation period is reported in `defects` instead — treasury was already
+  installed and should have posted it, a live defect to investigate, never silently treated as
+  reconciliation-eligible or backfilled.
+
+**`TreasuryModuleActivation`** (new table, `tre_0015`) is the real, queryable activation-cutoff
+log this gap-scoping depends on — not a documented concept. Written by `TreasuryModule
+.install`/`.uninstall` (`__init__.py`): every install opens one row per existing clinic; every
+uninstall closes every currently-open row. A partial unique index enforces at most one open
+period per clinic at a time. `install()`/`uninstall()` are exempted in
+`test_tenant_scope_convention.py`'s own `ALLOWLIST` — module install/uninstall is a global,
+not-per-clinic action by design, the same documented exemption `nav_online`/`prescriptions`/
+`sdi_it`/`sistema_ts`/`verifactu` already use for their own uninstall hooks.
+
+**A real, scoped dependency exception, decided directly.** Detecting an unposted payment/refund
+structurally requires reading `payments.models.Payment`/`Refund` — there is no way to reconcile
+what this module's own ledger is *missing* using only its own data, by definition (an unposted
+item never fired an event, so it left no trace here). `treasury.manifest.depends` gains
+`payments` for exactly this (see "Dependencies" below for why it's judged safe).
+**`expenses` is deliberately NOT added**, and `ReconciliationReport.unposted_expenses` is
+therefore always an empty list — `expenses` is genuinely optional
+(`installable=True`/`removable=True`), and widening `treasury`'s dependency to include it would
+force every future `treasury` install to also install `expenses`, a real behavioral change to
+this module's own optionality that no recovered plan text or product-owner conversation in this
+program actually authorizes. Flagged here as a real, surfaced gap for whoever makes that call
+next, not silently guessed past.
+
+`ReconciliationResolution` (new table, `tre_0015`) and `.resolve`/`.apply_safe_backfill` are F6
+Task 29 — added in that task's own commit, not this one, to keep this task scoped to
+`plan_activation` and the two new tables' schema/lifecycle.
+
+Tests: `tests/modules/treasury/test_reconciliation.py` — both plan-named required tests
+(a payment with no posting after activation is a defect, not a reconciliation item; a
+deactivation→reactivation gap is correctly scoped), a before-any-activation case, a
+posted-payment-is-never-reported-unposted control, the refund side, both currency-mismatch-
+evidence cases, the manual-entries case, the always-empty `unposted_expenses` case, and one test
+driving the real `install()`/`uninstall()` hooks end to end (not a hand-built activation row).
+
 ## Dependencies
 
-None (core only). Payment auto-posting is wired end-to-end as of F6 Task 14, and expense
-auto-posting as of F6 Task 23 (see "Event subscriptions" immediately below) —
+`manifest.depends = ["payments"]` (F6 Task 28) — the one exception, added for
+`ReconciliationService.plan_activation`'s own need to read `Payment`/`Refund` directly (see
+"Reconciliation" below for why this is structurally unavoidable and why it's judged safe:
+`payments` is `auto_install=True`/`removable=False`, so every deployment already has it
+unconditionally — this formalizes an existing reality, not a new installation constraint).
+Everything else stays payload-only: payment auto-posting is wired end-to-end as of F6 Task 14,
+and expense auto-posting as of F6 Task 23 (see "Event subscriptions" below) —
 `post_payment_recorded`/`post_payment_refunded`/`post_expense_recorded`/`post_expense_corrected`/
 `post_expense_reversed` are all reachable from real service calls, payload-only throughout;
-`treasury` still imports nothing from `payments` or `expenses`. The other direction of the
-expense relationship — `expenses`' own subscription to `TREASURY_FEE_RECORDED`/`_ADJUSTED`/
-`_REVERSED` — is `expenses/events.py`, not this module; see that module's own CLAUDE.md.
+`posting.py`/`settlement.py`/`events.py` still import nothing from `payments` or `expenses`
+(only `reconciliation.py` does, and only `payments`). The other direction of the expense
+relationship — `expenses`' own subscription to `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` —
+is `expenses/events.py`, not this module; see that module's own CLAUDE.md. `expenses` is
+deliberately **not** a declared dependency here — see "Reconciliation" below.
 
 ## Event subscriptions (`events.py`, financial architecture program F6, Tasks 14 and 23)
 

@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 28): reconciliation evidence-gathering.
+  `ReconciliationService.plan_activation` reports currency-mismatch evidence (real historical
+  `Payment` rows in a non-base currency, not just "a rate history exists"), manual entries
+  (`source_type IS NULL`), and gap-scoped unposted payments/refunds — an item with no matching
+  `TreasuryEntry` whose timestamp falls inside a real activation gap is reconciliation-eligible;
+  the same shape found *after* the clinic's current activation period is reported as a `defect`
+  instead (treasury was already installed and should have posted it). New
+  `TreasuryModuleActivation` table (`tre_0015`) — a real, queryable activation-cutoff log, written
+  by new `install()`/`uninstall()` lifecycle hooks (one row per clinic per install; closed on
+  uninstall). New `ReconciliationResolution` table (same migration, `resolve`/
+  `apply_safe_backfill` land in Task 29). `treasury.manifest.depends` gains `payments` — a real,
+  scoped exception (judged safe: `payments` is `auto_install=True`/`removable=False`, so this
+  formalizes an existing reality) — needed because detecting an unposted payment/refund
+  structurally requires reading `payments.models.Payment`/`Refund` directly; there is no way to
+  reconcile what this module's ledger is missing using only its own data. `expenses` is
+  deliberately NOT added as a dependency (it's genuinely optional) — `unposted_expenses` is
+  therefore always empty, a documented, surfaced gap rather than a forced dependency. Found and
+  fixed a real structural-guard finding while verifying, not a defect in the feature itself:
+  `uninstall()`'s own global (not per-clinic) query needed the same `ALLOWLIST` exemption
+  `nav_online`/`prescriptions`/`sdi_it`/`sistema_ts`/`verifactu` already use for their own
+  uninstall hooks. Tests: 9 new in `test_reconciliation.py`, including both plan-named required
+  tests and one driving the real install/uninstall hooks end to end. Full module regression:
+  zero regressions.
+
 - feat(financial architecture program, F6, Task 27): cross-currency transfers.
   `TreasuryService.transfer` gains `fx_rate` — required when the two accounts' currencies differ,
   rejected otherwise (422 either way it's wrong). `amount` leaves `from_account` in its own

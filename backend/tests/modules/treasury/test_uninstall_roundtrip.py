@@ -44,6 +44,9 @@ TRE_TABLES = {
     # tre_0008 (financial architecture program, F6).
     "card_settlements",
     "fund_consumptions",
+    # tre_0015 (F6 Task 28).
+    "treasury_module_activations",
+    "treasury_reconciliation_resolutions",
 }
 
 

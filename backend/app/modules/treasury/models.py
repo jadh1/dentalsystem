@@ -402,3 +402,95 @@ class FundConsumption(Base, TimestampMixin):
         ),
         Index("ix_fund_consumptions_consumer", "consumer_type", "consumer_id"),
     )
+
+
+class TreasuryModuleActivation(Base):
+    """A real, queryable activation-cutoff log (F6 Task 28) — one row
+    per clinic per period this module was actually installed.
+
+    Written by ``TreasuryModule.install``/``.uninstall`` (``__init__.py``):
+    every install opens a new row per existing clinic; every uninstall
+    closes every currently-open row (``deactivated_at``). No
+    ``TimestampMixin`` — ``activated_at``/``deactivated_at`` already are
+    this row's own meaningful timestamps; a separate ``created_at`` would
+    be redundant with ``activated_at``.
+
+    ``ReconciliationService.plan_activation`` uses this to scope "unposted
+    payment/expense/refund" detection to a real **gap** — before the
+    clinic's first activation, or between a deactivation and the next
+    reactivation. A gap found *after* the clinic's current (open) period
+    is a live defect to investigate (treasury was installed and should
+    have posted it), never silently treated as reconciliation-eligible.
+    """
+
+    __tablename__ = "treasury_module_activations"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    activated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+    __table_args__ = (
+        # At most one OPEN activation period per clinic — the invariant
+        # install/uninstall's own bookkeeping depends on.
+        Index(
+            "uq_treasury_module_activations_one_open_per_clinic",
+            "clinic_id",
+            unique=True,
+            postgresql_where=text("deactivated_at IS NULL"),
+        ),
+    )
+
+
+class ReconciliationResolution(Base, TimestampMixin):
+    """A human's recorded decision about one gap-scoped reconciliation
+    item (F6 Task 28/29) — ``ReconciliationService.resolve``'s own
+    table, not a prose description.
+
+    ``marked_already_settled`` has **zero** financial effect by
+    construction: no ``TreasuryEntry`` is ever created from this table
+    alone — it only proves a human reviewed the gap and confirmed no
+    retroactive posting is needed, closing the "documentation alone is
+    insufficient" objection this plan's own review raised. The other two
+    resolution types (``confirmed_currency``, ``flagged_unresolvable``)
+    are equally inert financially — every one of these three is a record
+    of a *decision*, never itself a posting.
+
+    ``idempotency_key`` is globally UNIQUE (not per-clinic-partial, same
+    reasoning as ``ExpenseCorrection``'s own) since a resolution always
+    targets one already-clinic-scoped item.
+    """
+
+    __tablename__ = "treasury_reconciliation_resolutions"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    # account_currency | unposted_payment | unposted_expense | unposted_refund
+    item_type: Mapped[str] = mapped_column(String(20))
+    item_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True))
+    # confirmed_currency | marked_already_settled | flagged_unresolvable
+    resolution_type: Mapped[str] = mapped_column(String(30))
+    resolved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), default=None)
+    resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(String(100), unique=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "item_type IN ('account_currency', 'unposted_payment', 'unposted_expense', "
+            "'unposted_refund')",
+            name="ck_treasury_reconciliation_resolutions_item_type",
+        ),
+        CheckConstraint(
+            "resolution_type IN ('confirmed_currency', 'marked_already_settled', "
+            "'flagged_unresolvable')",
+            name="ck_treasury_reconciliation_resolutions_resolution_type",
+        ),
+        CheckConstraint("reason != ''", name="ck_treasury_reconciliation_resolutions_reason"),
+        Index(
+            "idx_treasury_reconciliation_resolutions_item",
+            "clinic_id",
+            "item_type",
+            "item_id",
+        ),
+    )

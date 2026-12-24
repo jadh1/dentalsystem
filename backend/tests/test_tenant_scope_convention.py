@@ -35,6 +35,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("modules/sdi_it/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
     ("modules/sistema_ts/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
     ("modules/verifactu/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
+    ("modules/treasury/__init__.py", "uninstall"): "module uninstall is global, not per-clinic",
     # -- the token/signature itself is the access factor (ADR 0006) --
     (
         "modules/budget/service.py",
