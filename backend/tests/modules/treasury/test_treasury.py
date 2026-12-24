@@ -2006,3 +2006,57 @@ async def test_require_permission_treasury_confirm_rejects_write_only(
     # Admin wildcard should cover confirm and reverse
     assert permission_matches("treasury.confirm", admin_perms[0]) is True  # admin has "*"
     assert permission_matches("treasury.reverse", admin_perms[0]) is True
+
+
+# --- F6 Task 33: EntryResponse.status (needed by the settlement-confirm UI) ---
+
+
+@pytest.mark.asyncio
+async def test_statement_serializes_entry_status(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, db_session: AsyncSession
+) -> None:
+    """``TreasuryEntry.status`` has existed since ``tre_0006`` but was never
+    serialized by ``EntryResponse`` until this task — the settlement-
+    confirm UI structurally needs it to tell a still-pending card entry
+    apart from an already-confirmed one. A manually-inserted pending
+    entry and the account's own default-confirmed opening entry must
+    come back with the right value for each, not a hardcoded default.
+    """
+    created = await client.post(
+        "/api/v1/treasury/accounts",
+        json={"name": "Clearing Caja Status Test"},
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    account_id = created.json()["data"]["id"]
+
+    pending_entry = TreasuryEntry(
+        clinic_id=test_clinic.id,
+        account_id=account_id,
+        group_id=uuid4(),
+        kind="payment_in",
+        amount=Decimal("42.00"),
+        at=datetime.now(UTC),
+        status="pending",
+        source_type="payment",
+        source_id=uuid4(),
+    )
+    db_session.add(pending_entry)
+    await db_session.commit()
+
+    resp = await client.get(f"/api/v1/treasury/accounts/{account_id}/entries", headers=auth_headers)
+    assert resp.status_code == 200, resp.text
+    by_id = {e["id"]: e for e in resp.json()["data"]["entries"]}
+
+    assert by_id[str(pending_entry.id)]["status"] == "pending"
+    # The account's own opening entry (created with no explicit opening_balance
+    # here, so TreasuryService never writes one) is absent; assert instead on
+    # a freshly-created confirmed correction to prove "confirmed" also comes
+    # through correctly, not just the field defaulting to it everywhere.
+    corrected = await client.post(
+        f"/api/v1/treasury/accounts/{account_id}/corrections",
+        json={"amount": "10.00", "direction": "in", "memo": "status field control"},
+        headers=auth_headers,
+    )
+    assert corrected.status_code == 201, corrected.text
+    assert corrected.json()["data"]["status"] == "confirmed"

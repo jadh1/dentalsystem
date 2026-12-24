@@ -133,6 +133,15 @@ class EntryResponse(BaseModel):
     fx_rate: Decimal | None = None
     counter_amount: Decimal | None = None
     counter_currency: str | None = None
+    # F6 Task 33: `status` ('pending'|'confirmed') has existed on the
+    # model since tre_0006 but was never serialized here — a real,
+    # pre-existing gap this task's own settlement-confirm UI needs
+    # closed: picking which entries are eligible to settle structurally
+    # requires knowing which ones are still `pending` (the backend's own
+    # `confirm_settlement` validates this independently regardless; this
+    # field only lets the UI present sensible candidates, never the
+    # authoritative check).
+    status: str = "confirmed"
 
 
 class SettlementSelection(BaseModel):
