@@ -46,6 +46,17 @@ const feeWasIncurredItems = computed(() => [
   { label: t('common.no'), value: false }
 ])
 
+// `immediate: true` is load-bearing, not stylistic: the parent mounts this
+// component with `v-if="reversingSettlement"` (destroy/recreate each time,
+// unlike ConfirmSettlementModal's `v-model:open` which keeps one instance
+// alive and only toggles its `open` prop). So the very first render
+// already has `open === true` baked in from creation — a non-immediate
+// `watch` never fires for that initial value, only on a later change.
+// Without this, `idempotencyKey` stayed at its initial `ref('')` on every
+// settlement's first-ever reversal attempt, and the real backend schema
+// (`SettlementReverseRequest.reversal_idempotency_key`, `min_length=1`)
+// correctly 422s an empty key — so every real first reversal silently
+// failed with a generic error, never a stale/wrong value or a crash.
 watch(() => props.open, (isOpen) => {
   if (isOpen) {
     reversalType.value = undefined
@@ -55,7 +66,7 @@ watch(() => props.open, (isOpen) => {
     idempotencyKey.value = crypto.randomUUID()
     errorMsg.value = null
   }
-})
+}, { immediate: true })
 
 const canSubmit = computed(() => {
   if (!reversalType.value || !reason.value.trim() || isSubmitting.value) return false

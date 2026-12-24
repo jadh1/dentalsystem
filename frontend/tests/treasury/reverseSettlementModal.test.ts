@@ -147,4 +147,38 @@ describe('ReverseSettlementModal (F6 Task 33)', () => {
     expect(wrapper.emitted('reversed')).toBeTruthy()
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
   })
+
+  it('generates a real idempotency key even when mounted already open (the real app shape — root CLAUDE.md incident)', async () => {
+    // Unlike `mountModal()` above (mounts closed, then toggles to open —
+    // which correctly fires a non-immediate `watch` on that transition),
+    // the real page mounts this component with `v-if="reversingSettlement"`
+    // — the component is created and destroyed each time, so its very
+    // first render already has `open === true` baked in. A non-immediate
+    // `watch(() => props.open, ...)` never fires for an already-true
+    // initial value, so `idempotencyKey` stayed at its initial `ref('')`
+    // on every settlement's first-ever reversal — and the real backend
+    // schema (`min_length=1`) correctly 422s an empty key. Found via a
+    // live Playwright E2E run (`f6-treasury-settlements.spec.ts`), not
+    // guessed: captured the actual outgoing request body
+    // (`reversal_idempotency_key: ""`) before tracing it to this
+    // component's watcher missing `{ immediate: true }`.
+    const wrapper = await mountSuspended(ReverseSettlementModal, {
+      global: { stubs },
+      props: { open: true, settlement }
+    })
+    await flushPromises()
+
+    const reversalType = wrapper.findAllComponents({ name: 'USelectMenu' })[0]!
+    await reversalType.vm.$emit('update:modelValue', 'processor_reversal')
+    await flushPromises()
+    const reason = wrapper.findAllComponents({ name: 'UTextarea' })[0]!
+    await reason.vm.$emit('update:modelValue', 'Processor clawed it back')
+    await flushPromises()
+    await submitButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(reverseSettlementMock).toHaveBeenCalledTimes(1)
+    const call = reverseSettlementMock.mock.calls[0]![1] as { reversalIdempotencyKey: string }
+    expect(call.reversalIdempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  })
 })
