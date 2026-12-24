@@ -116,6 +116,7 @@ def _make_settings(**overrides):
         "SECRET_KEY": "a" * MIN_SECRET_KEY_LENGTH,
         "BUDGET_PUBLIC_SECRET_KEY": "a" * MIN_SECRET_KEY_LENGTH,
         "AGENDA_PUBLIC_SECRET_KEY": "a" * MIN_SECRET_KEY_LENGTH,
+        "WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY": "a" * MIN_SECRET_KEY_LENGTH,
         "ENVIRONMENT": "development",
         # Another prod-only floor (_validate_email_from_address): a real
         # sender address, so the production-boot tests below exercise the

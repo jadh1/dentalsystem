@@ -68,6 +68,7 @@ def test_strong_key_in_production_boots_clean():
             ENVIRONMENT="production",
             BUDGET_PUBLIC_SECRET_KEY=STRONG_KEY,
             AGENDA_PUBLIC_SECRET_KEY=STRONG_KEY,
+            WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY=STRONG_KEY,
         )
     assert settings.SECRET_KEY == STRONG_KEY
 

@@ -33,6 +33,7 @@ def _make_settings(**overrides):
         "SECRET_KEY": STRONG_KEY,
         "BUDGET_PUBLIC_SECRET_KEY": "b" * 32,
         "AGENDA_PUBLIC_SECRET_KEY": "c" * 32,
+        "WHATSAPP_KAPSO_SHARED_ACTION_SECRET_KEY": "d" * 32,
         "ENVIRONMENT": "production",
         "EMAIL_PROVIDER": "resend",
         "RESEND_API_KEY": "re_real_key_value",
