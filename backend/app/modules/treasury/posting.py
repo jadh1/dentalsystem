@@ -522,6 +522,7 @@ async def _lock_funding_sources(
         )
         .order_by(TreasuryEntry.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return list((await db.execute(stmt)).scalars().all())
 

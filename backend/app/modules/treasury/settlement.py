@@ -148,6 +148,7 @@ async def _lock_selected_sources(
         .where(TreasuryEntry.clinic_id == clinic_id, TreasuryEntry.id.in_(entry_ids))
         .order_by(TreasuryEntry.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     rows = (await db.execute(stmt)).scalars().all()
     return {row.id: row for row in rows}
@@ -255,6 +256,7 @@ async def _lock_settlement(
         select(CardSettlement)
         .where(CardSettlement.clinic_id == clinic_id, CardSettlement.id == settlement_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return (await db.execute(stmt)).scalar_one_or_none()
 
@@ -268,6 +270,7 @@ async def _lock_entry_by_key(
             TreasuryEntry.clinic_id == clinic_id, TreasuryEntry.idempotency_key == idempotency_key
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return (await db.execute(stmt)).scalar_one_or_none()
 

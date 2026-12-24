@@ -40,12 +40,22 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, select, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Numeric,
+    String,
+    func,
+    select,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, joinedload, mapped_column, relationship
 
 from app.database import Base, TimestampMixin
 
@@ -311,6 +321,7 @@ async def cancel(
             select(StagedCollection)
             .where(StagedCollection.id == staged_id, StagedCollection.clinic_id == clinic_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if staged is None:
@@ -327,9 +338,52 @@ async def cancel(
     return staged
 
 
+async def list_staged_collections(
+    db: AsyncSession,
+    clinic_id: UUID,
+    *,
+    status_filter: str | None = None,
+    method: str | None = None,
+    patient_id: UUID | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[StagedCollection], int]:
+    """F6 Task 32. Clinic-scoped, paginated — same shape as
+    ``PaymentService.list`` (``payments/service.py``). Defaults to every
+    status (not just ``pending``) so the screen can also show a
+    recently confirmed/cancelled row for context; the UI itself
+    defaults its own status filter to ``pending`` since that's the
+    actionable state.
+    """
+    filters = [StagedCollection.clinic_id == clinic_id]
+    if status_filter:
+        filters.append(StagedCollection.status == status_filter)
+    if method:
+        filters.append(StagedCollection.method == method)
+    if patient_id:
+        filters.append(StagedCollection.patient_id == patient_id)
+
+    total_result = await db.execute(select(func.count(StagedCollection.id)).where(*filters))
+    total = total_result.scalar() or 0
+
+    offset = (page - 1) * page_size
+    query = (
+        select(StagedCollection)
+        .where(*filters)
+        .options(joinedload(StagedCollection.patient))
+        .order_by(StagedCollection.claimed_at.desc(), StagedCollection.id)
+        .offset(offset)
+        .limit(page_size)
+    )
+    result = await db.execute(query)
+    items = list(result.scalars().unique().all())
+    return items, total
+
+
 __all__ = [
     "STAGED_COLLECTION_METHODS",
     "StagedCollection",
     "cancel",
     "claim",
+    "list_staged_collections",
 ]

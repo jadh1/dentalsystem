@@ -286,6 +286,7 @@ class ExpenseService:
                 Expense.deleted_at.is_(None),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         expense = (await db.execute(stmt)).scalar_one_or_none()
         if expense is None:
@@ -665,6 +666,7 @@ async def reduce_fee_expense(db: AsyncSession, payload: dict) -> Expense | None:
             select(Expense)
             .where(Expense.clinic_id == clinic_id, Expense.source_ref == source_ref)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if expense is None:
