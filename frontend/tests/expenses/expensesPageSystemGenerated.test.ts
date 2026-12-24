@@ -140,4 +140,25 @@ describe('expenses/index.vue — system-generated rows render read-only (F6 Task
     expect(markUnpaidMock).toHaveBeenCalledWith('exp-1')
     expect(markPaidMock).not.toHaveBeenCalled()
   })
+
+  it('renders the category column through t(), not the raw stored value (found via F6 Task 43 E2E)', async () => {
+    // Every other column (amount/method/payment_status) has its own
+    // `#<key>-cell` template calling t() — category had none, so
+    // UTable's default cell rendering showed the literal lowercase
+    // snake_case DB value ("rent") instead of a localized label.
+    // Caught live: a Playwright E2E filter-by-category check read a
+    // real row's text and found "rent", not "Rent". This identity
+    // `useI18n` mock can't distinguish "Rent" from "rent", so the
+    // regression guard asserts the translation *key* itself appears
+    // (`expenses.categories.rent`) — proof t() was actually called.
+    listMock.mockResolvedValue({
+      data: [expense({ category: 'rent' })],
+      total: 1,
+      page: 1,
+      page_size: 20
+    })
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('expenses.categories.rent')
+  })
 })
