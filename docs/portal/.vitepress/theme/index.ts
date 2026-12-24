@@ -7,12 +7,15 @@
 import DefaultTheme from "vitepress/theme";
 import { h } from "vue";
 import StaleBadge from "./StaleBadge.vue";
+import LocaleSwitcher from "./LocaleSwitcher.vue";
+import RtlManager from "./RtlManager.vue";
 import type { Theme } from "vitepress";
 
 export default {
   extends: DefaultTheme,
   Layout: () =>
     h(DefaultTheme.Layout, null, {
-      "doc-before": () => h(StaleBadge),
+      "doc-before": () => [h(LocaleSwitcher), h(StaleBadge)],
+      "layout-top": () => h(RtlManager),
     }),
 } satisfies Theme;

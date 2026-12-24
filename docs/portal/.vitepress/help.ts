@@ -24,7 +24,20 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const DOCS_ROOT = resolve(HERE, "..", "..");
 const USER_MANUAL_ROOT = join(DOCS_ROOT, "user-manual");
 
-const LOCALES = ["en", "es"] as const;
+// English, French, Arabic are the maintained portal locales (root
+// CLAUDE.md "Code style" — same set the UI's own i18n maintains).
+// Spanish predates that policy and is preserved for backward
+// compatibility (`frontend/app/composables/useHelp.ts` still maps
+// `es` through, and its existing fragments keep building), but is no
+// longer a target for new translation work.
+const LOCALES = ["en", "es", "fr", "ar"] as const;
+const FALLBACK_LOCALE = "en" as const;
+// Locales that fall back to the English screen's own content (with a
+// translated banner) when no dedicated translation exists yet, rather
+// than the generic "not documented" fragment Spanish already used
+// during its own (now-complete) rollout — see `FALLBACK_BANNER_BY_
+// LOCALE` below.
+const LOCALES_WITH_ENGLISH_FALLBACK = ["fr", "ar"] as const;
 
 const md = new MarkdownIt({
   html: true,
@@ -133,8 +146,10 @@ async function collectScreens(): Promise<
   return out;
 }
 
+const RTL_LOCALES = new Set(["ar"]);
+
 const FRAGMENT_SHELL = (locale: string, title: string, body: string): string => `<!doctype html>
-<html lang="${locale}">
+<html lang="${locale}" dir="${RTL_LOCALES.has(locale) ? "rtl" : "ltr"}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -176,6 +191,44 @@ que se revisen los módulos — consulta <a href="/user-manual/es/"
 target="_top">el manual</a> para ver lo que ya está documentado.</p>
 <p>Si necesitas una guía para esta pantalla, abre una incidencia.</p>`,
   },
+  // fr/ar practically never hit this fragment — a missing fr/ar screen
+  // renders the English content (via FALLBACK_BANNER_BY_LOCALE below)
+  // instead of this generic message. Kept as a defensive fallback for
+  // the one case neither exists: the route has no EN screen either.
+  fr: {
+    title: "Aide — page pas encore documentée",
+    body: `<h1>Pas encore d'aide pour cet écran</h1>
+<p>Cette partie de l'application n'a pas encore de documentation
+contextuelle dans le manuel utilisateur. Nous comblons les lacunes au
+fur et à mesure — consultez <a href="/user-manual/en/" target="_top">
+le manuel (en anglais)</a> pour ce qui est déjà documenté.</p>
+<p>Si vous souhaitez un guide pour cet écran, ouvrez une
+incidence.</p>`,
+  },
+  ar: {
+    title: "مساعدة — الصفحة غير موثّقة بعد",
+    body: `<h1>لا توجد مساعدة لهذه الشاشة بعد</h1>
+<p>هذا الجزء من التطبيق ليس لديه بعد توثيق سياقي في دليل المستخدم.
+نعمل على سد الفجوات تباعًا — راجع <a href="/user-manual/en/"
+target="_top">الدليل (بالإنجليزية)</a> لمعرفة ما هو موثَّق بالفعل.</p>
+<p>إذا رغبت في دليل لهذه الشاشة، يُرجى فتح تذكرة (issue).</p>`,
+  },
+};
+
+// Prepended to the English body when a fr/ar fragment falls back to it
+// (no dedicated translation exists yet) — so the reader knows they're
+// seeing the English version, not a silent substitution.
+// Inline styles, not a `.help-fallback-banner` class in the (not yet
+// created) `help-fragment.css` — this fragment has no other styling
+// dependency and should render sensibly on its own regardless of
+// whether that stylesheet ever lands.
+const _BANNER_STYLE =
+  "margin:0 0 1rem 0;padding:0.65rem 0.9rem;border-radius:6px;" +
+  "background:#fff7e6;border:1px solid #f0c36d;color:#7a5200;" +
+  "font-size:0.9rem;line-height:1.4;";
+const FALLBACK_BANNER_BY_LOCALE: Record<string, string> = {
+  fr: `<div style="${_BANNER_STYLE}"><strong>Traduction française pas encore disponible.</strong> Affichage de la version anglaise.</div>`,
+  ar: `<div dir="rtl" style="${_BANNER_STYLE}"><strong>الترجمة العربية غير متوفرة بعد.</strong> يُعرض المحتوى بالإنجليزية.</div>`,
 };
 
 // A slug becomes a filename and then a URL path segment. Anything that
@@ -185,8 +238,39 @@ target="_top">el manual</a> para ver lo que ya está documentado.</p>
 // stripped). See `frontend/app/composables/useHelp.ts`.
 const UNSERVABLE_IN_SLUG = /[?&=#{}]/;
 
+/** For each locale in `LOCALES_WITH_ENGLISH_FALLBACK`, synthesize a
+ * screen entry (English body + a translated "not yet translated"
+ * banner) for every (module, route) that locale doesn't have its own
+ * file for — so the help drawer shows real content instead of the
+ * generic NOT_FOUND fragment while a translation is still pending
+ * (point 8 of the en/fr/ar migration: no 404s, no broken links, a
+ * genuine English fallback, not just a placeholder message). Already-
+ * translated routes are left untouched — this only fills gaps. */
+function withEnglishFallbacks(
+  screens: Array<{ locale: string; module: string; route: string; body: string; file: string }>,
+): Array<{ locale: string; module: string; route: string; body: string; file: string }> {
+  const byLocaleKey = new Set(screens.map((s) => `${s.locale}/${s.module}/${s.route}`));
+  const enScreens = screens.filter((s) => s.locale === FALLBACK_LOCALE);
+  const synthesized: typeof screens = [];
+  for (const target of LOCALES_WITH_ENGLISH_FALLBACK) {
+    for (const en of enScreens) {
+      const key = `${target}/${en.module}/${en.route}`;
+      if (byLocaleKey.has(key)) continue; // real translation exists — don't override it
+      const banner = FALLBACK_BANNER_BY_LOCALE[target] ?? "";
+      synthesized.push({
+        locale: target,
+        module: en.module,
+        route: en.route,
+        body: `${banner}\n${en.body}`,
+        file: en.file,
+      });
+    }
+  }
+  return [...screens, ...synthesized];
+}
+
 export async function buildHelpFragments(distDir: string): Promise<number> {
-  const screens = await collectScreens();
+  const screens = withEnglishFallbacks(await collectScreens());
   let written = 0;
 
   // Two screens whose routes collapse to the same slug write the same

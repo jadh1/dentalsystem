@@ -10,10 +10,17 @@ the documentation contract holds:
 - ``docs/technical/<module>/events.md`` exists when the module emits or
   subscribes events.
 - Every Nuxt page under ``<module>/frontend/pages/**`` has a matching
-  screen file in **both**
-  ``docs/user-manual/en/<module>/screens/<slug>.md`` *and*
-  ``docs/user-manual/es/<module>/screens/<slug>.md`` with frontmatter
-  whose ``route`` field equals the page's route.
+  screen file in every **mandatory** user-manual locale —
+  ``docs/user-manual/{en,fr,ar}/<module>/screens/<slug>.md`` — with
+  frontmatter whose ``route`` field equals the page's route. A gap
+  already present in ``docs/user-manual/.i18n-baseline.json`` (the
+  pre-existing backlog from the en/fr/ar migration cutover, see
+  ``generate_i18n_baseline.py``) is reported as an informational
+  warning, not an error — only a **new** gap (a page added or touched
+  after the cutover with no fr/ar counterpart) is a real violation.
+  Spanish (``docs/user-manual/es/``) is preserved for backward
+  compatibility but is no longer mandatory for new/modified screens —
+  it is scanned only for orphaned-module hygiene, never required.
 - Every screen file's frontmatter ``route`` resolves to a real page,
   ``related_endpoints`` (if present) reference paths that exist on the
   module's router, and ``related_permissions`` (if present) are
@@ -21,17 +28,23 @@ the documentation contract holds:
   prefix stripped or left as-is).
 
 Default mode is **warning-only** (prints findings, exits 0). The
-``--strict`` flag turns violations into an exit code 1 and is what the
-backfill PR will switch CI to. Today, the warning-only mode runs in the
-existing ``catalog-freshness`` CI job.
+``--strict`` flag turns violations into an exit code 1. **Not
+currently wired into any CI workflow** (confirmed by grep — no
+``.github/workflows/*.yml`` invokes this script) despite an earlier
+version of this docstring claiming otherwise; that claim was stale,
+not a reflection of a real CI gate. Once the fr/ar backlog above is
+backfilled (baseline shrinks to empty), flip CI to ``--strict`` for
+real enforcement — see root CLAUDE.md's "Code style" section.
 
-Companion to ``backend/scripts/generate_catalogs.py``. Shares its
+Companion to ``backend/scripts/generate_catalogs.py`` and
+``backend/scripts/generate_i18n_baseline.py``. Shares the former's
 bootstrap, but does **not** mutate any file.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -76,7 +89,37 @@ DOCS_ROOT = REPO_ROOT / "docs"
 TECHNICAL_ROOT = DOCS_ROOT / "technical"
 USER_MANUAL_ROOT = DOCS_ROOT / "user-manual"
 
-LOCALES = ("en", "es")
+# English, French, Arabic are the maintained/mandatory user-manual
+# locales (root CLAUDE.md "Code style" — the same set the UI's own
+# i18n uses). Spanish predates that policy; it's preserved for
+# backward compatibility and scanned for orphan hygiene, but is no
+# longer required for new/modified screens — see `_check_orphan_
+# screens` and `LEGACY_LOCALES` below.
+MANDATORY_LOCALES = ("en", "fr", "ar")
+LEGACY_LOCALES = ("es",)
+ALL_LOCALES = MANDATORY_LOCALES + LEGACY_LOCALES
+# Backwards-compatible alias — kept narrow (module-local use only) so a
+# future reader doesn't have to re-derive which constant a given call
+# site should actually use.
+LOCALES = MANDATORY_LOCALES
+
+I18N_BASELINE_PATH = USER_MANUAL_ROOT / ".i18n-baseline.json"
+
+
+def _load_i18n_baseline() -> dict[str, set[str]]:
+    """{locale: {relative .md path, ...}} of *known, accepted* fr/ar gaps
+    as of the en/fr/ar migration cutover (`generate_i18n_baseline.py`).
+    Missing file -> empty baseline (every gap would count as new) rather
+    than crashing, so this script still runs in a checkout that hasn't
+    generated it yet.
+    """
+    if not I18N_BASELINE_PATH.is_file():
+        return {}
+    try:
+        raw = json.loads(I18N_BASELINE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {locale: set(paths) for locale, paths in raw.items()}
 
 
 def _bootstrap_env() -> None:
@@ -335,16 +378,22 @@ def _collect_facts(module) -> ModuleFacts:
 
 @dataclass
 class ScreenDoc:
-    locale: str  # 'en' | 'es'
+    locale: str  # 'en' | 'fr' | 'ar' | 'es' (legacy)
     module: str
     path: Path
     frontmatter: dict[str, object]
 
 
 def _collect_screens(module: str) -> dict[str, list[ScreenDoc]]:
-    """{locale: [ScreenDoc, ...]} for every screen MD found for this module."""
-    out: dict[str, list[ScreenDoc]] = {loc: [] for loc in LOCALES}
-    for locale in LOCALES:
+    """{locale: [ScreenDoc, ...]} for every screen MD found for this module.
+
+    Scans `ALL_LOCALES` (including legacy Spanish) so frontmatter
+    validation (point 5 below) still applies to existing ES content —
+    only the *coverage* requirement (point 4) is scoped to the
+    mandatory en/fr/ar set.
+    """
+    out: dict[str, list[ScreenDoc]] = {loc: [] for loc in ALL_LOCALES}
+    for locale in ALL_LOCALES:
         screens_dir = USER_MANUAL_ROOT / locale / module / "screens"
         if not screens_dir.is_dir():
             continue
@@ -390,6 +439,7 @@ def _check_module(
     all_endpoints: set[tuple[str, str]],
     bare_permissions: set[str],
     qualified_permissions: set[str],
+    i18n_baseline: dict[str, set[str]],
 ) -> None:
     name = facts.name
     tech_dir = TECHNICAL_ROOT / name
@@ -416,7 +466,14 @@ def _check_module(
             f"but docs/technical/{name}/events.md is missing."
         )
 
-    # 4. Per-screen coverage in BOTH locales.
+    # 4. Per-screen coverage in every mandatory locale (en/fr/ar). A gap
+    # already recorded in the i18n baseline (the pre-existing en/fr/ar
+    # migration backlog) is a warning, not an error — only a page with
+    # no baseline entry (added/touched after the cutover) is a real,
+    # CI-relevant violation. Spanish is intentionally excluded from
+    # this loop (LEGACY_LOCALES, not MANDATORY_LOCALES) — see module
+    # docstring; it's scanned for orphan hygiene only, in
+    # `_check_orphan_screens`.
     screens_by_locale = _collect_screens(name)
     routes_by_locale = {
         locale: {str(s.frontmatter.get("route") or ""): s for s in docs}
@@ -424,14 +481,28 @@ def _check_module(
     }
 
     for route, page_path in sorted(facts.pages.items()):
-        for locale in LOCALES:
-            if route not in routes_by_locale[locale]:
-                findings.err(
-                    f"{name}: page {page_path.relative_to(REPO_ROOT)} "
-                    f"(route {route}) has no screen file under "
-                    f"docs/user-manual/{locale}/{name}/screens/ "
-                    f"(frontmatter route: {route})."
+        en_doc = routes_by_locale.get("en", {}).get(route)
+        en_relpath = en_doc.path.relative_to(USER_MANUAL_ROOT / "en").as_posix() if en_doc else None
+        for locale in MANDATORY_LOCALES:
+            if route in routes_by_locale[locale]:
+                continue
+            is_baselined = (
+                locale != "en"
+                and en_relpath is not None
+                and en_relpath in i18n_baseline.get(locale, set())
+            )
+            message = (
+                f"{name}: page {page_path.relative_to(REPO_ROOT)} "
+                f"(route {route}) has no screen file under "
+                f"docs/user-manual/{locale}/{name}/screens/ "
+                f"(frontmatter route: {route})."
+            )
+            if is_baselined:
+                findings.warn(
+                    f"{message} (pre-existing i18n-migration gap, see .i18n-baseline.json)"
                 )
+            else:
+                findings.err(message)
 
     # 5. Validate every screen MD frontmatter.
     # The portal contract resolves related_endpoints against ANY registered
@@ -490,42 +561,67 @@ def _check_module(
                     )
 
 
-def _check_locale_parity(findings: Findings, root: Path | None = None) -> None:
-    """EN and ES must ship the same .md file set — same relative paths.
+def _check_locale_parity(
+    findings: Findings, i18n_baseline: dict[str, set[str]], root: Path | None = None
+) -> None:
+    """EN must ship the same .md file set as French and Arabic — same
+    relative paths (the slug is a page's identity across locales).
 
-    The slug is the identity of a page across locales (CLAUDE.md's
-    "create both en/… and es/…" rule). A file present on one side only
-    is either a missing translation or a slug translated by mistake —
-    both drifts CI never caught before (#128).
+    A gap already recorded in `i18n_baseline` (the pre-existing en/fr/ar
+    migration backlog, see `generate_i18n_baseline.py`) is a warning,
+    not an error — only a NEW drift (a page added/touched after the
+    cutover, or a translated page whose slug doesn't match any EN page
+    at all — a real mistranslated-slug bug, which can never be in the
+    baseline since that's generated FROM the EN tree) is a real
+    violation (#128's original concern, scoped to the mandatory set).
+
+    Spanish is intentionally excluded here — no longer a mandatory
+    requirement for new documentation (root CLAUDE.md "Code style").
+    Existing ES content is preserved and still scanned for orphan-module
+    hygiene (`_check_orphan_screens`), just not held to parity.
     """
     root = USER_MANUAL_ROOT if root is None else root
     files_by_locale: dict[str, set[str]] = {}
-    for locale in LOCALES:
+    for locale in MANDATORY_LOCALES:
         loc_root = root / locale
         files_by_locale[locale] = (
             {p.relative_to(loc_root).as_posix() for p in loc_root.rglob("*.md")}
             if loc_root.is_dir()
             else set()
         )
-    en_files, es_files = files_by_locale["en"], files_by_locale["es"]
-    for rel in sorted(en_files - es_files):
-        findings.err(
-            f"docs/user-manual/en/{rel}: has no ES counterpart at "
-            f"docs/user-manual/es/{rel} (translate it, or rename a "
-            f"mistranslated slug — slugs must match across locales)."
-        )
-    for rel in sorted(es_files - en_files):
-        findings.err(
-            f"docs/user-manual/es/{rel}: has no EN counterpart at "
-            f"docs/user-manual/en/{rel} (translate it, or rename a "
-            f"mistranslated slug — slugs must match across locales)."
-        )
+    en_files = files_by_locale["en"]
+    for locale in ("fr", "ar"):
+        locale_files = files_by_locale[locale]
+        baseline = i18n_baseline.get(locale, set())
+        for rel in sorted(en_files - locale_files):
+            message = (
+                f"docs/user-manual/en/{rel}: has no {locale.upper()} counterpart at "
+                f"docs/user-manual/{locale}/{rel} (translate it, or rename a "
+                f"mistranslated slug — slugs must match across locales)."
+            )
+            if rel in baseline:
+                findings.warn(
+                    f"{message} (pre-existing i18n-migration gap, see .i18n-baseline.json)"
+                )
+            else:
+                findings.err(message)
+        # A file on the locale side with no EN match can never be a
+        # baseline entry (the baseline is generated from the EN tree) —
+        # always a real mistranslated-slug bug, reported unconditionally.
+        for rel in sorted(locale_files - en_files):
+            findings.err(
+                f"docs/user-manual/{locale}/{rel}: has no EN counterpart at "
+                f"docs/user-manual/en/{rel} (rename to match the EN slug — "
+                f"slugs must match across locales)."
+            )
 
 
 def _check_orphan_screens(modules: list[str], findings: Findings) -> None:
-    """Find screen MDs whose module folder doesn't exist."""
+    """Find screen MDs whose module folder doesn't exist. Scans every
+    locale including legacy Spanish — orphan hygiene applies regardless
+    of whether a locale is mandatory."""
     known = set(modules)
-    for locale in LOCALES:
+    for locale in ALL_LOCALES:
         loc_root = USER_MANUAL_ROOT / locale
         if not loc_root.is_dir():
             continue
@@ -563,11 +659,14 @@ def run(strict: bool) -> int:
     qualified_permissions = {
         f"{name}.{perm}" for name, facts in facts_by_name.items() for perm in facts.permissions
     }
+    i18n_baseline = _load_i18n_baseline()
     for facts in facts_by_name.values():
-        _check_module(facts, findings, all_endpoints, bare_permissions, qualified_permissions)
+        _check_module(
+            facts, findings, all_endpoints, bare_permissions, qualified_permissions, i18n_baseline
+        )
 
     _check_orphan_screens([m.name for m in modules], findings)
-    _check_locale_parity(findings)
+    _check_locale_parity(findings, i18n_baseline)
 
     if findings.warnings:
         print("Documentation coverage warnings:", file=sys.stderr)

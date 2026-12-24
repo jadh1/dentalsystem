@@ -14,12 +14,12 @@ The full reference is
 
 | If you changed… | Touch this | And bump |
 |-----------------|------------|----------|
-| A page under `<module>/frontend/pages/**` | `docs/user-manual/{en,es}/<module>/screens/<slug>.md` | `last_verified_commit` |
+| A page under `<module>/frontend/pages/**` | `docs/user-manual/{en,fr,ar}/<module>/screens/<slug>.md` | `last_verified_commit` |
 | A `@router.{get,post,...}` decorator path or method | `docs/technical/<module>/permissions.md` *and* the screen MD that uses it | `last_verified_commit` on each touched MD |
 | `event_bus.publish(...)` calls or new `EventType` constant | `docs/technical/<module>/events.md` + `docs/events-catalog.md` (regenerate) | `last_verified_commit` |
 | `get_permissions()` return value | `docs/technical/<module>/permissions.md` + `frontend/app/config/permissions.ts` | `last_verified_commit` |
 | Module purpose, models, services in a non-trivial way | `docs/technical/<module>/overview.md` | `last_verified_commit` |
-| Anything user-facing on a screen | The matching screen MD in **both** `en/` and `es/`. New screenshots if the visual changed. | `last_verified_commit` (each locale) |
+| Anything user-facing on a screen | The matching screen MD in **all three** of `en/`, `fr/`, `ar/` (Spanish is legacy, not mandatory). New screenshots if the visual changed. | `last_verified_commit` (each locale) |
 
 After the touched files are saved:
 
@@ -40,11 +40,13 @@ under `## Unreleased`.
 
 1. Decide the screen slug (filename stem of the page —
    `index.vue` → `list`, `[id].vue` → `detail`, `new.vue` → `create`).
-2. Create both locale files:
+2. Create all three mandatory locale files:
    ```
    docs/user-manual/en/<module>/screens/<slug>.md
-   docs/user-manual/es/<module>/screens/<slug>.md
+   docs/user-manual/fr/<module>/screens/<slug>.md
+   docs/user-manual/ar/<module>/screens/<slug>.md
    ```
+   Spanish is legacy and optional — see `documentation-portal.md` §8.
 3. Use the
    [frontmatter contract](../technical/documentation-portal.md#2-frontmatter-contract-the-part-claude-relies-on).
 4. Take screenshots → `docs/screenshots/<module>/<slug>-<state>.png`.
@@ -55,7 +57,7 @@ under `## Unreleased`.
 After the standard module bootstrap in [`new-module.md`](./new-module.md):
 
 1. Create `docs/technical/<module>/{overview,events,permissions}.md`.
-2. If the module has Nuxt pages, create `docs/user-manual/{en,es}/<module>/`
+2. If the module has Nuxt pages, create `docs/user-manual/{en,fr,ar}/<module>/`
    with `index.md` plus a screen MD per page.
 3. Run `python backend/scripts/generate_catalogs.py`.
 4. Run `python backend/scripts/check_docs_coverage.py` to verify.

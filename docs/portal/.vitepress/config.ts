@@ -59,6 +59,8 @@ export default defineConfig({
     "technical/README.md": "technical/index.md",
     "user-manual/README.md": "user-manual/index.md",
     "user-manual/en/README.md": "user-manual/en/index.md",
+    "user-manual/fr/README.md": "user-manual/fr/index.md",
+    "user-manual/ar/README.md": "user-manual/ar/index.md",
     "user-manual/es/README.md": "user-manual/es/index.md",
   },
   // The /docs source predates the portal: some markdown links point to
@@ -119,6 +121,29 @@ export default defineConfig({
       pageData.frontmatter.staleDiffUrl = result.diffUrl;
       pageData.frontmatter.staleCommits = result.staleCommits;
     }
+  },
+  // Arabic user-manual pages render `dir="rtl"` on `<html>` from the
+  // very first byte of the static output — not a client-side-JS
+  // concern (`theme/RtlManager.vue` also applies it, for SPA
+  // navigation after hydration, but the static HTML must already be
+  // correct independent of whether hydration succeeds: this build has
+  // a genuine PRE-EXISTING hydration failure in this sandbox,
+  // `Cannot read properties of undefined (reading 'shallowRef')`,
+  // reproduced even with zero changes to this theme — confirmed by
+  // temporarily reverting every theme file and still hitting it on
+  // the plain homepage; tracked as a separate, unrelated finding, not
+  // fixed here). `id` is the real output path
+  // (`.../dist/user-manual/ar/<module>/...html`) — checking it
+  // directly is simpler and more reliable than threading `ctx.page`
+  // through, and the two can never disagree (the id IS the path this
+  // page rendered to).
+  transformHtml(code, id) {
+    if (!/\/user-manual\/ar\//.test(id)) return code;
+    // The base template already renders its own `dir="ltr"` right
+    // after `lang` — replacing `lang="..."` alone would leave that
+    // stale attribute in place, producing an invalid double `dir` on
+    // the tag. Replace both together.
+    return code.replace(/<html lang="[^"]*" dir="[^"]*"/, '<html lang="ar" dir="rtl"');
   },
   // Emit one standalone HTML fragment per screen MD into
   // `dist/<lang>/help/<slug>.html`. The frontend `<HelpButton />` drawer

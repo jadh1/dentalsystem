@@ -20,11 +20,17 @@ docs/
 │       ├── overview.md                 # arch, data model, services
 │       ├── events.md                   # publishes / subscribes
 │       └── permissions.md              # one row per permission
-├── user-manual/                        # bilingual end-user docs
+├── user-manual/                        # en/fr/ar end-user docs (es: legacy)
 │   ├── en/<module>/
 │   │   ├── index.md                    # module landing page
 │   │   └── screens/<slug>.md           # one file per route
-│   └── es/<module>/
+│   ├── fr/<module>/
+│   │   ├── index.md
+│   │   └── screens/<slug>.md
+│   ├── ar/<module>/
+│   │   ├── index.md
+│   │   └── screens/<slug>.md
+│   └── es/<module>/                    # legacy, preserved, not mandatory
 │       ├── index.md
 │       └── screens/<slug>.md
 ├── modules/, adr/, checklists/,
@@ -164,7 +170,7 @@ and validates:
 | Every module has `docs/technical/<module>/events.md` if it publishes or subscribes events. | `patients` publishes `patient.created` but file missing. |
 | Every event published or subscribed appears as a row in the module's `events.md`. | New `patient.merged` event not yet listed. |
 | Every module has `docs/technical/<module>/permissions.md` if `get_permissions()` returns ≥1 permission. | new `clinical.patients.delete` not listed. |
-| Every Nuxt route under `<module>/frontend/pages/**` has a screen file in **both** `user-manual/en/<module>/screens/` and `user-manual/es/<module>/screens/`. | New `pages/patients/merge.vue` lacks `screens/merge.md`. |
+| Every Nuxt route under `<module>/frontend/pages/**` has a screen file in **every mandatory locale** — `user-manual/en/<module>/screens/`, `user-manual/fr/<module>/screens/`, `user-manual/ar/<module>/screens/`. A gap already recorded in `user-manual/.i18n-baseline.json` (the pre-existing en/fr/ar migration backlog) is a warning, not an error — only a page added/touched after the cutover is a real violation. Spanish is preserved but no longer mandatory. | New `pages/patients/merge.vue` lacks `screens/merge.md` in a mandatory locale, with no baseline entry. |
 | Every screen file's frontmatter `route` resolves to an actual page. | `route: /old-route` no longer in `pages/`. |
 | Every `related_endpoints` entry resolves to a registered endpoint. | Typo'd path. |
 | Every `related_permissions` entry is a registered permission. | Typo'd permission. |
@@ -236,7 +242,9 @@ matches the app's typography.
 
 The frontend ships a `<HelpButton />` component in the app shell. It reads
 the current route from Vue Router and constructs the fragment URL with the
-user's locale prefix (`/en/help/...` or `/es/help/...`).
+user's locale prefix (`/en/help/...`, `/fr/help/...`, `/ar/help/...`, or
+the legacy `/es/help/...` — every other selectable UI locale falls back to
+`/en/help/...`, see `frontend/app/composables/useHelp.ts`).
 
 Drawer behaviour:
 
@@ -259,22 +267,42 @@ drawer component's responsibility.
 
 ---
 
-## 8. Bilingual rule for user-manual
+## 8. Locale policy for user-manual (corrected, en/fr/ar migration)
 
-`docs/technical/` is **EN-only**. `docs/user-manual/` is **bilingual**:
+`docs/technical/` is **EN-only**. `docs/user-manual/` is maintained in
+**three mandatory locales** — English, French, Arabic — the same set
+root `CLAUDE.md`'s "Code style" section maintains for the app's own
+UI:
 
-- Every screen file MUST exist in both `user-manual/en/<module>/screens/`
-  and `user-manual/es/<module>/screens/`.
+- Every screen file MUST exist in `user-manual/en/<module>/screens/`,
+  `user-manual/fr/<module>/screens/`, and
+  `user-manual/ar/<module>/screens/`.
 - Each locale has its own frontmatter `last_verified_commit` — they can
   go stale independently.
-- Existing user-manual files (currently EN despite the README claim) move
-  into `user-manual/en/` during fase 2 without re-translation. ES is
-  added when the module is next touched.
+- **Spanish (`user-manual/es/`) predates this policy.** It's preserved
+  for backward compatibility (existing `/es/...` URLs keep working,
+  both on the portal and the in-app help drawer) but is **no longer
+  mandatory** for new or modified screens — don't add to it.
+- A screen with no French/Arabic translation yet is not broken: the
+  portal (`nginx.conf`'s `user-manual/(fr|ar)` location) and the
+  in-app help drawer (`.vitepress/help.ts`'s `withEnglishFallbacks`)
+  both serve the English content in its place instead of a 404. The
+  known pre-existing backlog from the cutover is tracked in
+  `docs/user-manual/.i18n-baseline.json` — regenerate via
+  `python backend/scripts/generate_i18n_baseline.py` whenever a
+  translation is added; `check_docs_coverage.py` uses it to tell a
+  pre-existing gap from a genuinely new one.
 - `docs/technical/<module>/` is created without a locale split.
 
-VitePress' `locales` config (Fase 2.A) mounts EN at `/en/...` and ES at
-`/es/...`, with the default landing page detecting the browser's
-`Accept-Language`.
+This site does **not** use VitePress' native `locales` i18n feature —
+confirmed directly in `config.ts` (no `locales:` key) — because that
+feature localizes the *entire* site uniformly, which doesn't fit
+`docs/technical/`'s EN-only policy. Locale switching, RTL (Arabic),
+and the English-fallback mechanism are instead hand-built in
+`.vitepress/theme/` (`LocaleSwitcher.vue`, `RtlManager.vue`,
+`locale.ts`) and `config.ts`'s own `transformHtml` hook (the static
+HTML's own `dir="rtl"` must be correct independent of client-side JS
+— see that hook's comment for why).
 
 ---
 
@@ -285,19 +313,25 @@ pages/`:
 
 1. Decide the screen slug — usually the page's filename stem
    (`index.vue` → `list`, `[id].vue` → `detail`, `new.vue` → `create`).
-2. Create both locale files:
+2. Create all three mandatory locale files:
    ```
    docs/user-manual/en/<module>/screens/<slug>.md
-   docs/user-manual/es/<module>/screens/<slug>.md
+   docs/user-manual/fr/<module>/screens/<slug>.md
+   docs/user-manual/ar/<module>/screens/<slug>.md
    ```
+   Spanish is optional (legacy, not mandatory — see §8).
 3. Fill frontmatter (see §2). `last_verified_commit` = current `git rev-parse --short HEAD`.
 4. Take screenshots, commit them under
    `docs/screenshots/<module>/<slug>-<state>.png`.
 5. Bump the per-module CHANGELOG (`backend/app/modules/<module>/CHANGELOG.md`)
    under `## Unreleased`.
 
-The CI coverage check (warning-only at first, blocking after backfill)
-fails if either locale is missing.
+`backend/scripts/check_docs_coverage.py` (warning-only by default,
+`--strict` for a real exit code) fails on any mandatory locale missing
+for a page with **no** baseline entry — i.e. any page added or
+modified after the en/fr/ar migration cutover. Don't rely on the
+baseline for a *new* screen; it only grandfathers in the pre-existing
+backlog, never a new page you're actively adding.
 
 ---
 
@@ -311,7 +345,7 @@ After the standard module bootstrap in
      needs `module:` and `last_verified_commit:`.
    - `events.md` — one row per event, even if the table starts empty.
    - `permissions.md` — one row per permission.
-2. If the module has Nuxt pages, create `docs/user-manual/{en,es}/<module>/`:
+2. If the module has Nuxt pages, create `docs/user-manual/{en,fr,ar}/<module>/`:
    - `index.md` — module landing page (overview for end users).
    - `screens/<slug>.md` per page (see §9).
 3. Run `python backend/scripts/generate_catalogs.py` to refresh

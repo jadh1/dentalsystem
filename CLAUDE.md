@@ -93,13 +93,13 @@ this authorization does not advance that date.
 
 | Trigger | Required actions |
 |---------|------------------|
-| New module | Create `backend/app/modules/<name>/CLAUDE.md` + `CHANGELOG.md`. Create `docs/technical/<name>/{overview,events,permissions}.md`. If the module has Nuxt pages, also `docs/user-manual/{en,es}/<name>/{index.md, screens/<slug>.md}` per page. Run `python backend/scripts/generate_catalogs.py`. Follow `docs/checklists/new-module.md`. |
-| New screen (page under `<module>/frontend/pages/**`) | Create both `docs/user-manual/en/<module>/screens/<slug>.md` and `docs/user-manual/es/<module>/screens/<slug>.md` with the [frontmatter contract](./docs/technical/documentation-portal.md#2-frontmatter-contract-the-part-claude-relies-on). Screenshots into `docs/screenshots/<module>/`. |
+| New module | Create `backend/app/modules/<name>/CLAUDE.md` + `CHANGELOG.md`. Create `docs/technical/<name>/{overview,events,permissions}.md`. If the module has Nuxt pages, also `docs/user-manual/{en,fr,ar}/<name>/{index.md, screens/<slug>.md}` per page — same maintained-locale set as UI i18n (see "Code style" below), not Spanish. Run `python backend/scripts/generate_catalogs.py`. Follow `docs/checklists/new-module.md`. |
+| New screen (page under `<module>/frontend/pages/**`) | Create `docs/user-manual/en/<module>/screens/<slug>.md`, `docs/user-manual/fr/<module>/screens/<slug>.md`, and `docs/user-manual/ar/<module>/screens/<slug>.md` with the [frontmatter contract](./docs/technical/documentation-portal.md#2-frontmatter-contract-the-part-claude-relies-on). Screenshots into `docs/screenshots/<module>/`. |
 | New endpoint | Document under the gating permission's row in `docs/technical/<module>/permissions.md`. Bump `last_verified_commit` on every screen MD whose `related_endpoints` covers it. |
 | New event published or consumed | Add to `EventType` in `backend/app/core/events/types.py`. Add row to `docs/technical/<module>/events.md`. Re-run `generate_catalogs.py`. Document publisher payload in module CLAUDE.md. |
 | New permission | Return from `get_permissions()` (no module prefix). List in `manifest.role_permissions`. Add row to `docs/technical/<module>/permissions.md`. Add to `frontend/app/config/permissions.ts` if user-facing. |
 | New agent-exposed capability | Declare a `Tool` in `backend/app/modules/<name>/tools.py` and return it from the module's `get_tools()`. **Wrap an existing service method — never duplicate business logic.** Filter by `ctx.clinic_id`. Set `permissions=[...]` to the gating RBAC string the HTTP route uses, and `category` conservatively (`WRITE` for mutations, `DESTRUCTIVE` for deletes/irreversible side-effects). Set `exposes_free_text=True` if the result is free prose (it is then excluded from the cloud LLM path under redaction). **Return native values (UUID/Decimal/datetime/Pydantic) — `jsonify` at the registry chokepoint coerces them; don't hand-`str()`/`.isoformat()`/`float()`.** **Type parameters natively too (`UUID`, `date`, `Literal`) — not `str` with the real shape in the description: the annotation is what puts `format: uuid` in the schema the model is shown and what lets the chokepoint reject a bad value naming the parameter, instead of the handler raising `badly formed hexadecimal UUID string` (#677, guarded by `tests/test_tool_param_types.py`).** Name PII fields with redactor-known keys (`full_name`, `phone`, `email`, `dni`, `date_of_birth`, `*_id`) so they tokenize. Document it under "Tools exposed" in the module CLAUDE.md. See [`docs/technical/copilot-agentic-architecture.md`](./docs/technical/copilot-agentic-architecture.md) §3. |
-| Touched a screen's behaviour or visuals | Update the matching screen MD in **both** `docs/user-manual/{en,es}/<module>/screens/`. Refresh screenshots if visuals changed. Bump `last_verified_commit` in each locale. |
+| Touched a screen's behaviour or visuals | Update the matching screen MD in **all three** `docs/user-manual/{en,fr,ar}/<module>/screens/`. Refresh screenshots if visuals changed. Bump `last_verified_commit` in each locale. |
 | Architectural decision | Copy `docs/adr/TEMPLATE.md` → `docs/adr/NNNN-title.md`. |
 | New domain term (ES↔EN) | Append to `docs/glossary.md`. |
 | New documentation file | Pick the folder by type from the **Documentation policy** table below. Never drop new files at `docs/` root. |
@@ -127,7 +127,7 @@ Reference material:
 
 | Doc type | Folder |
 |----------|--------|
-| End-user / admin how-to (Spanish, screenshots) | `docs/user-manual/` |
+| End-user / admin how-to (English/French/Arabic, screenshots) | `docs/user-manual/` |
 | Product feature spec / UX brief (*what* + *why*) | `docs/features/` |
 | Cross-cutting tech reference, tech plans, module-author guide | `docs/technical/` |
 | Module-specific deep-dive | `docs/modules/<name>.md` |
@@ -1673,6 +1673,34 @@ above:
 - *(Superseded by the line above — kept for history.)* 2026-12-17 correction: a prior pass on this
   file wrongly said "UI strings in Spanish"; that line reflected neither this project's actual
   default nor the user's explicit instruction at the time.
+- **`docs/user-manual/` locale migration, 2026-12-24 (direct user instruction): now en/fr/ar,
+  matching the UI policy above — not en/es.** The checklist table, `docs/technical/
+  documentation-portal.md` §8, `docs/user-manual/README.md`, ADR 0009 (correction appended, not
+  rewritten), and `docs/checklists/updating-docs.md` are all corrected. **Spanish
+  (`user-manual/es/`) is preserved for backward compatibility** — existing `/es/...` URLs keep
+  working, on both the portal and the in-app help drawer — but is no longer mandatory for new or
+  modified screens; don't add to it. A fr/ar page with no translation yet is never a 404: the
+  portal (`docs/portal/nginx.conf`'s `user-manual/(fr|ar)` location, verified live against the
+  real built Docker image) and the in-app help drawer (`docs/portal/.vitepress/help.ts`'s
+  `withEnglishFallbacks`) both serve the English content in its place. RTL for Arabic is baked
+  into the static HTML at build time (`config.ts`'s `transformHtml` hook) rather than relying on
+  client-side JS — this sandbox has a genuine, unrelated, pre-existing hydration failure
+  (`Cannot read properties of undefined (reading 'shallowRef')`, reproduced on the plain homepage
+  with every theme file reverted to its original content — not caused by this migration, not
+  fixed here, a separate finding) that would otherwise have made a client-only RTL mechanism
+  silently inert. `backend/scripts/check_docs_coverage.py` is baseline-aware
+  (`docs/user-manual/.i18n-baseline.json`, generated by the new `backend/scripts/
+  generate_i18n_baseline.py`) — the pre-existing ~125-page-per-locale backlog from the cutover is
+  a warning, never an error, so `--strict` passes cleanly today; only a page added or modified
+  after the cutover with no fr/ar counterpart is a real violation (verified directly: a planted
+  dummy new EN-only file was correctly flagged as an error, not silently absorbed). That script
+  was **not actually wired into any CI workflow** despite its own docstring's claim otherwise
+  (confirmed by grep — a separate, pre-existing stale-docs finding, corrected in the docstring,
+  not newly broken). `frontend/app/composables/useHelp.ts`'s locale resolution now also maps
+  fr/ar (es preserved; every other legacy UI locale — pt, pt-BR, ta, te, hi, de, hu, pl, it —
+  still falls back to en, matching that file's own existing policy). The one real new user-manual
+  page from this session (F6 Task 32's staged-collections screen) has genuine, hand-written en/fr/
+  ar content — not a fallback stub — confirmed absent from the baseline.
 - Python: type hints required, ruff for lint/format.
 - TypeScript: strict mode, ESLint.
 - Commits: Conventional Commits (`feat:`, `fix:`, `docs:`).

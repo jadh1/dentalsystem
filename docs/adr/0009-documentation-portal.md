@@ -156,6 +156,25 @@ developer-facing and CLAUDE.md already establishes that convention.
 - (Future, fase 3) `python backend/scripts/generate_catalogs.py --check`
   fails when a screen, endpoint, event or permission lacks its doc artifact.
 
+## Correction, 2026-12-24 (en/fr/ar locale migration)
+
+This decision's "bilingual" framing (English + Spanish) is **superseded**,
+not retracted — it was the right call in 2026-05 under the constraints that
+then applied. The maintained `docs/user-manual/` locales are now **English,
+French, and Arabic** — the same set root `CLAUDE.md`'s "Code style" section
+maintains for the app's own UI — matching a controlled migration implemented
+directly in the portal/frontend/backend (not just a doc update): VitePress'
+own routing/nav/RTL (`.vitepress/theme/{LocaleSwitcher,RtlManager,locale}`),
+`config.ts`'s `transformHtml` hook, `nginx.conf`'s fallback locations, the
+in-app help drawer (`frontend/app/composables/useHelp.ts`,
+`.vitepress/help.ts`), and `backend/scripts/check_docs_coverage.py`'s
+coverage gate (baseline-aware via `generate_i18n_baseline.py`) all moved
+together. Spanish (`user-manual/es/`) is preserved for backward
+compatibility — existing `/es/...` URLs keep working, on both the portal and
+the help drawer — but is no longer mandatory for new or modified screens.
+See `docs/technical/documentation-portal.md` §8 for the current rule in
+full, and `docs/user-manual/README.md` for the user-facing version.
+
 ## References
 
 - Issue #75

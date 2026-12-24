@@ -1,34 +1,55 @@
 <script setup lang="ts">
-import { useData } from "vitepress";
+import { useData, useRoute } from "vitepress";
 import { computed } from "vue";
+import { manualLocaleFromPath } from "./locale";
 
-const { frontmatter, lang } = useData();
+const { frontmatter } = useData();
+// Path-derived, not `useData().lang` — see locale.ts's own docstring
+// for why that was never actually reliable here (fixed alongside the
+// en/fr/ar migration, not a new bug introduced by it).
+const route = useRoute();
+const locale = computed(() => manualLocaleFromPath(route.path));
 
 const isStale = computed(() => Boolean(frontmatter.value.staleSince));
-const isSpanish = computed(() => lang.value.startsWith("es"));
 
-const message = computed(() =>
-  isSpanish.value
-    ? "Esta página podría estar desactualizada"
-    : "This page may be out of date",
-);
+const MESSAGES: Record<string, { title: string; one: string; many: (n: number) => string; link: string }> = {
+  es: {
+    title: "Esta página podría estar desactualizada",
+    one: "1 commit nuevo desde la última verificación.",
+    many: (n) => `${n} commits nuevos desde la última verificación.`,
+    link: "Ver cambios →",
+  },
+  fr: {
+    title: "Cette page pourrait être obsolète",
+    one: "1 nouveau commit depuis la dernière vérification.",
+    many: (n) => `${n} nouveaux commits depuis la dernière vérification.`,
+    link: "Voir les changements →",
+  },
+  ar: {
+    title: "قد تكون هذه الصفحة قديمة",
+    one: "تغيير واحد جديد منذ آخر تحقق.",
+    many: (n) => `${n} تغييرات جديدة منذ آخر تحقق.`,
+    link: "عرض التغييرات ←",
+  },
+  en: {
+    title: "This page may be out of date",
+    one: "1 new commit since last verification.",
+    many: (n) => `${n} new commits since last verification.`,
+    link: "View changes →",
+  },
+};
+
+const copy = computed(() => MESSAGES[locale.value] ?? MESSAGES.en!);
+
+const message = computed(() => copy.value.title);
 
 const detail = computed(() => {
   const count = Number(frontmatter.value.staleCommits || 0);
   if (!count) return "";
-  if (isSpanish.value) {
-    return count === 1
-      ? "1 commit nuevo desde la última verificación."
-      : `${count} commits nuevos desde la última verificación.`;
-  }
-  return count === 1
-    ? "1 new commit since last verification."
-    : `${count} new commits since last verification.`;
+  return count === 1 ? copy.value.one : copy.value.many(count);
 });
 
-const linkLabel = computed(() =>
-  isSpanish.value ? "Ver cambios →" : "View changes →",
-);
+const linkLabel = computed(() => copy.value.link);
 </script>
 
 <template>

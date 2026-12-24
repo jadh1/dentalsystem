@@ -270,6 +270,7 @@
       "path": "/module_layers/payments/frontend",
       "routes": [
         "/payments",
+        "/payments/staged-collections",
         "/reports/payments"
       ]
     },

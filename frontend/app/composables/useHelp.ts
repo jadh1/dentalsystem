@@ -83,7 +83,22 @@ export function useHelp() {
     return typeof view === 'string' && view ? `#${view}` : ''
   })
 
-  const lang = computed(() => (locale.value?.toLowerCase().startsWith('es') ? 'es' : 'en'))
+  // Maintained portal locales: en (default/fallback), fr, ar — matching
+  // the UI's own maintained-locale policy (root CLAUDE.md "Code
+  // style"). Spanish is preserved on the portal for backward
+  // compatibility (existing /es/ URLs keep working) but is no longer
+  // actively extended, so it still gets its own mapping here rather
+  // than silently falling into the `en` bucket. Every other selectable
+  // UI locale (pt, pt-BR, ta, te, hi, de, hu, pl, it — all legacy/
+  // unmaintained, same policy) has no portal content at all and falls
+  // back to `en`, consistent with the UI's own `fallbackLocale: 'en'`.
+  const lang = computed(() => {
+    const code = locale.value?.toLowerCase() ?? ''
+    if (code.startsWith('ar')) return 'ar'
+    if (code.startsWith('fr')) return 'fr'
+    if (code.startsWith('es')) return 'es'
+    return 'en'
+  })
 
   /** Iframe URL for the matching help fragment. Empty when the portal
    *  is not configured (NUXT_PUBLIC_DOCS_URL=''). */

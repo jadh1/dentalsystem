@@ -1,7 +1,9 @@
 # User manual — English
 
-End-user and administrator guides in English. See the
-[bilingual rule](../README.md) for the relationship with `../es/`.
+End-user and administrator guides in English — the default and the
+fallback shown when a page hasn't been translated into French or
+Arabic yet. See the [locale policy](../README.md) for the full
+en/fr/ar rule and Spanish's legacy status.
 
 ## General guides
 

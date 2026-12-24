@@ -6,7 +6,7 @@ Index for `/docs`. Pick a folder by **type** of doc, never drop new files at thi
 
 | Folder | What lives here |
 |--------|-----------------|
-| [`user-manual/`](./user-manual/) | End-user / administrator how-to guides (Spanish, screenshots, step-by-step). |
+| [`user-manual/`](./user-manual/) | End-user / administrator how-to guides (English/French/Arabic, screenshots, step-by-step). |
 | [`features/`](./features/) | Product feature specs — *what* and *why* (PM-facing). UX briefs, product flows. |
 | [`technical/`](./technical/) | Cross-cutting technical reference — *how*. Auth, events, RBAC, API conventions, module-author guide, tech plans. |
 | [`modules/`](./modules/) | Per-module deep-dives. One file (or subfolder) per module. |
