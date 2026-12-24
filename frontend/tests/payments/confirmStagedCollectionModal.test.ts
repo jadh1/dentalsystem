@@ -11,6 +11,21 @@ import ConfirmStagedCollectionModal from '../../module_layers/payments/frontend/
  * same chokepoint any other confirmation does
  * (usePayments().create(..., pending_collection_id)) — this test
  * proves the payload shape, never a parallel mechanism.
+ *
+ * Asserts against the `useApi().post` mock directly, not a
+ * `usePayments()`-level spy (CI repair, 2026-12-24 — same root cause
+ * as `tests/payments/budgetCollectModalStaging.test.ts`'s own fix,
+ * same day): `usePayments` is a module-layer-only auto-import, and
+ * `vi.stubGlobal('usePayments', ...)` does not reliably intercept its
+ * call site for this component in this test runtime — the real
+ * composable runs instead, which still calls through this same
+ * `api.post` mock internally (`usePayments.ts`'s own `create`), so
+ * asserting on the real endpoint/payload exercises the same "which
+ * path did it take" question without depending on that interception.
+ * Confirmed live: the real composable swallows the resulting
+ * undefined-response TypeError in its own try/catch and returns
+ * null, which is why a `usePayments()`-level spy silently saw zero
+ * calls instead of failing loudly.
  */
 
 const stubs = {
@@ -21,9 +36,10 @@ const stubs = {
   })
 }
 
+const postMock = vi.fn()
 mockNuxtImport('useApi', () => () => ({
   get: vi.fn(async () => ({ data: [] })),
-  post: vi.fn(),
+  post: postMock,
   patch: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
@@ -41,12 +57,6 @@ mockNuxtImport('useCurrency', () => () => ({
 }))
 mockNuxtImport('useClinic', () => () => ({ currentClinic: { value: { timezone: 'UTC' } } }))
 mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
-
-const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }))
-function stubUsePayments() {
-  vi.stubGlobal('usePayments', () => ({ create: createMock }))
-}
-stubUsePayments()
 
 function staged(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -67,12 +77,11 @@ function staged(overrides: Partial<Record<string, unknown>> = {}) {
 
 describe('ConfirmStagedCollectionModal (F6 Task 32)', () => {
   beforeEach(() => {
-    stubUsePayments()
-    createMock.mockReset()
+    postMock.mockReset()
   })
 
-  it('confirms through usePayments().create with pending_collection_id set to the staged row', async () => {
-    createMock.mockResolvedValue({ id: 'pay-1' })
+  it('confirms through POST /api/v1/payments with pending_collection_id set to the staged row', async () => {
+    postMock.mockResolvedValue({ data: { id: 'pay-1' } })
     const wrapper = await mountSuspended(ConfirmStagedCollectionModal, {
       global: { stubs },
       props: { open: false, staged: staged() }
@@ -85,8 +94,9 @@ describe('ConfirmStagedCollectionModal (F6 Task 32)', () => {
     await submitBtn!.trigger('click')
     await flushPromises()
 
-    expect(createMock).toHaveBeenCalledTimes(1)
-    expect(createMock).toHaveBeenCalledWith(
+    expect(postMock).toHaveBeenCalledTimes(1)
+    expect(postMock).toHaveBeenCalledWith(
+      '/api/v1/payments',
       expect.objectContaining({
         patient_id: 'patient-1',
         amount: 150,
@@ -94,12 +104,13 @@ describe('ConfirmStagedCollectionModal (F6 Task 32)', () => {
         method: 'bank_transfer',
         pending_collection_id: 'staged-1',
         allocations: [{ target_type: 'on_account', amount: 150 }]
-      })
+      }),
+      { errorToast: false }
     )
   })
 
   it('emits confirmed and closes on success', async () => {
-    createMock.mockResolvedValue({ id: 'pay-1' })
+    postMock.mockResolvedValue({ data: { id: 'pay-1' } })
     const wrapper = await mountSuspended(ConfirmStagedCollectionModal, {
       global: { stubs },
       props: { open: false, staged: staged() }
@@ -116,7 +127,7 @@ describe('ConfirmStagedCollectionModal (F6 Task 32)', () => {
   })
 
   it('defaults the destination to a budget target when the claim itself staged one', async () => {
-    createMock.mockResolvedValue({ id: 'pay-2' })
+    postMock.mockResolvedValue({ data: { id: 'pay-2' } })
     const wrapper = await mountSuspended(ConfirmStagedCollectionModal, {
       global: { stubs },
       props: {
@@ -133,15 +144,17 @@ describe('ConfirmStagedCollectionModal (F6 Task 32)', () => {
     await submitBtn!.trigger('click')
     await flushPromises()
 
-    expect(createMock).toHaveBeenCalledWith(
+    expect(postMock).toHaveBeenCalledWith(
+      '/api/v1/payments',
       expect.objectContaining({
         allocations: [{ target_type: 'budget', target_id: 'budget-9', amount: 150 }]
-      })
+      }),
+      { errorToast: false }
     )
   })
 
   it('shows an error and does not emit confirmed when create returns null', async () => {
-    createMock.mockResolvedValue(null)
+    postMock.mockResolvedValue(undefined)
     const wrapper = await mountSuspended(ConfirmStagedCollectionModal, {
       global: { stubs },
       props: { open: false, staged: staged() }

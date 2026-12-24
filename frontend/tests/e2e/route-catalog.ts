@@ -1,5 +1,5 @@
 /**
- * Every real screen in the app (SA-10). 128 entries, reviewed by hand
+ * Every real screen in the app (SA-10). 129 entries, reviewed by hand
  * against the output of `node scripts/route-inventory.mjs` — static
  * and committed (same convention as the backend's
  * `LEGACY_WITHOUT_DEPENDS_ON` allowlist) rather than regenerated at
@@ -116,6 +116,7 @@ export const ROUTE_CATALOG: RouteEntry[] = [
   { module: 'patients', path: '/patients/:id', kind: 'dynamic' },
   { module: 'patients', path: '/patients/import', kind: 'authenticated' },
   { module: 'payments', path: '/payments', kind: 'authenticated' },
+  { module: 'payments', path: '/payments/staged-collections', kind: 'authenticated' },
   { module: 'payments', path: '/reports/payments', kind: 'authenticated' },
   { module: 'payroll', path: '/payroll/periods', kind: 'authenticated' },
   { module: 'payroll', path: '/payroll/periods/:id', kind: 'dynamic' },

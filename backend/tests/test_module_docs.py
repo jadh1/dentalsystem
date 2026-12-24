@@ -129,36 +129,48 @@ def docs_coverage():
 
 
 def test_locale_parity_flags_one_sided_files(docs_coverage, tmp_path: Path) -> None:
-    """A file present in one locale only is an error naming both paths."""
+    """A file present in one locale only is an error naming both paths
+    (en/fr/ar — the maintained set since the i18n migration, #128/
+    CI repair 2026-12-24). An empty baseline means nothing is masked
+    as a pre-existing gap."""
     (tmp_path / "en").mkdir()
-    (tmp_path / "es" / "periodontogram" / "screens").mkdir(parents=True)
+    (tmp_path / "fr").mkdir()
+    (tmp_path / "ar" / "periodontogram" / "screens").mkdir(parents=True)
     (tmp_path / "en" / "demo.md").write_text("# demo\n")
     # Slug translated by mistake — identity broken across locales.
-    (tmp_path / "es" / "periodontogram" / "screens" / "periodontograma-view.md").write_text("# v\n")
+    (tmp_path / "ar" / "periodontogram" / "screens" / "periodontograma-view.md").write_text("# v\n")
 
     findings = docs_coverage.Findings()
-    docs_coverage._check_locale_parity(findings, root=tmp_path)
+    docs_coverage._check_locale_parity(findings, {}, root=tmp_path)
 
-    assert len(findings.errors) == 2
-    assert any("en/demo.md" in e and "es/demo.md" in e for e in findings.errors)
+    # demo.md is missing from BOTH fr and ar (2 errors), plus the
+    # mistranslated ar-only slug with no EN counterpart (1 more) = 3.
+    assert len(findings.errors) == 3
+    assert any("en/demo.md" in e and "fr/demo.md" in e for e in findings.errors)
+    assert any("en/demo.md" in e and "ar/demo.md" in e for e in findings.errors)
     assert any("periodontograma-view.md" in e for e in findings.errors)
 
 
 def test_locale_parity_passes_on_matching_trees(docs_coverage, tmp_path: Path) -> None:
-    for locale in ("en", "es"):
+    for locale in ("en", "fr", "ar"):
         (tmp_path / locale / "patients" / "screens").mkdir(parents=True)
         (tmp_path / locale / "patients" / "screens" / "list.md").write_text("# list\n")
         (tmp_path / locale / "demo.md").write_text("# demo\n")
 
     findings = docs_coverage.Findings()
-    docs_coverage._check_locale_parity(findings, root=tmp_path)
+    docs_coverage._check_locale_parity(findings, {}, root=tmp_path)
     assert findings.errors == []
 
 
 def test_locale_parity_holds_on_the_real_tree(docs_coverage) -> None:
-    """The repo's own EN and ES user-manual trees must not drift (#128)."""
+    """The repo's own EN/FR/AR user-manual trees must not drift beyond
+    the recorded baseline (#128, i18n migration 2026-12-24). Loads the
+    real baseline the same way ``run()`` does — the pre-existing
+    ~125-page-per-locale backlog from the cutover is a known, accepted
+    gap (warning), not a hard error; only NEW drift should fail this."""
     findings = docs_coverage.Findings()
-    docs_coverage._check_locale_parity(findings)
+    i18n_baseline = docs_coverage._load_i18n_baseline()
+    docs_coverage._check_locale_parity(findings, i18n_baseline)
     assert findings.errors == [], "\n".join(findings.errors)
 
 
