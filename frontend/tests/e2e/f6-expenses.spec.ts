@@ -1,4 +1,5 @@
 import { test, expect } from './_fixtures'
+import { recordCardPayment, confirmFreshSettlement } from './_treasury-settlement-helpers'
 
 /**
  * F6 Task 43 (QA-08): Playwright E2E for the expenses screen (Tasks
@@ -117,14 +118,23 @@ test.describe('expenses', () => {
   })
 
   test('desktop: a system-generated row (treasury settlement fee) renders fully read-only', async ({ loggedIn }) => {
+    test.setTimeout(90_000)
+    // A card settlement confirmed with a nonzero processor fee posts a
+    // reportable, source_ref-tagged Expense row automatically
+    // (expenses/CLAUDE.md's own "Events consumed" section). This must
+    // be created within this test itself, not assumed to already exist
+    // from the settlements E2E cluster's own runs — Playwright runs
+    // spec files in alphabetical order by default, which puts this
+    // file *before* f6-treasury-settlements.spec.ts, so relying on that
+    // file's side effects passed only by accident locally (a
+    // long-lived, already-polluted dev database) and failed in CI's
+    // genuinely fresh one.
+    await recordCardPayment(loggedIn, '20')
+    await confirmFreshSettlement(loggedIn, '2')
+
     await loggedIn.goto('/expenses', { timeout: 60_000 })
     await expect(loggedIn.getByRole('heading', { name: 'Expenses' })).toBeVisible({ timeout: 15_000 })
 
-    // Several of these already exist from this program's own settlements
-    // E2E cluster (card settlements confirmed with a nonzero processor
-    // fee post a reportable, source_ref-tagged Expense row automatically
-    // — expenses/CLAUDE.md's own "Events consumed" section) — real
-    // application data, not a fixture built for this test.
     const systemRow = loggedIn.getByRole('row', { name: /System-generated/ }).first()
     await expect(systemRow).toBeVisible({ timeout: 10_000 })
     await expect(systemRow.getByRole('button', { name: 'Correct' })).toHaveCount(0)
