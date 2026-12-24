@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-24 complete, Task 25 next
+## Status: IN PROGRESS — Tasks 0-25 complete, Task 26 next
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -124,7 +124,8 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 22 | **COMPLETE** | `create_expense`/`mark_paid` publish `EXPENSE_RECORDED`; `delete_expense`/`paid_to_unpaid` publish `EXPENSE_REVERSED` (one reversal mechanism reused both ways, not two). New `correct_expense` (`POST /expenses/{id}/corrections`) reuses treasury's plain-update-vs-audited-correction split (plain `PATCH`/`update_expense` kept as ordinary edit — resolved directly, the plan left it open); idempotent via `ExpenseCorrection.idempotency_key`'s UNIQUE constraint through `begin_nested()`/`IntegrityError` recovery. New `SystemGeneratedExpenseError` (409) guards every lifecycle mutator against a `source_ref`-tagged row. **Real defect found and fixed during testing** (not in the brief): `EXPENSE_RECORDED`'s `amount` was read pre-DB-round-trip, serializing `"1200.00"` vs. `EXPENSE_REVERSED`'s post-lock `"1200.000"` (`Numeric(13,3)`'s true scale) for the same logical row — a genuine cross-event inconsistency, caught by a real test failure, fixed with an explicit `db.refresh()` before the publish. All 4 brief-named tests present (29 new total: 20 in `test_expenses.py` + 9 in new `test_expense_corrections.py`). Full module regression: 50 passed, 1 deselected, zero failures. Structural guards (`test_module_isolation`/`test_module_fk_isolation`/`test_manifest_validator`/`test_tenant_scope_convention`): 12 passed. `docs/events-catalog.md`/`modules-catalog.md` regenerated and diff-reviewed; `docs/technical/expenses/events.md` (previously stale — claimed zero events) and `CLAUDE.md`/`CHANGELOG.md` updated. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `28f9e438` on `main`. |
 | 23 | **COMPLETE** | Bidirectional event wiring. treasury subscribes to `EXPENSE_RECORDED`/`_CORRECTED`/`_REVERSED` (new `post_expense_recorded`/`_corrected`/`_reversed` in `posting.py`, new `EXPENSE_METHOD_TO_KIND` routing table, new `expense_out`/`expense_in` kinds via migration `tre_0014`) — a correction changing currency/method reverses the original account and reposts into the new one. `expenses` subscribes to `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` (new internal, non-public `record_fee_expense`/`reduce_fee_expense` in `service.py`, deliberately bypassing `SystemGeneratedExpenseError` and never re-publishing `EXPENSE_RECORDED` to avoid double-posting the fee treasury already ledgers via `confirm_settlement`'s `clearing_fee` leg). Required widening `EXPENSE_CORRECTED`'s payload (previously too thin for treasury's reversal) and `EXPENSE_REVERSED` with `method`. **Real defect found and fixed during testing**: `correct_expense`'s own `EXPENSE_CORRECTED` publish had the identical amount-precision-formatting gap Task 22 already fixed in `create_expense` — fixed with the same `db.refresh()`-before-publish pattern. 19 new tests across 3 files, including both plan-named required tests and a symmetric AST-based structural guard (expenses never imports `treasury.models`) mirroring treasury's own Task 20 guard. Full regression: 247 passed (treasury+expenses, fast) + 6 passed (`alembic_roundtrip`, confirming `tre_0014`), zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `3a71466b` on `main`. |
 | 24 | **COMPLETE** | New `ExpenseReceipt` table (migration `exp_0007`): `clinic_id`, `expense_id` (FK `expenses.id`, CASCADE), `original_filename`, `storage_path` (globally unique), `mime_type`, `file_size`, `uploaded_by` (FK `users.id`, NOT NULL). `expenses.manifest.depends` gains `media` — resolved directly against real code (`media/models.py`, `media/storage/base.py`, `clinical_notes`' established attachment-registry precedent) rather than the unrecoverable "Revision 2" text: a bespoke table was chosen over the generic polymorphic `media.Document`/`MediaAttachment`/`AttachmentService` registry because `Document.patient_id` is a mandatory FK and a receipt has no patient at all. No FK into any `media` table — schema-only, write side is Task 25. 3 new schema-only tests. `test_uninstall_roundtrip.py` updated for seven revisions/three tables. Full regression: 61 passed (expenses) + 1 passed (`alembic_roundtrip`). Structural guards re-run after the `depends` change: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `faf5cc34` on `main`. |
-| 25–51 | not started | |
+| 25 | **COMPLETE** | New `ExpenseReceiptService.upload` (`receipts.py`) — size check, real magic-byte content sniff (PDF/JPEG/PNG, deliberately not `media.validation.validate_mime_type`'s header-trust check), pre-storage-write 404 via `get_expense`, `storage.store()` via `media`'s pluggable backend, DB insert, inline compensating `storage.delete()` on insert failure. **Real bug found and fixed via a genuine test failure**: the compensating-cleanup `except` block didn't `db.expunge()` the never-flushed object before re-raising — SQLAlchemy's autoflush-before-query mechanism bypasses `AsyncSession.flush()` entirely (operates on the sync session directly), so the pending row could be silently resurrected by a later, unrelated query despite the upload having failed; caught by the required test itself failing on its own final assertion before the fix. 7 new tests, including both plan-named required tests; storage faked in-memory via the same convention `imaging_viewer`'s own tests already established for this seam. Full regression: 68 passed, zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `b086a412` on `main`. |
+| 26–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -141,36 +142,30 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-**Task 24: COMPLETE** (commit `faf5cc34` on `main`, implemented and verified entirely directly,
-no agent dispatch). New `ExpenseReceipt` table (migration `exp_0007`); `expenses.manifest.depends`
-gains `media`. Design resolved directly against real code (not the unrecoverable "Revision 2"
-text): a bespoke table, not `media`'s generic polymorphic `Document`/`MediaAttachment`/
-`AttachmentService` registry, since `Document.patient_id` is a mandatory FK and a receipt has no
-patient. No FK into any `media` table — schema-only. 3 new schema-only tests; full regression
-61 passed + 1 `alembic_roundtrip` passed; structural guards 12 passed. Full evidence in this
-ledger's own Task 24 entry above and the commit's own evidence block.
+**Task 25: COMPLETE** (commit `b086a412` on `main`, implemented and verified entirely directly,
+no agent dispatch). New `ExpenseReceiptService.upload` (`receipts.py`) — size check, real
+magic-byte content sniff (PDF/JPEG/PNG), pre-storage-write 404, `storage.store()`, DB insert,
+inline compensating `storage.delete()` on insert failure. **Real bug found and fixed via a
+genuine test failure**: the compensating-cleanup `except` block needed `db.expunge()` before
+re-raising, or SQLAlchemy's autoflush-before-query mechanism (which bypasses
+`AsyncSession.flush()` entirely) could silently resurrect the failed row on a later query. 7 new
+tests; full regression 68 passed, structural guards 12 passed. Full evidence in this ledger's own
+Task 25 entry above and the commit's own evidence block.
 
-Proceed to Task 25: `ExpenseReceiptService` in new `expenses/receipts.py` (test file
-`test_receipts.py`). `upload(db, clinic_id, expense_id, user_id, file_data, original_filename,
-content_type) -> ExpenseReceipt`: (1) real magic-byte content sniffing on `file_data` itself —
-**not** `media.validation.validate_mime_type`, which only checks the client-supplied
-`Content-Type` header, not actual file bytes (confirmed by reading `media/validation.py`
-directly) — follow the established per-format sniff-function precedent in
-`imaging_viewer/service.py` (`_looks_like_dicom`, `DICM` at byte offset 128) and write an
-equivalent small check for whatever receipt formats are accepted (PDF `%PDF` magic, common image
-formats); (2) build a storage path via `media.storage.get_storage_backend()` (mirror
-`media.service.DocumentService.generate_storage_path`'s own `{clinic_id}/.../{YYYY-MM}/{uuid}.
-{ext}` shape, substituting `expense_receipts/{expense_id}` for the patient segment — there is no
-patient here) and call `storage.store(file_data, storage_path)`; (3) insert the `ExpenseReceipt`
-row — **if this insert fails**, the same function's own `except` block makes a best-effort
-`storage.delete(path)` call inline (not a new background job/reconciliation table — the smallest
-correct fix, per the task's own framing), logging at `ERROR` with the storage path if the
-compensating delete also fails, never silently swallowed. Required tests (don't skip):
-`test_db_insert_failure_after_successful_upload_triggers_a_compensating_storage_delete`,
-`test_compensating_delete_failure_is_logged_with_the_storage_path_not_silently_swallowed` — both
-need a way to force the DB insert to fail after a real `storage.store()` call succeeded (e.g. an
-invalid/nonexistent `expense_id` violating the FK, or a monkeypatched `db.flush()`). Then Task 26
-(Receipt API — HTTP surface over this service).
+Proceed to Task 26 (Receipt API — the HTTP surface over `ExpenseReceiptService`). No new
+permission needed: `POST`/`GET /expenses/{id}/receipts` gate on the existing `expenses.write`/
+`expenses.read` (mirror the existing endpoint table in `docs/technical/expenses/permissions.md`).
+Minimum shape to decide directly, consistent with every other endpoint in this module
+(`router.py`'s existing `ApiResponse`/`PaginatedApiResponse` conventions, `require_permission`
+dependency shape): `POST /expenses/{id}/receipts` (multipart upload, same `UploadFile` +
+`read_upload_limited`-style bounded read `csv_import.py` already established for this module's
+own CSV import — reuse that bounded-read helper rather than inventing a second one),
+`GET /expenses/{id}/receipts` (list), `GET /expenses/{id}/receipts/{receipt_id}/download`
+(stream via `storage.retrieve`). Map `UnrecognizedReceiptContentError`/`ReceiptTooLargeError` to
+422/413 respectively (check the exact HTTP status convention other upload endpoints in this
+codebase use for "too large" — `media`'s own `validate_file_size` raises a plain 400, so decide
+whether to match that precedent or use 413 directly against real prior art, not guessed). A new
+`ExpenseReceiptResponse` schema (mirror `ExpenseResponse`'s own `from_attributes` shape).
 
 **Before touching anything else in this shared sandbox**: run `git branch --show-current` and
 confirm it says `main` — this has now happened **twice** (Task 20's commit landing on
