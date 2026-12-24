@@ -5,6 +5,8 @@
     "backend/scripts/backfill_verifactu_severity.py",
     "backend/scripts/check_docs_coverage.py",
     "backend/scripts/check_pip_audit_exceptions.py",
+    "backend/scripts/check_schemathesis_exceptions.py",
+    "backend/scripts/check_semgrep_exceptions.py",
     "backend/scripts/dryrun_gesden_catalog.py",
     "backend/scripts/find_unconverted_secondary_currency_payments.py",
     "backend/scripts/generate_catalogs.py",
