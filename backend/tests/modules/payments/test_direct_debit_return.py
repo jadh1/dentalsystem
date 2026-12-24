@@ -314,15 +314,15 @@ async def test_a_partially_returned_direct_debit_respects_the_same_cap_as_any_ot
     final_legs = await _refund_legs_for(db_session, final_refund.id)
     assert len(partial_legs) == 1
     assert len(final_legs) == 1
-    assert partial_legs[0].account_id == final_legs[0].account_id == dd_original_entries[0].account_id
+    assert (
+        partial_legs[0].account_id == final_legs[0].account_id == dd_original_entries[0].account_id
+    )
     assert partial_legs[0].amount + final_legs[0].amount == Decimal("80.000")
 
     # Exactly two Refund rows exist for this payment, both reason_code
     # "payment_returned" — no new reason code, no new row shape.
     refund_rows = list(
-        (
-            await db_session.execute(select(Refund).where(Refund.payment_id == dd_payment.id))
-        )
+        (await db_session.execute(select(Refund).where(Refund.payment_id == dd_payment.id)))
         .scalars()
         .all()
     )

@@ -92,7 +92,11 @@ async def test_invoice_payment_with_bank_transfer_and_no_staged_collection_is_42
 
     resp = await client.post(
         f"/api/v1/billing/invoices/{inv.id}/payments",
-        json={"amount": "100.00", "method": "bank_transfer", "payment_date": date.today().isoformat()},
+        json={
+            "amount": "100.00",
+            "method": "bank_transfer",
+            "payment_date": date.today().isoformat(),
+        },
         headers=auth_headers,
     )
     assert resp.status_code == 422, resp.text
