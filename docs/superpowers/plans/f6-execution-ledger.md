@@ -6,7 +6,7 @@ re-deriving anything below. The plan itself (task definitions, worked examples, 
 lives in `docs/superpowers/plans/2026-12-23-f6-treasury-financial-architecture.md` (Revision 3,
 corrected) — this ledger tracks *execution state against that plan*, not the design itself.
 
-## Status: IN PROGRESS — Tasks 0-27 complete, Task 28 next
+## Status: IN PROGRESS — Tasks 0-30 complete, Task 31 next (frontend begins)
 
 ## Approved scope (do not re-litigate; D1–D8 plus two decisions from the second review round)
 
@@ -127,7 +127,10 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 | 25 | **COMPLETE** | New `ExpenseReceiptService.upload` (`receipts.py`) — size check, real magic-byte content sniff (PDF/JPEG/PNG, deliberately not `media.validation.validate_mime_type`'s header-trust check), pre-storage-write 404 via `get_expense`, `storage.store()` via `media`'s pluggable backend, DB insert, inline compensating `storage.delete()` on insert failure. **Real bug found and fixed via a genuine test failure**: the compensating-cleanup `except` block didn't `db.expunge()` the never-flushed object before re-raising — SQLAlchemy's autoflush-before-query mechanism bypasses `AsyncSession.flush()` entirely (operates on the sync session directly), so the pending row could be silently resurrected by a later, unrelated query despite the upload having failed; caught by the required test itself failing on its own final assertion before the fix. 7 new tests, including both plan-named required tests; storage faked in-memory via the same convention `imaging_viewer`'s own tests already established for this seam. Full regression: 68 passed, zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `b086a412` on `main`. |
 | 26 | **COMPLETE** | Receipt API: `POST`/`GET /expenses/{id}/receipts`, `GET .../download`, wired to Task 25's service; new `ExpenseReceiptResponse` schema; `ReceiptTooLargeError`/`UnrecognizedReceiptContentError` map to 422 (this module's own existing oversize-upload convention, not `media`'s separate 400). **Real bug found and fixed while writing the HTTP tests**: both `from app.modules.expenses import router as x` and the dotted `import ... as x` form resolve `x` to the `APIRouter` instance, not the `router.py` module (this module's own `__init__.py` rebinds the package's `router` attribute) — fixed via `importlib.import_module`, confirmed live before assuming the dotted form would differ. 4 new HTTP-level tests. Full regression: 72 passed, zero regressions. Structural guards: 12 passed. Catalogs regenerated, confirmed zero diff. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `5602bdc2` on `main`. |
 | 27 | **COMPLETE** | Cross-currency transfers. `TreasuryService.transfer` gains `fx_rate` (required iff currencies differ, rejected otherwise); `amount` leaves `from_account` in its own currency, `to_account` receives `amount*fx_rate` quantized to its own minor unit (the two legs can now genuinely differ, unlike every same-currency case before). Each leg's own `fx_rate`/`counter_amount`/`counter_currency` record the other leg's data (`tre_0009`'s schema, Task 7 — schema-only until now). **Found and fixed a real pre-existing gap**: `EntryResponse` never serialized these columns at all since `tre_0009` landed. **Found and fixed a regression the change itself would cause, caught before running anything**: the pre-existing mismatched-currency test asserted the now-obsolete "leave unconverted, don't crash" behavior — rewritten to assert the new 422. New tests: a worked example (100 USD → 9,000,000 LBP @ 90,000), same-currency-with-`fx_rate` rejection, 2 HTTP tests. Full regression: 193 passed + 5 `alembic_roundtrip` passed, zero regressions in any pre-existing transfer test. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `fd7d0d0a` on `main`. |
-| 28–51 | not started | |
+| 28 | **COMPLETE** | Reconciliation evidence-gathering. `ReconciliationService.plan_activation` reports currency-mismatch evidence (real historical `Payment` rows, not just rate-history existence), manual entries (`source_type IS NULL`), and gap-scoped unposted payments/refunds — the same shape found after the clinic's current activation period is reported as a `defect` instead. New `TreasuryModuleActivation` table (`tre_0015`), written by new `install()`/`uninstall()` lifecycle hooks. New `ReconciliationResolution` table (`resolve`/`apply_safe_backfill` land in Task 29). **Real architectural decision, made directly and documented**: `treasury.manifest.depends` gains `payments` (judged safe — `removable=False`/`auto_install=True`, formalizes an existing reality); `expenses` deliberately NOT added (genuinely optional) — `unposted_expenses` is a documented, surfaced gap, not silently guessed past. **Found and fixed a real structural-guard finding**: `uninstall()`'s global query needed the same `ALLOWLIST` exemption other modules' uninstall hooks already use. 9 new tests, including both plan-named required tests and one driving the real install/uninstall hooks end to end. Full regression: 294 passed (treasury+payments) + 5 `alembic_roundtrip` passed (re-verified after correcting the uninstall-roundtrip test's own table set), zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `a9797191` on `main`. |
+| 29 | **COMPLETE** | `resolve`/`apply_safe_backfill`, extending Task 28's `reconciliation.py`. `resolve` validates against the real CHECK-constrained enums, idempotent via the real UNIQUE constraint (a mismatch raises new `ReconciliationConflictError`, 409). `apply_safe_backfill` never posts a `TreasuryEntry` — auto-resolves gap-scoped items as `marked_already_settled` only when `currency_mismatch_evidence` is `False`, does nothing otherwise. New `GET`/`POST /reconciliation/{plan,apply,resolve}`. 7 new tests, both plan-named required tests. Full regression: 209 passed + 5 `alembic_roundtrip` passed, zero regressions. Structural guards: 12 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `fd12d6b9` on `main`. |
+| 30 | **COMPLETE** | Currency-literal regression guard — new `tests/test_f6_currency_literal_regression_guard.py`, AST-scanning `treasury`/`expenses` (not a repo-wide sweep — a codebase-wide grep for hardcoded `Decimal("0.01")` found 40+ pre-existing, unrelated hits elsewhere that would need their own allowlist) for a hardcoded `"EUR"` literal or a hardcoded `Decimal("0.01")`/`Decimal(".01")`. Zero allowlist entries needed. **Verified genuinely discriminating before trusting it green**: injected both violation classes into a scratch fake module inside the running container, confirmed the real detection function catches both with correct attribution, then confirmed the real `treasury`/`expenses` trees are clean. Full guard suite: 14 passed. **Implemented, tested, and verified entirely directly by the controller — no agent dispatch.** Commit `f0d9b70b` on `main`. |
+| 31–51 | not started | |
 
 ## Pre-existing defect found and fixed outside the numbered task list
 
@@ -144,30 +147,40 @@ corrected) — this ledger tracks *execution state against that plan*, not the d
 
 ## Next action
 
-**Task 25: COMPLETE** (commit `b086a412` on `main`, implemented and verified entirely directly,
-no agent dispatch). New `ExpenseReceiptService.upload` (`receipts.py`) — size check, real
-magic-byte content sniff (PDF/JPEG/PNG), pre-storage-write 404, `storage.store()`, DB insert,
-inline compensating `storage.delete()` on insert failure. **Real bug found and fixed via a
-genuine test failure**: the compensating-cleanup `except` block needed `db.expunge()` before
-re-raising, or SQLAlchemy's autoflush-before-query mechanism (which bypasses
-`AsyncSession.flush()` entirely) could silently resurrect the failed row on a later query. 7 new
-tests; full regression 68 passed, structural guards 12 passed. Full evidence in this ledger's own
-Task 25 entry above and the commit's own evidence block.
+**Tasks 26, 27, 28: all COMPLETE** (commits `5602bdc2`, `fd7d0d0a`, `a9797191` on `main`,
+implemented and verified entirely directly, no agent dispatch — see each task's own row in the
+table above and its own commit's evidence block for full detail). In short: Task 26 built the
+Receipt API; Task 27 built real cross-currency treasury transfers (`fx_rate`, found and fixed a
+pre-existing un-serialized-field gap and a now-obsolete test along the way); Task 28 built
+`ReconciliationService.plan_activation` plus the `TreasuryModuleActivation`/
+`ReconciliationResolution` tables and install/uninstall lifecycle hooks, and made the real,
+documented architectural call to widen `treasury.manifest.depends` to `["payments"]` (not
+`expenses` — a deliberately surfaced, not silently decided, scope boundary).
 
-Proceed to Task 26 (Receipt API — the HTTP surface over `ExpenseReceiptService`). No new
-permission needed: `POST`/`GET /expenses/{id}/receipts` gate on the existing `expenses.write`/
-`expenses.read` (mirror the existing endpoint table in `docs/technical/expenses/permissions.md`).
-Minimum shape to decide directly, consistent with every other endpoint in this module
-(`router.py`'s existing `ApiResponse`/`PaginatedApiResponse` conventions, `require_permission`
-dependency shape): `POST /expenses/{id}/receipts` (multipart upload, same `UploadFile` +
-`read_upload_limited`-style bounded read `csv_import.py` already established for this module's
-own CSV import — reuse that bounded-read helper rather than inventing a second one),
-`GET /expenses/{id}/receipts` (list), `GET /expenses/{id}/receipts/{receipt_id}/download`
-(stream via `storage.retrieve`). Map `UnrecognizedReceiptContentError`/`ReceiptTooLargeError` to
-422/413 respectively (check the exact HTTP status convention other upload endpoints in this
-codebase use for "too large" — `media`'s own `validate_file_size` raises a plain 400, so decide
-whether to match that precedent or use 413 directly against real prior art, not guessed). A new
-`ExpenseReceiptResponse` schema (mirror `ExpenseResponse`'s own `from_attributes` shape).
+Proceed to Task 29: `apply_safe_backfill` + `resolve`, extending `treasury/reconciliation.py`
+(same file Task 28 built), plus `router.py`/`schemas.py`. `resolve(db, clinic_id, item_type,
+item_id, resolution_type, reason, idempotency_key, approved_by) -> ReconciliationResolution` is
+already fully designed from Task 28's own work (the exact signature was drafted and then
+deliberately held back out of Task 28's commit to keep that task scoped to `plan_activation` and
+the schema/lifecycle) — re-add it to `reconciliation.py` basically as already drafted: validates
+`item_type`/`resolution_type` against the real CHECK-constrained enums
+(`RESOLUTION_ITEM_TYPES`/`RESOLUTION_TYPES`, already defined at module level in
+`reconciliation.py`), idempotent via the real UNIQUE constraint on `idempotency_key`. For
+`apply_safe_backfill` (no recoverable spec beyond "high-confidence only, idempotent, never
+creates a `TreasuryEntry`"), the most defensible direct interpretation: for each gap-scoped
+`unposted_payment`/`unposted_refund` from a fresh `plan_activation` call, when
+`currency_mismatch_evidence` is `False` (no real currency complexity for this clinic — the
+"high confidence" signal `plan_activation` itself already computes), auto-create a
+`marked_already_settled` `ReconciliationResolution` with a deterministic idempotency key (e.g.
+`f"safe-backfill:{item_type}:{item_id}"`) unless one already exists for that item; when
+`currency_mismatch_evidence` is `True`, do nothing — too ambiguous to auto-resolve. Never posts a
+`TreasuryEntry` either way. `POST /treasury/reconciliation/{plan,apply,resolve}`
+(`treasury.read`/`treasury.confirm`/`treasury.confirm` respectively — note `plan` is a read-only
+report but the brief names it `treasury.read`, consistent with every other read-only GET in this
+module). Required tests (don't skip):
+`test_resolve_rejects_an_invalid_resolution_type_at_the_schema_layer`,
+`test_marked_already_settled_creates_zero_treasury_entries` (a direct row-count assertion, not
+an indirect proof).
 
 **Before touching anything else in this shared sandbox**: run `git branch --show-current` and
 confirm it says `main` — this has now happened **twice** (Task 20's commit landing on
