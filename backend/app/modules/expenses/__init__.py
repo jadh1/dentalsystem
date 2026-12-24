@@ -1,8 +1,11 @@
 """Expenses module — fixed/recurring office cost tracking.
 
-Standalone module: no dependency on any other module. Sensitive by
-nature (rent, salaries), so ``role_permissions`` defaults to admin-only;
-clinics can widen it from the module admin UI.
+Depends only on ``media`` (F6 Task 24, for its pluggable storage
+backend — receipt uploads, Task 25 — never for its patient-centric
+``Document``/``MediaAttachment`` attachment plumbing, see
+``ExpenseReceipt``'s own docstring). Sensitive by nature (rent,
+salaries), so ``role_permissions`` defaults to admin-only; clinics can
+widen it from the module admin UI.
 """
 
 from fastapi import APIRouter
@@ -11,7 +14,7 @@ from app.core.events.types import EventType
 from app.core.plugins import BaseModule
 
 from .events import on_treasury_fee_adjusted, on_treasury_fee_recorded, on_treasury_fee_reversed
-from .models import Expense, ExpenseCorrection
+from .models import Expense, ExpenseCorrection, ExpenseReceipt
 from .router import router
 
 
@@ -25,7 +28,12 @@ class ExpensesModule(BaseModule):
         "author": "Dentisflow Core Team",
         "license": "BSL-1.1",
         "category": "community",
-        "depends": [],
+        # F6 Task 24: media — pluggable storage backend for receipt
+        # uploads (Task 25). The one legitimate exception to this
+        # module's otherwise-standalone design; never expenses.models
+        # imported BACK into media, and never media.Document/
+        # MediaAttachment used here (see ExpenseReceipt's own docstring).
+        "depends": ["media"],
         "installable": True,
         # Optional module: ships inactive, the admin activates it from the
         # module admin UI (repo policy for new non-core modules).
@@ -52,7 +60,7 @@ class ExpensesModule(BaseModule):
     }
 
     def get_models(self) -> list:
-        return [Expense, ExpenseCorrection]
+        return [Expense, ExpenseCorrection, ExpenseReceipt]
 
     def get_router(self) -> APIRouter:
         return router

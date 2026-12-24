@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 24): new `ExpenseReceipt` table (migration
+  `exp_0007`) — one row per uploaded receipt/invoice file for an `Expense`. `manifest.depends`
+  gains `media` — the one exception to this module's otherwise-standalone design, reusing only
+  `media`'s pluggable storage backend (`media.storage.get_storage_backend`, the write side is
+  Task 25) — never `media.Document`/`MediaAttachment`/`AttachmentService`, which are
+  patient-centric (`Document.patient_id` is a mandatory FK) and don't fit a receipt that has no
+  patient at all. No FK into any `media` table. Schema-only — nothing writes it yet. Tests: 3 new
+  in `test_expenses.py` (model round-trip, `storage_path` uniqueness, FK-to-`expenses` enforced).
+  `test_uninstall_roundtrip.py` updated for the branch's new seven-revision length and third
+  table; `ExpenseReceipt` added to `get_models()` in the same pass.
+
+- feat(financial architecture program, F6, Task 23): bidirectional event wiring between
+  `treasury` and `expenses`. `treasury` subscribes to `EXPENSE_RECORDED`/`_CORRECTED`/`_REVERSED`
+  (new `post_expense_recorded`/`_corrected`/`_reversed`, new `expense_out`/`expense_in`
+  `TreasuryEntry` kinds) — a correction changing currency/method reverses the original account
+  and reposts into the new one. `expenses` subscribes to `TREASURY_FEE_RECORDED`/`_ADJUSTED`/
+  `_REVERSED` (new internal, non-public `record_fee_expense`/`reduce_fee_expense` in
+  `service.py`) to create/shrink/soft-delete a reportable, `source_ref`-tagged `Expense` row for
+  a settlement's processing fee — deliberately bypassing `SystemGeneratedExpenseError` and never
+  re-publishing `EXPENSE_RECORDED` (the fee is already in `treasury`'s own ledger via
+  `confirm_settlement`'s `clearing_fee` leg; re-posting would double-count it). Required widening
+  `EXPENSE_CORRECTED`'s payload (previously too thin for treasury's reversal) and
+  `EXPENSE_REVERSED` with `method`. **Found and fixed during testing**: `correct_expense`'s own
+  `EXPENSE_CORRECTED` publish had the identical amount-precision-formatting gap Task 22 already
+  fixed in `create_expense` — fixed with the same `db.refresh()`-before-publish pattern. Tests:
+  new `test_fee_events.py` (9 tests, including a structural AST guard proving this module never
+  imports `app.modules.treasury`, mirroring treasury's own Task 20 guard, and a real end-to-end
+  `confirm_settlement` call proving no double-post with both modules installed simultaneously).
+  Full module regression after both tasks: 61 passed, zero regressions.
+
 - feat(financial architecture program, F6, Task 22): `ExpenseService` gains the real lifecycle
   built on Task 21's schema. `create_expense`/`ExpenseCreate.payment_status` ('paid', the
   default, publishes `EXPENSE_RECORDED` immediately; 'unpaid' defers it) and two new state

@@ -14,11 +14,18 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth.models import Clinic
+from app.core.auth.models import Clinic, ClinicMembership
 from app.core.events import event_bus
-from app.modules.expenses.models import Expense, ExpenseCorrection
+from app.modules.expenses.models import Expense, ExpenseCorrection, ExpenseReceipt
 from app.modules.expenses.schemas import ExpenseCreate, ExpenseUpdate
 from app.modules.expenses.service import ExpenseService, SystemGeneratedExpenseError
+
+
+async def _acting_user_id(db: AsyncSession, clinic_id: UUID) -> UUID:
+    membership = (
+        await db.execute(select(ClinicMembership).where(ClinicMembership.clinic_id == clinic_id))
+    ).scalar_one()
+    return membership.user_id
 
 
 def _record_published(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
@@ -471,6 +478,106 @@ async def test_expense_correction_idempotency_key_is_unique(
     await db_session.flush()
 
     db_session.add(_correction("second, different content, same key"))
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await db_session.rollback()
+
+
+# --------------------------------------------------------------------------
+# F6 Task 24: ExpenseReceipt — schema-only proof (ExpenseReceiptService
+# .upload is Task 25, not built yet). Same pattern as ExpenseCorrection's
+# own schema-only tests above before correct_expense existed.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_expense_receipt_model_round_trips(db_session: AsyncSession, test_clinic: Clinic):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    await db_session.commit()
+    user_id = await _acting_user_id(db_session, test_clinic.id)
+
+    receipt = ExpenseReceipt(
+        clinic_id=test_clinic.id,
+        expense_id=expense.id,
+        original_filename="invoice.pdf",
+        storage_path=f"{test_clinic.id}/expense_receipts/{expense.id}/2026-08/{uuid4()}.pdf",
+        mime_type="application/pdf",
+        file_size=12345,
+        uploaded_by=user_id,
+    )
+    db_session.add(receipt)
+    await db_session.commit()
+    await db_session.refresh(receipt)
+
+    assert receipt.id is not None
+    assert receipt.expense_id == expense.id
+    assert receipt.file_size == 12345
+
+
+@pytest.mark.asyncio
+async def test_expense_receipt_storage_path_is_unique(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    await db_session.commit()
+    user_id = await _acting_user_id(db_session, test_clinic.id)
+    path = f"{test_clinic.id}/expense_receipts/{expense.id}/2026-08/{uuid4()}.pdf"
+
+    db_session.add(
+        ExpenseReceipt(
+            clinic_id=test_clinic.id,
+            expense_id=expense.id,
+            original_filename="a.pdf",
+            storage_path=path,
+            mime_type="application/pdf",
+            file_size=1,
+            uploaded_by=user_id,
+        )
+    )
+    await db_session.flush()
+
+    db_session.add(
+        ExpenseReceipt(
+            clinic_id=test_clinic.id,
+            expense_id=expense.id,
+            original_filename="b.pdf",
+            storage_path=path,
+            mime_type="application/pdf",
+            file_size=2,
+            uploaded_by=user_id,
+        )
+    )
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await db_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_expense_receipt_requires_an_existing_expense(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    user_id = await _acting_user_id(db_session, test_clinic.id)
+    db_session.add(
+        ExpenseReceipt(
+            clinic_id=test_clinic.id,
+            expense_id=uuid4(),
+            original_filename="a.pdf",
+            storage_path=f"nonexistent/{uuid4()}.pdf",
+            mime_type="application/pdf",
+            file_size=1,
+            uploaded_by=user_id,
+        )
+    )
     with pytest.raises(IntegrityError):
         await db_session.flush()
     await db_session.rollback()

@@ -2,13 +2,14 @@
 
 Mirrors patient_relationships/recalls/whatsapp_kapso: install -> uninstall
 -> reinstall must drop ONLY the expenses module's own tables and leave
-every other module untouched. The branch now owns six revisions
-(exp_0001..exp_0006 — F6 Task 21 added ``expense_corrections``, exp_0006),
-so a single ``expenses@-1`` step only reaches the most recent one. Walk
-the branch down one revision at a time until both tables are actually
-gone (documents/inventory's pattern) — never a hardcoded step count,
-never ``@base`` (resolves across the whole merged multi-head graph, not
-just this branch). Marked ``alembic_roundtrip`` and excluded from the
+every other module untouched. The branch now owns seven revisions
+(exp_0001..exp_0007 — F6 Task 21 added ``expense_corrections`` (exp_0006),
+F6 Task 24 added ``expense_receipts`` (exp_0007)), so a single
+``expenses@-1`` step only reaches the most recent one. Walk the branch
+down one revision at a time until all three tables are actually gone
+(documents/inventory's pattern) — never a hardcoded step count, never
+``@base`` (resolves across the whole merged multi-head graph, not just
+this branch). Marked ``alembic_roundtrip`` and excluded from the
 default pytest run.
 """
 
@@ -29,7 +30,7 @@ pytestmark = pytest.mark.alembic_roundtrip
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
 
-EXPENSES_TABLES = {"expenses", "expense_corrections"}
+EXPENSES_TABLES = {"expenses", "expense_corrections", "expense_receipts"}
 
 
 def _alembic(*args: str) -> None:

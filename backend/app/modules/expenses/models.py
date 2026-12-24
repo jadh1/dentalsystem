@@ -12,6 +12,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     String,
     Text,
@@ -156,3 +157,42 @@ class ExpenseCorrection(Base, TimestampMixin):
     __table_args__ = (
         CheckConstraint("reason != ''", name="ck_expense_corrections_reason_not_empty"),
     )
+
+
+class ExpenseReceipt(Base, TimestampMixin):
+    """An uploaded receipt/invoice file for an ``Expense`` (F6 Task 24).
+
+    Deliberately **not** the generic ``media.Document``/``MediaAttachment``
+    polymorphic-attachment plumbing (``media.attachment_registry`` +
+    ``AttachmentService``) that e.g. ``clinical_notes`` uses — that
+    machinery is patient-centric (``Document.patient_id`` is a mandatory,
+    non-nullable FK), and an expense receipt has no patient at all. This
+    module instead reuses only ``media``'s lower-level, patient-agnostic
+    seams — the pluggable storage backend (``media.storage
+    .get_storage_backend``) and its own magic-byte-style content
+    validation convention — via ``expenses.manifest.depends`` gaining
+    ``media`` in this same task; the write side (``ExpenseReceiptService
+    .upload``) is F6 Task 25.
+
+    One row per uploaded file, append-only (no "replace the receipt"
+    operation — upload a new one and remove the old one if needed, same
+    "never silently rewrite financial history" convention as
+    ``ExpenseCorrection``). ``storage_path`` is globally unique (same
+    convention as ``media.Document.storage_path``) since it names a real
+    location in the pluggable storage backend.
+    """
+
+    __tablename__ = "expense_receipts"
+
+    id: Mapped[UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    clinic_id: Mapped[UUID] = mapped_column(ForeignKey("clinics.id"), index=True)
+    expense_id: Mapped[UUID] = mapped_column(
+        ForeignKey("expenses.id", ondelete="CASCADE"), index=True
+    )
+    original_filename: Mapped[str] = mapped_column(String(255))
+    storage_path: Mapped[str] = mapped_column(String(500), unique=True)
+    mime_type: Mapped[str] = mapped_column(String(100))
+    file_size: Mapped[int] = mapped_column(Integer)
+    uploaded_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+
+    __table_args__ = (Index("idx_expense_receipts_clinic_expense", "clinic_id", "expense_id"),)

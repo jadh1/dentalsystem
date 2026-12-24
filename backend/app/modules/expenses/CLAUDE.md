@@ -1,8 +1,8 @@
 # Expenses module
 
 Fixed/recurring office expense tracking (rent, utilities, salaries, supplies,
-equipment, insurance, maintenance, other). Custom clinic module — standalone,
-no dependency on any other module.
+equipment, insurance, maintenance, other). Custom clinic module — depends only
+on `media` (F6 Task 24, for receipt-upload storage; see "Dependencies" below).
 
 ## Public API
 
@@ -21,7 +21,12 @@ Routes mounted at `/api/v1/expenses/`.
 
 ## Dependencies
 
-`manifest.depends = []` — standalone.
+`manifest.depends = ["media"]` (F6 Task 24) — the one exception. Reuses only `media`'s
+pluggable storage backend (`media.storage.get_storage_backend`) for receipt uploads
+(`ExpenseReceiptService.upload`, F6 Task 25) — **never** `media.Document`/`MediaAttachment`/
+`AttachmentService`, which are patient-centric (`Document.patient_id` is a mandatory FK) and
+don't fit a receipt that has no patient at all. `ExpenseReceipt` is this module's own table, no
+FK into any `media` table.
 
 ## Permissions
 
@@ -148,21 +153,35 @@ Nullable because an `Expense` created `payment_status='unpaid'` never published
 Written by `ExpenseService.correct_expense` (F6 Task 22) — see "Events emitted" above and
 `tests/modules/expenses/test_expense_corrections.py`.
 
+`ExpenseReceipt` (new table, `exp_0007`, F6 Task 24) — one row per uploaded receipt/invoice file.
+`id`, `clinic_id`, `expense_id` (FK `expenses.id`, `ondelete="CASCADE"`), `original_filename`,
+`storage_path` (globally unique, same convention as `media.Document.storage_path`), `mime_type`,
+`file_size`, `uploaded_by` (FK `users.id`, NOT NULL — always uploaded through an authenticated
+HTTP call, unlike `Expense.created_by` which can be NULL for a system-generated row). Append-only
+— no "replace the receipt" operation, same "never silently rewrite financial history" convention
+as `ExpenseCorrection`. No FK into any `media` table — see "Dependencies" above for why.
+Schema-only as of Task 24 — nothing writes it yet (`ExpenseReceiptService.upload` is F6 Task 25);
+`tests/modules/expenses/test_expenses.py`'s own receipt tests construct rows ORM-direct, same
+pattern `ExpenseCorrection`'s own schema-only tests used before Task 22 built its write side.
+
 ## Lifecycle
 
 - `installable=True`, `auto_install=False` (ships inactive, activated
   from the module admin UI), `removable=True`.
 - Migrations on the `expenses` Alembic branch, chained directly off the
-  core `0001` migration (no cross-module foreign keys).
+  core `0001` migration (no cross-module foreign keys — `media` is a
+  manifest dependency only, for the Task 25 storage-seam import, never
+  a schema-level FK).
 - `tests/modules/expenses/test_uninstall_roundtrip.py` covers the
   branch-scoped downgrade/upgrade round trip required for
-  `removable=True` modules. The branch now has six revisions
-  (`exp_0001`..`exp_0006` — F6 Task 21 added `expense_corrections`,
-  `exp_0006`), so the test walks `expenses@-1` in a loop until **both**
-  tables (`expenses`, `expense_corrections`) are actually gone rather
-  than assuming one step — same pattern as `documents`/`inventory`.
-  `ExpenseCorrection` was also added to `get_models()` in the same pass
-  (it was missing before this task — the same class of gap F6 Task 16's
+  `removable=True` modules. The branch now has seven revisions
+  (`exp_0001`..`exp_0007` — F6 Task 21 added `expense_corrections`
+  (`exp_0006`), F6 Task 24 added `expense_receipts` (`exp_0007`)), so
+  the test walks `expenses@-1` in a loop until **all three** tables
+  (`expenses`, `expense_corrections`, `expense_receipts`) are actually
+  gone rather than assuming one step — same pattern as
+  `documents`/`inventory`. `ExpenseCorrection`/`ExpenseReceipt` were
+  both added to `get_models()` (the same class of gap F6 Task 16's
   review found for `treasury`'s `StagedCollection`: low severity in
   practice since the model self-registers via transitive import, but
   load-bearing for this module specifically since `removable=True`
