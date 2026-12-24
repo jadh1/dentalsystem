@@ -30,8 +30,8 @@ own docstring.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,7 +40,7 @@ from app.core.auth.models import Clinic
 from app.core.utils.currency import organization_currency_pair
 from app.modules.payments.models import Payment, Refund
 
-from .models import TreasuryEntry, TreasuryModuleActivation
+from .models import ReconciliationResolution, TreasuryEntry, TreasuryModuleActivation
 
 RESOLUTION_ITEM_TYPES = (
     "account_currency",
@@ -49,6 +49,17 @@ RESOLUTION_ITEM_TYPES = (
     "unposted_refund",
 )
 RESOLUTION_TYPES = ("confirmed_currency", "marked_already_settled", "flagged_unresolvable")
+
+
+class ReconciliationConflictError(ValueError):
+    """F6 Task 29: ``resolve``'s own ``idempotency_key`` was already used
+    for a different item/resolution_type — the one `ValueError` this
+    module's own HTTP router maps to 409, not 422 (the same split
+    `TreasuryIdempotencyConflictError`/plain `ValueError` already draws
+    elsewhere in this module). ``resolve``'s other `ValueError`s
+    (invalid `item_type`/`resolution_type`, empty `reason`) are schema-
+    validated away before they ever reach the service over HTTP — this
+    is the only one genuinely reachable from a real request."""
 
 
 @dataclass
@@ -254,7 +265,107 @@ class ReconciliationService:
             defects=defects,
         )
 
-    # resolve() / apply_safe_backfill() are F6 Task 29 — added there,
-    # alongside the router/schemas wiring that task's own brief names,
-    # to keep this task's own commit scoped to plan_activation and the
-    # two new tables/activation lifecycle it introduces.
+    @staticmethod
+    async def resolve(
+        db: AsyncSession,
+        clinic_id: UUID,
+        item_type: str,
+        item_id: UUID,
+        resolution_type: str,
+        reason: str,
+        idempotency_key: str,
+        approved_by: UUID | None,
+    ) -> ReconciliationResolution:
+        """F6 Task 29. ``marked_already_settled``/``confirmed_currency``/
+        ``flagged_unresolvable`` are all financially inert by
+        construction — this never creates a `TreasuryEntry`, only a
+        record that a human (or :func:`apply_safe_backfill`, for the
+        high-confidence case) reviewed the item. Idempotent via the real
+        ``UNIQUE`` constraint on ``idempotency_key``: a replay with
+        identical content returns the original row; a mismatch raises.
+        """
+        if item_type not in RESOLUTION_ITEM_TYPES:
+            raise ValueError(f"item_type must be one of {RESOLUTION_ITEM_TYPES}, got {item_type!r}")
+        if resolution_type not in RESOLUTION_TYPES:
+            raise ValueError(
+                f"resolution_type must be one of {RESOLUTION_TYPES}, got {resolution_type!r}"
+            )
+        if not reason:
+            raise ValueError("reason must not be empty")
+
+        existing = (
+            await db.execute(
+                select(ReconciliationResolution).where(
+                    ReconciliationResolution.idempotency_key == idempotency_key
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if (
+                existing.clinic_id != clinic_id
+                or existing.item_type != item_type
+                or existing.item_id != item_id
+                or existing.resolution_type != resolution_type
+            ):
+                raise ReconciliationConflictError(
+                    f"idempotency_key {idempotency_key!r} already used for a different resolution"
+                )
+            return existing
+
+        resolution = ReconciliationResolution(
+            id=uuid4(),
+            clinic_id=clinic_id,
+            item_type=item_type,
+            item_id=item_id,
+            resolution_type=resolution_type,
+            resolved_by=approved_by,
+            resolved_at=datetime.now(UTC),
+            reason=reason,
+            idempotency_key=idempotency_key,
+        )
+        db.add(resolution)
+        await db.flush()
+        return resolution
+
+    @staticmethod
+    async def apply_safe_backfill(
+        db: AsyncSession, clinic_id: UUID, approved_by: UUID | None
+    ) -> list[ReconciliationResolution]:
+        """F6 Task 29. **Never creates a `TreasuryEntry`** — "backfill"
+        here means "resolve the gap-scoped item," never "retroactively
+        post one." Re-runs :func:`plan_activation` and, only when that
+        report's own ``currency_mismatch_evidence`` is ``False`` (no real
+        currency complexity for this clinic — the exact "high
+        confidence" signal the report already computes), auto-creates a
+        ``marked_already_settled`` resolution for every gap-scoped
+        `unposted_payment`/`unposted_refund`, via :func:`resolve` itself
+        (same validation, same idempotency). When
+        `currency_mismatch_evidence` is `True`, does nothing at all —
+        too ambiguous to auto-resolve; a human must use `resolve`
+        directly. Idempotent key derived deterministically from the item
+        itself (`f"safe-backfill:{item_type}:{item_id}"`), so calling
+        this twice for the same clinic is a safe no-op the second time,
+        never a duplicate resolution.
+        """
+        report = await ReconciliationService.plan_activation(db, clinic_id)
+        if report.currency_mismatch_evidence:
+            return []
+
+        resolutions: list[ReconciliationResolution] = []
+        for item_type, item_id in [
+            ("unposted_payment", payment_id) for payment_id in report.unposted_payments
+        ] + [("unposted_refund", refund_id) for refund_id in report.unposted_refunds]:
+            resolutions.append(
+                await ReconciliationService.resolve(
+                    db,
+                    clinic_id,
+                    item_type,
+                    item_id,
+                    "marked_already_settled",
+                    "apply_safe_backfill: no currency-mismatch evidence for this clinic, "
+                    "auto-resolved as already settled",
+                    f"safe-backfill:{item_type}:{item_id}",
+                    approved_by,
+                )
+            )
+        return resolutions

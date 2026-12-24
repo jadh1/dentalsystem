@@ -29,8 +29,12 @@ from app.core.plugins import ModuleContext
 from app.modules.patients.models import Patient
 from app.modules.payments.models import Payment, Refund
 from app.modules.treasury import TreasuryModule
-from app.modules.treasury.models import TreasuryEntry, TreasuryModuleActivation
-from app.modules.treasury.reconciliation import ReconciliationService
+from app.modules.treasury.models import (
+    ReconciliationResolution,
+    TreasuryEntry,
+    TreasuryModuleActivation,
+)
+from app.modules.treasury.reconciliation import ReconciliationConflictError, ReconciliationService
 from app.modules.treasury.service import TreasuryService
 
 
@@ -316,3 +320,199 @@ async def test_install_and_uninstall_write_real_activation_rows(
     await db_session.refresh(opened)
 
     assert opened.deactivated_at is not None
+
+
+# --------------------------------------------------------------------------
+# F6 Task 29: resolve / apply_safe_backfill.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_resolve_records_a_decision_and_creates_zero_treasury_entries(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Task 29's own named test — the direct row-count proof."""
+    before = (await db_session.execute(select(TreasuryEntry))).scalars().all()
+    assert before == []
+
+    resolution = await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "unposted_payment",
+        uuid4(),
+        "marked_already_settled",
+        "reviewed manually, already accounted for elsewhere",
+        f"resolve-{uuid4()}",
+        None,
+    )
+    await db_session.commit()
+
+    assert resolution.resolution_type == "marked_already_settled"
+    after = (await db_session.execute(select(TreasuryEntry))).scalars().all()
+    assert after == []
+
+
+@pytest.mark.asyncio
+async def test_resolve_is_idempotent_on_replay(db_session: AsyncSession, test_clinic: Clinic):
+    item_id = uuid4()
+    key = f"resolve-{uuid4()}"
+
+    first = await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "unposted_payment",
+        item_id,
+        "marked_already_settled",
+        "reviewed",
+        key,
+        None,
+    )
+    await db_session.commit()
+
+    second = await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "unposted_payment",
+        item_id,
+        "marked_already_settled",
+        "reviewed",
+        key,
+        None,
+    )
+    assert second.id == first.id
+
+    rows = (
+        (
+            await db_session.execute(
+                select(ReconciliationResolution).where(
+                    ReconciliationResolution.idempotency_key == key
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_resolve_rejects_a_conflicting_replay(db_session: AsyncSession, test_clinic: Clinic):
+    key = f"resolve-{uuid4()}"
+    await ReconciliationService.resolve(
+        db_session,
+        test_clinic.id,
+        "unposted_payment",
+        uuid4(),
+        "marked_already_settled",
+        "reviewed",
+        key,
+        None,
+    )
+    await db_session.commit()
+
+    with pytest.raises(ReconciliationConflictError):
+        await ReconciliationService.resolve(
+            db_session,
+            test_clinic.id,
+            "unposted_refund",  # different item_type, same key
+            uuid4(),
+            "marked_already_settled",
+            "a different item entirely",
+            key,
+            None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_resolve_rejects_an_invalid_resolution_type_at_the_schema_layer(
+    client, auth_headers, test_clinic: Clinic
+):
+    """Task 29's own named test."""
+    response = await client.post(
+        "/api/v1/treasury/reconciliation/resolve",
+        json={
+            "item_type": "unposted_payment",
+            "item_id": str(uuid4()),
+            "resolution_type": "not_a_real_type",
+            "reason": "test",
+            "idempotency_key": f"resolve-{uuid4()}",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_marked_already_settled_creates_zero_treasury_entries_over_http(
+    client, db_session: AsyncSession, auth_headers, test_clinic: Clinic
+):
+    """Task 29's own named test, over the real HTTP endpoint — the
+    direct row-count proof, not an indirect one."""
+    response = await client.post(
+        "/api/v1/treasury/reconciliation/resolve",
+        json={
+            "item_type": "unposted_payment",
+            "item_id": str(uuid4()),
+            "resolution_type": "marked_already_settled",
+            "reason": "reviewed manually",
+            "idempotency_key": f"resolve-{uuid4()}",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+
+    rows = (await db_session.execute(select(TreasuryEntry))).scalars().all()
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_apply_safe_backfill_resolves_unposted_items_when_no_currency_mismatch(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    user = await _user(db_session)
+    patient = await _patient(db_session, test_clinic.id)
+    payment = await _payment(db_session, test_clinic, patient, user, created_at=_days_ago(5))
+    await db_session.commit()
+
+    resolutions = await ReconciliationService.apply_safe_backfill(
+        db_session, test_clinic.id, user.id
+    )
+    await db_session.commit()
+
+    assert len(resolutions) == 1
+    assert resolutions[0].item_id == payment.id
+    assert resolutions[0].resolution_type == "marked_already_settled"
+
+    # Idempotent: calling it again does not create a second resolution.
+    again = await ReconciliationService.apply_safe_backfill(db_session, test_clinic.id, user.id)
+    await db_session.commit()
+    assert len(again) == 1
+    assert again[0].id == resolutions[0].id
+
+
+@pytest.mark.asyncio
+async def test_apply_safe_backfill_does_nothing_when_currency_mismatch_evidence_exists(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    user = await _user(db_session)
+    patient = await _patient(db_session, test_clinic.id)
+    await _payment(db_session, test_clinic, patient, user, created_at=_days_ago(5))
+    mismatched = Payment(
+        clinic_id=test_clinic.id,
+        patient_id=patient.id,
+        amount=Decimal("50.00"),
+        currency="LBP",
+        base_currency_equivalent=Decimal("50.00"),
+        method="cash",
+        payment_date=datetime.now(UTC).date(),
+        recorded_by=user.id,
+    )
+    db_session.add(mismatched)
+    await db_session.commit()
+
+    resolutions = await ReconciliationService.apply_safe_backfill(
+        db_session, test_clinic.id, user.id
+    )
+    await db_session.commit()
+
+    assert resolutions == []

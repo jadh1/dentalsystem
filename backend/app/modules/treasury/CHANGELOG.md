@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 29): `ReconciliationService.resolve`/
+  `apply_safe_backfill` + the reconciliation router/schemas, extending Task 28's own file.
+  `resolve` validates `item_type`/`resolution_type` against the real CHECK-constrained enums
+  (not a free-form dict) and is idempotent via the real UNIQUE constraint on `idempotency_key`
+  (a mismatch raises a new `ReconciliationConflictError`, 409 at the router — the one `ValueError`
+  genuinely reachable from a real HTTP request, since the other validation failures are
+  schema-validated away first). `apply_safe_backfill` never posts a `TreasuryEntry` either —
+  "backfill" means "auto-resolve the gap," never "retroactively post" — auto-creating
+  `marked_already_settled` resolutions only for gap-scoped unposted payments/refunds when the
+  clinic's own `plan_activation` report shows no currency-mismatch evidence; does nothing when it
+  does, leaving that case for a human via `resolve` directly. New `GET /reconciliation/plan`,
+  `POST /reconciliation/apply`, `POST /reconciliation/resolve` (`treasury.read`/`treasury.confirm`/
+  `treasury.confirm`), new `ReconciliationReportResponse`/`ReconciliationResolveRequest`/
+  `ReconciliationResolutionResponse` schemas. Tests: 7 new in `test_reconciliation.py`, including
+  both plan-named required tests (`resolve` creates zero `TreasuryEntry` rows, direct and over
+  HTTP; an invalid `resolution_type` 422s at the schema layer). Full module regression: zero
+  regressions.
+
 - feat(financial architecture program, F6, Task 28): reconciliation evidence-gathering.
   `ReconciliationService.plan_activation` reports currency-mismatch evidence (real historical
   `Payment` rows in a non-base currency, not just "a rate history exists"), manual entries

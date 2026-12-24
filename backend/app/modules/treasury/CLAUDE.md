@@ -36,6 +36,15 @@ radius until clinics widen grants via roles).
   requirement); 409 on `SettlementFullyConsumedError` (nothing left to reopen — the response body
   names the blocking refund(s)) or an idempotency-key replay with different content, 422 on any
   other `ValueError`; `treasury.reverse`
+- `GET    /reconciliation/plan` — evidence-gathering report, never mutates anything (F6 Task
+  28/29, see "Reconciliation" below); `treasury.read`
+- `POST   /reconciliation/apply` — `ReconciliationService.apply_safe_backfill`; never creates a
+  `TreasuryEntry`, only `marked_already_settled` resolutions when the clinic has no
+  currency-mismatch evidence; `treasury.confirm`
+- `POST   /reconciliation/resolve` — `ReconciliationService.resolve`; 409 on an idempotency-key
+  replay with different content (`ReconciliationConflictError`), 422 on an invalid
+  `item_type`/`resolution_type` (schema-validated away before reaching the service in practice);
+  `treasury.confirm`
 
 409s come from UNIQUE constraints, never select-then-insert (L6).
 
@@ -924,7 +933,7 @@ round trip asserting the response body's cross-currency fields, and a 422 when `
 omitted for a genuinely cross-currency pair). Full module regression: `tests/modules/treasury/`
 all green, zero regressions in every pre-existing transfer test.
 
-## Reconciliation (`reconciliation.py`, financial architecture program F6, Task 28)
+## Reconciliation (`reconciliation.py`, financial architecture program F6, Tasks 28-29)
 
 `ReconciliationService.plan_activation(db, clinic_id) -> ReconciliationReport` — evidence
 gathering only, never creates or mutates a `TreasuryEntry`/`TreasuryModuleActivation`/
@@ -968,16 +977,38 @@ this module's own optionality that no recovered plan text or product-owner conve
 program actually authorizes. Flagged here as a real, surfaced gap for whoever makes that call
 next, not silently guessed past.
 
-`ReconciliationResolution` (new table, `tre_0015`) and `.resolve`/`.apply_safe_backfill` are F6
-Task 29 — added in that task's own commit, not this one, to keep this task scoped to
-`plan_activation` and the two new tables' schema/lifecycle.
+**`ReconciliationResolution` (new table, `tre_0015`, Task 28) — written by `.resolve` (Task 29).**
+`resolve(db, clinic_id, item_type, item_id, resolution_type, reason, idempotency_key,
+approved_by) -> ReconciliationResolution` — validates both `item_type`/`resolution_type` against
+the real CHECK-constrained enums (`RESOLUTION_ITEM_TYPES`/`RESOLUTION_TYPES`, module-level in
+`reconciliation.py`, not a free-form dict) and that `reason` is non-empty. Idempotent via the
+real UNIQUE constraint on `idempotency_key` — a replay with identical `clinic_id`/`item_type`/
+`item_id`/`resolution_type` returns the original row; a mismatch raises
+`ReconciliationConflictError` (409 at the router). `confirmed_currency`/
+`marked_already_settled`/`flagged_unresolvable` are all financially inert by construction — none
+of the three ever creates a `TreasuryEntry`.
 
-Tests: `tests/modules/treasury/test_reconciliation.py` — both plan-named required tests
+**`apply_safe_backfill(db, clinic_id, approved_by) -> list[ReconciliationResolution]`** — despite
+its name, never posts a `TreasuryEntry` either ("backfill" means "resolve the gap," never
+"retroactively post"). Re-runs `plan_activation`; when the resulting report's own
+`currency_mismatch_evidence` is `False` (no real currency complexity for this clinic — the exact
+"high confidence" signal the report already computes), auto-creates a `marked_already_settled`
+resolution for every gap-scoped `unposted_payment`/`unposted_refund`, via `resolve` itself (same
+validation, same idempotency — keyed deterministically as `f"safe-backfill:{item_type}:
+{item_id}"`, so calling this twice is a safe no-op the second time). When
+`currency_mismatch_evidence` is `True`, does nothing at all — too ambiguous to auto-resolve; a
+human must call `resolve` directly.
+
+Tests: `tests/modules/treasury/test_reconciliation.py` — both Task 28 plan-named required tests
 (a payment with no posting after activation is a defect, not a reconciliation item; a
 deactivation→reactivation gap is correctly scoped), a before-any-activation case, a
 posted-payment-is-never-reported-unposted control, the refund side, both currency-mismatch-
-evidence cases, the manual-entries case, the always-empty `unposted_expenses` case, and one test
-driving the real `install()`/`uninstall()` hooks end to end (not a hand-built activation row).
+evidence cases, the manual-entries case, the always-empty `unposted_expenses` case, one test
+driving the real `install()`/`uninstall()` hooks end to end; plus both Task 29 plan-named required
+tests (`resolve` creates zero `TreasuryEntry` rows, over both the direct call and the real HTTP
+endpoint; an invalid `resolution_type` 422s at the schema layer), `resolve`'s own idempotent-
+replay and conflicting-replay cases, and both `apply_safe_backfill` cases (resolves when
+confident, does nothing when not — including a second, idempotent call producing no duplicate).
 
 ## Dependencies
 

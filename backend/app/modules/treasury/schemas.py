@@ -223,3 +223,43 @@ class StatementPageResponse(BaseModel):
 
     entries: list[EntryResponse]
     has_more: bool
+
+
+class ReconciliationReportResponse(BaseModel):
+    """Mirrors ``ReconciliationReport`` (F6 Task 28/29) — a plain
+    evidence-gathering report, never itself a posting."""
+
+    clinic_id: UUID
+    currency_mismatch_evidence: bool
+    manual_entries: list[EntryResponse]
+    unposted_payments: list[UUID]
+    unposted_refunds: list[UUID]
+    unposted_expenses: list[UUID]
+    defects: list[str]
+
+
+class ReconciliationResolveRequest(BaseModel):
+    """F6 Task 29. Validated against the real CHECK-constrained enums
+    (``ReconciliationResolution``'s own ``item_type``/``resolution_type``
+    columns) at the schema layer, not a free-form dict."""
+
+    item_type: Literal[
+        "account_currency", "unposted_payment", "unposted_expense", "unposted_refund"
+    ]
+    item_id: UUID
+    resolution_type: Literal["confirmed_currency", "marked_already_settled", "flagged_unresolvable"]
+    reason: str = Field(min_length=1, max_length=1000)
+    idempotency_key: str = Field(min_length=1, max_length=100)
+
+
+class ReconciliationResolutionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    clinic_id: UUID
+    item_type: str
+    item_id: UUID
+    resolution_type: str
+    resolved_by: UUID | None
+    resolved_at: datetime
+    reason: str

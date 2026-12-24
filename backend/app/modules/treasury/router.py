@@ -16,6 +16,7 @@ from app.core.schemas import ApiResponse
 from app.database import get_db
 
 from .models import TreasuryAccount
+from .reconciliation import ReconciliationConflictError, ReconciliationService
 from .routing import METHOD_TO_KIND, list_eligible_accounts
 from .schemas import (
     AccountCreate,
@@ -23,6 +24,9 @@ from .schemas import (
     AccountUpdate,
     CorrectionRequest,
     EntryResponse,
+    ReconciliationReportResponse,
+    ReconciliationResolutionResponse,
+    ReconciliationResolveRequest,
     SettlementConfirmRequest,
     SettlementResponse,
     SettlementReversalResponse,
@@ -345,3 +349,79 @@ async def reverse_settlement(
             blocking_refund_ids=result.blocking_refund_ids,
         )
     )
+
+
+# --- Reconciliation (F6 Tasks 28/29) ---------------------------------------
+
+
+def _report_response(report) -> ReconciliationReportResponse:  # noqa: ANN001
+    return ReconciliationReportResponse(
+        clinic_id=report.clinic_id,
+        currency_mismatch_evidence=report.currency_mismatch_evidence,
+        manual_entries=[EntryResponse.model_validate(e) for e in report.manual_entries],
+        unposted_payments=report.unposted_payments,
+        unposted_refunds=report.unposted_refunds,
+        unposted_expenses=report.unposted_expenses,
+        defects=report.defects,
+    )
+
+
+@router.get(
+    "/reconciliation/plan",
+    response_model=ApiResponse[ReconciliationReportResponse],
+)
+async def plan_reconciliation(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[ReconciliationReportResponse]:
+    report = await ReconciliationService.plan_activation(db, ctx.clinic_id)
+    return ApiResponse(data=_report_response(report))
+
+
+@router.post(
+    "/reconciliation/apply",
+    response_model=ApiResponse[list[ReconciliationResolutionResponse]],
+)
+async def apply_reconciliation_backfill(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.confirm"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[list[ReconciliationResolutionResponse]]:
+    resolutions = await ReconciliationService.apply_safe_backfill(db, ctx.clinic_id, ctx.user_id)
+    await db.commit()
+    return ApiResponse(
+        data=[ReconciliationResolutionResponse.model_validate(r) for r in resolutions]
+    )
+
+
+@router.post(
+    "/reconciliation/resolve",
+    response_model=ApiResponse[ReconciliationResolutionResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def resolve_reconciliation_item(
+    data: ReconciliationResolveRequest,
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("treasury.confirm"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ApiResponse[ReconciliationResolutionResponse]:
+    try:
+        resolution = await ReconciliationService.resolve(
+            db,
+            ctx.clinic_id,
+            data.item_type,
+            data.item_id,
+            data.resolution_type,
+            data.reason,
+            data.idempotency_key,
+            ctx.user_id,
+        )
+    except ReconciliationConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    await db.commit()
+    return ApiResponse(data=ReconciliationResolutionResponse.model_validate(resolution))
