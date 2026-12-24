@@ -264,6 +264,17 @@ function formatDate(s: string | undefined): string {
           name="payments.collect.actions"
           :ctx="{}"
         />
+        <!-- F6 Task 32: bank_transfer/direct_debit collections staged
+             via Task 31 need confirming/cancelling somewhere -- this is
+             that screen. -->
+        <UButton
+          v-if="can(PERMISSIONS.payments.recordRead)"
+          variant="ghost"
+          icon="i-lucide-landmark"
+          to="/payments/staged-collections"
+        >
+          {{ t('payments.list.stagedCollectionsLink') }}
+        </UButton>
         <UButton
           v-if="can(PERMISSIONS.payments.recordWrite)"
           color="primary"

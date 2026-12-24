@@ -185,8 +185,35 @@ class StagedCollectionResponse(BaseModel):
     confirmed_at: datetime | None = None
     cancelled_by: UUID | None = None
     cancelled_at: datetime | None = None
+    # F6 Task 32 (staged-collections list screen) needs a display name;
+    # claim()/cancel() don't eager-load the relationship (their caller
+    # only ever needs the row they just mutated), so `from_model` below
+    # — not a bare `model_validate(staged)` — is the one place that
+    # decides whether `.patient` is ever touched at all, avoiding a
+    # lazy-load crash under AsyncSession on those two call sites.
+    patient: PatientBrief | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @classmethod
+    def from_model(cls, staged, *, include_patient: bool = False) -> "StagedCollectionResponse":
+        return cls(
+            id=staged.id,
+            clinic_id=staged.clinic_id,
+            patient_id=staged.patient_id,
+            method=staged.method,
+            amount=staged.amount,
+            currency=staged.currency,
+            allocations=staged.allocations,
+            status=staged.status,
+            claimed_at=staged.claimed_at,
+            claimed_by=staged.claimed_by,
+            confirmed_payment_id=staged.confirmed_payment_id,
+            confirmed_at=staged.confirmed_at,
+            cancelled_by=staged.cancelled_by,
+            cancelled_at=staged.cancelled_at,
+            patient=PatientBrief.model_validate(staged.patient) if include_patient else None,
+        )
 
 
 class PaymentResponse(BaseModel):

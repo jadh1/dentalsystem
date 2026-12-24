@@ -53,6 +53,7 @@ from .service import (
 )
 from .staged_collection import cancel as cancel_staged_collection
 from .staged_collection import claim as claim_staged_collection
+from .staged_collection import list_staged_collections
 from .workflow import (
     PaymentWorkflowError,
     reallocate_payment,
@@ -212,7 +213,44 @@ async def create_staged_collection(
         )
     except PaymentWorkflowError as exc:
         raise _bad_request(exc)
-    return ApiResponse(data=StagedCollectionResponse.model_validate(staged))
+    return ApiResponse(data=StagedCollectionResponse.from_model(staged))
+
+
+@router.get(
+    "/staged-collections",
+    response_model=PaginatedApiResponse[StagedCollectionResponse],
+)
+async def list_staged_collections_endpoint(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("payments.record.read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: int = Query(default=1, ge=1, le=1_000_000),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status_filter: str | None = Query(default=None, alias="status"),
+    method: str | None = Query(default=None),
+    patient_id: UUID | None = None,
+) -> PaginatedApiResponse[StagedCollectionResponse]:
+    """F6 Task 32. Must stay registered before ``GET /{payment_id}``
+    below — a static-prefix route registered after a dynamic one with
+    the same first path segment never gets reached (payments/CLAUDE.md's
+    own documented routing gotcha, #164). ``status_filter`` is aliased
+    to the wire name ``status`` (the natural query-param name) without
+    shadowing this file's own `from fastapi import ... status` import."""
+    items, total = await list_staged_collections(
+        db,
+        ctx.clinic_id,
+        status_filter=status_filter,
+        method=method,
+        patient_id=patient_id,
+        page=page,
+        page_size=page_size,
+    )
+    return PaginatedApiResponse(
+        data=[StagedCollectionResponse.from_model(i, include_patient=True) for i in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post(
@@ -234,7 +272,7 @@ async def cancel_staged_collection_endpoint(
         )
     except PaymentWorkflowError as exc:
         raise _bad_request(exc)
-    return ApiResponse(data=StagedCollectionResponse.model_validate(staged))
+    return ApiResponse(data=StagedCollectionResponse.from_model(staged))
 
 
 @router.post(

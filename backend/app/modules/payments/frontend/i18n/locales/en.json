@@ -14,6 +14,7 @@
       "subtitle": "Patient payments, budget anticipos and on-account credit.",
       "empty": "No payments recorded.",
       "new": "New payment",
+      "stagedCollectionsLink": "Staged collections",
       "searchPlaceholder": "Patient or reference",
       "filterDateFrom": "From",
       "filterDateTo": "To",
@@ -313,6 +314,46 @@
     "followup": {
       "collect": "Collect payment",
       "collected": "Payment recorded."
+    },
+    "stagedCollections": {
+      "title": "Staged collections",
+      "subtitle": "Bank transfers and direct debits awaiting confirmation.",
+      "empty": "No staged collections.",
+      "filter": {
+        "status": "Status",
+        "method": "Method",
+        "patient": "Patient"
+      },
+      "status": {
+        "pending": "Pending",
+        "confirmed": "Confirmed",
+        "cancelled": "Cancelled"
+      },
+      "columnPatient": "Patient",
+      "columnMethod": "Method",
+      "columnAmount": "Amount",
+      "columnStatus": "Status",
+      "columnClaimedAt": "Claimed",
+      "columnActions": "Actions",
+      "confirmAction": "Confirm",
+      "cancelAction": "Cancel",
+      "cancelConfirmTitle": "Cancel this staged collection?",
+      "cancelConfirmMessage": "The transfer will be marked as cancelled — no payment will be recorded.",
+      "cancelSuccess": "Staged collection cancelled",
+      "cancelError": "Could not cancel the staged collection",
+      "confirmModal": {
+        "title": "Confirm staged collection",
+        "amountLabel": "Amount",
+        "methodLabel": "Method",
+        "dateLabel": "Payment date",
+        "destinationLabel": "Apply to",
+        "referenceLabel": "Reference",
+        "notesLabel": "Internal notes",
+        "submit": "Confirm collection",
+        "cancel": "Cancel",
+        "success": "Payment confirmed",
+        "error": "Could not confirm this collection"
+      }
     }
   }
 }

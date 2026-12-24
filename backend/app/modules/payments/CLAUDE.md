@@ -21,6 +21,7 @@ Routes mounted at `/api/v1/payments/`.
 | `/{id}/reallocate` | POST | `payments.record.write` |
 | `/{id}/refunds` | GET | `payments.record.read` |
 | `/{id}/refunds` | POST | `payments.record.refund` |
+| `/staged-collections` | GET | `payments.record.read` |
 | `/staged-collections` | POST | `payments.record.write` |
 | `/staged-collections/{id}/cancel` | POST | `payments.record.write` |
 | `/patients/{patient_id}/ledger` | GET | `payments.record.read` |
@@ -181,10 +182,24 @@ the Gotchas entry below; it's reserved for a later, separate automated direct-de
 **Claiming from the UI (F6 Task 31)**: `usePayments().claimStagedCollection`/
 `cancelStagedCollection` wrap the two endpoints above — thin, no logic duplicated.
 `CollectAmountModal`/`BudgetCollectModal`/billing's `InvoiceCollectModal` all call `claim()` on
-submit for a staged method instead of recording directly; nothing in this codebase yet calls
-`confirm` (plain `POST /payments` with `pending_collection_id` set) from a UI — that's Task 32's
-own staged-collections list/confirm screen, not yet built. No `GET /staged-collections` list
-endpoint exists yet either — Task 32 will need to add one.
+submit for a staged method instead of recording directly.
+
+**Confirming from the UI (F6 Task 32)**: `/payments/staged-collections` (linked from the main
+`/payments` list page) lists every `StagedCollection` for the clinic via the new `GET
+/staged-collections` endpoint (`staged_collection.list_staged_collections` — clinic-scoped,
+paginated, filterable by `status`/`method`/`patient_id`, defaults to `pending` in the UI since
+that's the actionable state). A pending row's "Confirm" action opens
+`ConfirmStagedCollectionModal.vue`, which calls the exact same chokepoint any other confirmation
+does — `usePayments().create(..., pending_collection_id)` — never a parallel mechanism;
+patient/method/amount/currency are shown read-only (already fixed by the claim), only
+destination/payment-date/reference/notes are genuinely editable at confirmation time. "Cancel"
+calls `cancelStagedCollection` directly (with a `useConfirm()` guard dialog). **`claim()`/
+`cancel()`'s own responses never populate `StagedCollectionResponse.patient`** (they don't
+eager-load the relationship) — only the list endpoint does
+(`StagedCollectionResponse.from_model(row, include_patient=True)`); don't call the bare
+`StagedCollectionResponse.model_validate(staged)` constructor directly anywhere in this module,
+always go through `.from_model(...)`, or a future caller that happens to touch `.patient` on an
+un-eager-loaded row will crash with `MissingGreenlet` under `AsyncSession`.
 
 ## Gotchas
 

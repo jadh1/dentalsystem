@@ -26,7 +26,7 @@ via ``staged_collection.claim()`` and confirmed via
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -645,3 +645,120 @@ async def test_staged_collections_http_claim_then_cancel(
     )
     assert cancel_resp.status_code == 200, cancel_resp.text
     assert cancel_resp.json()["data"]["status"] == "cancelled"
+
+
+async def _claim_http(
+    client: AsyncClient,
+    auth_headers: dict,
+    patient_id: UUID,
+    *,
+    method: str = "bank_transfer",
+    amount: str = "25.00",
+) -> dict:
+    resp = await client.post(
+        "/api/v1/payments/staged-collections",
+        headers=auth_headers,
+        json={
+            "patient_id": str(patient_id),
+            "method": method,
+            "amount": amount,
+            "allocations": [{"target_type": "on_account", "amount": amount}],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["data"]
+
+
+@pytest.mark.asyncio
+async def test_list_staged_collections_returns_patient_name_and_defaults_to_clinic_scope(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, test_patient: Patient
+) -> None:
+    """F6 Task 32: GET /staged-collections must stay reachable (the
+    documented routing gotcha, payments/CLAUDE.md — a static-prefix
+    route registered after GET /{payment_id} never gets reached) and
+    must include the patient's display name, which the row-level
+    claim()/cancel() endpoints deliberately never eager-load."""
+    staged = await _claim_http(client, auth_headers, test_patient.id, amount="42.50")
+
+    resp = await client.get("/api/v1/payments/staged-collections", headers=auth_headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    row = next(r for r in body["data"] if r["id"] == staged["id"])
+    assert row["patient"]["first_name"] == "Test"
+    assert row["patient"]["last_name"] == "Patient"
+    assert row["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_list_staged_collections_filters_by_status_and_method(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic, test_patient: Patient
+) -> None:
+    pending = await _claim_http(
+        client, auth_headers, test_patient.id, method="bank_transfer", amount="10.00"
+    )
+    cancelled = await _claim_http(
+        client, auth_headers, test_patient.id, method="direct_debit", amount="20.00"
+    )
+    cancel_resp = await client.post(
+        f"/api/v1/payments/staged-collections/{cancelled['id']}/cancel", headers=auth_headers
+    )
+    assert cancel_resp.status_code == 200, cancel_resp.text
+
+    pending_only = await client.get(
+        "/api/v1/payments/staged-collections?status=pending", headers=auth_headers
+    )
+    assert pending_only.status_code == 200, pending_only.text
+    ids = [r["id"] for r in pending_only.json()["data"]]
+    assert pending["id"] in ids
+    assert cancelled["id"] not in ids
+
+    bank_transfer_only = await client.get(
+        "/api/v1/payments/staged-collections?method=bank_transfer", headers=auth_headers
+    )
+    assert bank_transfer_only.status_code == 200, bank_transfer_only.text
+    bt_ids = [r["id"] for r in bank_transfer_only.json()["data"]]
+    assert pending["id"] in bt_ids
+    assert cancelled["id"] not in bt_ids
+
+
+@pytest.mark.asyncio
+async def test_list_staged_collections_is_clinic_scoped(
+    client: AsyncClient,
+    auth_headers: dict,
+    test_clinic: Clinic,
+    test_patient: Patient,
+    db_session: AsyncSession,
+) -> None:
+    """Multi-tenancy (root CLAUDE.md, mandatory): a staged collection
+    claimed in a different clinic must never leak into this clinic's
+    list — confirmed directly via a row inserted in another clinic,
+    not just by trusting the WHERE clause in isolation."""
+    own = await _claim_http(client, auth_headers, test_patient.id, amount="15.00")
+
+    other_clinic = Clinic(
+        name="Other Clinic (staged-list isolation)", tax_id="B77777777", timezone="UTC", settings={}
+    )
+    db_session.add(other_clinic)
+    await db_session.flush()
+    other_patient = Patient(clinic_id=other_clinic.id, first_name="Other", last_name="Clinic")
+    db_session.add(other_patient)
+    await db_session.flush()
+    other_staged = StagedCollection(
+        clinic_id=other_clinic.id,
+        patient_id=other_patient.id,
+        method="bank_transfer",
+        amount=Decimal("99.00"),
+        currency="USD",
+        allocations=[{"target_type": "on_account", "amount": "99.00"}],
+        status="pending",
+        claimed_at=datetime.now(UTC),
+        claimed_by=(await _acting_user_id(db_session, test_clinic.id)),
+    )
+    db_session.add(other_staged)
+    await db_session.commit()
+
+    resp = await client.get("/api/v1/payments/staged-collections", headers=auth_headers)
+    assert resp.status_code == 200, resp.text
+    ids = [r["id"] for r in resp.json()["data"]]
+    assert own["id"] in ids
+    assert str(other_staged.id) not in ids

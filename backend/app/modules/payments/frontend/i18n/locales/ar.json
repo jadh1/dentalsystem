@@ -14,6 +14,7 @@
       "subtitle": "دفعات المرضى والسلف على عروض السعر والرصيد الدائن.",
       "empty": "لا توجد دفعات مسجلة.",
       "new": "دفعة جديدة",
+      "stagedCollectionsLink": "التحويلات المعلّقة",
       "searchPlaceholder": "المريض أو المرجع",
       "filterDateFrom": "من",
       "filterDateTo": "إلى",
@@ -313,6 +314,46 @@
     "followup": {
       "collect": "تحصيل الدفعة",
       "collected": "تم تسجيل الدفعة."
+    },
+    "stagedCollections": {
+      "title": "التحويلات المعلّقة",
+      "subtitle": "التحويلات المصرفية والخصم المباشر بانتظار التأكيد.",
+      "empty": "لا توجد تحويلات معلّقة.",
+      "filter": {
+        "status": "الحالة",
+        "method": "طريقة الدفع",
+        "patient": "المريض"
+      },
+      "status": {
+        "pending": "معلّق",
+        "confirmed": "مؤكَّد",
+        "cancelled": "ملغى"
+      },
+      "columnPatient": "المريض",
+      "columnMethod": "طريقة الدفع",
+      "columnAmount": "المبلغ",
+      "columnStatus": "الحالة",
+      "columnClaimedAt": "تاريخ التسجيل",
+      "columnActions": "الإجراءات",
+      "confirmAction": "تأكيد",
+      "cancelAction": "إلغاء",
+      "cancelConfirmTitle": "إلغاء هذا التحويل المعلّق؟",
+      "cancelConfirmMessage": "سيُحدَّد التحويل كملغى — لن تُسجَّل أي دفعة.",
+      "cancelSuccess": "تم إلغاء التحويل المعلّق",
+      "cancelError": "تعذر إلغاء التحويل المعلّق",
+      "confirmModal": {
+        "title": "تأكيد التحويل المعلّق",
+        "amountLabel": "المبلغ",
+        "methodLabel": "طريقة الدفع",
+        "dateLabel": "تاريخ الدفع",
+        "destinationLabel": "التطبيق على",
+        "referenceLabel": "المرجع",
+        "notesLabel": "ملاحظات داخلية",
+        "submit": "تأكيد الدفعة",
+        "cancel": "إلغاء",
+        "success": "تم تأكيد الدفعة",
+        "error": "تعذر تأكيد هذه الدفعة"
+      }
     }
   }
 }

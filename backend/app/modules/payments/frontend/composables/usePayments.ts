@@ -137,6 +137,25 @@ export function usePayments() {
     }
   }
 
+  // F6 Task 32: the staged-collections list screen.
+  async function listStagedCollections(params: {
+    page?: number
+    page_size?: number
+    status?: string
+    method?: string
+    patient_id?: string
+  } = {}): Promise<PaginatedResponse<StagedCollectionResponse>> {
+    const search = new URLSearchParams()
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') search.set(k, String(v))
+    })
+    const qs = search.toString() ? `?${search.toString()}` : ''
+    return api.get<PaginatedResponse<StagedCollectionResponse>>(
+      `/api/v1/payments/staged-collections${qs}`,
+      { errorToast: false }
+    )
+  }
+
   async function reallocate(id: string, payload: PaymentReallocate): Promise<PaymentRecord | null> {
     try {
       const resp = await api.post<ApiResponse<PaymentRecord>>(`/api/v1/payments/${id}/reallocate`, payload, { errorToast: false })
@@ -287,7 +306,8 @@ export function usePayments() {
     fetchBudgetIdsByPaymentStatus,
     fetchPatientIdsWithDebt,
     claimStagedCollection,
-    cancelStagedCollection
+    cancelStagedCollection,
+    listStagedCollections
   }
 }
 

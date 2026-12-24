@@ -14,6 +14,7 @@
       "subtitle": "Paiements patients, avances sur devis et crédit en compte.",
       "empty": "Aucun paiement enregistré.",
       "new": "Nouveau paiement",
+      "stagedCollectionsLink": "Virements en attente",
       "searchPlaceholder": "Patient ou référence",
       "filterDateFrom": "Du",
       "filterDateTo": "Au",
@@ -313,6 +314,46 @@
     "followup": {
       "collect": "Encaisser",
       "collected": "Paiement enregistré."
+    },
+    "stagedCollections": {
+      "title": "Virements en attente",
+      "subtitle": "Virements bancaires et prélèvements en attente de confirmation.",
+      "empty": "Aucun virement en attente.",
+      "filter": {
+        "status": "Statut",
+        "method": "Méthode",
+        "patient": "Patient"
+      },
+      "status": {
+        "pending": "En attente",
+        "confirmed": "Confirmé",
+        "cancelled": "Annulé"
+      },
+      "columnPatient": "Patient",
+      "columnMethod": "Méthode",
+      "columnAmount": "Montant",
+      "columnStatus": "Statut",
+      "columnClaimedAt": "Enregistré le",
+      "columnActions": "Actions",
+      "confirmAction": "Confirmer",
+      "cancelAction": "Annuler",
+      "cancelConfirmTitle": "Annuler ce virement en attente ?",
+      "cancelConfirmMessage": "Le virement sera marqué comme annulé — aucun paiement ne sera enregistré.",
+      "cancelSuccess": "Virement en attente annulé",
+      "cancelError": "Impossible d'annuler ce virement en attente",
+      "confirmModal": {
+        "title": "Confirmer le virement en attente",
+        "amountLabel": "Montant",
+        "methodLabel": "Méthode",
+        "dateLabel": "Date de paiement",
+        "destinationLabel": "Appliquer à",
+        "referenceLabel": "Référence",
+        "notesLabel": "Notes internes",
+        "submit": "Confirmer le paiement",
+        "cancel": "Annuler",
+        "success": "Paiement confirmé",
+        "error": "Impossible de confirmer ce paiement"
+      }
     }
   }
 }

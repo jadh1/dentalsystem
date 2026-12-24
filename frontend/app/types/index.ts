@@ -1516,6 +1516,10 @@ export interface StagedCollectionResponse {
   confirmed_at?: string | null
   cancelled_by?: string | null
   cancelled_at?: string | null
+  // F6 Task 32 (staged-collections list screen) -- only populated by
+  // GET /staged-collections (include_patient=True server-side); never
+  // set on the claim/cancel responses, which don't eager-load it.
+  patient?: PatientBrief | null
 }
 
 export interface PaymentReallocate {

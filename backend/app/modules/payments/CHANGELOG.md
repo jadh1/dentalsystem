@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- feat(F6 Task 32, financial architecture program): staged-collection list/confirm screen —
+  closes out the staging lifecycle Task 16 (backend) and Task 31 (claim UI) started. New `GET
+  /staged-collections` (`payments.record.read`) — `staged_collection.list_staged_collections`,
+  clinic-scoped, paginated, filterable by `status`/`method`/`patient_id`; `StagedCollectionResponse`
+  gains an optional `patient: PatientBrief | None` field, populated only by this endpoint (via a
+  new `StagedCollectionResponse.from_model(row, include_patient=...)` classmethod replacing the
+  two existing claim/cancel endpoints' bare `model_validate(staged)` calls) — `claim()`/`cancel()`
+  don't eager-load the relationship, so touching `.patient` there would crash with
+  `MissingGreenlet` under `AsyncSession`; `from_model` is the one place that decides whether it's
+  ever read at all. Must stay registered before `GET /{payment_id}` in `router.py` — the same
+  static-prefix-before-dynamic-route ordering gotcha this file's own CLAUDE.md already documents
+  (#164).
+  - Frontend: `/payments/staged-collections` (new page, linked from the main `/payments` list),
+    `ConfirmStagedCollectionModal.vue` (patient/method/amount/currency shown read-only — already
+    fixed by the claim — destination/date/reference/notes editable; confirms through the exact
+    same `usePayments().create(..., pending_collection_id)` chokepoint any other confirmation
+    uses, never a parallel mechanism), cancel wired to the existing cancel endpoint with a
+    `useConfirm()` guard dialog. `usePayments()` gains `listStagedCollections`.
+  - Tests: `backend/tests/modules/payments/test_staged_collection.py` (+3 — patient name in the
+    list response, status/method filtering, clinic-scoped isolation via a real second-clinic
+    row). `frontend/tests/payments/confirmStagedCollectionModal.test.ts` (4 — the confirm payload
+    shape including `pending_collection_id`, the budget-vs-on_account destination default from
+    the claim's own stored allocations, the create-returns-null error path).
+  - Full regression: `tests/modules/payments tests/modules/billing tests/test_tenant_scope_
+    convention.py tests/test_module_tools.py tests/test_manifest_validator.py` — 290 passed, 0
+    failed. Frontend full `vitest run` — 838 passed (103 files), 0 failed. `npm run lint` — 0
+    errors. `npx vue-tsc --noEmit` — clean.
+  - **Live-browser verified against the real running app** (Chromium/Playwright, real demo data):
+    claimed two fresh bank_transfer collections via the real claim endpoint, confirmed both
+    through the actual UI (list → Confirm button → modal → Confirm collection), re-read via
+    `GET /staged-collections` afterward and confirmed both flipped to `status=confirmed` with a
+    real `confirmed_payment_id` each — the exact backend state change the feature is supposed to
+    produce, not just a green unit test.
 - feat(F6 Task 31, financial architecture program): `usePayments()` gains `claimStagedCollection`/
   `cancelStagedCollection` wrappers around the existing `POST /staged-collections` and
   `POST /staged-collections/{id}/cancel` endpoints (Task 16) — no new backend endpoints, no new
