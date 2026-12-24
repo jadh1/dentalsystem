@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 22): `ExpenseService` gains the real lifecycle
+  built on Task 21's schema. `create_expense`/`ExpenseCreate.payment_status` ('paid', the
+  default, publishes `EXPENSE_RECORDED` immediately; 'unpaid' defers it) and two new state
+  transitions, `mark_paid` ('unpaid'→'paid', publishes `EXPENSE_RECORDED` — the same
+  creation-time publish, applied later, not a second mechanism) and `paid_to_unpaid`
+  ('paid'→'unpaid', publishes `EXPENSE_REVERSED` — reusing `delete_expense`'s own reversal path
+  rather than a third one). Both transitions lock the row first (`_lock_expense`, FOR UPDATE)
+  and are naturally idempotent: a repeat call on a row already in the target state no-ops and
+  publishes nothing.
+
+  New `correct_expense` (`POST /expenses/{id}/corrections`) — the audited counterpart to the
+  plain `PATCH`, reusing `treasury`'s own established "plain update vs. separate `/corrections`
+  endpoint" split. Idempotent via a caller-supplied `idempotency_key` (real DB UNIQUE constraint
+  on `ExpenseCorrection`, checked via `begin_nested()`/`IntegrityError` recovery — mutations
+  happen *inside* the nested block, no extra `rollback()`, the two-rule pattern this program's
+  own root CLAUDE.md documents); a replay returns the original result unchanged, a same-key
+  different-content request is rejected (409, `ExpenseCorrectionConflictError`). Rejects
+  `payment_status`/`source_ref` in `changes` (`ValueError`→422) — the former has its own
+  dedicated event-publishing transition, the latter is never user-settable. Publishes
+  `EXPENSE_CORRECTED` (payload-only: `clinic_id`/`expense_id`/`correction_id`/`reason`/
+  `occurred_at` — no nested object).
+
+  `SystemGeneratedExpenseError` (409): `update_expense`/`correct_expense`/`delete_expense`/
+  `mark_paid`/`paid_to_unpaid` all now lock the row and reject acting on one tagged
+  `source_ref` (the marker Task 23's event subscriber will set) — a system-generated row is not
+  editable through any ordinary user-facing endpoint, full stop.
+
+  `delete_expense` now publishes `EXPENSE_REVERSED` only when the row is currently
+  `payment_status == 'paid'` — derived entirely from that column, no new tracking state needed:
+  a row left `'unpaid'` was never posted, and one already flipped to `'unpaid'` via
+  `paid_to_unpaid` was already reversed then, so deleting it fires no second reversal.
+
+  **Found and fixed during testing, not in the task's own file list**: `create_expense`
+  published `EXPENSE_RECORDED` with `amount=str(expense.amount)` read from the just-constructed
+  Python `Decimal` *before* any DB round-trip, while every other lifecycle method (`mark_paid`/
+  `paid_to_unpaid`/`delete_expense`) reads it post-lock, already reflecting `Numeric(13, 3)`'s
+  real DB scale — so the exact same logical amount serialized as `"1200.00"` in
+  `EXPENSE_RECORDED` but `"1200.000"` in a later `EXPENSE_REVERSED` for the same row, a real
+  cross-event inconsistency a Task 23 reconciliation subscriber could trip on. Fixed by adding
+  `await db.refresh(expense)` immediately after the insert flush, before the publish.
+
+  Tests: 20 new (`test_expenses.py`'s lifecycle block: create-as-paid/unpaid, mark_paid
+  idempotent/non-idempotent, paid_to_unpaid idempotent/non-idempotent and its reuse of the
+  reversal event, delete's paid/unpaid/already-reversed cases, both system-generated-row
+  rejections, an HTTP-level mark-paid/mark-unpaid round trip; new `test_expense_corrections.py`:
+  audit-row content, system-generated rejection, idempotent replay, conflicting-key rejection,
+  forbidden-field rejection, empty-reason rejection, exact payload-key-set assertion, two
+  HTTP-level tests). Full module regression: 50 passed, zero regressions.
+
 - feat(financial architecture program, F6, Task 21): `Expense` gains `currency` (NOT NULL,
   `server_default='USD'`), `method` (`EXPENSE_METHODS` — `cash|bank_transfer|card|check|other`,
   deliberately not `payments.PAYMENT_METHODS`, `server_default='other'` — an honest "unknown

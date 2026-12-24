@@ -13,13 +13,19 @@ from app.database import get_db
 
 from .csv_import import CsvImportError, import_expenses, read_upload_limited, validate_expense_csv
 from .schemas import (
+    ExpenseCorrectionRequest,
     ExpenseCreate,
     ExpenseImportReport,
     ExpenseMonthlyTotal,
     ExpenseResponse,
     ExpenseUpdate,
 )
-from .service import ExpenseImportConflictError, ExpenseService
+from .service import (
+    ExpenseCorrectionConflictError,
+    ExpenseImportConflictError,
+    ExpenseService,
+    SystemGeneratedExpenseError,
+)
 
 router = APIRouter()
 
@@ -116,7 +122,80 @@ async def update_expense(
     expense_id: UUID,
     payload: ExpenseUpdate,
 ) -> ApiResponse[ExpenseResponse]:
-    expense = await ExpenseService.update_expense(db, ctx.clinic_id, expense_id, payload)
+    try:
+        expense = await ExpenseService.update_expense(db, ctx.clinic_id, expense_id, payload)
+    except SystemGeneratedExpenseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return ApiResponse(data=ExpenseResponse.model_validate(expense))
+
+
+@router.post(
+    "/{expense_id}/corrections",
+    response_model=ApiResponse[ExpenseResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+async def correct_expense(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("expenses.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    expense_id: UUID,
+    payload: ExpenseCorrectionRequest,
+) -> ApiResponse[ExpenseResponse]:
+    """Audited correction (F6 Task 22) — the counterpart to the plain
+    ``PATCH`` above, same ``/accounts/{id}/corrections`` shape
+    ``treasury`` already established for its own plain-update-vs-audited-
+    correction split."""
+    changes = payload.model_dump(
+        exclude={"reason", "idempotency_key"}, exclude_unset=True, exclude_none=True
+    )
+    try:
+        expense = await ExpenseService.correct_expense(
+            db,
+            ctx.clinic_id,
+            expense_id,
+            changes,
+            ctx.user_id,
+            payload.reason,
+            payload.idempotency_key,
+        )
+    except ExpenseCorrectionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SystemGeneratedExpenseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return ApiResponse(data=ExpenseResponse.model_validate(expense))
+
+
+@router.post("/{expense_id}/mark-paid", response_model=ApiResponse[ExpenseResponse])
+async def mark_paid(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("expenses.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    expense_id: UUID,
+) -> ApiResponse[ExpenseResponse]:
+    try:
+        expense = await ExpenseService.mark_paid(db, ctx.clinic_id, expense_id)
+    except SystemGeneratedExpenseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return ApiResponse(data=ExpenseResponse.model_validate(expense))
+
+
+@router.post("/{expense_id}/mark-unpaid", response_model=ApiResponse[ExpenseResponse])
+async def mark_unpaid(
+    ctx: Annotated[ClinicContext, Depends(get_clinic_context)],
+    _: Annotated[None, Depends(require_permission("expenses.write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    expense_id: UUID,
+) -> ApiResponse[ExpenseResponse]:
+    """``paid`` → ``unpaid`` — reuses the existing reversal path, see
+    ``ExpenseService.paid_to_unpaid``'s own docstring."""
+    try:
+        expense = await ExpenseService.paid_to_unpaid(db, ctx.clinic_id, expense_id)
+    except SystemGeneratedExpenseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return ApiResponse(data=ExpenseResponse.model_validate(expense))
 
 
@@ -127,4 +206,7 @@ async def delete_expense(
     db: Annotated[AsyncSession, Depends(get_db)],
     expense_id: UUID,
 ) -> None:
-    await ExpenseService.delete_expense(db, ctx.clinic_id, expense_id)
+    try:
+        await ExpenseService.delete_expense(db, ctx.clinic_id, expense_id)
+    except SystemGeneratedExpenseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

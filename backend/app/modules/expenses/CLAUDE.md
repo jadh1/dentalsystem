@@ -13,8 +13,11 @@ Routes mounted at `/api/v1/expenses/`.
 - `POST   /expenses`                  — create; `expenses.write`
 - `POST   /expenses/import.csv`        — CSV import (dry-run default,
   `dry_run=false` commits); `expenses.write`
-- `PATCH  /expenses/{id}`             — edit; `expenses.write`
-- `DELETE /expenses/{id}`             — delete; `expenses.write`
+- `PATCH  /expenses/{id}`             — plain edit, never touches `payment_status`/`source_ref`; `expenses.write`
+- `POST   /expenses/{id}/corrections` — audited correction (F6 Task 22, see "Data model" below); `expenses.write`
+- `POST   /expenses/{id}/mark-paid`   — `unpaid`→`paid` (F6 Task 22, idempotent); `expenses.write`
+- `POST   /expenses/{id}/mark-unpaid` — `paid`→`unpaid` (F6 Task 22, idempotent, reuses the reversal event); `expenses.write`
+- `DELETE /expenses/{id}`             — soft delete; `expenses.write`
 
 ## Dependencies
 
@@ -44,13 +47,24 @@ so they are excluded from the cloud LLM path under redaction.
 `expense_monthly_totals` returns only categories and totals and stays
 cloud-eligible.
 
-## Events emitted
+## Events emitted (F6 Task 22, 2026-12-24)
 
-None yet — `create_expense`/`mark_paid` publishing `EXPENSE_RECORDED`, `correct_expense`
-publishing `EXPENSE_CORRECTED`, and `delete_expense`/reversal publishing `EXPENSE_REVERSED` are
-all F6 Task 22 (not built yet; the `EventType` constants themselves exist since F6 Task 2). This
-module's own `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` subscriber — the thing that actually
-uses `source_ref` — is F6 Task 23.
+All payload-only, transactional (`db=db`, ADR 0019):
+
+- `EXPENSE_RECORDED` — `create_expense` when `payment_status='paid'` (the default), or
+  `mark_paid` flipping `'unpaid'`→`'paid'`. Not two mechanisms: `mark_paid` is the same
+  creation-time publish applied later. Payload: `clinic_id`, `expense_id`, `amount` (string,
+  `Numeric(13,3)`'s real DB scale — see the Gotchas entry below), `currency`, `category`,
+  `method`, `expense_date`, `occurred_at`.
+- `EXPENSE_REVERSED` — `delete_expense` when the row being deleted is currently
+  `payment_status='paid'`, or `paid_to_unpaid` flipping `'paid'`→`'unpaid'`. Same event, reused —
+  not a third mechanism. Payload: `clinic_id`, `expense_id`, `amount`, `currency`, `occurred_at`.
+- `EXPENSE_CORRECTED` — `correct_expense`. Payload: `clinic_id`, `expense_id`, `correction_id`,
+  `reason`, `occurred_at` — deliberately no changed-fields diff in the event itself; a subscriber
+  that needs the detail reads `ExpenseCorrection` by `correction_id`.
+
+This module's own `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` subscriber — the thing that
+actually uses `source_ref` — is F6 Task 23, not yet built.
 
 ## Events consumed
 
@@ -105,10 +119,8 @@ creating a cross-module dependency (`expenses.manifest.depends` stays `[]` excep
 Nullable because an `Expense` created `payment_status='unpaid'` never published
 `EXPENSE_RECORDED` in the first place, so it has no posting reference to snapshot.
 
-Schema-only as of Task 21 — nothing writes `ExpenseCorrection` yet (`ExpenseService
-.correct_expense` is Task 22); `tests/modules/expenses/test_expenses.py`'s own correction tests
-construct rows ORM-direct to prove the shape, same pattern `treasury`'s own schema-only tasks
-(Task 6) used before their write side existed.
+Written by `ExpenseService.correct_expense` (F6 Task 22) — see "Events emitted" above and
+`tests/modules/expenses/test_expense_corrections.py`.
 
 ## Lifecycle
 
@@ -141,6 +153,15 @@ construct rows ORM-direct to prove the shape, same pattern `treasury`'s own sche
   no self-service restore endpoint yet (out of this fix's scope) —
   recovery today is a direct DB operation; add a restore endpoint only
   if a real need for one shows up.
+- **`create_expense` must refresh before publishing `EXPENSE_RECORDED` (F6 Task 22).** A
+  just-constructed `Expense.amount` is the raw Python `Decimal` passed in (e.g. `1200.00`), not
+  yet reflecting `Numeric(13, 3)`'s real DB scale — every other lifecycle method
+  (`mark_paid`/`paid_to_unpaid`/`delete_expense`) reads the row post-lock (`_lock_expense`,
+  `SELECT ... FOR UPDATE`), so without an explicit `await db.refresh(expense)` right after the
+  insert flush, `EXPENSE_RECORDED` would serialize `"1200.00"` while a later `EXPENSE_REVERSED`
+  for the exact same row serializes `"1200.000"` — a real cross-event inconsistency, found while
+  writing this task's own tests, not a hypothetical. If you add another code path that publishes
+  straight off a freshly-constructed (never-refreshed) ORM object, check this first.
 
 ## CHANGELOG
 

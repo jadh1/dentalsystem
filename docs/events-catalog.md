@@ -56,9 +56,9 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `document.uploaded` | `EventType.DOCUMENT_UPLOADED` | `media` | `patient_timeline` |
 | `email.failed` | `EventType.EMAIL_FAILED` | `notifications` | — |
 | `email.sent` | `EventType.EMAIL_SENT` | `notifications` | — |
-| `expense.corrected` | `EventType.EXPENSE_CORRECTED` | — | — |
-| `expense.recorded` | `EventType.EXPENSE_RECORDED` | — | — |
-| `expense.reversed` | `EventType.EXPENSE_REVERSED` | — | — |
+| `expense.corrected` | `EventType.EXPENSE_CORRECTED` | `expenses` | — |
+| `expense.recorded` | `EventType.EXPENSE_RECORDED` | `expenses` | — |
+| `expense.reversed` | `EventType.EXPENSE_REVERSED` | `expenses` | — |
 | `gdpr.breach.reported` | `EventType.GDPR_BREACH_REPORTED` | `gdpr` | — |
 | `gdpr.consent.granted` | `EventType.GDPR_CONSENT_GRANTED` | `gdpr` | — |
 | `gdpr.consent.withdrawn` | `EventType.GDPR_CONSENT_WITHDRAWN` | `gdpr` | — |
@@ -550,19 +550,22 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 ### `expense.corrected`
 
 - **Constant:** `EventType.EXPENSE_CORRECTED`
-- **Publishers:** _none in tree — declared but unused_
+- **Publishers:**
+  - `expenses` — `backend/app/modules/expenses/service.py`
 - **Subscribers:** —
 
 ### `expense.recorded`
 
 - **Constant:** `EventType.EXPENSE_RECORDED`
-- **Publishers:** _none in tree — declared but unused_
+- **Publishers:**
+  - `expenses` — `backend/app/modules/expenses/service.py`
 - **Subscribers:** —
 
 ### `expense.reversed`
 
 - **Constant:** `EventType.EXPENSE_REVERSED`
-- **Publishers:** _none in tree — declared but unused_
+- **Publishers:**
+  - `expenses` — `backend/app/modules/expenses/service.py`
 - **Subscribers:** —
 
 ### `gdpr.breach.reported`

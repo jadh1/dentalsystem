@@ -1,4 +1,4 @@
-"""ExpenseService — business logic for expense CRUD and monthly summaries."""
+"""ExpenseService — business logic for expense CRUD, lifecycle, and monthly summaries."""
 
 from __future__ import annotations
 
@@ -10,13 +10,30 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import Expense
+from app.core.events import EventType, event_bus
+
+from .models import Expense, ExpenseCorrection
 from .schemas import ExpenseCreate, ExpenseMonthlyTotal, ExpenseUpdate
 
 
 class ExpenseImportConflictError(ValueError):
     """GitHub #192: the caller's idempotency_key was already used for an
     import whose rows don't match this one. Maps to 409 in the router."""
+
+
+class ExpenseCorrectionConflictError(ValueError):
+    """F6 Task 22: ``correct_expense``'s ``idempotency_key`` was already
+    used for a correction targeting a different expense or reason. Maps
+    to 409 in the router — same convention as ``ExpenseImportConflictError``."""
+
+
+class SystemGeneratedExpenseError(ValueError):
+    """F6 Task 22, Global Constraints: an ordinary user-facing endpoint
+    (``update_expense``/``correct_expense``/``delete_expense``/``mark_paid``/
+    ``paid_to_unpaid``) tried to act on a ``source_ref``-tagged
+    (system-generated) row. "A system-generated row is not editable by
+    the normal workflow, full stop." Maps to 409 in the router — a
+    conflict with the row's own state, not a malformed request."""
 
 
 class ExpenseService:
@@ -27,6 +44,11 @@ class ExpenseService:
         payload: ExpenseCreate,
         created_by: UUID | None,
     ) -> Expense:
+        """``payload.payment_status`` lets a clinic record a bill received
+        but not yet paid (F6 Task 22) — defaults to ``'paid'`` (the only
+        behavior that existed before this task), in which case
+        ``EXPENSE_RECORDED`` publishes immediately. An ``'unpaid'`` row
+        publishes nothing yet; ``mark_paid`` is what posts it later."""
         expense = Expense(
             clinic_id=clinic_id,
             category=payload.category,
@@ -34,11 +56,64 @@ class ExpenseService:
             expense_date=payload.expense_date,
             description=payload.description,
             created_by=created_by,
+            currency=payload.currency or "USD",
+            method=payload.method,
+            payment_status=payload.payment_status,
         )
         db.add(expense)
+        await db.flush()
+        # Refresh before publishing: Expense.amount is Numeric(13, 3), and
+        # the just-constructed Python Decimal (e.g. "1200.00") doesn't carry
+        # the DB's canonical scale until re-read — without this, EXPENSE_RECORDED
+        # would serialize a different string ("1200.00") than EXPENSE_REVERSED
+        # does for the same row later ("1200.000", read post-lock from the DB),
+        # a real cross-event inconsistency a Task 23 reconciliation subscriber
+        # could trip on.
+        await db.refresh(expense)
+        if expense.payment_status == "paid":
+            await ExpenseService._publish_recorded(db, expense)
         await db.commit()
         await db.refresh(expense)
         return expense
+
+    @staticmethod
+    async def _publish_recorded(db: AsyncSession, expense: Expense) -> None:
+        """``EXPENSE_RECORDED`` — payload-only, transactional (``db=db``,
+        ADR 0019) so a future transactional subscriber's own failure
+        correctly rolls this posting back too, same convention as every
+        other event this program publishes."""
+        await event_bus.publish(
+            EventType.EXPENSE_RECORDED,
+            {
+                "clinic_id": str(expense.clinic_id),
+                "expense_id": str(expense.id),
+                "amount": str(expense.amount),
+                "currency": expense.currency,
+                "category": expense.category,
+                "method": expense.method,
+                "expense_date": expense.expense_date.isoformat(),
+                "occurred_at": datetime.now(UTC).isoformat(),
+            },
+            db=db,
+        )
+
+    @staticmethod
+    async def _publish_reversed(db: AsyncSession, expense: Expense) -> None:
+        """``EXPENSE_REVERSED`` — fired by ``delete_expense``/``paid_to_unpaid``
+        whenever a currently-posted (``payment_status == 'paid'``) row stops
+        being posted. Same payload-only, transactional shape as
+        ``_publish_recorded``."""
+        await event_bus.publish(
+            EventType.EXPENSE_REVERSED,
+            {
+                "clinic_id": str(expense.clinic_id),
+                "expense_id": str(expense.id),
+                "amount": str(expense.amount),
+                "currency": expense.currency,
+                "occurred_at": datetime.now(UTC).isoformat(),
+            },
+            db=db,
+        )
 
     @staticmethod
     async def bulk_create(
@@ -189,12 +264,205 @@ class ExpenseService:
         return expense
 
     @staticmethod
+    async def _lock_expense(db: AsyncSession, clinic_id: UUID, expense_id: UUID) -> Expense:
+        """``FOR UPDATE``-locked read, 404 if missing/foreign/already
+        soft-deleted — the real guard every lifecycle transition
+        (``correct_expense``/``mark_paid``/``paid_to_unpaid``/
+        ``delete_expense``) locks against before reading current state,
+        so two concurrent transitions on the same row can't race."""
+        stmt = (
+            select(Expense)
+            .where(
+                Expense.id == expense_id,
+                Expense.clinic_id == clinic_id,
+                Expense.deleted_at.is_(None),
+            )
+            .with_for_update()
+        )
+        expense = (await db.execute(stmt)).scalar_one_or_none()
+        if expense is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
+        return expense
+
+    @staticmethod
+    def _reject_system_generated(expense: Expense) -> None:
+        """Global Constraints: ``source_ref IS NOT NULL`` rows are never
+        editable through the ordinary user-facing endpoints — the only
+        legal way to touch them is F6 Task 23's internal event-handler
+        path, which bypasses this check entirely by calling the ORM
+        directly rather than through these service methods."""
+        if expense.source_ref is not None:
+            raise SystemGeneratedExpenseError(
+                f"expense {expense.id} is system-generated (source_ref={expense.source_ref!r}) "
+                "and cannot be acted on through the ordinary workflow"
+            )
+
+    @staticmethod
     async def update_expense(
         db: AsyncSession, clinic_id: UUID, expense_id: UUID, payload: ExpenseUpdate
     ) -> Expense:
-        expense = await ExpenseService.get_expense(db, clinic_id, expense_id)
+        """Plain, unaudited quick edit — ``payment_status``/``source_ref``
+        are deliberately not fields on ``ExpenseUpdate`` at all (see that
+        schema), so this can never bypass ``mark_paid``/``paid_to_unpaid``'s
+        own event-publishing side effects. For an audited correction with
+        a reason and an idempotency key, see ``correct_expense`` instead —
+        same "plain PATCH vs. a separate, audited corrections mechanism"
+        split ``treasury``'s own ``update_account``/``correct`` already
+        established."""
+        expense = await ExpenseService._lock_expense(db, clinic_id, expense_id)
+        ExpenseService._reject_system_generated(expense)
         for field, value in payload.model_dump(exclude_unset=True).items():
             setattr(expense, field, value)
+        await db.commit()
+        await db.refresh(expense)
+        return expense
+
+    @staticmethod
+    async def correct_expense(
+        db: AsyncSession,
+        clinic_id: UUID,
+        expense_id: UUID,
+        changes: dict,
+        actor: UUID | None,
+        reason: str,
+        idempotency_key: str,
+    ) -> Expense:
+        """Audited correction (F6 Task 22) — locks the row, snapshots its
+        *pre-correction* state into a new ``ExpenseCorrection`` row, then
+        applies ``changes``. ``changes`` may never touch ``source_ref``
+        (never user-settable) or ``payment_status`` (that transition has
+        its own dedicated, event-aware mechanism — ``mark_paid``/
+        ``paid_to_unpaid`` — mixing it into this general-purpose
+        correction path would let a payment-status flip slip through
+        without the matching ``EXPENSE_RECORDED``/``_REVERSED`` publish).
+
+        Idempotent via ``idempotency_key`` (real, globally-unique column —
+        ``exp_0006``): checked *before* locking the row or computing a
+        snapshot, so a genuine retry is recognized by its key alone and
+        returns the already-corrected row unchanged, rather than
+        attempting to re-derive "previous state" against whatever the row
+        looks like *now* (which could be wrong if something else corrected
+        it again since). A key reused for a different expense or reason
+        raises :class:`ExpenseCorrectionConflictError`. The correction
+        insert and the field mutations both happen *inside* one
+        ``begin_nested()`` block — `db.add()`/`setattr()` before the
+        block, never after, would risk the exact "no SAVEPOINT ever
+        existed to roll back to" trap root ``CLAUDE.md`` documents for
+        this pattern.
+        """
+        if not reason:
+            raise ValueError("reason must not be empty")
+        forbidden = {"source_ref", "payment_status"} & changes.keys()
+        if forbidden:
+            raise ValueError(
+                f"correct_expense cannot change {sorted(forbidden)} — payment_status "
+                "transitions go through mark_paid/paid_to_unpaid, source_ref is never "
+                "user-settable"
+            )
+
+        existing = (
+            await db.execute(
+                select(ExpenseCorrection).where(
+                    ExpenseCorrection.idempotency_key == idempotency_key
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.expense_id != expense_id or existing.reason != reason:
+                raise ExpenseCorrectionConflictError(
+                    f"idempotency_key {idempotency_key!r} already used for a different correction"
+                )
+            return await ExpenseService.get_expense(db, clinic_id, expense_id)
+
+        expense = await ExpenseService._lock_expense(db, clinic_id, expense_id)
+        ExpenseService._reject_system_generated(expense)
+
+        now = datetime.now(UTC)
+        correction = ExpenseCorrection(
+            expense_id=expense.id,
+            corrected_by=actor,
+            corrected_at=now,
+            reason=reason,
+            previous_amount=expense.amount,
+            previous_expense_date=expense.expense_date,
+            previous_category=expense.category,
+            previous_currency=expense.currency,
+            previous_method=expense.method,
+            previous_payment_status=expense.payment_status,
+            previous_posting_reference=(
+                f"expense:{expense.id}" if expense.payment_status == "paid" else None
+            ),
+            idempotency_key=idempotency_key,
+        )
+
+        try:
+            async with db.begin_nested():
+                db.add(correction)
+                for field, value in changes.items():
+                    setattr(expense, field, value)
+                await db.flush()
+                await event_bus.publish(
+                    EventType.EXPENSE_CORRECTED,
+                    {
+                        "clinic_id": str(clinic_id),
+                        "expense_id": str(expense.id),
+                        "correction_id": str(correction.id),
+                        "reason": reason,
+                        "occurred_at": now.isoformat(),
+                    },
+                    db=db,
+                )
+        except IntegrityError as exc:
+            winner = (
+                await db.execute(
+                    select(ExpenseCorrection).where(
+                        ExpenseCorrection.idempotency_key == idempotency_key
+                    )
+                )
+            ).scalar_one()
+            if winner.expense_id != expense_id or winner.reason != reason:
+                raise ExpenseCorrectionConflictError(
+                    f"idempotency_key {idempotency_key!r} already used for a different correction"
+                ) from exc
+            return await ExpenseService.get_expense(db, clinic_id, expense_id)
+
+        await db.commit()
+        await db.refresh(expense)
+        return expense
+
+    @staticmethod
+    async def mark_paid(db: AsyncSession, clinic_id: UUID, expense_id: UUID) -> Expense:
+        """``unpaid`` → ``paid`` (F6 Task 22) — not a separate reversal-style
+        mechanism, just the ordinary creation-time publish applied later.
+        Naturally idempotent: locks the row first, so a second concurrent
+        call sees the already-``'paid'`` state and no-ops (returns the row
+        unchanged) rather than re-publishing ``EXPENSE_RECORDED`` a second
+        time for the same real-world payment."""
+        expense = await ExpenseService._lock_expense(db, clinic_id, expense_id)
+        ExpenseService._reject_system_generated(expense)
+        if expense.payment_status == "paid":
+            return expense
+        expense.payment_status = "paid"
+        await ExpenseService._publish_recorded(db, expense)
+        await db.commit()
+        await db.refresh(expense)
+        return expense
+
+    @staticmethod
+    async def paid_to_unpaid(db: AsyncSession, clinic_id: UUID, expense_id: UUID) -> Expense:
+        """``paid`` → ``unpaid`` (F6 Task 22) — reuses the *existing*
+        reversal path (``_publish_reversed``, the same one
+        ``delete_expense`` uses below), then resets ``payment_status``
+        on the same row rather than soft-deleting it. Not a third
+        mechanism: a plain-delete reversal and this reversal differ only
+        in what happens to the row afterward (gone vs. still live,
+        unpaid). Naturally idempotent the same way ``mark_paid`` is."""
+        expense = await ExpenseService._lock_expense(db, clinic_id, expense_id)
+        ExpenseService._reject_system_generated(expense)
+        if expense.payment_status == "unpaid":
+            return expense
+        await ExpenseService._publish_reversed(db, expense)
+        expense.payment_status = "unpaid"
         await db.commit()
         await db.refresh(expense)
         return expense
@@ -205,8 +473,24 @@ class ExpenseService:
         exactly the data a clinic most needs for audit/accounting, so a
         mis-click must stay recoverable. Sets ``deleted_at`` instead of
         issuing a DELETE; every read path filters it out.
+
+        F6 Task 22: rejects a system-generated row through this ordinary
+        endpoint (same guard as every other lifecycle transition).
+        Publishes ``EXPENSE_REVERSED`` only when the row is currently
+        "posted" (``payment_status == 'paid'``) — a row created/left
+        ``'unpaid'`` was never posted in the first place, and one already
+        flipped to ``'unpaid'`` via ``paid_to_unpaid`` was already
+        reversed then; deleting it a second time (in either state) fires
+        no second reversal. "Already reversed" is derived entirely from
+        ``payment_status`` — no separate tracking column needed, since
+        the only way to become ``'unpaid'`` after being ``'paid'`` is
+        through ``paid_to_unpaid``, which always publishes the reversal
+        in the same transaction as the flip.
         """
-        expense = await ExpenseService.get_expense(db, clinic_id, expense_id)
+        expense = await ExpenseService._lock_expense(db, clinic_id, expense_id)
+        ExpenseService._reject_system_generated(expense)
+        if expense.payment_status == "paid":
+            await ExpenseService._publish_reversed(db, expense)
         expense.deleted_at = datetime.now(UTC)
         await db.commit()
 

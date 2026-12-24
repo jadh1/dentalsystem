@@ -21,7 +21,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `contacts` | 0.1.0 | community | — | manual | yes | 2 | 0 | 0 | yes |
 | `copilot` | 0.1.0 | official | — | auto | yes | 5 | 3 | 1 | yes |
 | `documents` | 0.1.0 | official | patients | manual | yes | 2 | 1 | 0 | yes |
-| `expenses` | 0.1.0 | community | — | manual | yes | 2 | 0 | 0 | yes |
+| `expenses` | 0.1.0 | community | — | manual | yes | 2 | 3 | 0 | yes |
 | `gdpr` | 0.1.0 | official | patients | manual | yes | 9 | 6 | 0 | no |
 | `imaging_ai` | 0.1.0 | official | media, patients | manual | yes | 2 | 2 | 0 | yes |
 | `imaging_viewer` | 0.1.0 | official | media, patients | manual | yes | 4 | 2 | 2 | yes |
@@ -364,7 +364,10 @@ Fixed/recurring office expense tracking with monthly category totals.
 - **Permissions:**
   - `expenses.read`
   - `expenses.write`
-- **Events emitted:** —
+- **Events emitted:**
+  - `expense.corrected`
+  - `expense.recorded`
+  - `expense.reversed`
 - **Events consumed:** —
 - **Module CLAUDE.md:** [`backend/app/modules/expenses/CLAUDE.md`](../backend/app/modules/expenses/CLAUDE.md)
 

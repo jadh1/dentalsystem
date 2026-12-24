@@ -15,9 +15,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.core.events import event_bus
 from app.modules.expenses.models import Expense, ExpenseCorrection
 from app.modules.expenses.schemas import ExpenseCreate, ExpenseUpdate
-from app.modules.expenses.service import ExpenseService
+from app.modules.expenses.service import ExpenseService, SystemGeneratedExpenseError
+
+
+def _record_published(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
+    calls: list[tuple[str, dict]] = []
+    original_publish = event_bus.publish
+
+    async def recording_publish(event_type, data, **kwargs):
+        calls.append((event_type, data))
+        return await original_publish(event_type, data, **kwargs)
+
+    monkeypatch.setattr(event_bus, "publish", recording_publish)
+    return calls
 
 
 @pytest.mark.asyncio
@@ -461,3 +474,275 @@ async def test_expense_correction_idempotency_key_is_unique(
     with pytest.raises(IntegrityError):
         await db_session.flush()
     await db_session.rollback()
+
+
+# --------------------------------------------------------------------------
+# F6 Task 22: lifecycle — create-as-unpaid, mark_paid, paid_to_unpaid,
+# delete's reversal interaction, system-generated-row rejection.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_create_expense_as_paid_publishes_expense_recorded(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    calls = _record_published(monkeypatch)
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    recorded = [c for c in calls if c[0] == "expense.recorded"]
+    assert len(recorded) == 1
+    assert recorded[0][1]["expense_id"] == str(expense.id)
+    # Numeric(13, 3)'s canonical scale — create_expense now refreshes from
+    # the DB before publishing specifically so this matches EXPENSE_REVERSED's
+    # own amount formatting for the same row (see create_expense's own
+    # comment).
+    assert recorded[0][1]["amount"] == "1200.000"
+
+
+@pytest.mark.asyncio
+async def test_create_expense_as_unpaid_publishes_nothing(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    calls = _record_published(monkeypatch)
+    await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(
+            category="rent",
+            amount=Decimal("1200.00"),
+            expense_date=date(2026, 8, 1),
+            payment_status="unpaid",
+        ),
+        None,
+    )
+    assert [c for c in calls if c[0] == "expense.recorded"] == []
+
+
+@pytest.mark.asyncio
+async def test_mark_paid_publishes_recorded_and_flips_status(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(
+            category="rent",
+            amount=Decimal("1200.00"),
+            expense_date=date(2026, 8, 1),
+            payment_status="unpaid",
+        ),
+        None,
+    )
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    paid = await ExpenseService.mark_paid(db_session, test_clinic.id, expense.id)
+    assert paid.payment_status == "paid"
+    recorded = [c for c in calls if c[0] == "expense.recorded"]
+    assert len(recorded) == 1
+    assert recorded[0][1]["expense_id"] == str(expense.id)
+
+
+@pytest.mark.asyncio
+async def test_mark_paid_is_idempotent_on_an_already_paid_expense(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Naturally idempotent — a second mark_paid on an already-paid row
+    is a no-op, never a second EXPENSE_RECORDED for the same real-world
+    payment."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    again = await ExpenseService.mark_paid(db_session, test_clinic.id, expense.id)
+    assert again.payment_status == "paid"
+    assert [c for c in calls if c[0] == "expense.recorded"] == []
+
+
+@pytest.mark.asyncio
+async def test_paid_to_unpaid_reuses_the_existing_reversal_event_not_a_new_one(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Task 22's own named test: paid_to_unpaid publishes the exact same
+    EXPENSE_REVERSED event delete_expense publishes — not a separate,
+    third mechanism."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    unpaid = await ExpenseService.paid_to_unpaid(db_session, test_clinic.id, expense.id)
+    assert unpaid.payment_status == "unpaid"
+    # The row still exists, alive — not soft-deleted.
+    assert unpaid.deleted_at is None
+
+    reversed_calls = [c for c in calls if c[0] == "expense.reversed"]
+    assert len(reversed_calls) == 1
+    assert reversed_calls[0][1]["expense_id"] == str(expense.id)
+    assert reversed_calls[0][1]["amount"] == "1200.000"
+
+
+@pytest.mark.asyncio
+async def test_paid_to_unpaid_is_idempotent_on_an_already_unpaid_expense(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(
+            category="rent",
+            amount=Decimal("1200.00"),
+            expense_date=date(2026, 8, 1),
+            payment_status="unpaid",
+        ),
+        None,
+    )
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    still_unpaid = await ExpenseService.paid_to_unpaid(db_session, test_clinic.id, expense.id)
+    assert still_unpaid.payment_status == "unpaid"
+    assert [c for c in calls if c[0] == "expense.reversed"] == []
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_paid_expense_publishes_expense_reversed(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    await ExpenseService.delete_expense(db_session, test_clinic.id, expense.id)
+    reversed_calls = [c for c in calls if c[0] == "expense.reversed"]
+    assert len(reversed_calls) == 1
+    assert reversed_calls[0][1]["expense_id"] == str(expense.id)
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_unpaid_expense_publishes_nothing(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """Never posted, so nothing to reverse."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(
+            category="rent",
+            amount=Decimal("1200.00"),
+            expense_date=date(2026, 8, 1),
+            payment_status="unpaid",
+        ),
+        None,
+    )
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    await ExpenseService.delete_expense(db_session, test_clinic.id, expense.id)
+    assert [c for c in calls if c[0] == "expense.reversed"] == []
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_already_unpaid_via_paid_to_unpaid_expense_fires_no_second_reversal(
+    db_session: AsyncSession, test_clinic: Clinic, monkeypatch: pytest.MonkeyPatch
+):
+    """The exact "already reversed" case delete_expense's own docstring
+    names: paid_to_unpaid already fired EXPENSE_REVERSED once; deleting
+    the now-unpaid row afterward must not fire a second one."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    await db_session.commit()
+    await ExpenseService.paid_to_unpaid(db_session, test_clinic.id, expense.id)
+    await db_session.commit()
+
+    calls = _record_published(monkeypatch)
+    await ExpenseService.delete_expense(db_session, test_clinic.id, expense.id)
+    assert [c for c in calls if c[0] == "expense.reversed"] == []
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_system_generated_fee_expense_is_rejected(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Task 22's own named test."""
+    expense = Expense(
+        clinic_id=test_clinic.id,
+        category="other",
+        amount=Decimal("5.00"),
+        expense_date=date(2026, 8, 1),
+        source_ref=f"settlement_fee:{uuid4()}",
+    )
+    db_session.add(expense)
+    await db_session.commit()
+
+    with pytest.raises(SystemGeneratedExpenseError, match="system-generated"):
+        await ExpenseService.delete_expense(db_session, test_clinic.id, expense.id)
+
+
+@pytest.mark.asyncio
+async def test_update_expense_rejects_a_system_generated_row(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense = Expense(
+        clinic_id=test_clinic.id,
+        category="other",
+        amount=Decimal("5.00"),
+        expense_date=date(2026, 8, 1),
+        source_ref=f"settlement_fee:{uuid4()}",
+    )
+    db_session.add(expense)
+    await db_session.commit()
+
+    with pytest.raises(SystemGeneratedExpenseError, match="system-generated"):
+        await ExpenseService.update_expense(
+            db_session, test_clinic.id, expense.id, ExpenseUpdate(amount=Decimal("6.00"))
+        )
+
+
+@pytest.mark.asyncio
+async def test_mark_paid_and_mark_unpaid_endpoints_over_http(
+    client: AsyncClient, auth_headers: dict, test_clinic: Clinic
+):
+    created = await client.post(
+        "/api/v1/expenses/",
+        json={
+            "category": "rent",
+            "amount": "1200.00",
+            "expense_date": "2026-08-01",
+            "payment_status": "unpaid",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+    expense_id = created.json()["data"]["id"]
+    assert created.json()["data"]["payment_status"] == "unpaid"
+
+    paid = await client.post(f"/api/v1/expenses/{expense_id}/mark-paid", headers=auth_headers)
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["data"]["payment_status"] == "paid"
+
+    unpaid = await client.post(f"/api/v1/expenses/{expense_id}/mark-unpaid", headers=auth_headers)
+    assert unpaid.status_code == 200, unpaid.text
+    assert unpaid.json()["data"]["payment_status"] == "unpaid"
