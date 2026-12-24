@@ -6,6 +6,7 @@
     "backend/scripts/check_docs_coverage.py",
     "backend/scripts/check_pip_audit_exceptions.py",
     "backend/scripts/dryrun_gesden_catalog.py",
+    "backend/scripts/find_unconverted_secondary_currency_payments.py",
     "backend/scripts/generate_catalogs.py",
     "backend/scripts/qa/schemathesis_auth.py",
     "backend/scripts/qa/seed_schemathesis_admin.py",
