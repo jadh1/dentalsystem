@@ -270,14 +270,26 @@ async def test_correct_expense_publishes_expense_corrected_payload_only(
     payload = corrected_calls[0][1]
     assert payload["expense_id"] == str(expense.id)
     assert payload["reason"] == "typo"
+    assert payload["amount"] == "1150.000"
+    assert payload["previous_amount"] == "1200.000"
     # Payload-only: an exact, flat key set — no nested object, no leaked
-    # ORM/module internals.
+    # ORM/module internals. Widened in F6 Task 23 (previously just
+    # clinic_id/expense_id/correction_id/reason/occurred_at) so
+    # treasury's own post_expense_corrected subscriber has both the
+    # before and after state to reverse-and-repost with.
     assert set(payload.keys()) == {
         "clinic_id",
         "expense_id",
         "correction_id",
         "reason",
         "occurred_at",
+        "payment_status",
+        "previous_amount",
+        "previous_currency",
+        "previous_method",
+        "amount",
+        "currency",
+        "method",
     }
 
 

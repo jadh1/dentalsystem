@@ -5,7 +5,13 @@ from fastapi import APIRouter
 from app.core.events.types import EventType
 from app.core.plugins import BaseModule
 
-from .events import on_payment_recorded, on_payment_refunded
+from .events import (
+    on_expense_corrected,
+    on_expense_recorded,
+    on_expense_reversed,
+    on_payment_recorded,
+    on_payment_refunded,
+)
 from .models import CardSettlement, FundConsumption, TreasuryAccount, TreasuryEntry
 from .router import router
 
@@ -59,12 +65,16 @@ class TreasuryModule(BaseModule):
         return ["read", "write", "confirm", "reverse"]
 
     def get_event_handlers(self) -> dict:
-        # F6 Task 14 — wires the payload-only posting functions in
-        # posting.py to the real payment lifecycle. Deliberately does
-        # NOT yet include an expense/fee event: those publishers don't
-        # exist until Task 23 of this program (see events.py's own
-        # module docstring).
+        # F6 Task 14 (payment events) + Task 23 (expense events) — wires
+        # the payload-only posting functions in posting.py to the real
+        # payment/expense lifecycle. TREASURY_FEE_RECORDED/_ADJUSTED/
+        # _REVERSED are the other direction of this same relationship:
+        # treasury *publishes* those (settlement.py), it never
+        # subscribes to its own fee events.
         return {
             EventType.PAYMENT_RECORDED: on_payment_recorded,
             EventType.PAYMENT_REFUNDED: on_payment_refunded,
+            EventType.EXPENSE_RECORDED: on_expense_recorded,
+            EventType.EXPENSE_CORRECTED: on_expense_corrected,
+            EventType.EXPENSE_REVERSED: on_expense_reversed,
         }

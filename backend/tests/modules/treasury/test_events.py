@@ -336,3 +336,60 @@ async def test_payment_recording_is_unaffected_when_treasury_handlers_are_not_su
     # a genuine no-op, not that something else silently posted it.
     entries = await _treasury_entries_for(db_session, payment.id)
     assert entries == []
+
+
+# --------------------------------------------------------------------------
+# Expense events (financial architecture program, F6, Task 23) — through
+# the real ExpenseService, proving the wiring rather than the posting
+# cascade (already covered exhaustively by test_posting.py).
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_creating_a_paid_expense_through_the_real_service_posts_a_confirmed_entry(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    from decimal import Decimal as _Decimal
+
+    from app.modules.expenses.schemas import ExpenseCreate
+    from app.modules.expenses.service import ExpenseService
+
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=_Decimal("500.00"), expense_date=date.today()),
+        None,
+    )
+    await db_session.commit()
+
+    entries = await _treasury_entries_for(db_session, expense.id)
+    assert len(entries) == 1
+    assert entries[0].kind == "expense_out"
+    assert entries[0].status == "confirmed"
+    assert entries[0].amount == Decimal("500.00")
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_paid_expense_through_the_real_service_posts_a_reversal(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    from decimal import Decimal as _Decimal
+
+    from app.modules.expenses.schemas import ExpenseCreate
+    from app.modules.expenses.service import ExpenseService
+
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=_Decimal("500.00"), expense_date=date.today()),
+        None,
+    )
+    await db_session.commit()
+
+    await ExpenseService.delete_expense(db_session, test_clinic.id, expense.id)
+    await db_session.commit()
+
+    entries = await _treasury_entries_for(db_session, expense.id)
+    assert len(entries) == 2
+    kinds = sorted(entry.kind for entry in entries)
+    assert kinds == ["expense_in", "expense_out"]

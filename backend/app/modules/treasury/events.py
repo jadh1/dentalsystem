@@ -43,11 +43,17 @@ from the payment it's supposed to mirror — exactly the "log-and-
 continue on a posting failure" design this program already corrected
 once elsewhere (see ``posting.py``'s own module docstring).
 
-Deliberately **not** included yet: expense/fee events
-(``EXPENSE_RECORDED``/``TREASURY_FEE_*``) have no real publisher until
-a later task in this program (Task 23) — subscribing to an event
-nothing publishes would leave this commit in a broken intermediate
-state, not add real coverage.
+**F6 Task 23**: gains three more handlers for ``expenses``' own lifecycle
+events (``EXPENSE_RECORDED``/``_CORRECTED``/``_REVERSED``), published by
+``expenses/service.py`` since Task 22. Same payload-only, transactional,
+raise-not-swallow shape as the payment handlers above — ``treasury``
+still imports nothing from ``expenses.models``; the payload's shape
+(documented on each ``posting.py`` function) is the only contract.
+``TREASURY_FEE_RECORDED``/``_ADJUSTED``/``_REVERSED`` are the *other*
+direction of this same relationship — ``treasury`` *publishes* those
+(``settlement.py``, Tasks 15/18), and ``expenses``' own new
+``events.py`` is what optionally subscribes to them; ``treasury`` never
+subscribes to its own fee events.
 """
 
 from __future__ import annotations
@@ -56,7 +62,13 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .posting import post_payment_recorded, post_payment_refunded
+from .posting import (
+    post_expense_corrected,
+    post_expense_recorded,
+    post_expense_reversed,
+    post_payment_recorded,
+    post_payment_refunded,
+)
 
 
 async def on_payment_recorded(data: dict[str, Any], *, db: AsyncSession) -> None:
@@ -80,3 +92,25 @@ async def on_payment_refunded(data: dict[str, Any], *, db: AsyncSession) -> None
     automatic three-tier cascade.
     """
     await post_payment_refunded(db, data)
+
+
+async def on_expense_recorded(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """Post the matching ``TreasuryEntry`` for a paid expense (F6, Task 23).
+
+    Transactional, same reasoning as :func:`on_payment_recorded`.
+    """
+    await post_expense_recorded(db, data)
+
+
+async def on_expense_corrected(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """Reverse and repost the matching entries for a corrected expense
+    (F6, Task 23). Transactional, same reasoning as
+    :func:`on_payment_recorded`."""
+    await post_expense_corrected(db, data)
+
+
+async def on_expense_reversed(data: dict[str, Any], *, db: AsyncSession) -> None:
+    """Post the matching reversal ``TreasuryEntry`` for an expense that
+    stopped being posted (deleted, or flipped back to unpaid) (F6, Task
+    23). Transactional, same reasoning as :func:`on_payment_recorded`."""
+    await post_expense_reversed(db, data)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -102,7 +103,13 @@ class ExpenseService:
         """``EXPENSE_REVERSED`` — fired by ``delete_expense``/``paid_to_unpaid``
         whenever a currently-posted (``payment_status == 'paid'``) row stops
         being posted. Same payload-only, transactional shape as
-        ``_publish_recorded``."""
+        ``_publish_recorded``.
+
+        ``method`` was added in F6 Task 23 — ``treasury``'s own
+        ``post_expense_reversed`` subscriber needs it to resolve the
+        exact same account :func:`_publish_recorded`'s matching posting
+        originally debited, without looking anything up in its own
+        ledger (see that function's own docstring)."""
         await event_bus.publish(
             EventType.EXPENSE_REVERSED,
             {
@@ -110,6 +117,7 @@ class ExpenseService:
                 "expense_id": str(expense.id),
                 "amount": str(expense.amount),
                 "currency": expense.currency,
+                "method": expense.method,
                 "occurred_at": datetime.now(UTC).isoformat(),
             },
             db=db,
@@ -401,6 +409,13 @@ class ExpenseService:
                 for field, value in changes.items():
                     setattr(expense, field, value)
                 await db.flush()
+                # Same fix as create_expense's own (F6 Task 22/23): a
+                # just-setattr'd amount is the raw Python Decimal
+                # (e.g. "1150.00"), not yet Numeric(13, 3)'s canonical
+                # scale — without this refresh, EXPENSE_CORRECTED's
+                # "amount" would disagree with every other event's own
+                # "1150.000"-shaped formatting for the same value.
+                await db.refresh(expense)
                 await event_bus.publish(
                     EventType.EXPENSE_CORRECTED,
                     {
@@ -409,6 +424,23 @@ class ExpenseService:
                         "correction_id": str(correction.id),
                         "reason": reason,
                         "occurred_at": now.isoformat(),
+                        # F6 Task 23: widened from the original
+                        # clinic_id/expense_id/correction_id/reason/
+                        # occurred_at-only payload — treasury's own
+                        # post_expense_corrected subscriber needs both
+                        # the before and after state to reverse the
+                        # original posting and repost the corrected one
+                        # against (possibly) a different account.
+                        # payment_status gates whether anything was ever
+                        # posted at all (correct_expense forbids
+                        # changing it, so it's identical before/after).
+                        "payment_status": expense.payment_status,
+                        "previous_amount": str(correction.previous_amount),
+                        "previous_currency": correction.previous_currency,
+                        "previous_method": correction.previous_method,
+                        "amount": str(expense.amount),
+                        "currency": expense.currency,
+                        "method": expense.method,
                     },
                     db=db,
                 )
@@ -510,3 +542,138 @@ class ExpenseService:
         )
         rows = (await db.execute(stmt)).all()
         return [ExpenseMonthlyTotal(category=r.category, total=r.total) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# F6 Task 23: internal, non-public service path for treasury's own
+# TREASURY_FEE_RECORDED/_ADJUSTED/_REVERSED subscriber (expenses/events.py).
+#
+# These are deliberately module-level functions, not ExpenseService
+# methods — the point is that they bypass ExpenseService's own public
+# contract (SystemGeneratedExpenseError, the ordinary HTTP-facing
+# schemas) entirely, so keeping them visibly separate from that class
+# matters more than the usual "business logic lives on the service"
+# convention. Nothing here is reachable from any HTTP endpoint.
+#
+# The fee-expense row they create/mutate is a pure *reporting* artifact
+# (so a settlement fee shows up in the clinic's expense categories/
+# totals) — it never goes through create_expense/_publish_recorded, so
+# it never re-publishes EXPENSE_RECORDED and never causes treasury to
+# post the fee a second time. The fee itself is already reflected in
+# treasury's own ledger via confirm_settlement's clearing_fee leg
+# (Task 15); this module's job is display only.
+# ---------------------------------------------------------------------------
+
+
+async def record_fee_expense(db: AsyncSession, payload: dict) -> Expense | None:
+    """``TREASURY_FEE_RECORDED`` — create a reportable, ``source_ref``-
+    tagged ``Expense`` row for a settlement's processing fee.
+
+    Payload: ``{clinic_id, settlement_id, fee_amount, currency,
+    settled_at}`` — the real ``TREASURY_FEE_RECORDED`` event
+    (``treasury/settlement.py``'s ``confirm_settlement``), every value
+    a string.
+
+    ``source_ref=f"settlement_fee:{settlement_id}"`` — the exact
+    convention ``expenses/CLAUDE.md``/``models.py`` already document for
+    this column, so one settlement can never produce two reportable fee
+    rows (the real ``uq_expenses_clinic_source_ref`` partial unique
+    index, not a bare pre-check — same optimistic insert-or-recover
+    shape as every other financial posting in this program).
+
+    A zero-fee settlement (legal — nothing requires a processor fee)
+    creates no row: a $0 "fee" is reporting noise with no benefit, not
+    a financial fact worth a line item.
+
+    ``payment_status="paid"`` (the fee was already deducted — there is
+    no later "mark paid" step for a fact that already happened) but this
+    never calls ``create_expense``/``_publish_recorded``: see this
+    section's own module-level comment for why re-publishing
+    ``EXPENSE_RECORDED`` here would double-post the fee in treasury.
+    """
+    fee_amount = Decimal(payload["fee_amount"])
+    if fee_amount <= 0:
+        return None
+
+    clinic_id = UUID(payload["clinic_id"])
+    settlement_id = payload["settlement_id"]
+    currency = payload["currency"]
+    settled_at = datetime.fromisoformat(payload["settled_at"])
+    source_ref = f"settlement_fee:{settlement_id}"
+
+    try:
+        async with db.begin_nested():
+            expense = Expense(
+                clinic_id=clinic_id,
+                category="other",
+                amount=fee_amount,
+                expense_date=settled_at.date(),
+                description="Card settlement processing fee",
+                currency=currency,
+                method="other",
+                payment_status="paid",
+                source_ref=source_ref,
+            )
+            db.add(expense)
+            await db.flush()
+    except IntegrityError:
+        existing = (
+            await db.execute(
+                select(Expense).where(
+                    Expense.clinic_id == clinic_id, Expense.source_ref == source_ref
+                )
+            )
+        ).scalar_one()
+        return existing
+    return expense
+
+
+async def reduce_fee_expense(db: AsyncSession, payload: dict) -> Expense | None:
+    """``TREASURY_FEE_ADJUSTED``/``TREASURY_FEE_REVERSED`` — reduce the
+    reportable fee-expense row by ``fee_amount`` (the reversed/adjusted
+    amount, not the settlement's original fee — same payload shape both
+    events share, per ``treasury``'s own event docs).
+
+    Locks the row first (``FOR UPDATE``, same convention as
+    ``ExpenseService._lock_expense``) — a genuine settlement-reversal
+    race is already serialized upstream by treasury's own
+    ``reverse_settlement`` lock, but locking here too costs nothing and
+    keeps this function correct on its own terms rather than trusting a
+    caller's locking discipline.
+
+    If the reduction drives the row to zero or below (a full reversal
+    reaching exactly zero, or a defended-against double-delivery), the
+    row is soft-deleted (``deleted_at``) instead of left at a
+    non-positive amount — ``Expense.amount`` has no ``CHECK amount > 0``
+    at the DB level (unlike the public schemas, which do), so a
+    lingering zero/negative row would be a silent landmine for any
+    future public-facing read path.
+
+    Returns ``None``, doing nothing, if no fee-expense row exists for
+    this ``settlement_id`` — e.g. the original fee was ``0`` (never
+    created one) or this clinic installed ``expenses`` after the
+    settlement was confirmed. Never fabricates a row here; only
+    :func:`record_fee_expense` creates one.
+    """
+    clinic_id = UUID(payload["clinic_id"])
+    settlement_id = payload["settlement_id"]
+    fee_amount = Decimal(payload["fee_amount"])
+    source_ref = f"settlement_fee:{settlement_id}"
+
+    expense = (
+        await db.execute(
+            select(Expense)
+            .where(Expense.clinic_id == clinic_id, Expense.source_ref == source_ref)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if expense is None:
+        return None
+
+    new_amount = expense.amount - fee_amount
+    if new_amount <= 0:
+        expense.deleted_at = datetime.now(UTC)
+    else:
+        expense.amount = new_amount
+    await db.flush()
+    return expense

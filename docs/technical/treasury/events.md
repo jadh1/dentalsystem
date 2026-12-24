@@ -14,9 +14,9 @@ Per-module slice of [`docs/events-catalog.md`](../../events-catalog.md)
 |-------|------|-----------|
 | `treasury.transferred` | Paired transfer legs written | activity_journal |
 | `treasury.corrected` | Manual correction written | activity_journal |
-| `treasury.fee_recorded` | Card-processor settlement confirmed (`SettlementService.confirm_settlement`, Task 15) | none yet — payload-only, zero `depends` |
-| `treasury.fee_adjusted` | Settlement reversed with a partial fee waiver (`SettlementService.reverse_settlement`, Task 18) — see note below | none yet — payload-only, zero `depends` |
-| `treasury.fee_reversed` | Settlement reversed with the whole fee undone (`SettlementService.reverse_settlement`, Task 18) | none yet — payload-only, zero `depends` |
+| `treasury.fee_recorded` | Card-processor settlement confirmed (`SettlementService.confirm_settlement`, Task 15) | `expenses` (optional, Task 23) — payload-only, zero `depends` |
+| `treasury.fee_adjusted` | Settlement reversed with a partial fee waiver (`SettlementService.reverse_settlement`, Task 18) — see note below | `expenses` (optional, Task 23) — payload-only, zero `depends` |
+| `treasury.fee_reversed` | Settlement reversed with the whole fee undone (`SettlementService.reverse_settlement`, Task 18) | `expenses` (optional, Task 23) — payload-only, zero `depends` |
 
 **`generate_catalogs.py`'s scanner cannot see `treasury.fee_adjusted` (Task 20 finding, confirmed
 by running the real generator, not assumed):** `reverse_settlement` publishes one of two
@@ -35,10 +35,13 @@ would duplicate the whole transactional-publish block for no runtime benefit.
 
 ## Consumed
 
-Both transactional (`db=db`, ADR 0019) — a posting failure rolls back the whole payment/refund,
-not just the treasury side (F6 Task 14).
+All five transactional (`db=db`, ADR 0019) — a posting failure rolls back the whole
+payment/refund/expense transition, not just the treasury side (F6 Tasks 14 and 23).
 
 | Event | Handler | Effect |
 |-------|---------|--------|
 | `payment.recorded` | `treasury.events.on_payment_recorded` | Posts the matching `TreasuryEntry` via `posting.post_payment_recorded`. |
 | `payment.refunded` | `treasury.events.on_payment_refunded` | Posts the refund-funding cascade's outflow leg(s) via `posting.post_payment_refunded`. |
+| `expense.recorded` | `treasury.events.on_expense_recorded` | Posts a confirmed `expense_out` outflow via `posting.post_expense_recorded` (F6 Task 23). |
+| `expense.corrected` | `treasury.events.on_expense_corrected` | Reverses the original leg and posts the corrected one (possibly a different account) via `posting.post_expense_corrected`. |
+| `expense.reversed` | `treasury.events.on_expense_reversed` | Posts a confirmed `expense_in` inflow via `posting.post_expense_reversed`. |

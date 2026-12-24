@@ -87,6 +87,15 @@ _SIGN = {
     # one and only place reopened money is represented). Documentation
     # only, same as "payment_in"/"settlement_in" above.
     "reversal_in": Decimal("1"),
+    # tre_0014, F6 Task 23: post_expense_recorded's outflow (posting.py) —
+    # an expense paid in cash/bank/card/check leaving the account
+    # immediately. Genuinely load-bearing, same reasoning as
+    # "payment_out"/"settlement_out"/"reversal_out" above.
+    "expense_out": Decimal("-1"),
+    # tre_0014, F6 Task 23: post_expense_reversed's inflow (posting.py) —
+    # an expense correction/reversal restoring the account. Documentation
+    # only, same as every other inflow kind above.
+    "expense_in": Decimal("1"),
 }
 
 

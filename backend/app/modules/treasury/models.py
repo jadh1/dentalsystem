@@ -192,7 +192,7 @@ class TreasuryEntry(Base, TimestampMixin):
         CheckConstraint(
             "kind IN ('transfer_out', 'transfer_in', 'correction_in', 'correction_out', "
             "'opening', 'payment_in', 'payment_out', 'settlement_out', 'settlement_in', "
-            "'reversal_out', 'reversal_in')",
+            "'reversal_out', 'reversal_in', 'expense_out', 'expense_in')",
             name="ck_treasury_entries_kind",
         ),
         CheckConstraint("amount > 0", name="ck_treasury_entries_amount_positive"),

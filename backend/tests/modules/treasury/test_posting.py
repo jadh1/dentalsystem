@@ -19,7 +19,7 @@ correctly describes a payment inflow. Migration ``tre_0010`` adds
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import uuid4
 
@@ -29,7 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
 from app.modules.treasury.models import TreasuryEntry
-from app.modules.treasury.posting import post_payment_recorded
+from app.modules.treasury.posting import (
+    post_expense_corrected,
+    post_expense_recorded,
+    post_expense_reversed,
+    post_payment_recorded,
+)
 from app.modules.treasury.service import TreasuryIdempotencyConflictError, TreasuryService
 
 
@@ -190,5 +195,261 @@ async def test_unresolvable_currency_raises_and_is_not_swallowed(
 
     # Nothing should have been posted — the failure must abort cleanly,
     # not leave a partial/incorrect entry behind.
+    count = (await db_session.execute(select(func.count()).select_from(TreasuryEntry))).scalar_one()
+    assert count == 0
+
+
+# --------------------------------------------------------------------------
+# post_expense_recorded / post_expense_reversed / post_expense_corrected
+# (financial architecture program, F6, Task 23)
+# --------------------------------------------------------------------------
+
+
+def _expense_payload(
+    clinic_id,
+    *,
+    expense_id=None,
+    amount: str = "50.00",
+    currency: str = "USD",
+    method: str = "cash",
+    occurred_at: str | None = None,
+) -> dict:
+    now = occurred_at or datetime.now(UTC).isoformat()
+    return {
+        "clinic_id": str(clinic_id),
+        "expense_id": str(expense_id or uuid4()),
+        "amount": amount,
+        "currency": currency,
+        "category": "rent",
+        "method": method,
+        "expense_date": date.today().isoformat(),
+        "occurred_at": now,
+    }
+
+
+def _expense_reversed_payload(
+    clinic_id, *, expense_id, amount: str, currency: str = "USD", method: str = "cash"
+) -> dict:
+    return {
+        "clinic_id": str(clinic_id),
+        "expense_id": str(expense_id),
+        "amount": amount,
+        "currency": currency,
+        "method": method,
+        "occurred_at": datetime.now(UTC).isoformat(),
+    }
+
+
+@pytest.mark.asyncio
+async def test_cash_expense_posts_one_confirmed_outflow_entry(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense_id = uuid4()
+    payload = _expense_payload(
+        test_clinic.id, expense_id=expense_id, method="cash", amount="75.500"
+    )
+
+    entry = await post_expense_recorded(db_session, payload)
+    await db_session.commit()
+
+    assert entry.status == "confirmed"
+    assert entry.kind == "expense_out"
+    assert entry.amount == Decimal("75.500")
+    assert entry.source_type == "expense"
+    assert entry.source_id == expense_id
+
+    account = await TreasuryService.get_account(db_session, test_clinic.id, entry.account_id)
+    assert account.kind == "cash"
+
+
+@pytest.mark.asyncio
+async def test_bank_routed_expense_method_posts_to_bank_account(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    for method in ("bank_transfer", "card", "check", "other"):
+        payload = _expense_payload(test_clinic.id, method=method, amount="10.00")
+        entry = await post_expense_recorded(db_session, payload)
+        await db_session.commit()
+        account = await TreasuryService.get_account(db_session, test_clinic.id, entry.account_id)
+        assert account.kind == "bank", f"method {method!r} should route to bank"
+
+
+@pytest.mark.asyncio
+async def test_expense_posting_is_idempotent_on_replay(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    payload = _expense_payload(test_clinic.id, amount="20.00")
+
+    first = await post_expense_recorded(db_session, payload)
+    await db_session.commit()
+    second = await post_expense_recorded(db_session, payload)
+    await db_session.commit()
+
+    assert first.id == second.id
+    count = (
+        await db_session.execute(
+            select(func.count())
+            .select_from(TreasuryEntry)
+            .where(TreasuryEntry.idempotency_key == first.idempotency_key)
+        )
+    ).scalar_one()
+    assert count == 1
+
+
+@pytest.mark.asyncio
+async def test_expense_posting_replay_with_different_content_raises_conflict(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    occurred_at = datetime.now(UTC).isoformat()
+    expense_id = uuid4()
+    first_payload = _expense_payload(
+        test_clinic.id, expense_id=expense_id, amount="20.00", occurred_at=occurred_at
+    )
+    await post_expense_recorded(db_session, first_payload)
+    await db_session.commit()
+
+    conflicting = _expense_payload(
+        test_clinic.id, expense_id=expense_id, amount="30.00", occurred_at=occurred_at
+    )
+    with pytest.raises(TreasuryIdempotencyConflictError):
+        await post_expense_recorded(db_session, conflicting)
+
+
+@pytest.mark.asyncio
+async def test_expense_reversal_posts_a_confirmed_inflow_to_the_same_account(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense_id = uuid4()
+    recorded = await post_expense_recorded(
+        db_session, _expense_payload(test_clinic.id, expense_id=expense_id, amount="40.00")
+    )
+    await db_session.commit()
+
+    reversed_entry = await post_expense_reversed(
+        db_session,
+        _expense_reversed_payload(test_clinic.id, expense_id=expense_id, amount="40.00"),
+    )
+    await db_session.commit()
+
+    assert reversed_entry.kind == "expense_in"
+    assert reversed_entry.amount == Decimal("40.00")
+    assert reversed_entry.account_id == recorded.account_id
+
+    account = await TreasuryService.get_account(db_session, test_clinic.id, recorded.account_id)
+    assert await TreasuryService.balance(db_session, account) == Decimal("0.00")
+
+
+@pytest.mark.asyncio
+async def test_expense_can_be_recorded_and_reversed_multiple_times_without_key_collision(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """An expense toggled paid -> unpaid -> paid -> unpaid fires
+    EXPENSE_RECORDED/_REVERSED twice each for the same expense_id — the
+    occurred_at component in each posting's own idempotency key is what
+    keeps these from colliding (see post_expense_recorded's own
+    docstring)."""
+    expense_id = uuid4()
+
+    await post_expense_recorded(
+        db_session, _expense_payload(test_clinic.id, expense_id=expense_id, amount="10.00")
+    )
+    await db_session.commit()
+    await post_expense_reversed(
+        db_session,
+        _expense_reversed_payload(test_clinic.id, expense_id=expense_id, amount="10.00"),
+    )
+    await db_session.commit()
+    await post_expense_recorded(
+        db_session, _expense_payload(test_clinic.id, expense_id=expense_id, amount="10.00")
+    )
+    await db_session.commit()
+    await post_expense_reversed(
+        db_session,
+        _expense_reversed_payload(test_clinic.id, expense_id=expense_id, amount="10.00"),
+    )
+    await db_session.commit()
+
+    entries = (
+        (
+            await db_session.execute(
+                select(TreasuryEntry).where(TreasuryEntry.source_id == expense_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(entries) == 4
+    assert len({e.idempotency_key for e in entries}) == 4
+
+
+@pytest.mark.asyncio
+async def test_correcting_an_expenses_currency_reverses_the_original_account_and_posts_the_new_amount_to_a_different_one(  # noqa: E501
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense_id = uuid4()
+    recorded = await post_expense_recorded(
+        db_session,
+        _expense_payload(test_clinic.id, expense_id=expense_id, method="cash", amount="100.00"),
+    )
+    await db_session.commit()
+
+    correction_payload = {
+        "clinic_id": str(test_clinic.id),
+        "expense_id": str(expense_id),
+        "correction_id": str(uuid4()),
+        "reason": "wrong method and amount",
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "payment_status": "paid",
+        "previous_amount": "100.00",
+        "previous_currency": "USD",
+        "previous_method": "cash",
+        "amount": "150.00",
+        "currency": "USD",
+        "method": "bank_transfer",
+    }
+    reversal, repost = await post_expense_corrected(db_session, correction_payload)
+    await db_session.commit()
+
+    assert reversal.kind == "expense_in"
+    assert reversal.amount == Decimal("100.00")
+    assert reversal.account_id == recorded.account_id
+
+    assert repost.kind == "expense_out"
+    assert repost.amount == Decimal("150.00")
+    assert repost.account_id != recorded.account_id
+
+    cash_account = await TreasuryService.get_account(
+        db_session, test_clinic.id, recorded.account_id
+    )
+    assert await TreasuryService.balance(db_session, cash_account) == Decimal("0.00")
+    bank_account = await TreasuryService.get_account(db_session, test_clinic.id, repost.account_id)
+    assert await TreasuryService.balance(db_session, bank_account) == Decimal("-150.00")
+
+
+@pytest.mark.asyncio
+async def test_correcting_an_unpaid_expense_posts_nothing(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """payment_status == 'unpaid' means the expense was never posted in
+    the first place (correct_expense forbids changing payment_status) —
+    a correction on it must post nothing, not a spurious reversal of a
+    posting that never happened."""
+    correction_payload = {
+        "clinic_id": str(test_clinic.id),
+        "expense_id": str(uuid4()),
+        "correction_id": str(uuid4()),
+        "reason": "typo",
+        "occurred_at": datetime.now(UTC).isoformat(),
+        "payment_status": "unpaid",
+        "previous_amount": "100.00",
+        "previous_currency": "USD",
+        "previous_method": "cash",
+        "amount": "150.00",
+        "currency": "USD",
+        "method": "cash",
+    }
+    legs = await post_expense_corrected(db_session, correction_payload)
+    assert legs == []
+
     count = (await db_session.execute(select(func.count()).select_from(TreasuryEntry))).scalar_one()
     assert count == 0

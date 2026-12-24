@@ -21,7 +21,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `contacts` | 0.1.0 | community | — | manual | yes | 2 | 0 | 0 | yes |
 | `copilot` | 0.1.0 | official | — | auto | yes | 5 | 3 | 1 | yes |
 | `documents` | 0.1.0 | official | patients | manual | yes | 2 | 1 | 0 | yes |
-| `expenses` | 0.1.0 | community | — | manual | yes | 2 | 3 | 0 | yes |
+| `expenses` | 0.1.0 | community | — | manual | yes | 2 | 3 | 3 | yes |
 | `gdpr` | 0.1.0 | official | patients | manual | yes | 9 | 6 | 0 | no |
 | `imaging_ai` | 0.1.0 | official | media, patients | manual | yes | 2 | 2 | 0 | yes |
 | `imaging_viewer` | 0.1.0 | official | media, patients | manual | yes | 4 | 2 | 2 | yes |
@@ -64,7 +64,7 @@ Maintained by `backend/scripts/generate_catalogs.py`. CI fails if a manifest cha
 | `supplier_ratings` | 0.1.0 | official | contacts, purchase_orders | manual | yes | 2 | 0 | 0 | no |
 | `suppliers` | 0.1.0 | official | contacts | manual | yes | 2 | 0 | 0 | no |
 | `telephony` | 0.1.0 | community | patients, staff_tasks | manual | yes | 4 | 5 | 1 | yes |
-| `treasury` | 0.1.0 | community | — | manual | yes | 4 | 4 | 2 | yes |
+| `treasury` | 0.1.0 | community | — | manual | yes | 4 | 4 | 5 | yes |
 | `treatment_consumables` | 0.1.0 | community | catalog, inventory | manual | yes | 2 | 0 | 1 | yes |
 | `treatment_plan` | 0.1.0 | official | patients, agenda, odontogram, catalog, budget, media | auto | no | 5 | 14 | 8 | yes |
 | `verifactu` | 0.1.0 | official | billing, catalog, notifications | manual | yes | 5 | 1 | 2 | yes |
@@ -368,7 +368,10 @@ Fixed/recurring office expense tracking with monthly category totals.
   - `expense.corrected`
   - `expense.recorded`
   - `expense.reversed`
-- **Events consumed:** —
+- **Events consumed:**
+  - `treasury.fee_adjusted`
+  - `treasury.fee_recorded`
+  - `treasury.fee_reversed`
 - **Module CLAUDE.md:** [`backend/app/modules/expenses/CLAUDE.md`](../backend/app/modules/expenses/CLAUDE.md)
 
 ### `gdpr` — v0.1.0
@@ -1322,6 +1325,9 @@ Cash/bank accounts, transfers, and manual corrections.
   - `treasury.fee_reversed`
   - `treasury.transferred`
 - **Events consumed:**
+  - `expense.corrected`
+  - `expense.recorded`
+  - `expense.reversed`
   - `payment.recorded`
   - `payment.refunded`
 - **Module CLAUDE.md:** [`backend/app/modules/treasury/CLAUDE.md`](../backend/app/modules/treasury/CLAUDE.md)

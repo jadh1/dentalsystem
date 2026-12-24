@@ -47,7 +47,7 @@ so they are excluded from the cloud LLM path under redaction.
 `expense_monthly_totals` returns only categories and totals and stays
 cloud-eligible.
 
-## Events emitted (F6 Task 22, 2026-12-24)
+## Events emitted (F6 Task 22, widened F6 Task 23, 2026-12-24)
 
 All payload-only, transactional (`db=db`, ADR 0019):
 
@@ -55,20 +55,46 @@ All payload-only, transactional (`db=db`, ADR 0019):
   `mark_paid` flipping `'unpaid'`→`'paid'`. Not two mechanisms: `mark_paid` is the same
   creation-time publish applied later. Payload: `clinic_id`, `expense_id`, `amount` (string,
   `Numeric(13,3)`'s real DB scale — see the Gotchas entry below), `currency`, `category`,
-  `method`, `expense_date`, `occurred_at`.
+  `method`, `expense_date`, `occurred_at`. Consumed by `treasury.on_expense_recorded` (Task 23).
 - `EXPENSE_REVERSED` — `delete_expense` when the row being deleted is currently
   `payment_status='paid'`, or `paid_to_unpaid` flipping `'paid'`→`'unpaid'`. Same event, reused —
-  not a third mechanism. Payload: `clinic_id`, `expense_id`, `amount`, `currency`, `occurred_at`.
+  not a third mechanism. Payload: `clinic_id`, `expense_id`, `amount`, `currency`, `method`,
+  `occurred_at` (`method` added F6 Task 23 — `treasury`'s own subscriber needs it to resolve the
+  exact account to credit back, without looking anything up in its own ledger). Consumed by
+  `treasury.on_expense_reversed`.
 - `EXPENSE_CORRECTED` — `correct_expense`. Payload: `clinic_id`, `expense_id`, `correction_id`,
-  `reason`, `occurred_at` — deliberately no changed-fields diff in the event itself; a subscriber
-  that needs the detail reads `ExpenseCorrection` by `correction_id`.
+  `reason`, `occurred_at`, `payment_status`, `previous_amount`, `previous_currency`,
+  `previous_method`, `amount`, `currency`, `method` (the last 6 fields added F6 Task 23 — widened
+  from the original `clinic_id`/`expense_id`/`correction_id`/`reason`/`occurred_at`-only payload
+  specifically because `treasury.on_expense_corrected` needs both the before and after state to
+  reverse the original posting and repost the corrected one, possibly against a different
+  account — `payment_status` gates whether anything was posted at all, since `correct_expense`
+  forbids changing it). Consumed by `treasury.on_expense_corrected`.
 
-This module's own `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` subscriber — the thing that
-actually uses `source_ref` — is F6 Task 23, not yet built.
+This module's own `TREASURY_FEE_RECORDED`/`_ADJUSTED`/`_REVERSED` subscriber is `events.py`
+(F6 Task 23, below) — it uses `source_ref`, the field this section's "Data model" documents.
 
-## Events consumed
+## Events consumed (F6 Task 23, 2026-12-24)
 
-None yet — see "Events emitted" above; Task 23 is what adds the subscription.
+`events.py` subscribes to `treasury`'s own settlement-fee events — the other direction of
+`treasury`'s subscription to this module's events above:
+
+- `TREASURY_FEE_RECORDED` → `record_fee_expense` (internal, `service.py`) creates a reportable,
+  `source_ref=f"settlement_fee:{settlement_id}"`-tagged `Expense` row (`category="other"`,
+  `method="other"`, `payment_status="paid"`, idempotent via the real
+  `uq_expenses_clinic_source_ref` partial unique index). A zero-fee settlement creates no row.
+- `TREASURY_FEE_ADJUSTED`/`TREASURY_FEE_REVERSED` → `reduce_fee_expense` reduces that row's
+  `amount` by the reversed/adjusted `fee_amount`; a reduction reaching zero or below
+  soft-deletes it (`Expense.amount` has no DB-level `CHECK > 0`, but a lingering non-positive row
+  would be a landmine for any future public read path).
+
+**Deliberately never re-publishes `EXPENSE_RECORDED`**: the fee-expense row is a pure *reporting*
+artifact — the fee itself is already reflected in `treasury`'s own ledger via
+`confirm_settlement`'s `clearing_fee` leg (Task 15). Going through `create_expense`/
+`_publish_recorded` instead of these internal functions would double-post the fee in treasury.
+This is the one legal path `ExpenseService._reject_system_generated` (Task 22) exists to carve
+out — `record_fee_expense`/`reduce_fee_expense` bypass it entirely, by design, and are never
+reachable from any HTTP endpoint.
 
 ## Data model (F6 Task 21, 2026-12-24)
 

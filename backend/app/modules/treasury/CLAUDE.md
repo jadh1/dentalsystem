@@ -878,13 +878,15 @@ regressions.
 
 ## Dependencies
 
-None (core only). Payment auto-posting is now wired end-to-end as of F6 Task 14 (see "Event
-subscriptions" immediately below) — `post_payment_recorded`/`post_payment_refunded` are reachable
-from a real `record_payment`/`refund_payment` call, payload-only throughout; `treasury` still
-imports nothing from `payments`. Expense auto-posting (the event side) stays unwired — `expenses`
-has no publisher yet (F6 Task 23); `treasury` still imports nothing from `expenses` either.
+None (core only). Payment auto-posting is wired end-to-end as of F6 Task 14, and expense
+auto-posting as of F6 Task 23 (see "Event subscriptions" immediately below) —
+`post_payment_recorded`/`post_payment_refunded`/`post_expense_recorded`/`post_expense_corrected`/
+`post_expense_reversed` are all reachable from real service calls, payload-only throughout;
+`treasury` still imports nothing from `payments` or `expenses`. The other direction of the
+expense relationship — `expenses`' own subscription to `TREASURY_FEE_RECORDED`/`_ADJUSTED`/
+`_REVERSED` — is `expenses/events.py`, not this module; see that module's own CLAUDE.md.
 
-## Event subscriptions (`events.py`, financial architecture program F6, Task 14)
+## Event subscriptions (`events.py`, financial architecture program F6, Tasks 14 and 23)
 
 `TreasuryModule.get_event_handlers()` returns:
 
@@ -892,27 +894,64 @@ has no publisher yet (F6 Task 23); `treasury` still imports nothing from `expens
 {
     EventType.PAYMENT_RECORDED: on_payment_recorded,
     EventType.PAYMENT_REFUNDED: on_payment_refunded,
+    EventType.EXPENSE_RECORDED: on_expense_recorded,
+    EventType.EXPENSE_CORRECTED: on_expense_corrected,
+    EventType.EXPENSE_REVERSED: on_expense_reversed,
 }
 ```
 
-Both handlers are free functions in a dedicated `events.py` (not methods on `TreasuryModule`),
-the same shape `recalls`' own `events.py` already established for a module reacting to another
-module's lifecycle purely via event payloads. Both declare `db` (transactional, ADR 0019) and do
-nothing but call straight through to the matching `posting.py` function, discarding the return
-value — `on_payment_recorded(data, *, db)` calls `post_payment_recorded(db, data)`;
-`on_payment_refunded(data, *, db)` calls `post_payment_refunded(db, data)` (never with
-`explicit_funding` — that parameter is for a different, non-event-driven authorized-override
-caller elsewhere in this program; the event-driven path always uses the automatic cascade).
-Neither handler catches anything: a posting failure (a routing `ValueError`, an unmapped-method
-`KeyError`, a genuine `TreasuryIdempotencyConflictError`) propagates uncaught, aborting the whole
-publisher's transaction — proven concretely, not just asserted, in
+All five handlers are free functions in a dedicated `events.py` (not methods on
+`TreasuryModule`), the same shape `recalls`' own `events.py` already established for a module
+reacting to another module's lifecycle purely via event payloads. Each declares `db`
+(transactional, ADR 0019) and does nothing but call straight through to the matching
+`posting.py` function, discarding the return value — `on_payment_recorded(data, *, db)` calls
+`post_payment_recorded(db, data)`; `on_payment_refunded(data, *, db)` calls
+`post_payment_refunded(db, data)` (never with `explicit_funding` — that parameter is for a
+different, non-event-driven authorized-override caller elsewhere in this program; the
+event-driven path always uses the automatic cascade); `on_expense_recorded`/`_corrected`/
+`_reversed` call `post_expense_recorded`/`post_expense_corrected`/`post_expense_reversed`
+respectively (F6 Task 23). None of the five handlers catch anything: a posting failure (a
+routing `ValueError`, an unmapped-method `KeyError`, a genuine
+`TreasuryIdempotencyConflictError`) propagates uncaught, aborting the whole publisher's
+transaction — proven concretely for the payment handlers in
 `tests/modules/treasury/test_events.py::test_posting_failure_rolls_back_the_whole_payment`.
 
-**Deliberately not included yet**: no handler for any expense or fee event
-(`EXPENSE_RECORDED`/`TREASURY_FEE_RECORDED`/etc.) — those publishers don't exist until Task 23 of
-this same program. Subscribing to an event nothing publishes would leave this commit in a broken
-intermediate state rather than adding real coverage; this dict gains two more keys in that later
-task, not a second, duplicate dict.
+**Expense posting (`posting.py`, F6 Task 23).** `post_expense_recorded`/`post_expense_reversed`
+route `method` through a new `EXPENSE_METHOD_TO_KIND` table (`routing.py`, deliberately separate
+from `METHOD_TO_KIND` — `expenses.EXPENSE_METHODS` describes how a clinic pays a vendor, not how
+a patient pays the clinic): `"cash"`→`"cash"`, every other method→`"bank"`, always
+`status="confirmed"` (no clearing concept for an outgoing expense payment, unlike an *incoming*
+card payment). Two new `TreasuryEntry` kinds, `expense_out`/`expense_in` (migration `tre_0014`,
+`expense_out` load-bearing in `TreasuryService._SIGN`). Idempotent via
+`f"expense:{expense_id}:recorded:{occurred_at}"`/`f"expense:{expense_id}:reversed:{occurred_at}"`
+— the `occurred_at` component (not just `expense_id` alone) is load-bearing: an expense can be
+marked paid, then unpaid, then paid again over its lifetime
+(`ExpenseService.mark_paid`/`paid_to_unpaid`), firing `EXPENSE_RECORDED`/`_REVERSED` more than
+once for the same `expense_id` — a fixed key (the `payment_in` convention) would wrongly treat
+the second occurrence as a replay of the first.
+
+`post_expense_corrected` is the "account-aware reversal" the task's own plan names: when a
+correction changes `currency`/`method`, the money moves out of the *original* account and into
+the *corrected* one (two legs, `expense_in` reversing the original + `expense_out` reposting the
+new amount), never left split across both or silently re-pointed in place. This needed
+`expenses`' own `EXPENSE_CORRECTED` event payload widened (F6 Task 23) from its original
+Task-22 shape (`clinic_id`/`expense_id`/`correction_id`/`reason`/`occurred_at` only) to also
+carry `payment_status`, `previous_amount`/`previous_currency`/`previous_method`, and
+`amount`/`currency`/`method` (the corrected, current state) — see `expenses/CLAUDE.md`'s own
+"Events emitted" section. `payment_status` gates whether anything is posted at all: an
+`'unpaid'` expense was never posted by `post_expense_recorded` in the first place (`correct_
+expense` forbids changing `payment_status`), so correcting it posts nothing, not a spurious
+reversal of a posting that never happened. Both legs are keyed off `correction_id` (already a
+genuine per-correction UUID, no `occurred_at` component needed — one correction ID can only ever
+mean one specific correction).
+
+Tests: `tests/modules/treasury/test_posting.py` (direct-call tests for all three functions,
+including the one plan-named worked example,
+`test_correcting_an_expenses_currency_reverses_the_original_account_and_posts_the_new_amount_to_a_different_one`,
+and a multi-toggle test proving the `occurred_at`-keyed idempotency survives being posted and
+reversed more than once); `tests/modules/treasury/test_events.py` (2 new, through the real
+`ExpenseService`); `tests/modules/expenses/test_fee_events.py` (the other direction — see
+`expenses/CLAUDE.md`'s own "Events consumed" section).
 
 **Prerequisite fix this task required, in a different module**: `payments/workflow.py`'s
 `record_payment` published `EventType.PAYMENT_RECORDED` with no `db=` at all
@@ -957,14 +996,19 @@ hand-built payload), every test here goes through the real `payments.workflow.re
   substantial feature, not a bug fix, and stays gated behind that program's own F6 phase. Closed
   the user-facing half only: `pages/treasury/index.vue` now shows an explicit `balanceScopeNote`
   caption under the accounts list so staff don't mistake this balance for complete cash on hand.
-  **Update, F6 Task 14**: the payment side of this gap is now closed — `post_payment_recorded`/
+  **Update, F6 Task 14**: the payment side of this gap closed — `post_payment_recorded`/
   `post_payment_refunded` (Tasks 12/13) are wired to the real `payment.recorded`/
   `payment.refunded` events (see "Event subscriptions" above), so a real `record_payment`/
-  `refund_payment` call now does post/unwind the matching `TreasuryEntry`. The expense side is
-  still unbuilt (no `expenses` publisher exists yet — Task 23), so a clinic's treasury balance is
-  still not a complete cash position; `pages/treasury/index.vue`'s `balanceScopeNote` caption was
-  not reworded as part of this task (out of scope — this task touched backend wiring only) and
-  should be revisited once Task 23 lands and the expense gap closes too, not before.
+  `refund_payment` call now does post/unwind the matching `TreasuryEntry`.
+  **Update, F6 Task 23**: the expense side is now closed too — `post_expense_recorded`/
+  `_corrected`/`_reversed` are wired to the real `expense.recorded`/`_corrected`/`_reversed`
+  events (same "Event subscriptions" section above), so a real `ExpenseService.create_expense`/
+  `mark_paid`/`correct_expense`/`paid_to_unpaid`/`delete_expense` call now does the matching
+  posting/reversal. A clinic's treasury balance is therefore now a complete cash position for
+  every payment/refund/expense this backend knows about.
+  `pages/treasury/index.vue`'s `balanceScopeNote` caption has not yet been revisited/reworded to
+  reflect this (frontend copy update, out of scope for this backend-wiring task — tracked as a
+  follow-up, not silently dropped).
 - Overdraft guard (negative balances show a red warning in v1, never block).
 - Multi-currency accounts.
 - Recurring transfers.

@@ -56,9 +56,9 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `document.uploaded` | `EventType.DOCUMENT_UPLOADED` | `media` | `patient_timeline` |
 | `email.failed` | `EventType.EMAIL_FAILED` | `notifications` | — |
 | `email.sent` | `EventType.EMAIL_SENT` | `notifications` | — |
-| `expense.corrected` | `EventType.EXPENSE_CORRECTED` | `expenses` | — |
-| `expense.recorded` | `EventType.EXPENSE_RECORDED` | `expenses` | — |
-| `expense.reversed` | `EventType.EXPENSE_REVERSED` | `expenses` | — |
+| `expense.corrected` | `EventType.EXPENSE_CORRECTED` | `expenses` | `treasury` |
+| `expense.recorded` | `EventType.EXPENSE_RECORDED` | `expenses` | `treasury` |
+| `expense.reversed` | `EventType.EXPENSE_REVERSED` | `expenses` | `treasury` |
 | `gdpr.breach.reported` | `EventType.GDPR_BREACH_REPORTED` | `gdpr` | — |
 | `gdpr.consent.granted` | `EventType.GDPR_CONSENT_GRANTED` | `gdpr` | — |
 | `gdpr.consent.withdrawn` | `EventType.GDPR_CONSENT_WITHDRAWN` | `gdpr` | — |
@@ -131,9 +131,9 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 | `staff_task.status_changed` | `EventType.STAFF_TASK_STATUS_CHANGED` | `staff_tasks` | — |
 | `tenant.resolved` | `EventType.TENANT_RESOLVED` | — | — |
 | `treasury.corrected` | `EventType.TREASURY_CORRECTED` | `treasury` | `activity_journal` |
-| `treasury.fee_adjusted` | `EventType.TREASURY_FEE_ADJUSTED` | — | — |
-| `treasury.fee_recorded` | `EventType.TREASURY_FEE_RECORDED` | `treasury` | — |
-| `treasury.fee_reversed` | `EventType.TREASURY_FEE_REVERSED` | `treasury` | — |
+| `treasury.fee_adjusted` | `EventType.TREASURY_FEE_ADJUSTED` | — | `expenses` |
+| `treasury.fee_recorded` | `EventType.TREASURY_FEE_RECORDED` | `treasury` | `expenses` |
+| `treasury.fee_reversed` | `EventType.TREASURY_FEE_REVERSED` | `treasury` | `expenses` |
 | `treasury.transferred` | `EventType.TREASURY_TRANSFERRED` | `treasury` | `activity_journal` |
 | `treatment.completed` | `EventType.TREATMENT_COMPLETED` | — | — |
 | `treatment_plan.budget_sync_requested` | `EventType.TREATMENT_PLAN_BUDGET_SYNC_REQUESTED` | `treatment_plan` | `activity_journal`, `budget` |
@@ -552,21 +552,24 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 - **Constant:** `EventType.EXPENSE_CORRECTED`
 - **Publishers:**
   - `expenses` — `backend/app/modules/expenses/service.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `treasury`
 
 ### `expense.recorded`
 
 - **Constant:** `EventType.EXPENSE_RECORDED`
 - **Publishers:**
   - `expenses` — `backend/app/modules/expenses/service.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `treasury`
 
 ### `expense.reversed`
 
 - **Constant:** `EventType.EXPENSE_REVERSED`
 - **Publishers:**
   - `expenses` — `backend/app/modules/expenses/service.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `treasury`
 
 ### `gdpr.breach.reported`
 
@@ -1125,21 +1128,24 @@ Maintained by `backend/scripts/generate_catalogs.py`.
 
 - **Constant:** `EventType.TREASURY_FEE_ADJUSTED`
 - **Publishers:** _none in tree — declared but unused_
-- **Subscribers:** —
+- **Subscribers:**
+  - `expenses`
 
 ### `treasury.fee_recorded`
 
 - **Constant:** `EventType.TREASURY_FEE_RECORDED`
 - **Publishers:**
   - `treasury` — `backend/app/modules/treasury/settlement.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `expenses`
 
 ### `treasury.fee_reversed`
 
 - **Constant:** `EventType.TREASURY_FEE_REVERSED`
 - **Publishers:**
   - `treasury` — `backend/app/modules/treasury/settlement.py`
-- **Subscribers:** —
+- **Subscribers:**
+  - `expenses`
 
 ### `treasury.transferred`
 

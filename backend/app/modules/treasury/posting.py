@@ -39,7 +39,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import FundConsumption, TreasuryAccount, TreasuryEntry
-from .routing import METHOD_TO_KIND, resolve_account
+from .routing import EXPENSE_METHOD_TO_KIND, METHOD_TO_KIND, resolve_account
 from .service import TreasuryIdempotencyConflictError
 
 logger = logging.getLogger(__name__)
@@ -695,3 +695,268 @@ async def _record_consumption(
             f"{source_entry_id}, not the {amount} this delivery would consume"
         ) from exc
     return row
+
+
+async def post_expense_recorded(db: AsyncSession, payload: dict) -> TreasuryEntry:
+    """Post a confirmed outflow for a recorded (paid) expense (F6, Task 23).
+
+    Payload: ``{clinic_id, expense_id, amount, currency, category,
+    method, expense_date, occurred_at}`` — the real ``EXPENSE_RECORDED``
+    event (``expenses/service.py``'s ``_publish_recorded``), every value
+    a string, same convention as :func:`post_payment_recorded`.
+
+    Routes ``method`` through :data:`EXPENSE_METHOD_TO_KIND` — a
+    separate table from the payment-side ``METHOD_TO_KIND``, since an
+    expense's methods describe how a clinic pays a vendor, not how a
+    patient pays the clinic. Unlike a payment, there is no pending
+    status here: an expense payment is real money leaving an account the
+    moment it's recorded, always posted ``status="confirmed"``.
+
+    Idempotent via ``idempotency_key=f"expense:{expense_id}:recorded:
+    {occurred_at}"`` — the ``occurred_at`` component (not just
+    ``expense_id`` alone) is load-bearing: an expense can legitimately
+    be marked paid, then unpaid, then paid again (``ExpenseService
+    .mark_paid``), firing ``EXPENSE_RECORDED`` more than once for the
+    same ``expense_id`` over its lifetime. A fixed ``f"expense:
+    {expense_id}"`` key (the ``payment_in`` convention) would wrongly
+    treat the second recording as a replay of the first. ``occurred_at``
+    is generated fresh by the publisher for each genuinely distinct
+    transition, but is byte-identical across a true redelivery of the
+    *same* transition — exactly what makes it safe to key on.
+    """
+    clinic_id = UUID(payload["clinic_id"])
+    expense_id = UUID(payload["expense_id"])
+    amount = Decimal(payload["amount"])
+    currency = payload["currency"]
+    method = payload["method"]
+    occurred_at = datetime.fromisoformat(payload["occurred_at"])
+
+    # Raises (KeyError) uncaught for an unmapped method, same contract as
+    # post_payment_recorded's own METHOD_TO_KIND lookup.
+    kind = EXPENSE_METHOD_TO_KIND[method]
+    account = await resolve_account(db, clinic_id, kind, currency)
+    idempotency_key = f"expense:{expense_id}:recorded:{payload['occurred_at']}"
+
+    try:
+        async with db.begin_nested():
+            entry = TreasuryEntry(
+                clinic_id=clinic_id,
+                account_id=account.id,
+                group_id=uuid4(),
+                kind="expense_out",
+                amount=amount,
+                at=occurred_at,
+                status="confirmed",
+                source_type="expense",
+                source_id=expense_id,
+                idempotency_key=idempotency_key,
+            )
+            db.add(entry)
+            await db.flush()
+    except IntegrityError as exc:
+        existing = (
+            await db.execute(
+                select(TreasuryEntry).where(
+                    TreasuryEntry.clinic_id == clinic_id,
+                    TreasuryEntry.idempotency_key == idempotency_key,
+                )
+            )
+        ).scalar_one()
+        if existing.account_id == account.id and existing.amount == amount:
+            return existing
+        raise TreasuryIdempotencyConflictError(
+            f"idempotency_key {idempotency_key!r} already used for an expense posting "
+            "with different content"
+        ) from exc
+    return entry
+
+
+async def post_expense_reversed(db: AsyncSession, payload: dict) -> TreasuryEntry:
+    """Post a confirmed inflow undoing a previously-recorded expense
+    (F6, Task 23) — the counterpart to :func:`post_expense_recorded`.
+
+    Payload: ``{clinic_id, expense_id, amount, currency, method,
+    occurred_at}`` — the real ``EXPENSE_REVERSED`` event. ``method`` is
+    the expense's method *at the moment of reversal*, which is always
+    its original method (``ExpenseService``'s correction path never lets
+    a correction and a payment-status change land in the same call —
+    see Task 22's own ``correct_expense`` rejecting ``payment_status``/
+    ``source_ref`` in ``changes``), so this restores the exact same
+    account :func:`post_expense_recorded` debited, "account-aware" in
+    the sense the task brief names, without needing to look anything up
+    in this module's own ledger.
+
+    Idempotent via ``idempotency_key=f"expense:{expense_id}:reversed:
+    {occurred_at}"`` — same reasoning as the ``:recorded:`` key above: an
+    expense can be posted and reversed more than once over its lifetime
+    (``mark_paid``/``paid_to_unpaid`` toggling), so the key must vary
+    per genuine occurrence while staying stable across a true replay of
+    one specific occurrence.
+    """
+    clinic_id = UUID(payload["clinic_id"])
+    expense_id = UUID(payload["expense_id"])
+    amount = Decimal(payload["amount"])
+    currency = payload["currency"]
+    method = payload["method"]
+    occurred_at = datetime.fromisoformat(payload["occurred_at"])
+
+    kind = EXPENSE_METHOD_TO_KIND[method]
+    account = await resolve_account(db, clinic_id, kind, currency)
+    idempotency_key = f"expense:{expense_id}:reversed:{payload['occurred_at']}"
+
+    try:
+        async with db.begin_nested():
+            entry = TreasuryEntry(
+                clinic_id=clinic_id,
+                account_id=account.id,
+                group_id=uuid4(),
+                kind="expense_in",
+                amount=amount,
+                at=occurred_at,
+                status="confirmed",
+                source_type="expense",
+                source_id=expense_id,
+                idempotency_key=idempotency_key,
+            )
+            db.add(entry)
+            await db.flush()
+    except IntegrityError as exc:
+        existing = (
+            await db.execute(
+                select(TreasuryEntry).where(
+                    TreasuryEntry.clinic_id == clinic_id,
+                    TreasuryEntry.idempotency_key == idempotency_key,
+                )
+            )
+        ).scalar_one()
+        if existing.account_id == account.id and existing.amount == amount:
+            return existing
+        raise TreasuryIdempotencyConflictError(
+            f"idempotency_key {idempotency_key!r} already used for an expense reversal "
+            "with different content"
+        ) from exc
+    return entry
+
+
+async def post_expense_corrected(db: AsyncSession, payload: dict) -> list[TreasuryEntry]:
+    """Reverse the original posting and post the corrected one (F6, Task
+    23) — the "account-aware reversal" the task brief names: when a
+    correction changes ``currency``/``method``, the money is moved out
+    of the *original* account and into the *corrected* one, never left
+    split across both or silently re-pointed in place.
+
+    Payload: ``{clinic_id, expense_id, correction_id, reason,
+    occurred_at, payment_status, previous_amount, previous_currency,
+    previous_method, amount, currency, method}`` — the real
+    ``EXPENSE_CORRECTED`` event, widened in this same task (F6 Task 23)
+    from the thinner payload Task 22 originally shipped (``clinic_id,
+    expense_id, correction_id, reason, occurred_at`` only) specifically
+    because this handler needs both the before and after state to
+    reverse-and-repost; ``expenses/service.py``'s own module docstring
+    and this event's row in ``docs/technical/expenses/events.md`` record
+    the widening.
+
+    ``payment_status`` gates whether anything is posted at all:
+    ``correct_expense`` (Task 22) forbids changing ``payment_status`` as
+    part of a correction, so it is identical before and after — an
+    ``'unpaid'`` expense was never posted by :func:`post_expense_recorded`
+    in the first place, so correcting it posts nothing either, not a
+    reversal of a posting that never happened.
+
+    Returns an empty list for an unpaid expense, or a two-element list
+    ``[reversal, repost]`` otherwise. Both legs share the established
+    ``begin_nested()``/re-read-on-``IntegrityError`` shape, keyed off
+    ``correction_id`` (already a genuine per-correction UUID — no
+    ``occurred_at`` component needed here, unlike the two functions
+    above, since one ``correction_id`` can only ever mean one specific
+    correction).
+    """
+    if payload["payment_status"] != "paid":
+        return []
+
+    clinic_id = UUID(payload["clinic_id"])
+    expense_id = UUID(payload["expense_id"])
+    correction_id = payload["correction_id"]
+    occurred_at = datetime.fromisoformat(payload["occurred_at"])
+
+    previous_amount = Decimal(payload["previous_amount"])
+    previous_currency = payload["previous_currency"]
+    previous_method = payload["previous_method"]
+    previous_kind = EXPENSE_METHOD_TO_KIND[previous_method]
+    previous_account = await resolve_account(db, clinic_id, previous_kind, previous_currency)
+
+    amount = Decimal(payload["amount"])
+    currency = payload["currency"]
+    method = payload["method"]
+    kind = EXPENSE_METHOD_TO_KIND[method]
+    new_account = await resolve_account(db, clinic_id, kind, currency)
+
+    reversal = await _post_expense_correction_leg(
+        db,
+        clinic_id=clinic_id,
+        account_id=previous_account.id,
+        kind="expense_in",
+        amount=previous_amount,
+        at=occurred_at,
+        expense_id=expense_id,
+        idempotency_key=f"expense:{expense_id}:corrected:{correction_id}:reverse",
+    )
+    repost = await _post_expense_correction_leg(
+        db,
+        clinic_id=clinic_id,
+        account_id=new_account.id,
+        kind="expense_out",
+        amount=amount,
+        at=occurred_at,
+        expense_id=expense_id,
+        idempotency_key=f"expense:{expense_id}:corrected:{correction_id}:repost",
+    )
+    return [reversal, repost]
+
+
+async def _post_expense_correction_leg(
+    db: AsyncSession,
+    *,
+    clinic_id: UUID,
+    account_id: UUID,
+    kind: str,
+    amount: Decimal,
+    at: datetime,
+    expense_id: UUID,
+    idempotency_key: str,
+) -> TreasuryEntry:
+    """One leg of :func:`post_expense_corrected` — same optimistic
+    insert-or-recover shape as every other posting function in this
+    module."""
+    try:
+        async with db.begin_nested():
+            entry = TreasuryEntry(
+                clinic_id=clinic_id,
+                account_id=account_id,
+                group_id=uuid4(),
+                kind=kind,
+                amount=amount,
+                at=at,
+                status="confirmed",
+                source_type="expense",
+                source_id=expense_id,
+                idempotency_key=idempotency_key,
+            )
+            db.add(entry)
+            await db.flush()
+    except IntegrityError as exc:
+        existing = (
+            await db.execute(
+                select(TreasuryEntry).where(
+                    TreasuryEntry.clinic_id == clinic_id,
+                    TreasuryEntry.idempotency_key == idempotency_key,
+                )
+            )
+        ).scalar_one()
+        if existing.account_id == account_id and existing.amount == amount:
+            return existing
+        raise TreasuryIdempotencyConflictError(
+            f"idempotency_key {idempotency_key!r} already used for an expense correction "
+            "leg with different content"
+        ) from exc
+    return entry

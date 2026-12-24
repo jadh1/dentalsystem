@@ -65,6 +65,29 @@ METHOD_TO_KIND: dict[str, str] = {
     "other": "bank",
 }
 
+#: expenses.EXPENSE_METHODS value -> TreasuryAccount.kind (F6 Task 23).
+#: Deliberately a separate table from METHOD_TO_KIND above, never a
+#: lookup into ``payments.PAYMENT_METHODS`` — ``expenses.EXPENSE_METHODS``
+#: describes how a *clinic pays a vendor/rent/payroll*, a different set
+#: of real-world methods from how a *patient pays the clinic*
+#: (expenses/CLAUDE.md's own "Data model" section, and
+#: expenses/models.py's own module comment, already state this for the
+#: same reason). ``"cash"`` is the direct case. Every other
+#: method (``bank_transfer``/``card``/``check``/``other``) resolves to
+#: ``"bank"``, confirmed immediately: unlike an *incoming* card payment
+#: (pending-settlement money — see ``METHOD_TO_KIND["card"]`` above), an
+#: *outgoing* expense paid by card/check/transfer debits a real bank
+#: account the moment it's recorded, with no clearing delay to model.
+#: ``"other"``'s risk profile is stated plainly as unknowable, same
+#: reasoning as ``METHOD_TO_KIND["other"]``.
+EXPENSE_METHOD_TO_KIND: dict[str, str] = {
+    "cash": "cash",
+    "bank_transfer": "bank",
+    "card": "bank",
+    "check": "bank",
+    "other": "bank",
+}
+
 
 async def list_eligible_accounts(
     db: AsyncSession, clinic_id: UUID, kind: str, currency: str
