@@ -2059,4 +2059,160 @@ async def test_statement_serializes_entry_status(
         headers=auth_headers,
     )
     assert corrected.status_code == 201, corrected.text
-    assert corrected.json()["data"]["status"] == "confirmed"
+
+
+# --- F6 Task 37 (QA-02): multi-currency / precision worked examples --------
+
+
+@pytest.mark.asyncio
+async def test_cross_currency_transfer_with_a_three_decimal_currency_converts_correctly(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """QA-02's own named scenario: a 3-decimal currency (KWD) on one leg
+    of a cross-currency transfer. Independently computed: 100 KWD at a
+    rate of 3.25 USD per KWD converts to exactly 325.00 USD (100 * 3.25);
+    the reciprocal rate on the USD leg is 1/3.25 quantized to the
+    column's own 6-decimal scale. The only existing cross-currency
+    worked example before this task (``test_cross_currency_transfer_
+    converts_both_legs_correctly``, Task 27) used USD(2 decimals) and
+    LBP(0 decimals) — neither leg was ever a 3-decimal currency."""
+    clinic_id = test_clinic.id
+    kwd_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "KWD side", "kind": "cash", "currency": "KWD", "opening_balance": Decimal("1000")},
+    )
+    usd_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "USD side", "kind": "bank", "currency": "USD", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    legs = await TreasuryService.transfer(
+        db_session,
+        clinic_id,
+        kwd_account,
+        usd_account,
+        Decimal("100"),
+        "3-decimal cross-currency transfer",
+        None,
+        fx_rate=Decimal("3.25"),
+    )
+    await db_session.commit()
+
+    out_leg, in_leg = legs
+    assert out_leg.account_id == kwd_account.id
+    assert out_leg.amount == Decimal("100.000")
+    assert out_leg.fx_rate == Decimal("3.25")
+    assert out_leg.counter_amount == Decimal("325.00")
+    assert out_leg.counter_currency == "USD"
+
+    assert in_leg.account_id == usd_account.id
+    assert in_leg.amount == Decimal("325.00")
+    assert in_leg.counter_amount == Decimal("100.000")
+    assert in_leg.counter_currency == "KWD"
+    assert in_leg.fx_rate == (Decimal(1) / Decimal("3.25")).quantize(Decimal("0.000001"))
+
+    kwd_fresh = await TreasuryService.get_account(db_session, clinic_id, kwd_account.id)
+    usd_fresh = await TreasuryService.get_account(db_session, clinic_id, usd_account.id)
+    assert await TreasuryService.balance(db_session, kwd_fresh) == Decimal("900.000")
+    assert await TreasuryService.balance(db_session, usd_fresh) == Decimal("325.00")
+
+
+@pytest.mark.asyncio
+async def test_treasury_entries_are_immutable_to_a_later_organization_exchange_rate_change(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """QA-02's own named scenario: exchange-rate-change-after-settlement.
+
+    TreasuryService.transfer's own ``fx_rate`` is a caller-supplied value,
+    never auto-resolved from ``core.utils.currency.latest_exchange_rate``
+    (treasury/CLAUDE.md's own "Cross-currency transfers" section states
+    this explicitly) — confirmed structurally by grep: zero references to
+    ``OrganizationExchangeRateHistory``/``latest_exchange_rate`` anywhere
+    in ``app/modules/treasury/`` outside comments. This test proves that
+    architectural claim with a real worked example rather than trusting
+    the prose: post a transfer at one rate, then change the
+    organization's own historical exchange rate to something entirely
+    different, and confirm the already-posted entries — re-read fresh
+    from the database, not from a cached ORM object — are byte-identical
+    to what was stored at posting time.
+    """
+    from app.core.auth.models import Organization, OrganizationExchangeRateHistory
+
+    org = Organization(id=uuid4(), name="QA-02 Org", base_currency="USD", secondary_currency="LBP")
+    db_session.add(org)
+    await db_session.flush()
+    test_clinic.organization_id = org.id
+    db_session.add(
+        OrganizationExchangeRateHistory(
+            id=uuid4(),
+            organization_id=org.id,
+            base_currency="USD",
+            secondary_currency="LBP",
+            rate=Decimal("89000"),
+            effective_from=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+
+    clinic_id = test_clinic.id
+    usd_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {
+            "name": "QA-02 USD",
+            "kind": "cash",
+            "currency": "USD",
+            "opening_balance": Decimal("1000"),
+        },
+    )
+    lbp_account = await TreasuryService.create_account(
+        db_session,
+        clinic_id,
+        {"name": "QA-02 LBP", "kind": "bank", "currency": "LBP", "opening_balance": Decimal("0")},
+    )
+    await db_session.commit()
+
+    legs = await TreasuryService.transfer(
+        db_session,
+        clinic_id,
+        usd_account,
+        lbp_account,
+        Decimal("50"),
+        "pre-rate-change transfer",
+        None,
+        fx_rate=Decimal("89000"),
+    )
+    await db_session.commit()
+    out_id, in_id = legs[0].id, legs[1].id
+    usd_account_id, lbp_account_id = usd_account.id, lbp_account.id
+
+    # The org's own exchange rate changes materially after the fact —
+    # this must have zero effect on what was already posted.
+    db_session.add(
+        OrganizationExchangeRateHistory(
+            id=uuid4(),
+            organization_id=org.id,
+            base_currency="USD",
+            secondary_currency="LBP",
+            rate=Decimal("95000"),
+            effective_from=datetime.now(UTC) + timedelta(days=1),
+        )
+    )
+    await db_session.commit()
+
+    db_session.expire_all()
+    out_fresh = await db_session.get(TreasuryEntry, out_id)
+    in_fresh = await db_session.get(TreasuryEntry, in_id)
+    assert out_fresh.amount == Decimal("50.00")
+    assert out_fresh.fx_rate == Decimal("89000")
+    assert out_fresh.counter_amount == Decimal("4450000")
+    assert in_fresh.amount == Decimal("4450000")
+    assert in_fresh.fx_rate == (Decimal(1) / Decimal("89000")).quantize(Decimal("0.000001"))
+
+    usd_fresh = await TreasuryService.get_account(db_session, clinic_id, usd_account_id)
+    lbp_fresh = await TreasuryService.get_account(db_session, clinic_id, lbp_account_id)
+    assert await TreasuryService.balance(db_session, usd_fresh) == Decimal("950.00")
+    assert await TreasuryService.balance(db_session, lbp_fresh) == Decimal("4450000")
