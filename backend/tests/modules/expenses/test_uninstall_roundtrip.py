@@ -1,14 +1,15 @@
 """expenses round-trip uninstall test.
 
 Mirrors patient_relationships/recalls/whatsapp_kapso: install -> uninstall
--> reinstall must drop ONLY the expenses table and leave every other
-module untouched. The module now owns two revisions (exp_0001, exp_0002 —
-FIN-09's soft-delete column), so a single ``expenses@-1`` step only reaches
-exp_0001, which still has the table. Walk the branch down one revision at
-a time until the table is actually gone (documents/inventory's pattern) —
-never a hardcoded step count, never ``@base`` (resolves across the whole
-merged multi-head graph, not just this branch). Marked
-``alembic_roundtrip`` and excluded from the default pytest run.
+-> reinstall must drop ONLY the expenses module's own tables and leave
+every other module untouched. The branch now owns six revisions
+(exp_0001..exp_0006 — F6 Task 21 added ``expense_corrections``, exp_0006),
+so a single ``expenses@-1`` step only reaches the most recent one. Walk
+the branch down one revision at a time until both tables are actually
+gone (documents/inventory's pattern) — never a hardcoded step count,
+never ``@base`` (resolves across the whole merged multi-head graph, not
+just this branch). Marked ``alembic_roundtrip`` and excluded from the
+default pytest run.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ pytestmark = pytest.mark.alembic_roundtrip
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
 
-EXPENSES_TABLES = {"expenses"}
+EXPENSES_TABLES = {"expenses", "expense_corrections"}
 
 
 def _alembic(*args: str) -> None:

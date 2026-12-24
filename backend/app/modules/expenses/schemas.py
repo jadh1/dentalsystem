@@ -23,7 +23,16 @@ ExpenseCategory = Literal[
 
 class ExpenseCreate(BaseModel):
     category: ExpenseCategory
-    amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    # max_digits=13, decimal_places=3 matches Expense.amount's own
+    # Numeric(13, 3) column (widened from (10, 2) in exp_0005, F6 Task 21,
+    # same precedent as every other money column this program has
+    # touched) — this field's only job is to stop rejecting a value the
+    # DATABASE can legitimately hold. Found and fixed in the same task as
+    # the migration itself, not deferred: leaving this schema at the old
+    # (10, 2) bound would have made the widening unreachable from real
+    # HTTP traffic, the exact gap this program already hit twice before
+    # (treasury's AccountCreate/TransferRequest/CorrectionRequest).
+    amount: Decimal = Field(gt=0, max_digits=13, decimal_places=3)
     expense_date: date
     description: str | None = Field(default=None, max_length=2000)
 
@@ -41,7 +50,8 @@ class ExpenseUpdate(BaseModel):
     """
 
     category: ExpenseCategory | None = None
-    amount: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    # Same precision widening as ExpenseCreate.amount above (exp_0005, F6 Task 21).
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=13, decimal_places=3)
     expense_date: date | None = None
     description: str | None = Field(default=None, max_length=2000)
 

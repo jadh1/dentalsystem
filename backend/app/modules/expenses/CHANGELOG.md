@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- feat(financial architecture program, F6, Task 21): `Expense` gains `currency` (NOT NULL,
+  `server_default='USD'`), `method` (`EXPENSE_METHODS` — `cash|bank_transfer|card|check|other`,
+  deliberately not `payments.PAYMENT_METHODS`, `server_default='other'` — an honest "unknown
+  historical" backfill, not a guess), `payment_status` (`EXPENSE_PAYMENT_STATUSES` —
+  `paid|unpaid`, `server_default='paid'`), `source_ref` (nullable, partial-unique per clinic,
+  never accepted on any public schema — tags a system-generated row from F6 Task 23's own event
+  subscriber). `amount` widened `Numeric(10,2)` → `Numeric(13,3)` (migration `exp_0005`) — and,
+  found and fixed in the same pass rather than deferred, `ExpenseCreate`/`ExpenseUpdate`'s own
+  `amount` field widened too (`schemas.py`), closing the exact "DB widened, schema still rejects
+  the value" gap this program already hit twice before on `treasury`.
+
+  New `ExpenseCorrection` table (migration `exp_0006`) — audit trail for `ExpenseService
+  .correct_expense` (F6 Task 22, not built yet), snapshotting the pre-correction state of every
+  correctable field. `previous_posting_reference` stores the key `expenses` itself generated for
+  the original posting (`f"expense:{expense_id}"`), never "the actual account," resolving the
+  review's own "preserve the reference vs. an override hint isn't authoritative" tension. Schema
+  only — tested via direct ORM construction (`test_expenses.py`), same pattern `treasury`'s own
+  schema-only tasks used.
+
+  Found and fixed in the same pass: `ExpensesModule.get_models()` omitted `ExpenseCorrection` —
+  load-bearing here (unlike the same gap found on `treasury` in F6 Task 16, this module is
+  `removable=True`, so `get_models()` is the real uninstall-table-backup list, not just a
+  relationship-resolution import trigger). `test_uninstall_roundtrip.py`'s table set and step-count
+  docstring updated for the branch's new six-revision length and the second table.
+
+  Tests: 8 new in `test_expenses.py` (precision round-trip worked example through the real
+  `ExpenseCreate` → `create_expense` → fresh-read path, the 4-decimal-rejection boundary, default
+  values for an ordinary create, `source_ref`'s absence from both public schemas, both new CHECK
+  constraints, and three `ExpenseCorrection` model-shape tests). Full module regression: 29 passed
+  (fast) + 1 passed (`alembic_roundtrip`, confirming both migrations apply/downgrade cleanly
+  against a real Postgres instance), zero regressions.
+
 - fix(GitHub #192): `ExpenseService.bulk_create` had no idempotency at all — a lost-response
   retry of a CSV commit (`POST /import.csv?dry_run=false`) could create a second, independent
   batch of `Expense` rows. New optional `idempotency_key` query param on the commit call; each

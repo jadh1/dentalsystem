@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
+from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth.models import Clinic
+from app.modules.expenses.models import Expense, ExpenseCorrection
 from app.modules.expenses.schemas import ExpenseCreate, ExpenseUpdate
 from app.modules.expenses.service import ExpenseService
 
@@ -245,3 +248,216 @@ def test_expense_update_schema_rejects_explicit_null_directly() -> None:
         ExpenseUpdate(expense_date=None)
     # Omitted (never passed) stays valid — this is the "leave unchanged" case.
     ExpenseUpdate()
+
+
+# --------------------------------------------------------------------------
+# F6 Task 21: currency/method/payment_status/source_ref, precision widening
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_amount_precision_widened_to_three_decimals(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Worked example: a genuine 3-decimal value (what a KWD/BHD/OMR
+    expense amount can legitimately be) is accepted at BOTH the schema
+    and the database layer, and round-trips exactly — not silently
+    rounded to 2 decimals. Exercises the real end-to-end path
+    (``ExpenseCreate`` -> ``create_expense`` -> a fresh DB read), not just
+    the model in isolation, since a schema/service/DB mismatch is
+    precisely the defect class this program has already found twice
+    elsewhere (treasury's ``AccountCreate``/``TransferRequest``).
+    """
+    payload = ExpenseCreate(
+        category="supplies", amount=Decimal("123.456"), expense_date=date(2026, 8, 1)
+    )
+    expense = await ExpenseService.create_expense(db_session, test_clinic.id, payload, None)
+    assert expense.amount == Decimal("123.456")
+
+    # Capture the plain id first: expire_all() also expires the fixture's
+    # own id attribute, and an async session can't lazy-load inline.
+    expense_id = expense.id
+    db_session.expire_all()
+    fresh = await db_session.get(Expense, expense_id)
+    assert fresh.amount == Decimal("123.456")
+
+
+def test_four_decimal_amount_is_422_not_silently_rounded() -> None:
+    """The schema boundary: a 4th decimal digit is rejected outright
+    (never silently truncated/rounded to fit)."""
+    with pytest.raises(ValidationError):
+        ExpenseCreate(category="supplies", amount=Decimal("123.4567"), expense_date=date.today())
+    with pytest.raises(ValidationError):
+        ExpenseUpdate(amount=Decimal("123.4567"))
+
+
+@pytest.mark.asyncio
+async def test_new_columns_have_correct_defaults_for_an_ordinary_create(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """An ordinary manual expense entry (the only kind ``ExpenseCreate``
+    can produce — ``source_ref`` is never accepted on this schema) gets
+    the honest backfill defaults: currency USD, method 'other' (not a
+    guessed specific method), payment_status 'paid' (every pre-Task-21
+    expense was implicitly already paid), source_ref NULL (never
+    system-generated)."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("500.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    assert expense.currency == "USD"
+    assert expense.method == "other"
+    assert expense.payment_status == "paid"
+    assert expense.source_ref is None
+
+
+def test_source_ref_is_not_a_field_on_any_public_schema() -> None:
+    """Global Constraints: source_ref is never accepted on any
+    public-facing schema — the only legal way to set it is the internal
+    event-handler path Task 23 builds. Proven here at the schema level
+    (not present at all, so no caller can smuggle a value through),
+    independent of whatever Task 22's router/service code ends up doing."""
+    assert "source_ref" not in ExpenseCreate.model_fields
+    assert "source_ref" not in ExpenseUpdate.model_fields
+
+
+@pytest.mark.asyncio
+async def test_method_and_payment_status_check_constraints_reject_bad_values(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Direct model-level proof the new CHECK constraints are real —
+    ExpenseCreate/ExpenseUpdate can't produce an invalid value (closed
+    Literal), so this constructs the row directly, the same way a bug
+    in a *future* internal code path (Task 23's event handler, which
+    never goes through the public schemas) would be caught."""
+    # Captured once: rollback() below expires the whole session, including
+    # the fixture's own id attribute, and an async session can't lazy-load
+    # inline.
+    clinic_id = test_clinic.id
+
+    bad_method = Expense(
+        clinic_id=clinic_id,
+        category="rent",
+        amount=Decimal("100.00"),
+        expense_date=date(2026, 8, 1),
+        method="bitcoin",
+    )
+    db_session.add(bad_method)
+    with pytest.raises(IntegrityError, match="ck_expenses_method"):
+        await db_session.flush()
+    await db_session.rollback()
+
+    bad_status = Expense(
+        clinic_id=clinic_id,
+        category="rent",
+        amount=Decimal("100.00"),
+        expense_date=date(2026, 8, 1),
+        payment_status="pending",
+    )
+    db_session.add(bad_status)
+    with pytest.raises(IntegrityError, match="ck_expenses_payment_status"):
+        await db_session.flush()
+    await db_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_expense_correction_model_records_a_full_snapshot(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    """Schema-only proof (ExpenseService.correct_expense is Task 22, not
+    built yet) that ExpenseCorrection's own shape is correct: every
+    snapshot field round-trips, reason can't be empty, and
+    idempotency_key is genuinely unique."""
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+
+    correction = ExpenseCorrection(
+        expense_id=expense.id,
+        corrected_by=None,
+        corrected_at=datetime.now(UTC),
+        reason="typo in the original amount",
+        previous_amount=expense.amount,
+        previous_expense_date=expense.expense_date,
+        previous_category=expense.category,
+        previous_currency=expense.currency,
+        previous_method=expense.method,
+        previous_payment_status=expense.payment_status,
+        previous_posting_reference=f"expense:{expense.id}",
+        idempotency_key=f"correct-{uuid4()}",
+    )
+    db_session.add(correction)
+    await db_session.flush()
+    await db_session.refresh(correction)
+    assert correction.previous_amount == Decimal("1200.00")
+    assert correction.previous_posting_reference == f"expense:{expense.id}"
+
+
+@pytest.mark.asyncio
+async def test_expense_correction_reason_cannot_be_empty(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    bad = ExpenseCorrection(
+        expense_id=expense.id,
+        corrected_by=None,
+        corrected_at=datetime.now(UTC),
+        reason="",
+        previous_amount=expense.amount,
+        previous_expense_date=expense.expense_date,
+        previous_category=expense.category,
+        previous_currency=expense.currency,
+        previous_method=expense.method,
+        previous_payment_status=expense.payment_status,
+        idempotency_key=f"correct-{uuid4()}",
+    )
+    db_session.add(bad)
+    with pytest.raises(IntegrityError, match="ck_expense_corrections_reason_not_empty"):
+        await db_session.flush()
+    await db_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_expense_correction_idempotency_key_is_unique(
+    db_session: AsyncSession, test_clinic: Clinic
+):
+    expense = await ExpenseService.create_expense(
+        db_session,
+        test_clinic.id,
+        ExpenseCreate(category="rent", amount=Decimal("1200.00"), expense_date=date(2026, 8, 1)),
+        None,
+    )
+    key = f"correct-{uuid4()}"
+
+    def _correction(reason: str) -> ExpenseCorrection:
+        return ExpenseCorrection(
+            expense_id=expense.id,
+            corrected_by=None,
+            corrected_at=datetime.now(UTC),
+            reason=reason,
+            previous_amount=expense.amount,
+            previous_expense_date=expense.expense_date,
+            previous_category=expense.category,
+            previous_currency=expense.currency,
+            previous_method=expense.method,
+            previous_payment_status=expense.payment_status,
+            idempotency_key=key,
+        )
+
+    db_session.add(_correction("first"))
+    await db_session.flush()
+
+    db_session.add(_correction("second, different content, same key"))
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await db_session.rollback()

@@ -9,7 +9,7 @@ from fastapi import APIRouter
 
 from app.core.plugins import BaseModule
 
-from .models import Expense
+from .models import Expense, ExpenseCorrection
 from .router import router
 
 
@@ -50,7 +50,7 @@ class ExpensesModule(BaseModule):
     }
 
     def get_models(self) -> list:
-        return [Expense]
+        return [Expense, ExpenseCorrection]
 
     def get_router(self) -> APIRouter:
         return router
