@@ -36,6 +36,34 @@ function stubUseTreasury() {
   }))
 }
 stubUseTreasury()
+// Defense-in-depth (same CI flake class as tests/treasury/treasuryAccountSwitch.test.ts's
+// own documented 2026-12-22 finding): if the stubGlobal binding above isn't active on some
+// run, the real composable's own api.get/post calls land here instead of a real socket.
+mockNuxtImport('useApi', () => () => ({
+  get: vi.fn(async (url: string) => {
+    const entries = url.match(/^\/api\/v1\/treasury\/accounts\/([^/]+)\/entries/)
+    if (entries) return { data: await statementMock(entries[1]) }
+    throw new Error(`useApi fallback mock: unexpected GET ${url}`)
+  }),
+  post: vi.fn(async (url: string, body: Record<string, unknown>) => {
+    if (url === '/api/v1/treasury/settlements') {
+      return {
+        data: await confirmSettlementMock({
+          idempotencyKey: body.idempotency_key,
+          cardClearingAccountId: body.card_clearing_account_id,
+          bankAccountId: body.bank_account_id,
+          selections: body.selections,
+          feeAmount: body.fee_amount
+        })
+      }
+    }
+    throw new Error(`useApi fallback mock: unexpected POST ${url}`)
+  }),
+  patch: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+  raw: vi.fn()
+}))
 
 function account(id: string, name: string, kind: string) {
   return { id, name, kind, opening_balance: '0.00', is_active: true, balance: '0.00', currency: 'USD', is_default: false }

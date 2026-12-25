@@ -31,6 +31,23 @@ function stubUseExpenses() {
   vi.stubGlobal('useExpenses', () => ({ correct: correctMock }))
 }
 stubUseExpenses()
+// Defense-in-depth (same CI flake class as tests/treasury/treasuryAccountSwitch.test.ts's
+// own documented 2026-12-22 finding): if the stubGlobal binding above isn't active on some
+// run, the real composable's own api.post call lands here instead of a real socket.
+mockNuxtImport('useApi', () => () => ({
+  get: vi.fn(),
+  post: vi.fn(async (url: string, body: Record<string, unknown>) => {
+    const match = url.match(/^\/api\/v1\/expenses\/([^/]+)\/corrections$/)
+    // useExpenses.correct(id, payload) sends `payload` straight through with no
+    // transformation, so the received body already matches the mock's own shape.
+    if (match) return { data: await correctMock(match[1], body) }
+    throw new Error(`useApi fallback mock: unexpected POST ${url}`)
+  }),
+  patch: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+  raw: vi.fn()
+}))
 
 function expense(overrides: Partial<Record<string, unknown>> = {}) {
   return {
