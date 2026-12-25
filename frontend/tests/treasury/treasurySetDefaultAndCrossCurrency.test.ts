@@ -78,8 +78,21 @@ mockNuxtImport('useApi', () => () => ({
     if (entries) return { data: await statementMock(entries[1]) }
     throw new Error(`useApi fallback mock: unexpected GET ${url}`)
   }),
-  post: vi.fn(async (url: string) => {
-    if (url === '/api/v1/treasury/transfers') return { data: await transferMock() }
+  post: vi.fn(async (url: string, body: Record<string, unknown>) => {
+    if (url === '/api/v1/treasury/transfers') {
+      return {
+        data: await transferMock(
+          body.from_account_id,
+          body.to_account_id,
+          body.amount,
+          // Composable sends `memo: memo || null` / `fx_rate: fxRate || null` — both
+          // only ever null on the wire when the original arg was falsy/undefined.
+          body.memo ?? undefined,
+          body.idempotency_key,
+          body.fx_rate ?? undefined
+        )
+      }
+    }
     throw new Error(`useApi fallback mock: unexpected POST ${url}`)
   }),
   patch: vi.fn(async (url: string) => {

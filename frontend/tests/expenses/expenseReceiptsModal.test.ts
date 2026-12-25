@@ -44,8 +44,12 @@ stubUseExpenses()
 // yet evidenced as the actual failure mode for those two, left as a known residual gap
 // rather than speculatively stubbing global $fetch.
 mockNuxtImport('useApi', () => () => ({
+  // useExpenses.listReceipts(id) returns api.get(...)'s result directly (no .data
+  // extraction) — listReceiptsMock's own resolved value already IS the full envelope
+  // (`{ data: [...] }`), so this must not wrap it again.
   get: vi.fn(async (url: string) => {
-    if (/^\/api\/v1\/expenses\/[^/]+\/receipts$/.test(url)) return { data: await listReceiptsMock() }
+    const match = url.match(/^\/api\/v1\/expenses\/([^/]+)\/receipts$/)
+    if (match) return await listReceiptsMock(match[1])
     throw new Error(`useApi fallback mock: unexpected GET ${url}`)
   }),
   post: vi.fn(),

@@ -45,8 +45,18 @@ mockNuxtImport('useApi', () => () => ({
     if (entries) return { data: await statementMock(entries[1]) }
     throw new Error(`useApi fallback mock: unexpected GET ${url}`)
   }),
-  post: vi.fn(async (url: string) => {
-    if (url === '/api/v1/treasury/settlements') return { data: await confirmSettlementMock() }
+  post: vi.fn(async (url: string, body: Record<string, unknown>) => {
+    if (url === '/api/v1/treasury/settlements') {
+      return {
+        data: await confirmSettlementMock({
+          idempotencyKey: body.idempotency_key,
+          cardClearingAccountId: body.card_clearing_account_id,
+          bankAccountId: body.bank_account_id,
+          selections: body.selections,
+          feeAmount: body.fee_amount
+        })
+      }
+    }
     throw new Error(`useApi fallback mock: unexpected POST ${url}`)
   }),
   patch: vi.fn(),
