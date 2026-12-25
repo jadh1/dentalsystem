@@ -1,4 +1,5 @@
 import type { Appointment, AppointmentCreate, AppointmentStatus, AppointmentUpdate, PaginatedResponse, ApiResponse } from '~~/app/types'
+import { detectNewArrivals, isArrivalRelevantTo } from './arrivalAlerts'
 
 export function useAppointments() {
   const api = useApi()
@@ -7,6 +8,9 @@ export function useAppointments() {
   const appointments = useState<Appointment[]>('appointments:list', () => [])
   const isLoading = useState<boolean>('appointments:loading', () => false)
   const error = useState<string | null>('appointments:error', () => null)
+  // GitHub #59: guards the arrival-toast diff from firing on the very
+  // first fetch of a date range (nothing "new" has happened yet).
+  const hasFetchedOnce = useState<boolean>('appointments:fetched-once', () => false)
 
   // Whenever the loaded appointments change (initial fetch, navigation,
   // mutation), refresh the "has notes" indicator for the new id set.
@@ -28,6 +32,43 @@ export function useAppointments() {
     }
   }
 
+  // GitHub #59: no backend-pushed real-time transport exists for staff
+  // yet (no service worker/subscribe UI wired to the existing staff
+  // PUSH channel — see notifications/CLAUDE.md B35a-dep.multichannel).
+  // This is the "smallest compatible solution" for an immediate in-app
+  // signal: a toast fired off the data this view already polls every
+  // 30s (AppointmentKanbanView.vue), the instant a poll notices a
+  // transition INTO checked_in. Deliberately scoped to `fetchAppointments`
+  // only, not a generic watch on `appointments` — `transition()`'s own
+  // optimistic + confirmed updates also reassign that ref, and the
+  // person who just clicked "mark as arrived" must not get a second,
+  // redundant toast for their own action (ticket's own "no duplicate
+  // notification" requirement). A poll never runs from `transition()`,
+  // so the actor's own check-in is naturally excluded here.
+  // Diff/relevance logic lives in arrivalAlerts.ts as plain functions
+  // (unit-tested there); this is just the live-composable glue.
+  function _toastNewArrivals(previous: Appointment[], next: Appointment[]) {
+    if (!import.meta.client) return
+    const arrivals = detectNewArrivals(previous, next)
+    if (arrivals.length === 0) return
+    const { user, clinics } = useAuth()
+    const { currentClinic } = useClinic()
+    const membership = clinics.value.find(c => c.id === currentClinic.value?.id)
+    const toast = useToast()
+    const { t } = useI18n()
+    for (const apt of arrivals) {
+      if (!isArrivalRelevantTo(apt, user.value?.id, membership?.role)) continue
+      const name = apt.patient
+        ? `${apt.patient.first_name} ${apt.patient.last_name}`
+        : t('appointments.arrivalToastUnknownPatient')
+      toast.add({
+        title: t('appointments.arrivalToast', { name }),
+        icon: 'i-lucide-door-open',
+        color: 'info'
+      })
+    }
+  }
+
   // Actions
   async function fetchAppointments(startDate: Date, endDate: Date): Promise<Appointment[]> {
     isLoading.value = true
@@ -46,7 +87,15 @@ export function useAppointments() {
         { errorToast: false }
       )
 
+      const previous = appointments.value
       appointments.value = response.data
+      // Skip the very first fetch of this app session — every
+      // already-checked-in appointment in it is pre-existing state,
+      // not a new arrival a toast should announce.
+      if (hasFetchedOnce.value) {
+        _toastNewArrivals(previous, response.data)
+      }
+      hasFetchedOnce.value = true
       return response.data
     } catch (e) {
       error.value = 'Failed to fetch appointments'

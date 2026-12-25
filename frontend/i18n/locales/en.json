@@ -1097,11 +1097,14 @@
     "transitions": {
       "confirmed": "Mark as confirmed",
       "checked_in": "Mark arrival",
+      "undoCheckedIn": "Undo check-in",
       "in_treatment": "Move to chair",
       "completed": "Finish appointment",
       "cancelled": "Cancel appointment",
       "no_show": "Mark no show"
     },
+    "arrivalToast": "{name} has arrived",
+    "arrivalToastUnknownPatient": "A patient",
     "timer": {
       "startsIn": "starts in {minutes} min",
       "startsInOverdue": "{minutes} min late",

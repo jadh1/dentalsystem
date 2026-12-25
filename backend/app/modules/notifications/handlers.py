@@ -35,6 +35,32 @@ logger = logging.getLogger(__name__)
 # admin once per failed message.
 FAILURE_ALERT_THROTTLE = timedelta(minutes=30)
 
+# GitHub #59: staff arrival-alert copy, by clinic communication locale
+# (en/ar/fr — this product's maintained locales, root CLAUDE.md's "Code
+# style" section). The push adapter never renders Jinja on body_text —
+# a DB template row's content is used verbatim, no placeholders
+# (notif_0008's own docstring) — so a per-arrival dynamic message (who,
+# what time, which clinic) cannot come from a stored template the way
+# email copy does; it is composed here with plain ``str.format`` instead,
+# picked by locale the same way a template lookup would be.
+_ARRIVAL_PUSH_COPY: dict[str, tuple[str, str, str]] = {
+    "en": (
+        "Patient arrived",
+        "{patient_name} has arrived for the {time} appointment at {clinic_name}.",
+        "A patient",
+    ),
+    "fr": (
+        "Patient arrivé",
+        "{patient_name} est arrivé(e) pour le rendez-vous de {time} à {clinic_name}.",
+        "Un patient",
+    ),
+    "ar": (
+        "وصل المريض",
+        "وصل {patient_name} لموعد الساعة {time} في {clinic_name}.",
+        "مريض",
+    ),
+}
+
 
 class NotificationNotQueuedError(RuntimeError):
     """Raised by a transactional handler (GitHub #382) when a caller
@@ -280,6 +306,140 @@ class NotificationHandlers:
 
         except Exception as e:
             logger.error(f"Error handling appointment.cancelled: {e}", exc_info=True)
+
+    @staticmethod
+    async def on_appointment_checked_in(data: dict[str, Any], *, db: AsyncSession) -> None:
+        """Alert the assigned doctor and reception staff on arrival (GitHub #59).
+
+        Fires for every check-in method (manual, QR, reminder) — all three
+        converge on the same ``AppointmentService.transition`` call, which
+        publishes this event transactionally (ADR 0019): a rolled-back
+        check-in alerts no one.
+
+        Recipients: the appointment's assigned professional, plus every
+        active ``receptionist``/``admin`` member of the clinic — minus
+        whoever actually performed the check-in (``changed_by``), so the
+        person who just clicked "mark as arrived" doesn't get a redundant
+        alert for their own action; they already have the UI's own success
+        feedback for that.
+
+        Delivery reuses the existing staff PUSH channel
+        (``recipient_user_id`` → ``notification_push_subscriptions``,
+        B35a-dep.multichannel — see this module's own CLAUDE.md): real
+        browser push once a recipient has subscribed via the existing
+        self-service ``POST /push/staff-subscriptions`` endpoint, and
+        always a persisted, deduplicated ``CommunicationMessage`` audit
+        row either way (a clear ``skipped``/``no_viable_channel`` row when
+        no subscription or VAPID key exists yet — an honest outcome, not a
+        bug). ``dedup_key`` is per (appointment, recipient): defense in
+        depth alongside ``transition``'s own ``AlreadyInStateError`` guard
+        against a repeated check-in re-firing this event at all.
+        """
+        from app.core.auth.models import Clinic, ClinicMembership, User
+        from app.modules.agenda.models import Appointment
+        from app.modules.agenda.tz import get_clinic_tz
+        from app.modules.notifications.gateway import NotificationGateway
+        from app.modules.notifications.service import resolve_clinic_communication_locale
+        from app.modules.patients.models import Patient
+
+        try:
+            clinic_id = UUID(data["clinic_id"])
+            appointment_id = UUID(data["appointment_id"])
+            changed_by_raw = data.get("changed_by")
+            changed_by = UUID(changed_by_raw) if changed_by_raw else None
+
+            async with db.begin_nested():
+                result = await db.execute(
+                    select(Appointment).where(
+                        Appointment.clinic_id == clinic_id, Appointment.id == appointment_id
+                    )
+                )
+                appointment = result.scalar_one_or_none()
+                # Re-read the live status rather than trusting the event
+                # payload's snapshot: if something already moved the
+                # appointment on (in_treatment/cancelled/corrected back)
+                # by the time this handler runs, there is nothing current
+                # to alert about.
+                if appointment is None or appointment.status != "checked_in":
+                    return
+
+                locale = await resolve_clinic_communication_locale(db, clinic_id)
+                subject, body_template, unknown_patient_label = _ARRIVAL_PUSH_COPY.get(
+                    locale, _ARRIVAL_PUSH_COPY["en"]
+                )
+
+                patient_name = unknown_patient_label
+                if appointment.patient_id:
+                    result = await db.execute(
+                        select(Patient).where(
+                            Patient.clinic_id == clinic_id, Patient.id == appointment.patient_id
+                        )
+                    )
+                    patient = result.scalar_one_or_none()
+                    if patient:
+                        patient_name = f"{patient.first_name} {patient.last_name}"
+
+                result = await db.execute(select(Clinic).where(Clinic.id == clinic_id))
+                clinic = result.scalar_one_or_none()
+                clinic_name = clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME
+
+                tz = await get_clinic_tz(db, clinic_id)
+                time_label = appointment.start_time.astimezone(tz).strftime("%I:%M %p").lstrip("0")
+
+                result = await db.execute(
+                    select(User).where(User.id == appointment.professional_id)
+                )
+                doctor = result.scalar_one_or_none()
+
+                result = await db.execute(
+                    select(User)
+                    .join(ClinicMembership, ClinicMembership.user_id == User.id)
+                    .where(
+                        ClinicMembership.clinic_id == clinic_id,
+                        ClinicMembership.role.in_(("receptionist", "admin")),
+                        User.is_active.is_(True),
+                    )
+                )
+                reception = list(result.scalars())
+
+                recipients: dict[UUID, None] = {}
+                if doctor is not None and doctor.is_active:
+                    recipients[doctor.id] = None
+                for member in reception:
+                    recipients[member.id] = None
+                if changed_by is not None:
+                    recipients.pop(changed_by, None)
+                if not recipients:
+                    return
+
+                body_text = body_template.format(
+                    patient_name=patient_name, time=time_label, clinic_name=clinic_name
+                )
+                context = {
+                    "patient_name": patient_name,
+                    "appointment_time": time_label,
+                    "clinic_name": clinic_name,
+                    "appointment_id": str(appointment_id),
+                    "status": appointment.status,
+                }
+
+                for recipient_id in recipients:
+                    await NotificationGateway.enqueue(
+                        db=db,
+                        clinic_id=clinic_id,
+                        notification_type="appointment_checked_in",
+                        context=context,
+                        recipient_user_id=recipient_id,
+                        channels=["push"],
+                        subject=subject,
+                        body_text=body_text,
+                        force_send=True,
+                        triggered_by_event="appointment.checked_in",
+                        dedup_key=f"appointment_checked_in:{appointment_id}:{recipient_id}",
+                    )
+
+        except Exception as e:
+            logger.error(f"Error handling appointment.checked_in: {e}", exc_info=True)
 
     @staticmethod
     async def on_appointment_updated(data: dict[str, Any], *, db: AsyncSession) -> None:

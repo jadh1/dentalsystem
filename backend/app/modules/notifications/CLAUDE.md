@@ -79,7 +79,9 @@ is the `NotificationType` Literal, so the model is shown the nine values.
 ## Events consumed
 
 - `patient.created`
-- `appointment.scheduled` / `appointment.updated` / `appointment.cancelled`
+- `appointment.scheduled` / `appointment.updated` / `appointment.cancelled` / `appointment.checked_in`
+  (GitHub #59 — staff arrival alert via `on_appointment_checked_in`, see this file's own
+  "Gotchas" section)
 - `budget.sent` / `budget.accepted` / `budget.reminder_sent`
 - `invoice.sent`
 - `prescription.issued` / `payment.recorded` / `credit_note.issued` /
@@ -239,7 +241,14 @@ is the `NotificationType` Literal, so the model is shown the nine values.
   (self-service endpoints: `POST`/`GET /push/staff-subscriptions`,
   needing only clinic membership — not `notifications.push.*`, which
   several roles don't hold and which would otherwise block exactly who
-  this exists for).
+  this exists for). **Had zero real callers until GitHub #59** (confirmed
+  before building on it, not assumed) — `on_appointment_checked_in` is
+  the first handler to actually pass `recipient_user_id`/`channels=
+  ["push"]` to `enqueue`. The channel/endpoints were correct and ready;
+  nothing was broken, there was just no caller yet. Still has **zero
+  frontend subscriber anywhere in this app** (no service worker, no
+  subscribe-prompt UI, for any staff notification type) — wiring that is
+  its own, larger, cross-cutting follow-up, not part of #59's scope.
 - **No outbound network calls during a request.** Sending is queued via
   `tasks.py` (APScheduler) so the request transaction can commit
   before the SMTP attempt.

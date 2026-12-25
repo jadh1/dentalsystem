@@ -1098,11 +1098,14 @@
     "transitions": {
       "confirmed": "تحديد كمؤكد",
       "checked_in": "تسجيل الوصول",
+      "undoCheckedIn": "التراجع عن تسجيل الوصول",
       "in_treatment": "نقل إلى الكرسي",
       "completed": "إنهاء الموعد",
       "cancelled": "إلغاء الموعد",
       "no_show": "تحديد كغير حاضر"
     },
+    "arrivalToast": "وصل {name}",
+    "arrivalToastUnknownPatient": "مريض",
     "timer": {
       "startsIn": "يبدأ بعد {minutes} دقيقة",
       "startsInOverdue": "متأخر {minutes} دقيقة",
