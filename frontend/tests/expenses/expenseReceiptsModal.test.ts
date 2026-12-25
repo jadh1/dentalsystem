@@ -22,6 +22,10 @@ const stubs = {
 mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
 mockNuxtImport('useOrgDateTime', () => () => ({ formatDateTime: (iso: string) => iso }))
 mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
+// Only needed for the $fetch defense-in-depth below (uploadReceipt's own dependencies,
+// per useExpenses.ts) — not required on the normal stubUseExpenses() path.
+mockNuxtImport('useSessionRequest', () => () => ({ csrfHeaders: () => ({}) }))
+mockNuxtImport('useAuth', () => () => ({ refresh: vi.fn(async () => true), logout: vi.fn() }))
 
 const { listReceiptsMock, uploadReceiptMock, downloadReceiptMock } = vi.hoisted(() => ({
   listReceiptsMock: vi.fn(),
@@ -37,12 +41,9 @@ function stubUseExpenses() {
 }
 stubUseExpenses()
 // Defense-in-depth (same CI flake class as tests/treasury/treasuryAccountSwitch.test.ts's
-// own documented 2026-12-22 finding): if the stubGlobal binding above isn't active on some
-// run, the real composable's own api.get call lands here instead of a real socket. Scoped
-// to listReceipts only — uploadReceipt/downloadReceipt bypass useApi entirely (raw $fetch /
-// api.raw, per useExpenses.ts's own comment), so this doesn't cover that narrower path; not
-// yet evidenced as the actual failure mode for those two, left as a known residual gap
-// rather than speculatively stubbing global $fetch.
+// own documented 2026-12-22 finding, confirmed live on this file by PR #404's own CI run):
+// if the stubGlobal binding above isn't active on some run, the real composable's own
+// api.get call lands here instead of a real socket.
 mockNuxtImport('useApi', () => () => ({
   // useExpenses.listReceipts(id) returns api.get(...)'s result directly (no .data
   // extraction) — listReceiptsMock's own resolved value already IS the full envelope
@@ -57,6 +58,18 @@ mockNuxtImport('useApi', () => () => ({
   put: vi.fn(),
   del: vi.fn(),
   raw: vi.fn()
+}))
+// Same defense, for uploadReceipt specifically — it bypasses useApi entirely and
+// calls the global `$fetch` directly (FormData body useApi doesn't model, per
+// useExpenses.ts's own comment), the same established pattern as
+// tests/composables/useDocumentsUploadAuth.test.ts's `vi.stubGlobal('$fetch', ...)`.
+vi.stubGlobal('$fetch', vi.fn(async (url: string, options: { body: FormData }) => {
+  const match = url.match(/^\/api\/v1\/expenses\/([^/]+)\/receipts$/)
+  if (match) {
+    const file = options.body.get('file')
+    return { data: await uploadReceiptMock(match[1], file) }
+  }
+  throw new Error(`$fetch fallback mock: unexpected call to ${url}`)
 }))
 
 function expense() {
