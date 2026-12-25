@@ -752,3 +752,81 @@ async def test_cancellation_retracts_every_offsets_pending_reminder(
     for row in rows:
         await db_session.refresh(row)
         assert row.status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_a_routine_dedup_noop_never_crashes_or_loses_other_queued_reminders(
+    db_session: AsyncSession, test_clinic: Clinic
+) -> None:
+    """Confirmed runtime defect (QA governance program, 2026-12-24):
+    ``enqueue()`` legitimately returns bare ``None`` when a row with the
+    same ``dedup_key`` already exists (its own documented, routine
+    no-op case -- not an error). The sweep's old code logged
+    ``msg.id``/``msg.channel`` unconditionally right after the
+    queued/skipped branch instead of only inside the "queued" branch,
+    so that routine ``None`` crashed with ``AttributeError``.
+
+    This function processes every appointment across every clinic
+    inside ONE ``try``/``except``, with a single ``db.commit()`` after
+    the whole loop -- so the crash, pre-fix, didn't just fail the one
+    dedup'd appointment: it silently discarded every reminder already
+    queued earlier in the same tick, for every clinic processed before
+    the crash point, because nothing had committed yet.
+
+    Two appointments in the same clinic, same sweep: the first already
+    has a row at the exact key this run would compute (simulating "an
+    earlier run already queued this one" -- the real, routine trigger
+    for ``enqueue``'s bare-``None`` return); the second is fresh and
+    must still be queued, in the same tick, with no exception.
+
+    The two appointments are staggered by an hour (both still inside
+    the default 24h reminder window): ``_appointment`` resolves
+    ``professional_id`` via ``_member_user_id``, and ``test_clinic``
+    seeds only one member, so two appointments at the identical time
+    would collide with the real ``excl_appointment_professional_overlap``
+    exclusion constraint (double-booking the same professional) --
+    a test-data conflict unrelated to the defect under test.
+    """
+    await _clinic_settings(db_session, test_clinic)
+    patient_a = await _patient(db_session, test_clinic)
+    patient_b = await _patient(db_session, test_clinic)
+    start_a = datetime.now(UTC) + timedelta(hours=12)
+    start_b = start_a + timedelta(hours=2)
+
+    appointment_a = await _appointment(db_session, test_clinic, patient_a, start_a)
+    appointment_b = await _appointment(db_session, test_clinic, patient_b, start_b)
+
+    # Simulates "already queued by an earlier run" -- the real, routine
+    # condition that makes enqueue()'s own dedup_key check return bare
+    # None for appointment_a on this run.
+    already_queued_key = f"appointment_reminder:{appointment_a.id}:{appointment_a.revision}"
+    db_session.add(
+        CommunicationMessage(
+            clinic_id=test_clinic.id,
+            channel="email",
+            to_address=patient_a.email,
+            patient_id=patient_a.id,
+            template_key="appointment_reminder",
+            status="queued",
+            dedup_key=already_queued_key,
+        )
+    )
+    await db_session.commit()
+
+    # Must not raise -- pre-fix, this crashed with AttributeError on
+    # appointment_a's bare-None `msg` before ever reaching
+    # appointment_b or the sweep's own db.commit().
+    await process_appointment_reminders()
+
+    rows = await _reminder_rows(db_session, test_clinic.id)
+    keys = [r.dedup_key for r in rows]
+
+    # appointment_a: still exactly the one pre-existing row -- enqueue's
+    # dedup no-op means this run adds nothing for it.
+    assert keys.count(already_queued_key) == 1
+
+    # appointment_b: a real, newly-queued reminder -- proving the crash
+    # on appointment_a's routine None did not stop processing or roll
+    # back work for the rest of the same sweep tick.
+    new_key = f"appointment_reminder:{appointment_b.id}:{appointment_b.revision}"
+    assert new_key in keys

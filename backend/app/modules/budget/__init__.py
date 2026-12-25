@@ -223,6 +223,26 @@ class BudgetModule(BaseModule):
             # its own early-return guard exactly.
             return
 
+        if bundle_price_raw is None:
+            # Confirmed runtime defect (QA governance program,
+            # 2026-12-24): every other required field above is guarded,
+            # but this one fed straight into Decimal(...) below and
+            # crashed with TypeError on a malformed/future publisher
+            # that omits it. The real publisher always sets this from
+            # TreatmentBundle.bundle_price (NOT NULL) today, but this is
+            # a snapshot-only cross-module event with no schema
+            # enforcement at the bus boundary (see this module's own
+            # CLAUDE.md) — no-op rather than crash, matching the
+            # transactional "a half-applied distribution is worse than
+            # none" rule this handler already follows for every other
+            # missing field.
+            logger.warning(
+                "Bundle-added event missing bundle_price for budget %s — "
+                "skipping discount distribution",
+                budget_id_raw,
+            )
+            return
+
         budget = await db.get(Budget, UUID(budget_id_raw))
         if not budget or budget.status != "draft":
             return

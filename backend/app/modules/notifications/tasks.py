@@ -401,13 +401,21 @@ async def process_appointment_reminders() -> None:
                             reminders_skipped += 1
                         else:
                             reminders_queued += 1
-                        # GitHub #129: never the raw recipient (email/phone) —
-                        # same convention as core/email/providers/smtp.py's
-                        # own logging, an opaque message id + channel only.
-                        logger.info(
-                            "Queued appointment reminder",
-                            extra={"message_id": str(msg.id), "channel": msg.channel},
-                        )
+                            # GitHub #129: never the raw recipient (email/phone) —
+                            # same convention as core/email/providers/smtp.py's
+                            # own logging, an opaque message id + channel only.
+                            # Must stay inside this branch: `enqueue()` legitimately
+                            # returns bare None on a routine dedup_key no-op (a row
+                            # with this key already exists — see its own docstring),
+                            # and this function's single try/except wraps the entire
+                            # multi-clinic sweep with one db.commit() after the loop
+                            # — an unconditional msg.id/msg.channel access here used
+                            # to crash on that routine None, silently rolling back
+                            # every reminder already queued earlier in the same tick.
+                            logger.info(
+                                "Queued appointment reminder",
+                                extra={"message_id": str(msg.id), "channel": msg.channel},
+                            )
 
             # This job owns its session, so it commits what ``enqueue``
             # flushed. Once for the whole sweep: the ``dedup_key`` makes a
