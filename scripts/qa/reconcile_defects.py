@@ -67,7 +67,18 @@ def cross_reference_test_coverage(issues: list[dict], repo_root: Path) -> dict[i
     references this issue by number — not "untested" in some inferred
     sense, just "no literal citation found," which is exactly the
     evidence-based claim this function is allowed to make."""
-    test_dirs = [repo_root / "backend" / "tests", repo_root / "frontend" / "tests"]
+    # scripts/qa/tests (this QA-infrastructure program's own test suite,
+    # e.g. test_check_script_policy.py citing "GitHub #384 §2") lives
+    # outside both backend/tests and frontend/tests — omitting it produced
+    # a real false positive in issues_without_tests for any issue whose
+    # only regression coverage is QA-tooling-level rather than application-
+    # level (found during #387's own triage, 2026-12-24: #384 already had
+    # a literal citation this scan was never looking for).
+    test_dirs = [
+        repo_root / "backend" / "tests",
+        repo_root / "frontend" / "tests",
+        repo_root / "scripts" / "qa" / "tests",
+    ]
     test_files = [
         f
         for d in test_dirs

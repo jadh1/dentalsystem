@@ -68,6 +68,38 @@ def test_cross_reference_test_coverage_does_not_match_a_different_issue_number(t
     assert result[107] == []
 
 
+def test_cross_reference_test_coverage_finds_citations_in_scripts_qa_tests(tmp_path: Path) -> None:
+    """CI repair 2026-12-24 (#387 triage): scripts/qa/tests/ (this
+    QA-infrastructure program's own test suite, e.g.
+    test_check_script_policy.py citing "GitHub #384 §2") lives
+    outside both backend/tests and frontend/tests. Omitting it
+    produced a real false positive in issues_without_tests for any
+    issue whose only regression coverage is QA-tooling-level rather
+    than application-level — #384 already had a literal citation this
+    scan was never looking for."""
+    (tmp_path / "backend" / "tests").mkdir(parents=True)
+    (tmp_path / "scripts" / "qa" / "tests").mkdir(parents=True)
+    f = tmp_path / "scripts" / "qa" / "tests" / "test_check_script_policy.py"
+    f.write_text("# GitHub #384 §2: ...")
+    result = cross_reference_test_coverage([{"number": 384, "title": "x"}], tmp_path)
+    assert str(f.relative_to(tmp_path)) in result[384]
+
+
+def test_cross_reference_test_coverage_in_scripts_qa_tests_still_requires_exact_issue_number(
+    tmp_path: Path,
+) -> None:
+    """The new directory must not loosen matching into a false
+    positive — a citation for a different issue number in
+    scripts/qa/tests/ must still not match, the same precision
+    test_cross_reference_test_coverage_does_not_match_a_different_
+    issue_number already proves for backend/tests."""
+    (tmp_path / "backend" / "tests").mkdir(parents=True)
+    (tmp_path / "scripts" / "qa" / "tests").mkdir(parents=True)
+    (tmp_path / "scripts" / "qa" / "tests" / "test_other.py").write_text("# GitHub #3840: unrelated")
+    result = cross_reference_test_coverage([{"number": 384, "title": "x"}], tmp_path)
+    assert result[384] == []
+
+
 def test_main_output_includes_evidence_for_every_duplicate_group(tmp_path: Path) -> None:
     (tmp_path / "backend" / "tests").mkdir(parents=True)
     (tmp_path / "backend" / "tests" / "test_dup.py").write_text("# GitHub #1: covered")
