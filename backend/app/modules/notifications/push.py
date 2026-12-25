@@ -192,7 +192,49 @@ class PushSubscriptionService:
     async def active_for_user(
         db: AsyncSession, clinic_id: UUID, user_id: UUID
     ) -> list[PushSubscription]:
-        return await PushSubscriptionService.list_for_user(db, clinic_id, user_id)
+        """Subscriptions the adapter actually fans out to.
+
+        Deliberately **not** a passthrough to ``list_for_user`` (used by
+        the self-service "my subscriptions" listing, where showing a
+        caller their own rows regardless of their own ``is_active`` flag
+        is harmless): a disabled/terminated staff member's row must stop
+        being used for real delivery the moment the account is
+        deactivated, even if the row itself was never explicitly
+        unsubscribed (staff notification infrastructure follow-up to
+        GitHub #59 — "disabled or terminated staff stop receiving
+        notifications"). Checked here, the one place every current and
+        future push-delivery caller shares, rather than relying on each
+        handler to re-derive an `is_active` filter on its own recipient
+        query.
+
+        Also requires a live ``ClinicMembership`` for *this* clinic — a
+        revoked membership (clinic reassignment, offboarding) must stop
+        delivery here too, even though the ``User`` row itself might
+        still be active for another clinic the person still belongs to.
+        """
+        from app.core.auth.models import ClinicMembership, User
+
+        return list(
+            (
+                await db.execute(
+                    select(PushSubscription)
+                    .join(User, User.id == PushSubscription.user_id)
+                    .where(
+                        PushSubscription.clinic_id == clinic_id,
+                        PushSubscription.user_id == user_id,
+                        User.is_active.is_(True),
+                        PushSubscription.user_id.in_(
+                            select(ClinicMembership.user_id).where(
+                                ClinicMembership.clinic_id == clinic_id
+                            )
+                        ),
+                    )
+                    .order_by(PushSubscription.created_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
 
     @staticmethod
     async def unsubscribe_own(

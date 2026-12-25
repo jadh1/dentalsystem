@@ -339,7 +339,10 @@ class NotificationHandlers:
         from app.modules.agenda.models import Appointment
         from app.modules.agenda.tz import get_clinic_tz
         from app.modules.notifications.gateway import NotificationGateway
-        from app.modules.notifications.service import resolve_clinic_communication_locale
+        from app.modules.notifications.service import (
+            resolve_clinic_communication_locale,
+            safe_internal_destination,
+        )
         from app.modules.patients.models import Patient
 
         try:
@@ -384,7 +387,8 @@ class NotificationHandlers:
                 clinic_name = clinic.name if clinic else settings.DENTISFLOW_PRODUCT_NAME
 
                 tz = await get_clinic_tz(db, clinic_id)
-                time_label = appointment.start_time.astimezone(tz).strftime("%I:%M %p").lstrip("0")
+                local_start = appointment.start_time.astimezone(tz)
+                time_label = local_start.strftime("%I:%M %p").lstrip("0")
 
                 result = await db.execute(
                     select(User).where(User.id == appointment.professional_id)
@@ -415,12 +419,23 @@ class NotificationHandlers:
                 body_text = body_template.format(
                     patient_name=patient_name, time=time_label, clinic_name=clinic_name
                 )
+                # Reuses the appointments page's own existing
+                # ?highlight=<id>&date=<YYYY-MM-DD> mechanism (pre-dates
+                # this handler — originally built for reschedule
+                # navigation) rather than inventing a second one: it
+                # already navigates to the right week AND highlights the
+                # card, which a naive modal-open attempt would have had
+                # to duplicate.
+                destination_path = safe_internal_destination(
+                    f"/appointments?highlight={appointment_id}&date={local_start.date().isoformat()}"
+                )
                 context = {
                     "patient_name": patient_name,
                     "appointment_time": time_label,
                     "clinic_name": clinic_name,
                     "appointment_id": str(appointment_id),
                     "status": appointment.status,
+                    "destination_path": destination_path,
                 }
 
                 for recipient_id in recipients:

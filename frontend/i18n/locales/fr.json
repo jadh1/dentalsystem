@@ -2938,6 +2938,29 @@
     "title": "Notifications",
     "description": "Configurer les notifications email de la clinique",
     "pageDescription": "Configurez quelles notifications sont envoyées automatiquement et lesquelles nécessitent un envoi manuel.",
+    "bell": {
+      "open": "Notifications",
+      "title": "Notifications",
+      "empty": "Aucune notification pour le moment"
+    },
+    "staffPush": {
+      "cardTitle": "Notifications du navigateur",
+      "cardDescription": "Soyez averti sur cet appareil quand un patient arrive, même si Dentisflow n'est pas ouvert.",
+      "enable": "Activer les notifications du navigateur",
+      "disable": "Désactiver",
+      "testNotification": "Envoyer une notification de test",
+      "testSent": "Notification de test envoyée",
+      "testFailed": "Impossible d'envoyer la notification de test",
+      "state": {
+        "unsupported": "Votre navigateur ne prend pas en charge les notifications push. Vous verrez toujours les alertes dans la cloche de notifications pendant que Dentisflow est ouvert.",
+        "permissionDenied": "Les notifications sont bloquées pour ce site dans les paramètres de votre navigateur. Vous verrez toujours les alertes dans la cloche de notifications.",
+        "permissionNotRequested": "Activez les notifications du navigateur pour être averti même quand Dentisflow n'est pas l'onglet actif.",
+        "disabled": "Les notifications du navigateur sont désactivées. Vous verrez toujours les alertes dans la cloche de notifications.",
+        "enabled": "Les notifications du navigateur sont activées sur cet appareil.",
+        "unavailable": "Les notifications du navigateur ne sont pas encore configurées pour cette clinique. Vous verrez toujours les alertes dans la cloche de notifications."
+      },
+      "enableFailed": "Impossible d'activer les notifications du navigateur"
+    },
     "templatesPage": {
       "title": "Modèles d'e-mail",
       "description": "Personnalisez l'objet et le contenu de chaque e-mail. Modifier un modèle système crée votre propre version pour le cabinet — le modèle système reste inchangé.",

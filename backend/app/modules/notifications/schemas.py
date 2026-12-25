@@ -708,6 +708,41 @@ class StaffPushSubscriptionCreate(BaseModel):
     user_agent: str | None = Field(default=None, max_length=500)
 
 
+class MyAlertResponse(BaseModel):
+    """One staff-targeted alert (GitHub #59/staff-push-infra follow-up).
+
+    Backed by the same ``CommunicationMessage`` row every channel uses —
+    this is deliberately not a separate notification table (see this
+    module's own CLAUDE.md on why a persistent in-app inbox reuses the
+    existing audit/outbox row rather than a competing model). ``status``
+    is the row's own delivery outcome (``skipped`` when push couldn't
+    reach the browser yet is common and expected, not an error to hide);
+    ``read_at`` is this inbox's own concept, independent of delivery —
+    a staff member can "read" an alert whether or not push ever
+    delivered it.
+    """
+
+    id: UUID
+    notification_type: str
+    subject: str | None = None
+    body_text: str | None = None
+    status: str
+    created_at: datetime
+    read_at: datetime | None = None
+    destination_path: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class MyAlertsPageResponse(BaseModel):
+    """One page of :class:`MyAlertResponse`, oldest-to-newest cursor via
+    ``before_id`` (same convention as ``ConversationPageResponse``)."""
+
+    items: list[MyAlertResponse]
+    unread_count: int
+    has_more: bool
+
+
 class PushSubscribeTokenCreate(BaseModel):
     """Staff mints a single-use subscribe token for a patient."""
 

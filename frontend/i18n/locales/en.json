@@ -2938,6 +2938,29 @@
     "title": "Notifications",
     "description": "Configure clinic email notifications",
     "pageDescription": "Configure which notifications are sent automatically and which require manual sending.",
+    "bell": {
+      "open": "Notifications",
+      "title": "Notifications",
+      "empty": "No notifications yet"
+    },
+    "staffPush": {
+      "cardTitle": "Browser notifications",
+      "cardDescription": "Get notified on this device when a patient checks in, even when Dentisflow isn't open.",
+      "enable": "Enable browser notifications",
+      "disable": "Turn off",
+      "testNotification": "Send a test notification",
+      "testSent": "Test notification sent",
+      "testFailed": "Couldn't send the test notification",
+      "state": {
+        "unsupported": "Your browser doesn't support push notifications. You'll still see alerts in the notifications bell while Dentisflow is open.",
+        "permissionDenied": "Notifications are blocked for this site in your browser settings. You'll still see alerts in the notifications bell.",
+        "permissionNotRequested": "Turn on browser notifications to be alerted even when Dentisflow isn't the active tab.",
+        "disabled": "Browser notifications are off. You'll still see alerts in the notifications bell.",
+        "enabled": "Browser notifications are on for this device.",
+        "unavailable": "Browser notifications aren't configured for this clinic yet. You'll still see alerts in the notifications bell."
+      },
+      "enableFailed": "Couldn't turn on browser notifications"
+    },
     "templatesPage": {
       "title": "Email templates",
       "description": "Customize the subject and body of each email. Editing a system template creates your clinic's own version — the system one is never changed.",

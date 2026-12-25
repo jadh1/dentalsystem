@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- feat(staff-push-infra, GitHub #59 follow-up): production-ready staff notification
+  infrastructure, completing the Web Push channel end to end.
+  - **Persistent in-app alert inbox**: `GET /notifications/my-alerts` + `POST /notifications/
+    my-alerts/{id}/read`, backed by `CommunicationMessage` (no new table) — survives a closed
+    Agenda tab, a denied browser permission, or a failed push delivery, since every
+    staff-targeted alert now persists full content regardless of delivery outcome (see the
+    `_skip()` fix below). Ownership-scoped; no permission gate beyond clinic membership.
+  - **`_skip()` now persists `recipient_user_id`/`body_text`/`subject`/`context_data`/
+    `dedup_key`** instead of dropping them on every one of its 6 call sites inside `enqueue()`.
+    Two real bugs this exposed, both fixed: (1) a staff-targeted skip (the common case without
+    VAPID/a subscription) was content-free, useless as the inbox's backing row; (2) `dedup_key`
+    was never persisted on skip, so a second `enqueue()` call sharing the same key could never
+    find the prior row via the module's own top-of-function idempotency check and created an
+    unbounded duplicate skip row per repeat call — a latent correctness gap in the gateway
+    itself, not specific to staff push.
+  - **`PushSubscriptionService.active_for_user`** (the one function every delivery path shares)
+    now also requires `User.is_active` and a live `ClinicMembership` for the target clinic — a
+    disabled/terminated staff member or a revoked clinic membership stops being used for real
+    delivery immediately, even if the subscription row itself was never explicitly removed.
+    `list_for_user` (the self-service "my subscriptions" listing) is intentionally unchanged —
+    showing a caller their own rows is harmless regardless of their own flag.
+  - **Push payload contract extended, backward-compatibly**: `{"title","body"}` gains a `"data"`
+    object (`id`, `notification_type`, `destination_path`) for the service worker's
+    `notificationclick` handler to navigate with. `safe_internal_destination()`
+    (`service.py`) guards that a destination can only ever be a genuine internal path
+    (`/...`, never `//...` or a scheme-qualified URL) — an open-redirect guard, not just
+    validation, since this value rides inside an encrypted push payload the handler trusts by
+    construction.
+  - **New `POST /notifications/push/test`**: the settings card's "send a test notification"
+    button, via a new `NotificationGateway.enqueue_staff_push_test` (same shape as the existing
+    `enqueue_test_send` for email — no consent gate, but through the real `dispatch_outbox` ->
+    `PushAdapter` path, so a successful test is genuine proof the pipeline works, not a parallel
+    send).
+  - **Known, explicitly scoped-in**: this closes the "no frontend subscriber anywhere" gap the
+    original #59 entry above flagged — `useStaffPush.ts`/`useStaffAlerts.ts`/`NotificationBell.vue`
+    (agenda/host layers) are the frontend half. See `agenda/CHANGELOG.md`'s matching entry and
+    `docs/technical/staff-push-vapid-runbook.md` for production activation requirements.
+
 - feat(GitHub #59): staff arrival alert. New `on_appointment_checked_in` handler subscribes to
   `EventType.APPOINTMENT_CHECKED_IN` (transactional, ADR 0019 — fires for every check-in method:
   manual, QR, reminder, all three converging on `AppointmentService.transition`). Alerts the

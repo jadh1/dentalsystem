@@ -244,6 +244,11 @@ class NotificationGateway:
                 triggered_by_event,
                 triggered_by_user_id,
                 requested_channel=_requested_channel_hint,
+                recipient_user_id=recipient_user_id,
+                body_text=body_text,
+                subject=subject,
+                dedup_key=dedup_key,
+                context=context,
             )
 
         # A per-type opt-out is the patient's own record, so like
@@ -266,6 +271,11 @@ class NotificationGateway:
                 triggered_by_event,
                 triggered_by_user_id,
                 requested_channel=_requested_channel_hint,
+                recipient_user_id=recipient_user_id,
+                body_text=body_text,
+                subject=subject,
+                dedup_key=dedup_key,
+                context=context,
             )
 
         # Clinic-level enable / auto_send + per-patient per-type opt-in.
@@ -284,6 +294,11 @@ class NotificationGateway:
                     triggered_by_event,
                     triggered_by_user_id,
                     requested_channel=_requested_channel_hint,
+                    recipient_user_id=recipient_user_id,
+                    body_text=body_text,
+                    subject=subject,
+                    dedup_key=dedup_key,
+                    context=context,
                 )
 
         # Locale: clinic default → patient preference override.
@@ -318,6 +333,11 @@ class NotificationGateway:
                 triggered_by_event,
                 triggered_by_user_id,
                 requested_channel=_requested_channel_hint,
+                recipient_user_id=recipient_user_id,
+                body_text=body_text,
+                subject=subject,
+                dedup_key=dedup_key,
+                context=context,
             )
         channel, addr, resolved_kind, _provider_template = resolved
 
@@ -356,6 +376,11 @@ class NotificationGateway:
                     triggered_by_event,
                     triggered_by_user_id,
                     requested_channel=Channel.SMS.value,
+                    recipient_user_id=recipient_user_id,
+                    body_text=body_text,
+                    subject=subject,
+                    dedup_key=dedup_key,
+                    context=context,
                 )
             channel, addr, resolved_kind, _provider_template = resolved
 
@@ -396,6 +421,11 @@ class NotificationGateway:
                     triggered_by_event,
                     triggered_by_user_id,
                     requested_channel=Channel.EMAIL.value,
+                    recipient_user_id=recipient_user_id,
+                    body_text=body_text,
+                    subject=subject,
+                    dedup_key=dedup_key,
+                    context=context,
                 )
             channel, addr, resolved_kind, _provider_template = resolved
 
@@ -530,6 +560,44 @@ class NotificationGateway:
             context_data=_sanitize({**context, "locale": locale}),
             triggered_by_event="template_test_send",
             triggered_by_user_id=triggered_by_user_id,
+            next_attempt_at=datetime.now(UTC),
+        )
+        db.add(msg)
+        await db.flush()
+        await NotificationGateway._publish(msg, EventType.NOTIFICATION_QUEUED)
+        return msg
+
+    # ------------------------------------------------------- staff push test-send
+    @staticmethod
+    async def enqueue_staff_push_test(
+        db: AsyncSession,
+        clinic_id: UUID,
+        user_id: UUID,
+    ) -> CommunicationMessage:
+        """Staff-push-infra follow-up (GitHub #59): the settings card's
+        "send a test notification" button.
+
+        Same shape as ``enqueue_test_send`` (no consent gate — an
+        explicit "send a test now" action an admin/staff member just
+        clicked should not wait for anything), but through the real
+        ``dispatch_outbox`` -> ``_dispatch_one`` -> ``PushAdapter``
+        path, not a parallel send — a successful test is genuine proof
+        the whole pipeline (VAPID configured, this device's subscription
+        still valid) works, not just that the subscribe step did.
+        """
+        msg = CommunicationMessage(
+            clinic_id=clinic_id,
+            channel=Channel.PUSH.value,
+            to_address="",
+            patient_id=None,
+            recipient_user_id=user_id,
+            template_key="staff_push_test",
+            message_kind="template",
+            subject="Dentisflow",
+            body_text="This is a test notification from Dentisflow.",
+            status="queued",
+            is_test_send=True,
+            triggered_by_event="staff_push_test",
             next_attempt_at=datetime.now(UTC),
         )
         db.add(msg)
@@ -1669,7 +1737,27 @@ class NotificationGateway:
         triggered_by_event,
         triggered_by_user_id,
         requested_channel: str | None = None,
+        recipient_user_id: UUID | None = None,
+        body_text: str | None = None,
+        subject: str | None = None,
+        dedup_key: str | None = None,
+        context: dict[str, Any] | None = None,
     ) -> CommunicationMessage:
+        """Record a never-attempted send.
+
+        GitHub #59/staff-push-infra follow-up: a skip used to drop
+        ``recipient_user_id``/``body_text``/``dedup_key`` on the floor —
+        fine while this row was only ever an audit log, but wrong once a
+        staff-targeted skip (no VAPID key, no subscription yet) is also
+        the persistent in-app notification's own backing row: without
+        ``recipient_user_id`` it could never resolve a "my alerts" query,
+        and without ``dedup_key`` a *second* ``enqueue()`` call sharing
+        the same key would not find this row (the module-level dedup
+        check at the top of ``enqueue`` matches on ``dedup_key`` alone)
+        and would create another, unbounded skip row per repeat call.
+        Every existing caller leaves these new kwargs at their default
+        (``None``), so a patient-facing skip is unaffected.
+        """
         logger.info("skip notification %s: %s", notification_type, reason)
         # GitHub #382: when the caller explicitly named a channel (e.g. a
         # staff send picking WhatsApp), the skip must be labelled with
@@ -1686,11 +1774,16 @@ class NotificationGateway:
             channel=channel,
             to_address=to_address or "",
             patient_id=patient_id,
+            recipient_user_id=recipient_user_id,
             template_key=notification_type,
             status="skipped",
             error_message=reason,
+            subject=subject,
+            body_text=body_text,
+            context_data=_sanitize(context) if context else None,
             triggered_by_event=triggered_by_event,
             triggered_by_user_id=triggered_by_user_id,
+            dedup_key=dedup_key,
         )
         db.add(msg)
         await db.flush()
