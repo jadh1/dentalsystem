@@ -31,6 +31,22 @@ function stubUseTreasury() {
   vi.stubGlobal('useTreasury', () => ({ reverseSettlement: reverseSettlementMock }))
 }
 stubUseTreasury()
+// Defense-in-depth (same CI flake class as tests/treasury/treasuryAccountSwitch.test.ts's
+// own documented 2026-12-22 finding): if the stubGlobal binding above isn't active on some
+// run, the real composable's own api.post call lands here instead of a real socket.
+mockNuxtImport('useApi', () => () => ({
+  get: vi.fn(),
+  post: vi.fn(async (url: string) => {
+    if (/^\/api\/v1\/treasury\/settlements\/[^/]+\/reverse$/.test(url)) {
+      return { data: await reverseSettlementMock() }
+    }
+    throw new Error(`useApi fallback mock: unexpected POST ${url}`)
+  }),
+  patch: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+  raw: vi.fn()
+}))
 
 const settlement = {
   id: 'settlement-1',

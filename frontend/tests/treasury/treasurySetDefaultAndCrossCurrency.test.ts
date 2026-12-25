@@ -66,6 +66,31 @@ mockNuxtImport('useOrgDateTime', () => () => ({ formatDateTime: (iso: string) =>
 mockNuxtImport('useCurrency', () => () => ({ format: (v: unknown) => `$${v}`, symbol: () => '$' }))
 mockNuxtImport('useToast', () => () => ({ add: vi.fn() }))
 mockNuxtImport('useI18n', () => () => ({ t: (key: string) => key }))
+// Defense-in-depth (same CI flake class as tests/treasury/treasuryAccountSwitch.test.ts's
+// own documented 2026-12-22 finding): if vi.stubGlobal('useTreasury', ...) above isn't the
+// active binding on some run, the real composable's own api.get/patch/post calls land here
+// instead of a real socket — every assertion still observes the same spies either way.
+mockNuxtImport('useApi', () => () => ({
+  get: vi.fn(async (url: string) => {
+    if (url === '/api/v1/treasury/accounts') return { data: await listAccountsMock() }
+    if (url === '/api/v1/treasury/settlements') return { data: await listSettlementsMock() }
+    const entries = url.match(/^\/api\/v1\/treasury\/accounts\/([^/]+)\/entries/)
+    if (entries) return { data: await statementMock(entries[1]) }
+    throw new Error(`useApi fallback mock: unexpected GET ${url}`)
+  }),
+  post: vi.fn(async (url: string) => {
+    if (url === '/api/v1/treasury/transfers') return { data: await transferMock() }
+    throw new Error(`useApi fallback mock: unexpected POST ${url}`)
+  }),
+  patch: vi.fn(async (url: string) => {
+    const setDefault = url.match(/^\/api\/v1\/treasury\/accounts\/([^/]+)\/set-default$/)
+    if (setDefault) return { data: await setDefaultAccountMock(setDefault[1]) }
+    throw new Error(`useApi fallback mock: unexpected PATCH ${url}`)
+  }),
+  put: vi.fn(),
+  del: vi.fn(),
+  raw: vi.fn()
+}))
 
 async function mountPage() {
   const wrapper = await mountSuspended(TreasuryIndexPage, { global: { stubs } })

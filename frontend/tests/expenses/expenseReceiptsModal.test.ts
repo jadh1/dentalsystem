@@ -36,6 +36,24 @@ function stubUseExpenses() {
   }))
 }
 stubUseExpenses()
+// Defense-in-depth (same CI flake class as tests/treasury/treasuryAccountSwitch.test.ts's
+// own documented 2026-12-22 finding): if the stubGlobal binding above isn't active on some
+// run, the real composable's own api.get call lands here instead of a real socket. Scoped
+// to listReceipts only — uploadReceipt/downloadReceipt bypass useApi entirely (raw $fetch /
+// api.raw, per useExpenses.ts's own comment), so this doesn't cover that narrower path; not
+// yet evidenced as the actual failure mode for those two, left as a known residual gap
+// rather than speculatively stubbing global $fetch.
+mockNuxtImport('useApi', () => () => ({
+  get: vi.fn(async (url: string) => {
+    if (/^\/api\/v1\/expenses\/[^/]+\/receipts$/.test(url)) return { data: await listReceiptsMock() }
+    throw new Error(`useApi fallback mock: unexpected GET ${url}`)
+  }),
+  post: vi.fn(),
+  patch: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+  raw: vi.fn()
+}))
 
 function expense() {
   return {
