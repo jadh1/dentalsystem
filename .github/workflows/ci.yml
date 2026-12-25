@@ -85,24 +85,16 @@ jobs:
           retention-days: 14
 
   semgrep:
-    # SAST (QA Assessment §4.2). Informational only, like the coverage
-    # jobs above — no PR has ever been triaged against this scanner
-    # before, so failing the build on day one would gate on an unreviewed
-    # baseline rather than a real regression. Baseline run (2026-12-18,
-    # p/python + p/typescript + p/security-audit + p/secrets): 12
-    # findings, all in backend/, mostly pattern-matches that read as
-    # false positives on inspection (sqlalchemy.text() used with bound
-    # parameters; xml.sax.saxutils.escape — which only escapes, never
-    # parses — flagged by a rule aimed at XML *parsing*; log lines naming
-    # "password reset" without logging an actual secret value; and the
-    # treatment_plan/service.py:1673-1682 ORDER BY f-string — investigated
-    # and closed as a false positive, docs/technical/qa-semgrep-baseline-investigation.md:
-    # `order_by` is one of 5 hardcoded literals selected by an if/elif
-    # chain, and the `tab` value it branches on is independently
-    # allowlist-checked by the router before this code runs; no path from
-    # request input to the interpolated string exists). None of the 12
-    # were fixed here — this job's job is to surface findings on every PR
-    # going forward, not retroactively triage the first batch.
+    # SAST (QA Assessment §4.2). Blocking since 2026-12-24 (QA/CI governance
+    # mandate) — the 2026-12-18 baseline (12 findings, p/python +
+    # p/typescript + p/security-audit + p/secrets) was re-verified
+    # line-by-line against current `main` on 2026-12-24 (unchanged — same
+    # 12, same files, same lines) and is now a dated, reviewed exception
+    # list enforced by backend/scripts/check_semgrep_exceptions.py — see
+    # docs/adr/0058-semgrep-baseline-false-positives.md for the per-finding
+    # trace. A brand-new finding anywhere in backend/app or frontend/app
+    # now fails this job; so does any of these 12 still being reported
+    # after the ADR's own review date.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -134,6 +126,10 @@ jobs:
           name: semgrep-sarif
           path: semgrep.sarif
           retention-days: 14
+
+      - name: Enforce the reviewed baseline (new findings fail the build)
+        working-directory: backend
+        run: python scripts/check_semgrep_exceptions.py --sarif ../semgrep.sarif
 
   typecheck-pyright:
     # Task 10 (QA infrastructure program, P05): duplicates static-analysis.yml's
