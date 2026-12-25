@@ -131,6 +131,20 @@ async def test_response_missing_usage_field_raises_unavailable(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_non_ascii_stored_key_raises_unavailable_not_a_crash(monkeypatch):
+    """GitHub #384 (Schemathesis): PATCH /settings' api_key field has no
+    charset restriction, so a fuzzed/malformed stored key can contain
+    non-ASCII characters. httpx raises UnicodeEncodeError while encoding
+    the Authorization header for the real OpenRouter call — a ValueError
+    subclass, not httpx.HTTPError — which this function must still turn
+    into OpenRouterUnavailableError per its own documented contract,
+    rather than letting it propagate as an unhandled 500."""
+    monkeypatch.setattr(pu.httpx, "AsyncClient", _fake_client(lambda request: None))
+    with pytest.raises(pu.OpenRouterUnavailableError):
+        await pu.fetch_key_info("sk-or-éé-not-ascii")
+
+
+@pytest.mark.asyncio
 async def test_network_error_raises_unavailable(monkeypatch):
     def raising_client(*, timeout):
         raise httpx.ConnectTimeout("timed out")

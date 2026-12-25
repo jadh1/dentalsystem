@@ -170,7 +170,11 @@ def _rvg_watch_path(ctx: ClinicContext) -> str:
     return os.path.join(root, str(ctx.clinic_id))
 
 
-@router.post("/rvg/scan", response_model=ApiResponse[dict])
+@router.post(
+    "/rvg/scan",
+    response_model=ApiResponse[dict],
+    responses={503: {"description": "RVG watch folder is not configured on this deployment"}},
+)
 async def rvg_scan(
     data: RvgScanRequest,
     ctx: Annotated[ClinicContext, Depends(get_clinic_context)],

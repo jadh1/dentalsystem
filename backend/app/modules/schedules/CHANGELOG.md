@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- fix(GitHub #384, Schemathesis QA gate): `GET /availability`, `GET /analytics/occupancy`, and
+  `GET /analytics/utilization` now reject a `start`/`end` range wider than
+  `MAX_AVAILABILITY_RANGE_DAYS` (366 days) with a 400, before calling
+  `AvailabilityService.resolve`. `resolve()` walks the range one calendar day at a time with no
+  `await` inside that loop — nothing bounded it, so a request spanning thousands of years (found
+  live via Schemathesis's property-based fuzzing: `start=5856-01-01`) blocked the event loop for
+  the full iteration, timing out a real CI worker at 344s. `AnalyticsService.occupancy` and
+  `.utilization` both call `resolve()` too (the latter once per professional), so they shared the
+  identical exposure — fixed once at every router call site, same pattern as the existing
+  `end < start` check. A year comfortably covers every real caller (the calendar UI only ever
+  requests a single day/week/month). See `router.py`'s `_reject_oversized_range`.
+
 - fix: UInput form-row consumers across this module now carry `class="w-full"`, closing the UInput width defect family (Stage A of the core-system-stabilization roadmap — same root cause as the already-fixed USelect/USelectMenu bug; see root `CLAUDE.md`'s "Form input/dropdown width convention" and master ledger §Q.41/§Q.46).
 
 - fix: `ClinicHoursPage.vue`'s and `ProfessionalSchedulesPage.vue`'s override-kind `USelect`s, and the latter's select-professional field, were missing `class="w-full"` — dropdown-width defect family, see root `CLAUDE.md`.

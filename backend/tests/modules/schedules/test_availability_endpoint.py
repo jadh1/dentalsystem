@@ -34,3 +34,25 @@ async def test_availability_end_before_start_rejected(
         headers=auth_headers,
     )
     assert res.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_availability_oversized_range_rejected_fast(
+    client: AsyncClient, auth_headers: dict, test_clinic
+):
+    """GitHub #384 (Schemathesis): AvailabilityService.resolve walks the
+    range one day at a time with no DB call inside that loop, so nothing
+    bounded it — a multi-century range timed out a real CI worker for
+    344s instead of failing validation. A 422/400 here must come back
+    immediately, not after walking the range."""
+    import asyncio
+
+    res = await asyncio.wait_for(
+        client.get(
+            "/api/v1/schedules/availability?start=2000-01-01&end=5856-01-01",
+            headers=auth_headers,
+        ),
+        timeout=5.0,
+    )
+    assert res.status_code == 400
+    assert "date range" in res.json()["message"].lower()

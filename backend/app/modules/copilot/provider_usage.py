@@ -73,6 +73,17 @@ async def fetch_key_info(api_key: str) -> OpenRouterKeyInfo:
             )
     except httpx.HTTPError as exc:
         raise OpenRouterUnavailableError(f"Could not reach OpenRouter: {exc}") from exc
+    except UnicodeEncodeError as exc:
+        # A stored key with non-ASCII characters (never a real OpenRouter
+        # token, but nothing upstream of this call validates the charset —
+        # found via Schemathesis fuzzing PATCH /settings' api_key field,
+        # GitHub #384) makes httpx's own header encoding raise
+        # UnicodeEncodeError while building the request, which is not an
+        # httpx.HTTPError subclass and was propagating as an unhandled 500.
+        # This function's own docstring promises one of the three
+        # OpenRouterKeyInfoError subclasses on any failure — honor that
+        # here too, instead of crashing the request.
+        raise OpenRouterUnavailableError(f"Stored API key has an invalid format: {exc}") from exc
 
     if resp.status_code == 401:
         raise OpenRouterAuthError("OpenRouter rejected this API key (401)")

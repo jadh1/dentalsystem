@@ -31,6 +31,13 @@
   real push, but the "smallest compatible solution" available today. See
   `tests/modules/notifications/test_appointment_checked_in_alert.py`.
 
+- docs(GitHub #384, Schemathesis QA gate): `GET /push/vapid-public-key` and
+  `GET /push/staff-vapid-public-key` now document their existing 503 response
+  (`responses={503: ...}`) — both already correctly return 503 when
+  `DENTISFLOW_VAPID_PRIVATE_KEY` is unset; the OpenAPI schema just never said so, which
+  Schemathesis's contract check (correctly) flagged as an undocumented status code. No
+  behavior change.
+
 - fix(2026-12-23, second B34-TX-class fix — GitHub #29's sibling): `on_payment_recorded` was
   still genuinely own-session (opened its own `async_session_maker()` connection, called
   `await db.commit()` directly) even after `payments/workflow.py`'s `record_payment` gained a
