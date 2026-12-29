@@ -58,3 +58,13 @@ live in [`CLAUDE.md`](CLAUDE.md) — the working reference for anyone
 - [`docs/modules-catalog.md`](docs/modules-catalog.md) / [`docs/events-catalog.md`](docs/events-catalog.md) — auto-generated catalogs
 - [`docs/user-manual/`](docs/user-manual/) — end-user and admin how-to guides (Spanish)
 - [`docs/glossary.md`](docs/glossary.md) — domain terms, Spanish ↔ English
+
+
+## Product and engineering overview
+
+Dentisflow is dental practice management software covering patient records, odontograms, appointment scheduling, treatment planning and billing. Its modular FastAPI and Nuxt architecture uses PostgreSQL, independently managed modules and event-driven communication. The embedded AI copilot is designed to operate within clinic workflows.
+
+### Portfolio context
+
+This project illustrates healthcare software architecture, modular business systems and agentic AI integration. Public repository access does not grant a license to use, redistribute or deploy the software. See the licensing statement above and the linked ADR. Deployment availability and clinical suitability are not asserted here.
+
